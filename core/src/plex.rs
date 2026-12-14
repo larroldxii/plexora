@@ -308,6 +308,25 @@ fn pct(v: &str) -> String {
         .collect()
 }
 
+/// The loudness analysis on a song's audio stream, from Plex's answer for the song. Plex writes
+/// the figures as numbers or as text ("-14.32", "1.000000"), depending on the field and version.
+fn loudness_of(v: &Value) -> Option<crate::player::level::Loudness> {
+    let streams = v["MediaContainer"]["Metadata"][0]["Media"][0]["Part"][0]["Stream"].as_array()?;
+    let a = streams.iter().find(|x| x["streamType"].as_u64() == Some(2))?;
+    let num = |k: &str| a[k].as_f64().or_else(|| a[k].as_str()?.trim().parse().ok()).map(|x| x as f32).filter(|x| x.is_finite());
+    let text = |k: &str| a[k].as_str().unwrap_or("").to_string();
+    let l = crate::player::level::Loudness {
+        start_ramp: text("startRamp"),
+        end_ramp: text("endRamp"),
+        gain: num("gain"),
+        album_gain: num("albumGain"),
+        peak: num("peak"),
+        album_peak: num("albumPeak"),
+    };
+    let has_ramps = !l.start_ramp.is_empty() && !l.end_ramp.is_empty();
+    (has_ramps || l.gain.is_some() || l.album_gain.is_some()).then_some(l)
+}
+
 pub fn track_file(v: &Value) -> String {
     v["Media"][0]["Part"][0]["file"].as_str().unwrap_or("").to_string()
 }
@@ -1260,14 +1279,12 @@ impl Core {
         }
     }
 
-    /// Plex's loudness analysis of a song's start and end ("startRamp", "endRamp"), which shapes
-    /// sweet fades. None if the song hasn't been analysed (or Plex can't be reached).
-    pub fn plex_loudness(&self, key: &str) -> Option<(String, String)> {
+    /// Plex's loudness analysis of a song: its start and end ("startRamp", "endRamp"), which shape
+    /// sweet fades, and its song and album levels, for volume levelling (see player/level.rs).
+    /// None if the song hasn't been analysed (or Plex can't be reached).
+    pub fn plex_loudness(&self, key: &str) -> Option<crate::player::level::Loudness> {
         let v = self.plex_get(&format!("/library/metadata/{key}"), &[("includeLoudnessRamps", "1".into())]).ok()?;
-        let streams = v["MediaContainer"]["Metadata"][0]["Media"][0]["Part"][0]["Stream"].as_array()?.clone();
-        let a = streams.iter().find(|x| x["streamType"].as_u64() == Some(2))?;
-        let (s, e) = (a["startRamp"].as_str()?, a["endRamp"].as_str()?);
-        (!s.is_empty() && !e.is_empty()).then(|| (s.to_string(), e.to_string()))
+        loudness_of(&v)
     }
 
     // ---------- Plex Hub as a player that Plexamp can control (see remote.rs) ----------
@@ -1759,6 +1776,24 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn reads_a_songs_loudness_analysis() {
+        // As a Plex server sends it (figures as text), with a video stream first to skip.
+        let v = serde_json::json!({ "MediaContainer": { "Metadata": [{ "Media": [{ "Part": [{ "Stream": [
+            { "streamType": 1 },
+            { "streamType": 2, "gain": "-14.32", "albumGain": "-12.5", "peak": "1.000000", "albumPeak": 0.98,
+              "loudness": "-3.68", "startRamp": "-50 0;5 0.1;", "endRamp": "-50 0.1;5 0.2;" },
+        ] }] }] }] } });
+        let l = loudness_of(&v).unwrap();
+        assert_eq!((l.gain, l.album_gain, l.peak, l.album_peak), (Some(-14.32), Some(-12.5), Some(1.0), Some(0.98)));
+        assert_eq!((l.start_ramp.as_str(), l.end_ramp.as_str()), ("-50 0;5 0.1;", "-50 0.1;5 0.2;"));
+        // Levels without ramps still count (and the other way round); nothing at all is None.
+        let only = |s: serde_json::Value| serde_json::json!({ "MediaContainer": { "Metadata": [{ "Media": [{ "Part": [{ "Stream": [s] }] }] }] } });
+        assert_eq!(loudness_of(&only(serde_json::json!({ "streamType": 2, "gain": -3.0 }))).unwrap().gain, Some(-3.0));
+        assert!(loudness_of(&only(serde_json::json!({ "streamType": 2, "startRamp": "-50 0;", "endRamp": "-50 0;" }))).is_some());
+        assert!(loudness_of(&only(serde_json::json!({ "streamType": 2, "codec": "flac" }))).is_none());
+    }
 
     #[test]
     fn reads_a_playlist_cover_sent_as_data() {

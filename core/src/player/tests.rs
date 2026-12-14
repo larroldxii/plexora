@@ -41,7 +41,7 @@ fn track(path: &Path, id: u64, album: &str, rate: u32, ch: usize, edges: Edges) 
     let req = TrackReq { id, url: path.to_string_lossy().into(), album_key: album.into(), ..Default::default() };
     let len_secs = voice.len.unwrap() as f64 / rate as f64;
     let info = Arc::new(Info { req: req.clone(), format: voice.desc.clone(), converted: None, len_secs });
-    Track { req, voice, edges, info }
+    Track::new(req, voice, edges, Level::default(), info)
 }
 
 /// Runs the mixer to the end, returning every frame (interleaved) and the marks.
@@ -242,4 +242,37 @@ fn soft_clip_leaves_normal_levels_alone() {
     assert!(soft_clip(1.8) <= 1.0 && soft_clip(1.8) > 0.95);
     assert!(soft_clip(0.97) < 0.97 && soft_clip(0.97) > 0.95);
     assert!(soft_clip(-3.0) >= -1.0);
+}
+
+#[test]
+fn songs_play_at_their_level() {
+    let (a, b) = (tmp("lvl-a.wav"), tmp("lvl-b.wav"));
+    wav(&a, 44_100, 44_100, |_, _| 0.25);
+    wav(&b, 44_100, 44_100, |_, _| 0.25);
+    // Plex says: song a 10 dB too loud (so -6 dB with the 4 dB preamp), album 4 dB too loud (0 dB).
+    let level = Level { gain: Some(-10.0), album_gain: Some(-4.0), peak: Some(1.0), album_peak: Some(1.0) };
+    let with = |path: &Path, id: u64, in_album: bool| {
+        let mut t = track(path, id, "x", 44_100, 2, Edges::default());
+        t.level = level;
+        t.req.in_album = in_album;
+        t
+    };
+    let half = 0.25 * 10f32.powf(-6.0 / 20.0);
+    let mut mix = Mixer::new(44_100, 2);
+    mix.mode = Mode::Gapless;
+    mix.cur = Some(with(&a, 1, false));
+    mix.next = Some(with(&b, 2, true));
+    mix.replan();
+    let (out, _) = run(&mut mix);
+    assert_eq!(out.len(), 2 * 44_100 * 2);
+    // Auto: song a alone at its own level, song b (part of its album) at the album's.
+    assert!(out[..44_100 * 2].iter().all(|&x| (x - half).abs() < 1e-3), "{}", out[0]);
+    assert!(out[44_100 * 2..].iter().all(|&x| (x - 0.25).abs() < 1e-3), "{}", out[44_100 * 2]);
+
+    // Off: as they are.
+    let mut mix = Mixer::new(44_100, 2);
+    mix.level_mode = LevelMode::Off;
+    mix.cur = Some(with(&a, 1, false));
+    let (out, _) = run(&mut mix);
+    assert!(out.iter().all(|&x| (x - 0.25).abs() < 1e-3));
 }

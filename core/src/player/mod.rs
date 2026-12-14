@@ -11,6 +11,7 @@
 
 pub mod eq;
 pub mod fade;
+pub mod level;
 pub mod output;
 pub mod source;
 pub mod voice;
@@ -26,6 +27,7 @@ use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
 use fade::{Edges, Mode, Plan};
+use level::{Level, LevelMode, Loudness};
 use output::{Output, OutputInfo, VIZ_LEN};
 use source::HttpSource;
 use voice::Voice;
@@ -44,6 +46,9 @@ pub struct TrackReq {
     pub key: String,
     /// Plex album: consecutive songs of one album always play gaplessly.
     pub album_key: String,
+    /// Played as part of its album (the songs around it in the queue are from it, and it isn't
+    /// shuffled): volume levelling's Auto then uses the album's level.
+    pub in_album: bool,
     /// Seconds, from Plex (used when the file doesn't say).
     pub duration: f64,
     pub title: String,
@@ -85,8 +90,9 @@ pub struct Status {
     pub art_url: String,
 }
 
-/// Plex loudness ramps for a ratingKey: (startRamp, endRamp).
-pub type RampFetch = Arc<dyn Fn(&str) -> Option<(String, String)> + Send + Sync>;
+/// Plex's loudness analysis for a ratingKey: the ramps that shape sweet fades, and the levels
+/// for volume levelling.
+pub type RampFetch = Arc<dyn Fn(&str) -> Option<Loudness> + Send + Sync>;
 pub type EmitFn = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +104,7 @@ enum Slot {
 struct Opened {
     voice: Voice,
     edges: Edges,
+    level: Level,
     /// Some(why the original wasn't played) when this is Plex's MP3 conversion.
     converted: Option<String>,
 }
@@ -113,6 +120,7 @@ enum Msg {
     Duck(bool),
     Output(Option<String>),
     Options { mode: Mode, secs: f64 },
+    Level(LevelMode),
     Eq(eq::EqSettings),
     Loaded { gen: u64, slot: Slot, req: TrackReq, res: Result<Opened, String> },
 }
@@ -149,7 +157,23 @@ struct Track {
     req: TrackReq,
     voice: Voice,
     edges: Edges,
+    level: Level,
+    /// The level it's playing at right now (NaN until its first samples), which glides to a new
+    /// one when the setting changes.
+    gain_now: f32,
     info: Arc<Info>,
+}
+
+impl Track {
+    fn new(req: TrackReq, voice: Voice, edges: Edges, level: Level, info: Arc<Info>) -> Track {
+        Track { req, voice, edges, level, gain_now: f32::NAN, info }
+    }
+
+    /// Applies its volume level to samples just read from it.
+    fn apply_level(&mut self, mode: LevelMode, buf: &mut [f32], ch: usize) {
+        let target = self.level.factor(mode, self.req.in_album);
+        level::apply(buf, ch, &mut self.gain_now, target);
+    }
 }
 
 struct Fade {
@@ -163,6 +187,8 @@ struct Mixer {
     ch: usize,
     mode: Mode,
     max_secs: f64,
+    /// Volume levelling (see level.rs).
+    level_mode: LevelMode,
     cur: Option<Track>,
     next: Option<Track>,
     /// The next song is on its way (so the end of this one waits for it rather than stopping).
@@ -195,6 +221,7 @@ impl Mixer {
             ch,
             mode: Mode::Sweet,
             max_secs: 8.0,
+            level_mode: LevelMode::Auto,
             cur: None,
             next: None,
             next_pending: false,
@@ -274,11 +301,17 @@ impl Mixer {
                     self.tmp_a.resize(k * ch, 0.0);
                     self.tmp_b.resize(k * ch, 0.0);
                 }
+                let lm = self.level_mode;
                 let cur = self.cur.as_mut().expect("current song");
                 let a = cur.voice.read(&mut self.tmp_a[..k * ch]);
+                cur.apply_level(lm, &mut self.tmp_a[..a * ch], ch);
                 let cur_done = a < k || cur.voice.done();
                 let b = match self.next.as_mut() {
-                    Some(nx) => nx.voice.read(&mut self.tmp_b[..k * ch]),
+                    Some(nx) => {
+                        let b = nx.voice.read(&mut self.tmp_b[..k * ch]);
+                        nx.apply_level(lm, &mut self.tmp_b[..b * ch], ch);
+                        b
+                    }
                     None => 0,
                 };
                 let m = a.max(b);
@@ -323,8 +356,10 @@ impl Mixer {
                 continue;
             }
             let k = ((n - filled) as u64).min(limit) as usize;
+            let lm = self.level_mode;
             let cur = self.cur.as_mut().expect("current song");
             let got = cur.voice.read(&mut out[filled * ch..(filled + k) * ch]);
+            cur.apply_level(lm, &mut out[filled * ch..(filled + got) * ch], ch);
             filled += got;
             if got < k {
                 // This song has ended. Straight on to the next one if it's ready (gapless).
@@ -521,8 +556,10 @@ impl Engine {
         let (rate, ch) = (out.rate, out.channels);
         let _ = std::thread::Builder::new().name("player-open".into()).spawn(move || {
             let res = open_track(&client, &req, start, rate, ch).map(|(voice, converted)| {
-                let edges = if req.key.is_empty() { Edges::default() } else { ramps(&req.key).map(|(s, e)| Edges::from_plex(&s, &e)).unwrap_or_default() };
-                Opened { voice, edges, converted }
+                let a = if req.key.is_empty() { None } else { ramps(&req.key) };
+                let edges = a.as_ref().map(|a| Edges::from_plex(&a.start_ramp, &a.end_ramp)).unwrap_or_default();
+                let level = a.as_ref().map(Level::from).unwrap_or_default();
+                Opened { voice, edges, level, converted }
             });
             let _ = tx.send(Msg::Loaded { gen, slot, req, res });
         });
@@ -559,10 +596,11 @@ impl Engine {
                     o.lock().eq = eq::Dsp::new(&self.eq, rate, ch);
                 }
                 if o.rate != self.mix.rate || o.channels != self.mix.ch {
-                    let (mode, secs) = (self.mix.mode, self.mix.max_secs);
+                    let (mode, secs, level_mode) = (self.mix.mode, self.mix.max_secs, self.mix.level_mode);
                     self.mix = Mixer::new(o.rate, o.channels);
                     self.mix.mode = mode;
                     self.mix.max_secs = secs;
+                    self.mix.level_mode = level_mode;
                 }
                 *self.out_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(o.shared.clone());
                 self.out = Some(o);
@@ -652,7 +690,7 @@ impl Engine {
                     Ok(o) => {
                         let len_secs = o.voice.len.map_or(req.duration, |l| l as f64 / o.voice.rate() as f64);
                         let info = Arc::new(Info { req: req.clone(), format: o.voice.desc.clone(), converted: o.converted, len_secs });
-                        let t = Track { req, voice: o.voice, edges: o.edges, info };
+                        let t = Track::new(req, o.voice, o.edges, o.level, info);
                         self.flush();
                         let at = self.pushed();
                         self.mix.mark_song(at, &t);
@@ -672,7 +710,7 @@ impl Engine {
                 if let Ok(o) = res {
                     let len_secs = o.voice.len.map_or(req.duration, |l| l as f64 / o.voice.rate() as f64);
                     let info = Arc::new(Info { req: req.clone(), format: o.voice.desc.clone(), converted: o.converted, len_secs });
-                    self.mix.next = Some(Track { req, voice: o.voice, edges: o.edges, info });
+                    self.mix.next = Some(Track::new(req, o.voice, o.edges, o.level, info));
                     self.mix.replan();
                 }
                 // A next song that won't open: this one just ends, and the UI moves on (and
@@ -731,6 +769,8 @@ impl Engine {
                 self.mix.max_secs = secs;
                 self.mix.replan();
             }
+            // Songs already playing glide to their new level (see level::apply).
+            Msg::Level(mode) => self.mix.level_mode = mode,
         }
     }
 
@@ -1046,6 +1086,10 @@ impl Player {
     /// "gapless", "sweet" or "crossfade"; `secs`: the crossfade length (the longest sweet fade).
     pub fn set_options(&self, transition: &str, secs: f64) {
         self.send(Msg::Options { mode: Mode::parse(transition), secs: secs.clamp(0.0, 20.0) });
+    }
+    /// Volume levelling: "off", "song", "album" or "auto" (see level.rs).
+    pub fn set_level(&self, mode: &str) {
+        self.send(Msg::Level(LevelMode::parse(mode)));
     }
     /// The equalizer's settings (see eq.rs).
     pub fn set_eq(&self, set: eq::EqSettings) {

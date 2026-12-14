@@ -120,6 +120,13 @@ fn player_options(state: State<'_, AppState>, transition: String, secs: f64) -> 
     Ok(())
 }
 
+/// Volume levelling: "off", "song", "album" or "auto".
+#[tauri::command]
+fn player_level(state: State<'_, AppState>, mode: String) -> Res<()> {
+    state.player.set_level(&mode);
+    Ok(())
+}
+
 /// The equalizer: { on, bands (ten, dB), preamp (dB), limit }.
 #[tauri::command]
 fn player_eq(state: State<'_, AppState>, eq: mh::player::eq::EqSettings) -> Res<()> {
@@ -1126,6 +1133,7 @@ pub fn run() {
             player_volume,
             player_output,
             player_options,
+            player_level,
             player_eq,
             player_status,
             player_outputs,

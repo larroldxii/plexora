@@ -983,6 +983,15 @@ function enqueue(list, playNext = false, quiet = false) {
   if (CAST.on) castAddSongs(list, playNext);
   if (!quiet) toast(playNext ? `Playing next: ${list.length === 1 ? list[0].title : plural(list.length, 'track')}` : `Added ${list.length === 1 ? `"${list[0].title}"` : plural(list.length, 'track')} to the queue.`);
 }
+// The song is being played as part of its album: not shuffled, with a song from the same album
+// before or after it in the queue. Volume levelling's Auto then keeps the album's own balance
+// between quiet and loud songs.
+function inAlbumRun(t) {
+  if (P.shuffle || !t?.album_key) return false;
+  const i = P.queue.indexOf(t);
+  const same = (q) => q?.album_key === t.album_key;
+  return i >= 0 && (same(P.queue[i - 1]) || same(P.queue[i + 1]));
+}
 // What the engine needs to play a song.
 function trackReq(t, id) {
   const own = t.stream_url && ENGINE_CODECS.includes((t.codec || '').toLowerCase());
@@ -994,6 +1003,7 @@ function trackReq(t, id) {
     fallback_url: t.transcode_url || '',
     key: t.key || '',
     album_key: t.album_key || '',
+    in_album: inAlbumRun(t),
     duration: t.duration || 0,
     title: t.title || '',
     artist: t.artist || '',
@@ -2101,10 +2111,11 @@ function restoreOutput() {
 }
 
 /* ---------- between songs: sweet fades, crossfade or gapless (Settings > Playback) ---------- */
-const PLAYBACK = { transition: 'sweet', secs: 8, ratings: 'like' };
+const PLAYBACK = { transition: 'sweet', secs: 8, ratings: 'like', level: 'auto' };
 try { Object.assign(PLAYBACK, JSON.parse(localStorage.getItem('mh-playback') || '{}')); } catch { /* ignore */ }
 function applyPlayback(save = false) {
   invoke('player_options', { transition: PLAYBACK.transition, secs: +PLAYBACK.secs || 8 }).catch(() => {});
+  invoke('player_level', { mode: PLAYBACK.level }).catch(() => {});
   if (save) {
     try { localStorage.setItem('mh-playback', JSON.stringify(PLAYBACK)); } catch { /* ignore */ }
   }
@@ -10285,6 +10296,12 @@ async function viewSettings() {
           <option value="gapless" ${PLAYBACK.transition === 'gapless' ? 'selected' : ''}>Gapless, no fades</option></select></div>
         <div class="hint" id="stTransHint"></div></div></div>
       <div class="prow"><label for="stFade" id="stFadeK">Longest fade</label><div class="ctl"><input type="range" id="stFade" min="1" max="12" step="1" value="${PLAYBACK.secs}" style="width:220px" aria-describedby="stFadeV"><span class="muted" id="stFadeV"></span></div></div>
+      <div class="prow"><label for="stLevel">Volume levelling</label><div><div class="ctl"><select id="stLevel">
+          <option value="auto" ${PLAYBACK.level === 'auto' ? 'selected' : ''}>Automatic</option>
+          <option value="song" ${PLAYBACK.level === 'song' ? 'selected' : ''}>Every song alike</option>
+          <option value="album" ${PLAYBACK.level === 'album' ? 'selected' : ''}>Every album alike</option>
+          <option value="off" ${PLAYBACK.level === 'off' ? 'selected' : ''}>Off</option></select></div>
+        <div class="hint" id="stLevelHint"></div></div></div>
       <div class="prow"><span class="k">Equalizer</span><div><div class="ctl"><button class="btn" id="stEq">${ic('eq')}${EQ.on ? esc(eqName()) : 'Off'}</button></div>
         <div class="hint">Ten bands from deep bass to the highest treble, with presets and presets of your own.</div></div></div>
       <div class="prow"><label for="stRatings">Song ratings</label><div><div class="ctl"><select id="stRatings">
@@ -10351,6 +10368,16 @@ async function viewSettings() {
   };
   showRemote();
   $('#stTrans').onchange = () => { PLAYBACK.transition = $('#stTrans').value; applyPlayback(true); showTrans(); };
+  const showLevel = () => {
+    $('#stLevelHint').textContent = {
+      auto: 'Plays songs at about the same loudness, from Plex\'s analysis of them. An album played in order keeps its own quiet and loud songs; shuffles and playlists are evened out song by song.',
+      song: 'Every song at about the same loudness, from Plex\'s analysis of them, even within an album.',
+      album: 'Every album at about the same loudness, from Plex\'s analysis, with its quiet and loud songs as the artist made them.',
+      off: 'Songs play as loud as they were made.',
+    }[PLAYBACK.level] + (PLAYBACK.level === 'off' ? '' : ' Songs Plex hasn\'t analysed yet play as they are.');
+  };
+  showLevel();
+  $('#stLevel').onchange = () => { PLAYBACK.level = $('#stLevel').value; applyPlayback(true); showLevel(); };
   $('#stEq').onclick = () => go('eq');
   $('#stRatings').onchange = () => {
     PLAYBACK.ratings = $('#stRatings').value;
