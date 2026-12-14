@@ -23,6 +23,7 @@ pub mod plex;
 pub mod plexlib;
 pub mod profiles;
 pub mod remote;
+pub mod secrets;
 pub mod settings;
 pub mod sleep;
 pub mod spotify;
@@ -147,6 +148,26 @@ impl Core {
 
     pub fn settings(&self) -> Settings {
         util::lock(&self.settings).clone()
+    }
+
+    /// The Plex sign-ins that song and picture links carry, with what stands for them in saved
+    /// files: links are kept with the stand-in, and get today's sign-in back when read.
+    fn link_tokens(&self) -> Vec<(String, &'static str)> {
+        let s = util::lock(&self.settings);
+        let mut v = vec![(s.plex.server_token.clone(), "{plex-server-token}"), (s.plex.token.clone(), "{plex-token}")];
+        // Too short to be a real token: leave the text alone.
+        v.retain(|(t, _)| t.len() >= 8);
+        v
+    }
+
+    /// `text` with the Plex sign-ins replaced by their stand-ins, for writing to a file.
+    pub(crate) fn hide_tokens(&self, text: &str) -> String {
+        self.link_tokens().iter().fold(text.to_string(), |t, (tok, mark)| t.replace(tok.as_str(), mark))
+    }
+
+    /// The reverse of hide_tokens, for text read from a file.
+    pub(crate) fn show_tokens(&self, text: &str) -> String {
+        self.link_tokens().iter().fold(text.to_string(), |t, (tok, mark)| t.replace(mark, tok))
     }
 
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {

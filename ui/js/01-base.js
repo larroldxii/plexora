@@ -224,6 +224,38 @@ const S = {
 // now; progress: how far it is ({ key, done, total }).
 const OFF = { files: new Map(), playlists: [], size: 0, busy: '', progress: null };
 
+/* ---------- the Plex sign-in, kept out of the page's storage ----------
+   Song and picture links carry it. What the page keeps (queue, history, mixes...) holds a stand-in
+   instead, and reading it back puts today's sign-in in (core/src/lib.rs hide_tokens does the same
+   for offline.json). Lists read before the settings are known get theirs from unmarkLinks. */
+function linkTokens() {
+  const p = S.settings?.plex || {};
+  return [[p.server_token, '{plex-server-token}'], [p.token, '{plex-token}']].filter(([t]) => t && t.length >= 8);
+}
+{
+  const set = Storage.prototype.setItem, get = Storage.prototype.getItem;
+  Storage.prototype.setItem = function (k, v) {
+    let s = String(v);
+    for (const [t, m] of linkTokens()) s = s.split(t).join(m);
+    return set.call(this, k, s);
+  };
+  Storage.prototype.getItem = function (k) {
+    let s = get.call(this, k);
+    if (s != null) for (const [t, m] of linkTokens()) s = s.split(m).join(t);
+    return s;
+  };
+}
+/** `v` with the stand-ins in its strings replaced by the sign-in (changed in place). */
+function unmarkLinks(v) {
+  const toks = linkTokens();
+  if (!toks.length || !v || typeof v !== 'object') return v;
+  const fix = (s) => { for (const [t, m] of toks) s = s.split(m).join(t); return s; };
+  for (const k of Object.keys(v)) {
+    if (typeof v[k] === 'string') { if (v[k].includes('{plex-')) v[k] = fix(v[k]); } else unmarkLinks(v[k]);
+  }
+  return v;
+}
+
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];

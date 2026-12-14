@@ -1,9 +1,26 @@
 use crate::profiles::Profile;
+use crate::secrets::{self, SecretBox};
 use crate::util;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
+
+fn open_secrets(hex: &str, sb: Option<&dyn SecretBox>) -> Option<Secrets> {
+    let plain = sb?.open(&secrets::from_hex(hex)?).ok()?;
+    serde_json::from_slice(&plain).ok()
+}
+
+/// The file's sealed sign-ins, when there are some and they can't be opened here.
+fn unreadable_sealed(path: &Path, sb: Option<&dyn SecretBox>) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let hex = v.get(SEALED)?.as_str()?;
+    match open_secrets(hex, sb) {
+        Some(_) => None, // readable, so emptied on purpose (signed out)
+        None => Some(hex.to_string()),
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -155,16 +172,79 @@ pub struct FolderTarget {
     pub path: String,
 }
 
+/// The sign-ins, sealed together into settings.json's "sealed" (see secrets.rs).
+#[derive(Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+struct Secrets {
+    plex_token: String,
+    plex_server_token: String,
+    plex_player_token: String,
+    spotify_refresh_token: String,
+}
+
+/// settings.json's key for the sealed sign-ins.
+const SEALED: &str = "sealed";
+
 impl Settings {
     pub fn load(path: &Path) -> Settings {
-        std::fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        Self::load_with(path, secrets::secret_box())
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        util::write_atomic(path, &serde_json::to_vec_pretty(self)?)?;
+        self.save_with(path, secrets::secret_box())
+    }
+
+    fn secrets(&self) -> Secrets {
+        Secrets {
+            plex_token: self.plex.token.clone(),
+            plex_server_token: self.plex.server_token.clone(),
+            plex_player_token: self.plex.player_token.clone(),
+            spotify_refresh_token: self.spotify.refresh_token.clone(),
+        }
+    }
+
+    fn put_secrets(&mut self, s: Secrets) {
+        self.plex.token = s.plex_token;
+        self.plex.server_token = s.plex_server_token;
+        self.plex.player_token = s.plex_player_token;
+        self.spotify.refresh_token = s.spotify_refresh_token;
+    }
+
+    /// Reads settings.json. Sign-ins from files written before they were sealed are read as they
+    /// are (and sealed at the next save). Sealed ones that can't be opened (the file came from
+    /// another PC or phone, or the app was reinstalled) are left empty: sign in again.
+    fn load_with(path: &Path, sb: Option<&dyn SecretBox>) -> Settings {
+        let Some(mut v) = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
+            return Settings::default();
+        };
+        let sealed = v.as_object_mut().and_then(|o| o.remove(SEALED));
+        let mut s: Settings = serde_json::from_value(v).unwrap_or_default();
+        if let Some(open) = sealed.as_ref().and_then(|x| x.as_str()).and_then(|h| open_secrets(h, sb)) {
+            s.put_secrets(open);
+        }
+        s
+    }
+
+    fn save_with(&self, path: &Path, sb: Option<&dyn SecretBox>) -> Result<()> {
+        let mut v = serde_json::to_value(self)?;
+        let secrets = self.secrets();
+        let sealed = if secrets == Secrets::default() {
+            // Nothing to keep, unless the file holds sign-ins this device couldn't open: keep
+            // those as they are rather than lose them (a Keystore that was briefly unavailable).
+            unreadable_sealed(path, sb)
+        } else {
+            let json = serde_json::to_vec(&secrets)?;
+            sb.and_then(|b| b.seal(&json).ok()).map(|x| secrets::to_hex(&x))
+        };
+        if let (Some(sealed), Some(o)) = (sealed, v.as_object_mut()) {
+            o["plex"]["token"] = Value::String(String::new());
+            o["plex"]["server_token"] = Value::String(String::new());
+            o["plex"]["player_token"] = Value::String(String::new());
+            o["spotify"]["refresh_token"] = Value::String(String::new());
+            o.insert(SEALED.into(), Value::String(sealed));
+        }
+        // No box (or it failed): the sign-ins stay in the file as before, rather than be lost.
+        util::write_atomic(path, &serde_json::to_vec_pretty(&v)?)?;
         Ok(())
     }
 
@@ -174,5 +254,124 @@ impl Settings {
         } else {
             &self.plex.server_token
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    /// Stands in for DPAPI or the Keystore: reversible, and different per "device".
+    struct FakeBox(u8);
+    impl SecretBox for FakeBox {
+        fn seal(&self, plain: &[u8]) -> io::Result<Vec<u8>> {
+            Ok(std::iter::once(self.0).chain(plain.iter().map(|b| b ^ 0x5a)).collect())
+        }
+        fn open(&self, sealed: &[u8]) -> io::Result<Vec<u8>> {
+            match sealed.split_first() {
+                Some((&id, rest)) if id == self.0 => Ok(rest.iter().map(|b| b ^ 0x5a).collect()),
+                _ => Err(io::Error::new(io::ErrorKind::InvalidData, "another device's key")),
+            }
+        }
+    }
+
+    fn signed_in() -> Settings {
+        let mut s = Settings::default();
+        s.library_path = "M:\\".into();
+        s.plex.server_url = "http://192.168.1.5:32400".into();
+        s.plex.token = "accountTOKEN1".into();
+        s.plex.server_token = "serverTOKEN2".into();
+        s.plex.player_token = "playerTOKEN3".into();
+        s.spotify.refresh_token = "spotifyTOKEN4".into();
+        s
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("plexhub-settings-{name}-{}", util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("settings.json")
+    }
+
+    fn text(p: &Path) -> String {
+        std::fs::read_to_string(p).unwrap()
+    }
+
+    #[test]
+    fn sign_ins_are_sealed_in_the_file_and_come_back() {
+        let p = temp("sealed");
+        let b = FakeBox(1);
+        signed_in().save_with(&p, Some(&b)).unwrap();
+        let file = text(&p);
+        for t in ["accountTOKEN1", "serverTOKEN2", "playerTOKEN3", "spotifyTOKEN4"] {
+            assert!(!file.contains(t), "{t} is in the file");
+        }
+        assert!(file.contains("192.168.1.5"), "the rest stays readable");
+        let back = Settings::load_with(&p, Some(&b));
+        assert_eq!(back.plex.token, "accountTOKEN1");
+        assert_eq!(back.plex.server_token, "serverTOKEN2");
+        assert_eq!(back.plex.player_token, "playerTOKEN3");
+        assert_eq!(back.spotify.refresh_token, "spotifyTOKEN4");
+        assert_eq!(back.library_path, "M:\\");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn an_older_plain_file_is_read_then_sealed() {
+        let p = temp("plain");
+        signed_in().save_with(&p, None).unwrap();
+        assert!(text(&p).contains("accountTOKEN1"));
+        let b = FakeBox(1);
+        let s = Settings::load_with(&p, Some(&b));
+        assert_eq!(s.plex.token, "accountTOKEN1");
+        s.save_with(&p, Some(&b)).unwrap();
+        assert!(!text(&p).contains("accountTOKEN1"));
+        assert_eq!(Settings::load_with(&p, Some(&b)).plex.token, "accountTOKEN1");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn another_devices_file_loses_only_the_sign_ins_and_keeps_them_sealed() {
+        let p = temp("other");
+        signed_in().save_with(&p, Some(&FakeBox(1))).unwrap();
+        let here = FakeBox(2);
+        let s = Settings::load_with(&p, Some(&here));
+        assert_eq!(s.plex.token, "");
+        assert_eq!(s.plex.server_url, "http://192.168.1.5:32400");
+        // Saving without signing in again keeps the sealed sign-ins as they were...
+        s.save_with(&p, Some(&here)).unwrap();
+        assert_eq!(Settings::load_with(&p, Some(&FakeBox(1))).plex.token, "accountTOKEN1");
+        // ...and signing in replaces them.
+        let mut s = s;
+        s.plex.token = "newTOKEN".into();
+        s.save_with(&p, Some(&here)).unwrap();
+        assert_eq!(Settings::load_with(&p, Some(&here)).plex.token, "newTOKEN");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn signing_out_clears_the_sealed_sign_ins() {
+        let p = temp("signout");
+        let b = FakeBox(1);
+        signed_in().save_with(&p, Some(&b)).unwrap();
+        let mut s = Settings::load_with(&p, Some(&b));
+        s.put_secrets(Secrets::default());
+        s.save_with(&p, Some(&b)).unwrap();
+        assert!(!text(&p).contains(SEALED));
+        assert_eq!(Settings::load_with(&p, Some(&b)).plex.token, "");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn without_a_box_nothing_is_lost() {
+        let p = temp("nobox");
+        signed_in().save_with(&p, None).unwrap();
+        assert_eq!(Settings::load_with(&p, None).spotify.refresh_token, "spotifyTOKEN4");
+        // A sealed file read where nothing can open it keeps its sealed sign-ins.
+        signed_in().save_with(&p, Some(&FakeBox(1))).unwrap();
+        let s = Settings::load_with(&p, None);
+        s.save_with(&p, None).unwrap();
+        assert_eq!(Settings::load_with(&p, Some(&FakeBox(1))).plex.token, "accountTOKEN1");
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 }

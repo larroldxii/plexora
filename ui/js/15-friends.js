@@ -347,6 +347,10 @@ async function init() {
     S.settings = await call('get_settings');
     S.profiles = await call('profiles');
   } catch { return; }
+  // Read from the page's storage before the sign-in was known (see linkTokens).
+  unmarkLinks(HIST.list);
+  unmarkLinks(MIXES.list);
+  unmarkLinks(PINS.list);
   $('#main').addEventListener('scroll', () => S.onScroll && S.onScroll(), { passive: true });
   restoreOutput();
   applyPlayback();

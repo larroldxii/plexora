@@ -7,6 +7,7 @@
 //! - Buttons pressed there come back through `nativeMediaAction` and reach the page as the same
 //!   "media-key" events Windows' media keys send.
 //! - Links (Plex and Spotify sign-in) open in the phone's browser through `PlaybackBridge.openUrl`.
+//! - The sign-ins in settings.json are sealed with a Keystore key through `SecretBox`.
 
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -27,11 +28,50 @@ static PLAYER: OnceLock<Arc<Player>> = OnceLock::new();
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
     musichub_core::util::set_url_opener(Box::new(open_url));
+    musichub_core::secrets::set_secret_box(Box::new(Keystore));
 }
 
-/// Runs `f` with a JNI environment, the bridge class and the app's Context. The class is looked
-/// up through the app's class loader: threads Rust starts only see Android's own classes.
+/// The Android Keystore, through `SecretBox` (Kotlin).
+struct Keystore;
+
+impl Keystore {
+    fn call(&self, method: &str, input: &[u8]) -> std::io::Result<Vec<u8>> {
+        with_class(SECRET_BOX, |env, cls, _ctx| {
+            let arr = env.byte_array_from_slice(input)?;
+            let out = env.call_static_method(cls, method, "([B)[B", &[JValue::Object(&arr)])?.l()?;
+            env.delete_local_ref(arr)?;
+            if out.is_null() {
+                return Ok(None);
+            }
+            let out = jni::objects::JByteArray::from(out);
+            let v = env.convert_byte_array(&out)?;
+            env.delete_local_ref(out)?;
+            Ok(Some(v))
+        })
+        .flatten()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "The Android Keystore said no"))
+    }
+}
+
+impl musichub_core::secrets::SecretBox for Keystore {
+    fn seal(&self, plain: &[u8]) -> std::io::Result<Vec<u8>> {
+        self.call("seal", plain)
+    }
+    fn open(&self, sealed: &[u8]) -> std::io::Result<Vec<u8>> {
+        self.call("open", sealed)
+    }
+}
+
+/// Seals the sign-ins in settings.json (core/src/secrets.rs).
+const SECRET_BOX: &str = "com.musichub.app.SecretBox";
+
 fn with_bridge<R>(f: impl FnOnce(&mut JNIEnv, &JClass, &JObject) -> jni::errors::Result<R>) -> Option<R> {
+    with_class(BRIDGE, f)
+}
+
+/// Runs `f` with a JNI environment, the Kotlin class `class` and the app's Context. The class is
+/// looked up through the app's class loader: threads Rust starts only see Android's own classes.
+fn with_class<R>(class: &str, f: impl FnOnce(&mut JNIEnv, &JClass, &JObject) -> jni::errors::Result<R>) -> Option<R> {
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
     let mut env = vm.attach_current_thread_permanently().ok()?;
@@ -39,7 +79,7 @@ fn with_bridge<R>(f: impl FnOnce(&mut JNIEnv, &JClass, &JObject) -> jni::errors:
     let app = unsafe { JObject::from_raw(ctx.context().cast()) };
     let result = (|| {
         let loader = env.call_method(&app, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
-        let name = env.new_string(BRIDGE)?;
+        let name = env.new_string(class)?;
         let cls = env
             .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
             .l()?;

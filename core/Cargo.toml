@@ -26,3 +26,7 @@ realfft = "3.4"
 
 [target.'cfg(unix)'.dependencies]
 fs2 = "0.4"
+
+# Sealing sign-ins in settings.json with DPAPI (secrets.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

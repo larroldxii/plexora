@@ -157,8 +157,12 @@ impl Core {
         self.data_dir.join(DIR)
     }
 
+    /// offline.json, its song links holding the Plex sign-in again (it's kept without: hide_tokens).
     fn offline_read(&self) -> Manifest {
-        std::fs::read(self.data_dir.join(MANIFEST)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        std::fs::read_to_string(self.data_dir.join(MANIFEST))
+            .ok()
+            .and_then(|t| serde_json::from_str(&self.show_tokens(&t)).ok())
+            .unwrap_or_default()
     }
 
     /// Changes offline.json (one change at a time).
@@ -166,7 +170,8 @@ impl Core {
         let _g = util::lock(&self.offline.lock);
         let mut m = self.offline_read();
         let r = f(&mut m);
-        util::write_atomic(&self.data_dir.join(MANIFEST), &serde_json::to_vec(&m)?)?;
+        let text = self.hide_tokens(&serde_json::to_string(&m)?);
+        util::write_atomic(&self.data_dir.join(MANIFEST), text.as_bytes())?;
         Ok(r)
     }
 
@@ -411,5 +416,25 @@ mod tests {
         assert!(!dir.join("2.mp3").exists() && !dir.join("3.flac.part").exists());
         assert_eq!(m.files.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_song_links_leave_the_sign_in_out_of_the_file() {
+        let sb = crate::testkit::Sandbox::new("offline-token");
+        let core = sb.core();
+        core.update_settings(|s| s.plex.server_token = "serverTOKEN123".into()).unwrap();
+        let link = "http://10.0.0.5:32400/library/parts/1/file.flac?X-Plex-Token=serverTOKEN123";
+        core.offline_edit(|m| {
+            let mut t = track("1", "flac", "");
+            t.stream_url = link.into();
+            m.playlists.push(OfflinePlaylist { key: "p".into(), art_url: format!("{link}&art"), tracks: vec![t], ..Default::default() })
+        })
+        .unwrap();
+        let file = std::fs::read_to_string(core.data_dir.join(MANIFEST)).unwrap();
+        assert!(!file.contains("serverTOKEN123"));
+        assert_eq!(core.offline_tracks("p").unwrap()[0].stream_url, link);
+        // Signed in again with a new sign-in: the saved links use it.
+        core.update_settings(|s| s.plex.server_token = "newerTOKEN456".into()).unwrap();
+        assert!(core.offline_tracks("p").unwrap()[0].stream_url.ends_with("X-Plex-Token=newerTOKEN456"));
     }
 }
