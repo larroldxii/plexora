@@ -805,6 +805,12 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .pl-desc.open { display: block; }
 .pl-desc:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
 .pl-btns { display: flex; align-items: center; gap: 12px; margin-top: 24px; }
+/* Wider: the buttons sit beside the cover (plPlaceBtns), under the name, with the description under
+   them, all from the cover's top edge. */
+@media (min-width: 761px) {
+  .pl-info { justify-content: flex-start; gap: 18px; }
+  .pl-info .pl-btns { margin-top: 0; flex-wrap: wrap; }
+}
 .pl-gbtn { all: unset; box-sizing: border-box; cursor: pointer; flex: none; display: inline-grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; color: #fff; background: var(--plg-btn); border: 1px solid var(--plg-line); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: background .3s, border-color .3s; }
 @media (hover: hover) { .pl-gbtn:hover { filter: brightness(1.25); } }
 .pl-gbtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -848,9 +854,8 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 @media (max-width: 760px) {
   .pl-head { gap: 18px; padding: calc(60px + var(--sat)) 6px 0; }
   /* With the bottom bar, the top bar here is just Back, Share and Play on: room for that row and the
-     status bar (which glass bars already keep, above the page: not twice). */
+     status bar (the page starts at the top of the screen, behind the status bar, glass or not). */
   .nav-bar .pl-head { padding-top: calc(54px + var(--sat)); }
-  .glass.nav-bar .pl-head { padding-top: 54px; }
   .pl-page[data-bg="blur"] .pl-bg { height: calc(440px + var(--sat)); }
   .pl-page[data-bg="wash"] .pl-bg { margin: -4px -14px calc(4px - 100vh); }
   .pl-btns { justify-content: center; }

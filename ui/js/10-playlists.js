@@ -78,6 +78,18 @@ function describePlaylist(p) {
     if (S.route === `playlist:${p.key}`) go(S.route, false);
   };
 }
+/* Shuffle, Play and the rest: on a phone, a centred row under the cover (there's no room beside it);
+   wider (landscape, an unfolded Fold, a PC), beside the cover under the name, as on an album's page,
+   so the songs start higher. Moved again when the window changes width (folding, turning). */
+function plPlaceBtns() {
+  const btns = $('#plPage .pl-btns');
+  const info = $('#plPage .pl-info');
+  if (!btns || !info) return;
+  if (NARROW()) { if (btns.parentElement !== $('#plPage')) $('#plPage .pl-head').after(btns); }
+  else if (btns.parentElement !== info) info.querySelector(':scope > div').after(btns);
+}
+NARROW_MQ.addEventListener('change', plPlaceBtns);
+
 async function viewPlaylist(key) {
   const kept = offlineOf(key);
   const p = (S.plexPlaylists || []).find((x) => x.key === key)
@@ -107,6 +119,7 @@ async function viewPlaylist(key) {
     <div class="pl-notes" id="plNotes"></div>
     <div class="ar-songs pl-songs" id="plSongs">${'<div class="ar-song pl-song wait"><span class="ar-sart"></span><span class="ar-st"><b></b><small></small></span></div>'.repeat(Math.max(1, Math.min(p.count || 6, 12)))}</div>
   </div>`;
+  plPlaceBtns();
   plApplyLook();
   // A description longer than two lines: a tap shows all of it.
   requestAnimationFrame(() => {
