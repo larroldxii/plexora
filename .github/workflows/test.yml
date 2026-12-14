@@ -1,0 +1,42 @@
+# On every push: the core tests, a compile check of the app, and the page check (tests/ui).
+# Runs on Windows, where some tests only exist (sealing sign-ins with DPAPI) and Edge is there for
+# the page check.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Core tests
+        run: cargo test -p musichub-core --lib
+
+      - name: The app compiles
+        run: cargo check -p music-hub
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tests/ui/package-lock.json
+
+      - name: Page check
+        working-directory: tests/ui
+        run: |
+          npm ci --no-audit --no-fund
+          node smoke.mjs
