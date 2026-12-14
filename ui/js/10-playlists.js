@@ -1,0 +1,565 @@
+'use strict';
+/* Plex Hub's page, part 10 of 15 (index.html loads them in order): playlists, and copying them out (CSV, Spotify). */
+/* =====================================================================
+   PLAYLIST
+   ===================================================================== */
+/* A playlist's page: its cover, and beside it its name, how many songs and how long, and its
+   description (from Plex), over its cover blurred (or another background: CUSTOM.plBg); then
+   Shuffle, Play, Download and a ⋮ menu in glass, and its songs, each with its own cover, on a glass
+   panel (the glass in the cover's colour, or another: CUSTOM.plGlass). */
+// A Plex picture at a bigger size (Plex's transcoder makes it at whatever width and height it's asked).
+const plexBigger = (url, size) => (url ? url.replace(/([?&](?:width|height)=)\d+/g, `$1${size}`) : '');
+const PL_BGS = [['blur', 'Blurred top'], ['wash', 'Blurred page'], ['fade', 'Colour fade'], ['plain', 'Plain']];
+// The glass's colours, as CSS variables: its panel, its buttons and their edges.
+function plGlassVars(g = CUSTOM.plGlass) {
+  if (g === 'clear') return '--plg:rgb(255 255 255 / .07);--plg-btn:rgb(255 255 255 / .12);--plg-line:rgb(255 255 255 / .15)';
+  if (g === 'dark') return '--plg:rgb(0 0 0 / .32);--plg-btn:rgb(0 0 0 / .4);--plg-line:rgb(255 255 255 / .09)';
+  if (/^#[0-9a-f]{6}$/i.test(g)) {
+    const [h, s, l] = hexHsl(g);
+    const L = Math.max(42, Math.min(l, 62));
+    return `--plg:hsl(${h} ${s}% ${L}% / .17);--plg-btn:hsl(${h} ${s}% ${L}% / .3);--plg-line:hsl(${h} ${s}% ${Math.min(L + 22, 90)}% / .3)`;
+  }
+  // From the cover: its colour (--ar-h, --ar-s, set as the page opens), light and see-through.
+  return '--plg:hsl(var(--ar-h) var(--ar-s) 62% / .13);--plg-btn:hsl(var(--ar-h) var(--ar-s) 62% / .2);--plg-line:hsl(var(--ar-h) var(--ar-s) 82% / .17)';
+}
+// The page's background and glass as they're set now (again whenever they're changed).
+function plApplyLook() {
+  const page = $('#plPage');
+  if (!page) return;
+  // With no cover there's nothing to blur: the colour fade instead.
+  page.dataset.bg = !page.dataset.art && (CUSTOM.plBg === 'blur' || CUSTOM.plBg === 'wash') ? 'fade' : CUSTOM.plBg;
+  page.style.cssText = plGlassVars();
+}
+// The glass colours to pick from: the cover's, clear, dark, the accent colours or any other.
+function plGlassSwatches(autoBg) {
+  const cur = CUSTOM.plGlass;
+  const sw = (val, bg, label, inner = '') => `<button class="vc-sw ${inner ? 'auto' : ''} ${cur === val ? 'on' : ''}" data-plglass="${val}" style="background:${bg}" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${cur === val}">${inner}</button>`;
+  const own = /^#/.test(cur) && !ACCENTS.some(([hex]) => hex === cur);
+  return `<div class="vc-swatches">${sw('art', autoBg, 'From the cover', 'Auto')}${sw('clear', 'linear-gradient(135deg, #ffffff66, #ffffff12)', 'Clear')}${sw('dark', '#000', 'Dark')}${ACCENTS.map(([hex, name]) => sw(hex, hex, name)).join('')}</div>
+    <label class="vc-any">Any colour <input type="color" data-plglass-any value="${/^#/.test(cur) ? cur : '#7a8aa6'}">${own ? '<span class="pill blue">In use</span>' : ''}</label>`;
+}
+// ⋮ › Background and glass: picked here, seen on the page behind straight away. For every playlist.
+function plLookPanel() {
+  const draw = () => `
+    <div class="pl-look-row"><span class="k">Background</span>
+      <div class="seg" role="group">${PL_BGS.map(([v, l]) => `<button class="${CUSTOM.plBg === v ? 'on' : ''}" data-plbg="${v}" aria-pressed="${CUSTOM.plBg === v}">${l}</button>`).join('')}</div></div>
+    <div class="pl-look-row"><span class="k">Glass</span>${plGlassSwatches('hsl(var(--ar-h) var(--ar-s) 40%)')}</div>
+    <p class="hint">For every playlist. It's also in Customize › Playlist page.</p>`;
+  const m = modal('Background and glass', draw(), '<button class="btn primary" data-close>Done</button>');
+  m.classList.add('np-colpanel', 'pl-lookpanel');
+  S.modal[0].classList.add('clear'); // no dark scrim: the page shows behind
+  const body = $('.modal-body', m);
+  const set = (fn) => { setCustom(fn); plApplyLook(); body.innerHTML = draw(); };
+  body.onclick = (e) => {
+    const b = e.target.closest('[data-plbg]');
+    if (b) { set((x) => { x.plBg = b.dataset.plbg; }); return; }
+    const g = e.target.closest('[data-plglass]');
+    if (g) set((x) => { x.plGlass = g.dataset.plglass; });
+  };
+  // Any colour: shows while it's dragged, kept when let go.
+  body.oninput = (e) => { if (e.target.matches('[data-plglass-any]') && $('#plPage')) $('#plPage').style.cssText = plGlassVars(e.target.value.toLowerCase()); };
+  body.onchange = (e) => { if (e.target.matches('[data-plglass-any]')) set((x) => { x.plGlass = e.target.value.toLowerCase(); }); };
+}
+// ⋮ › Edit description: kept in Plex (its "summary"), so Plex's own apps show it too.
+function describePlaylist(p) {
+  const m = modal('Description', `<textarea id="plDescIn" rows="4" maxlength="2000" placeholder="What's in this playlist" style="width:100%;box-sizing:border-box;resize:vertical">${esc(p.summary || '')}</textarea>
+    <p class="muted small" style="margin-bottom:0">Saved in Plex, so its other apps show it too. Leave it empty for none.</p>`,
+  '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="plDescGo">Save</button>');
+  const input = $('#plDescIn', m);
+  input.focus();
+  $('#plDescGo', m).onclick = async () => {
+    const summary = input.value.trim();
+    if (summary === (p.summary || '')) { closeModal(); return; }
+    try { await call('plex_playlist_summary', { key: p.key, summary }); } catch { return; }
+    closeModal();
+    await loadPlaylists();
+    renderNav();
+    toast(summary ? 'Description saved.' : 'Description removed.', 'ok');
+    if (S.route === `playlist:${p.key}`) go(S.route, false);
+  };
+}
+async function viewPlaylist(key) {
+  const kept = offlineOf(key);
+  const p = (S.plexPlaylists || []).find((x) => x.key === key)
+    || (kept ? { key, title: kept.title, art_url: kept.art_url, count: kept.count, duration: kept.duration } : { key, title: 'Playlist', count: 0, duration: 0 });
+  topbar({ icon: 'playlist', art: p.art_url, parent: 'Playlists', title: p.title, actions: arTopActions(!!(S.plexPlaylists || []).find((x) => x.key === key)) });
+  const metaOf = (n, secs) => [n ? plural(n, 'song') : '', secs ? fmtLong(secs) : ''].filter(Boolean).map(esc).join(' · ');
+  view().innerHTML = `<div class="pl-page" id="plPage" data-art="${p.art_url ? '1' : ''}">
+    <div class="pl-bg" aria-hidden="true">${p.art_url ? `<img class="pl-bg-img" src="${esc(p.art_url)}" alt="">` : ''}</div>
+    <section class="pl-head">
+      <div class="pl-art" id="plArt">${p.art_url ? `<img src="${esc(p.art_url)}" alt="">` : ic('playlist')}</div>
+      <div class="pl-info">
+        <div>
+          <p class="pl-kind" id="plKind">${p.smart ? 'Smart playlist' : 'Playlist'}</p>
+          <h1 class="pl-name">${esc(p.title)}</h1>
+          <p class="pl-meta" id="plMeta">${metaOf(p.count, p.duration)}</p>
+        </div>
+        <p class="pl-desc" id="plDesc" ${p.summary ? '' : 'hidden'}>${esc(p.summary || '')}</p>
+      </div>
+    </section>
+    <div class="pl-btns">
+      <button class="pl-gbtn" id="plShuf" title="Shuffle" aria-label="Shuffle ${esc(p.title)}" disabled>${ic('shuffle')}</button>
+      <button class="ar-play pl-play" id="plPlay" aria-label="Play ${esc(p.title)}" disabled>${ic('play')}Play</button>
+      <button class="pl-gbtn pl-fav" id="plFav"></button>
+      <button class="pl-gbtn dl-btn" id="plDl" data-key="${esc(key)}" aria-haspopup="menu"></button>
+      <button class="pl-gbtn" id="plMore" title="More" aria-label="More" aria-haspopup="menu">${ic('moreV')}</button>
+    </div>
+    <div class="pl-notes" id="plNotes"></div>
+    <div class="ar-songs pl-songs" id="plSongs">${'<div class="ar-song pl-song wait"><span class="ar-sart"></span><span class="ar-st"><b></b><small></small></span></div>'.repeat(Math.max(1, Math.min(p.count || 6, 12)))}</div>
+  </div>`;
+  plApplyLook();
+  // A description longer than two lines: a tap shows all of it.
+  requestAnimationFrame(() => {
+    const d = $('#plDesc');
+    if (!d || d.hidden || d.scrollHeight <= d.clientHeight + 2) return;
+    d.classList.add('more');
+    d.tabIndex = 0;
+    d.title = 'Show all';
+    d.onclick = () => d.classList.toggle('open');
+    d.onkeydown = (e) => { if (e.key === 'Enter') d.classList.toggle('open'); };
+  });
+  // As on an album's page: the top bar floats over the backdrop, and turns solid (with the
+  // playlist's name) once the big name has scrolled under it.
+  S.onScroll = () => {
+    const n = $('.pl-name');
+    if (n) document.body.classList.toggle('ar-solid', n.getBoundingClientRect().bottom < $('#topbar').getBoundingClientRect().bottom);
+  };
+  document.body.classList.add('ar-on');
+  document.body.classList.remove('ar-solid');
+  const stillHere = () => S.route === `playlist:${key}` && $('#plSongs');
+  // The backdrop in the cover's colour; the cover sharper once a bigger one is in.
+  document.documentElement.style.setProperty('--ar-s', '0%');
+  const tint = (f) => {
+    if (!f || f.failed) return;
+    const [h, s] = f.auto;
+    document.documentElement.style.setProperty('--ar-h', String(h));
+    document.documentElement.style.setProperty('--ar-s', `${Math.min(s, 55)}%`);
+  };
+  const found = npFound(p.art_url, (f) => { if (stillHere()) tint(f); });
+  if (found) tint(found);
+  const big = plexBigger(p.art_url, 800);
+  if (big && big !== p.art_url) {
+    const img = new Image();
+    img.onload = () => { const box = $('#plArt'); if (stillHere() && box) box.innerHTML = `<img src="${esc(big)}" alt="">`; };
+    img.src = big;
+  }
+  paintDl();
+  $('#plDl').onclick = (e) => dlMenu(e.currentTarget, p);
+  favButton($('#plFav'), 'pl', key, p.title);
+  let tracks = null;
+  // No server, but downloaded: the songs as they were saved, played from this device.
+  let offline = false;
+  bindArTop(() => shareWithFriend({ title: p.title, keys: async () => (tracks || await call('plex_playlist_tracks', { key })).map((t) => t.key) }));
+  // CSVs go to a file and devices are synced from Windows: Windows only.
+  $('#plMore').onclick = (e) => npMenuAt(e.currentTarget, [
+    ...(tracks?.length ? [
+      { icon: 'next', label: 'Play next', run: () => enqueue(tracks.map((t) => ({ ...t })), true) },
+      { icon: 'queue', label: 'Add to queue', run: () => enqueue(tracks.map((t) => ({ ...t }))) },
+      '-',
+    ] : []),
+    pinItem({ t: 'playlist', id: key, name: p.title }),
+    { icon: 'palette', label: 'Background and glass…', hint: 'For every playlist', run: plLookPanel },
+    ...(offline ? [] : [
+      { icon: 'edit', label: 'Rename…', run: () => renamePlaylist(p) },
+      { icon: 'edit', label: p.summary ? 'Edit description…' : 'Add a description…', run: () => describePlaylist(p) },
+    ]),
+    ...(offline ? [] : [{ icon: 'image', label: 'Change cover…', run: () => changePlaylistCover(p) }]),
+    { icon: 'share', label: 'Copy to Spotify…', run: () => copyToSpotify(p) },
+    ...(IS_ANDROID ? [] : [
+      { icon: 'import', label: 'Save as CSV file…', run: () => exportPlaylistCsv(p) },
+      { icon: 'device', label: 'Put on a device…', run: () => chooseDevice(`Put "${p.title}" on a device`, 'Its tracks are copied (and converted if needed), and a playlist file is written when the device supports it. Changes in Plex are picked up on every sync.', (cfg) => {
+        cfg.selection.playlists = [...new Set([...(cfg.selection.playlists || []), key])];
+        cfg.selection.playlist_names = { ...(cfg.selection.playlist_names || {}), [key]: p.title };
+      }) },
+    ]),
+  ]);
+  try {
+    tracks = await call('plex_playlist_tracks', { key }, { quiet: !!kept });
+  } catch {
+    tracks = kept ? await invoke('offline_tracks', { key }).catch(() => null) : null;
+    if (!tracks) { if (stillHere()) $('#plSongs').innerHTML = ''; return; }
+    offline = true;
+  }
+  if (!stillHere()) return;
+  const play = $('#plPlay');
+  const shuf = $('#plShuf');
+  play.onclick = () => playTracks(tracks, 0, false);
+  shuf.onclick = () => playTracks(tracks, 0, true);
+  // Songs can be reordered and removed, except in smart playlists (Plex fills those from rules).
+  // Each change shows at once and is sent to Plex in order; if Plex refuses, it's put back.
+  const editable = !p.smart && !offline;
+  let chain = Promise.resolve();
+  const send = (fn) => (chain = chain.then(fn, fn));
+  const refreshMeta = () => loadPlaylists().then(renderNav).catch(() => {});
+  const stars = starsOn();
+  // On a computer, songs are dragged to reorder them; on a phone, moved from their ⋮ menu (or a long-press).
+  // (By touch, on the phone: hold a song, then drag it up or down; plTouchDrag.)
+  const drag = editable && !NARROW() && !IS_ANDROID;
+  // Songs Plex has that the scanned library doesn't only matter for syncing to devices (Windows).
+  const local = S.source === 'local';
+  const box = $('#plSongs');
+  const draw = () => {
+    if (!stillHere()) return;
+    $('#plMeta').innerHTML = metaOf(tracks.length, tracks.reduce((n, t) => n + (t.duration || 0), 0));
+    $('#plKind').textContent = offline ? 'Downloaded playlist' : p.smart ? 'Smart playlist' : 'Playlist';
+    play.disabled = shuf.disabled = !tracks.length;
+    const missing = local ? tracks.filter((t) => !t.in_library).length : 0;
+    const hint = offline ? 'Offline: the downloaded songs, played from this device.'
+      : p.smart ? 'Plex picks a smart playlist\'s songs, so they can\'t be moved or removed here.' : !editable || tracks.length < 2 ? '' : drag ? 'Drag songs to reorder them.' : 'Hold a song, then drag it up or down to move it.';
+    $('#plNotes').innerHTML = `${hint ? `<p class="pl-hint">${hint}</p>` : ''}${missing ? `<div class="note">${missing === 1 ? "1 song isn't in your scanned library, so it won't sync to devices (it still plays)" : `${missing.toLocaleString()} songs aren't in your scanned library, so they won't sync to devices (they still play)`}. Rescan the library, or check the path mapping on the Plex page.</div>` : ''}`;
+    box.innerHTML = tracks.slice(0, 3000).map((t, i) => {
+      const gone = local && !t.in_library;
+      return `<div class="ar-song pl-song${gone ? ' missing' : ''}" data-i="${i}" data-key="${esc(t.key)}" tabindex="0"${drag ? ' draggable="true"' : ''}${gone ? ' title="Not in your scanned library, so it won\'t sync. It can still play."' : ''}>
+        <span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy" decoding="async" draggable="false">` : ic('tracks')}</span>
+        <span class="ar-st"><b>${OFF.files.has(t.key) ? `<span class="dl-mark" title="On this device">${ic('download')}</span>` : ''}${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist)}</span>${stars && t.key && ratingOf(t) ? starsHtml(t.key, ratingOf(t), true) : ''}</small></span>
+        <span class="d">${fmtDur(t.duration)}</span>
+        <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
+    }).join('') || '<p class="muted">This playlist has no songs.</p>';
+    markPlaying();
+  };
+  const moveTo = (from, to) => {
+    if (from === to || to < 0 || to >= tracks.length) return;
+    const [t] = tracks.splice(from, 1);
+    tracks.splice(to, 0, t);
+    const after = to > 0 ? tracks[to - 1].item_id : null;
+    draw();
+    send(() => call('plex_playlist_move', { key, itemId: t.item_id, after }).catch(() => {
+      // Put it back where it was.
+      const at = tracks.indexOf(t);
+      if (at >= 0) { tracks.splice(at, 1); tracks.splice(Math.min(from, tracks.length), 0, t); draw(); }
+    }));
+  };
+  const removeAt = (i) => {
+    const t = tracks[i];
+    const after = i > 0 ? tracks[i - 1].item_id : null;
+    tracks.splice(i, 1);
+    draw();
+    send(() => call('plex_playlist_remove', { key, itemId: t.item_id }).then(() => {
+      refreshMeta();
+      toast(`Removed "${t.title}" from ${p.title}.`, 'ok', 8000, { label: 'Undo', run: () => send(() => call('plex_playlist_restore', { key, trackKey: t.key, after }).then((itemId) => {
+        t.item_id = itemId;
+        const at = after ? tracks.findIndex((x) => x.item_id === after) + 1 : 0;
+        tracks.splice(at, 0, t);
+        draw();
+        refreshMeta();
+      }).catch(() => {})) });
+    }).catch(() => { tracks.splice(i, 0, t); draw(); }));
+  };
+  // A song's menu: from its ⋮ (under it), or a right-click or long-press (where it was).
+  const songMenu = (i, anchor, x, y) => {
+    const t = tracks[i];
+    if (!t) return;
+    const album = t.album_key ? `plex:${t.album_key}` : '';
+    const items = [
+      { icon: 'play', label: 'Play from here', run: () => playTracks(tracks, i, false) },
+      { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
+      { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
+      ...(offline ? [] : [{ icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.pl-song[data-i="${i}"]`, box), t) }]),
+      ...(offline || !canShare(t) ? [] : [{ icon: 'share', label: 'Share with a friend…', run: () => shareSong(t) }]),
+      ...(album && S.albumById.has(album) ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
+      ...(editable ? ['-',
+        { icon: 'up', label: 'Move to top', run: () => moveTo(i, 0) },
+        { icon: 'down', label: 'Move to bottom', run: () => moveTo(i, tracks.length - 1) },
+        { icon: 'stop', label: 'Remove from playlist', run: () => removeAt(i) },
+      ] : []),
+    ];
+    if (anchor) npMenuAt(anchor, items); else contextMenu(x, y, items);
+  };
+  // Covers that can't be had (no connection, for a downloaded playlist): the plain square instead.
+  box.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
+  box.onclick = (e) => {
+    if (e.target.closest('.stars')) return;
+    const dots = e.target.closest('[data-more]');
+    if (dots) { songMenu(+dots.dataset.more, dots); return; }
+    const row = e.target.closest('.pl-song[data-i]');
+    if (row) playTracks(tracks, +row.dataset.i, false); // the playlist, from this song
+  };
+  box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.i) playTracks(tracks, +e.target.dataset.i, false); };
+  box.oncontextmenu = (e) => {
+    const row = e.target.closest('.pl-song[data-i]');
+    if (!row) return;
+    e.preventDefault();
+    songMenu(+row.dataset.i, null, e.clientX, e.clientY);
+  };
+  if (drag) {
+    // Drag and drop: a line shows where the song will land.
+    let from = -1;
+    const clear = () => $$('.drop-above, .drop-below', box).forEach((x) => x.classList.remove('drop-above', 'drop-below'));
+    const target = (e) => {
+      const r = e.target.closest('.pl-song[data-i]');
+      if (!r) return null;
+      const rect = r.getBoundingClientRect();
+      return { r, below: e.clientY > rect.top + rect.height / 2 };
+    };
+    box.ondragstart = (e) => {
+      const r = e.target.closest('.pl-song[data-i]');
+      if (!r) return;
+      from = +r.dataset.i;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', tracks[from].title);
+      r.classList.add('dragging');
+    };
+    box.ondragover = (e) => {
+      const at = from >= 0 && target(e);
+      if (!at) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      clear();
+      at.r.classList.add(at.below ? 'drop-below' : 'drop-above');
+    };
+    box.ondrop = (e) => {
+      const at = from >= 0 && target(e);
+      clear();
+      if (!at) return;
+      e.preventDefault();
+      let to = +at.r.dataset.i + (at.below ? 1 : 0);
+      if (to > from) to--;
+      const f = from;
+      from = -1;
+      moveTo(f, to);
+    };
+    box.ondragend = () => { from = -1; clear(); $$('.dragging', box).forEach((x) => x.classList.remove('dragging')); };
+  }
+  if (editable) plTouchDrag(box, moveTo, (i, row) => songMenu(i, $('[data-more]', row)));
+  draw();
+}
+
+/* Moving a playlist's songs by touch: hold one (it lifts), then drag it up or down; the others step
+   aside to show where it'll go, and it drops into that place when let go. Let go without moving and
+   its menu opens instead. Near the top or bottom of the screen the page scrolls. (As the Library
+   page's tiles move: libDrag.) */
+function plTouchDrag(box, onMove, onMenu) {
+  const G = { g: null, touchAt: 0, quiet: 0 };
+  const main = $('#main');
+  const start = (x, y, target) => {
+    if (G.g || target.closest('[data-more]')) return;
+    const row = target.closest('.pl-song[data-i]');
+    if (!row) return;
+    const g = { row, x0: x, y0: y, x, y, mode: 'wait' };
+    g.timer = setTimeout(() => lift(g), 420);
+    G.g = g;
+  };
+  const lift = (g) => {
+    if (G.g !== g || g.mode !== 'wait' || !g.row.isConnected) return;
+    g.mode = 'held';
+    g.rows = $$('.pl-song[data-i]', box);
+    g.mids = g.rows.map((r) => r.offsetTop + r.offsetHeight / 2);
+    g.h = g.row.offsetHeight;
+    g.from = g.to = g.rows.indexOf(g.row);
+    g.top0 = main.scrollTop;
+    box.classList.add('dragging');
+    g.row.classList.add('lifted');
+    navigator.vibrate?.(12);
+    edge(g);
+  };
+  // The lifted song under the finger; the ones between where it was and where it'd go, a place over.
+  const place = (g) => {
+    const dy = g.y - g.y0 + (main.scrollTop - g.top0);
+    g.row.style.transform = `translateY(${dy}px) scale(1.02)`;
+    const mid = g.mids[g.from] + dy;
+    let to = g.from;
+    while (to + 1 < g.mids.length && mid > g.mids[to + 1]) to++;
+    while (to - 1 >= 0 && mid < g.mids[to - 1]) to--;
+    if (to === g.to) return;
+    const lo = Math.min(g.from, g.to, to);
+    const hi = Math.max(g.from, g.to, to);
+    for (let k = lo; k <= hi; k++) {
+      if (k === g.from) continue;
+      const shift = g.from < to && k > g.from && k <= to ? -g.h : to < g.from && k >= to && k < g.from ? g.h : 0;
+      g.rows[k].style.transform = shift ? `translateY(${shift}px)` : '';
+    }
+    g.to = to;
+  };
+  const edge = (g) => {
+    if (G.g !== g || (g.mode !== 'drag' && g.mode !== 'held')) return;
+    if (g.mode === 'drag') {
+      const r = main.getBoundingClientRect();
+      const top = r.top + 90;
+      const bottom = r.bottom - 170; // (clear of the player and bottom bar)
+      const v = g.y < top ? -Math.min(16, (top - g.y) / 4 + 2) : g.y > bottom ? Math.min(16, (g.y - bottom) / 4 + 2) : 0;
+      if (v) { const before = main.scrollTop; main.scrollTop += v; if (main.scrollTop !== before) place(g); }
+    }
+    requestAnimationFrame(() => edge(g));
+  };
+  const move = (x, y) => {
+    const g = G.g;
+    if (!g) return false;
+    g.x = x;
+    g.y = y;
+    if (g.mode === 'wait') {
+      if (Math.abs(x - g.x0) > 10 || Math.abs(y - g.y0) > 10) { clearTimeout(g.timer); G.g = null; } // scrolling the page
+      return false;
+    }
+    if (g.mode === 'held') {
+      if (Math.abs(y - g.y0) < 6) return true;
+      g.mode = 'drag';
+    }
+    place(g);
+    return true;
+  };
+  const end = (cancelled = false) => {
+    const g = G.g;
+    if (!g) return;
+    G.g = null;
+    clearTimeout(g.timer);
+    if (g.mode === 'wait') return; // a tap: it plays
+    G.quiet = Date.now() + 450;
+    box.classList.remove('dragging');
+    g.rows.forEach((r) => { r.style.transform = ''; });
+    g.row.classList.remove('lifted');
+    if (g.mode === 'held') { if (!cancelled) onMenu(+g.row.dataset.i, g.row); return; }
+    if (!cancelled && g.to !== g.from) onMove(+g.rows[g.from].dataset.i, +g.rows[g.to].dataset.i);
+  };
+  box.addEventListener('touchstart', (e) => {
+    G.touchAt = Date.now();
+    if (e.touches.length !== 1) { end(true); return; }
+    start(e.touches[0].clientX, e.touches[0].clientY, e.target);
+  }, { passive: true });
+  box.addEventListener('touchmove', (e) => { if (G.g && move(e.touches[0].clientX, e.touches[0].clientY) && e.cancelable) e.preventDefault(); }, { passive: false });
+  box.addEventListener('touchend', () => end());
+  box.addEventListener('touchcancel', () => end(true));
+  // A long press is ours here (it lifts the song), not the phone's menu.
+  box.addEventListener('contextmenu', (e) => { if (Date.now() - G.touchAt < 800) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  box.addEventListener('click', (e) => { if (Date.now() < G.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
+
+// An image picked on the page (Android has no file path to give), at most `max` pixels across, as a
+// JPEG data URL; as it is when it can't be drawn here (the app then reads it itself).
+async function imageDataUrl(file, max = 1500) {
+  let blob = file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * k));
+    c.height = Math.max(1, Math.round(bmp.height * k));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    blob = (await new Promise((done) => c.toBlob(done, 'image/jpeg', 0.92))) || file;
+  } catch { /* sent as it is */ }
+  return new Promise((done, fail) => {
+    const r = new FileReader();
+    r.onload = () => done(r.result);
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+async function changePlaylistCover(p) {
+  if (IS_ANDROID) {
+    // The phone's own picker (photos, files); the image goes to the app as data.
+    const file = await pickFile('image/*');
+    if (!file) return;
+    let data;
+    try { data = await imageDataUrl(file); } catch { toast('That image couldn\'t be read. Try a JPEG or PNG.', 'warn'); return; }
+    toast(`Sending the cover to Plex…`, 'info', 3000);
+    try { await call('plex_playlist_cover_data', { key: p.key, data }); } catch { return; }
+  } else {
+    let path;
+    try { path = await call('pick_file', { title: `Choose a cover for "${p.title}"`, kind: 'image' }); } catch { return; }
+    if (!path) return;
+    try { await call('plex_playlist_cover', { key: p.key, path }); } catch { return; }
+  }
+  await loadPlaylists();
+  renderNav();
+  toast('Cover updated in Plex.', 'ok');
+  if (S.route === `playlist:${p.key}`) go(S.route, false);
+}
+function renamePlaylist(p) {
+  const m = modal('Rename playlist', `<input type="text" id="plNewName" value="${esc(p.title)}" style="width:100%">`,
+    '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="plRenGo">Rename</button>');
+  const input = $('#plNewName', m);
+  input.focus();
+  input.select();
+  const save = async () => {
+    const title = input.value.trim();
+    if (!title || title === p.title) { closeModal(); return; }
+    try { await call('plex_playlist_rename', { key: p.key, title }); } catch { return; }
+    closeModal();
+    await loadPlaylists();
+    renderNav();
+    toast(`Renamed to "${title}".`, 'ok');
+    if (S.route === `playlist:${p.key}`) go(S.route, false);
+  };
+  $('#plRenGo', m).onclick = save;
+  input.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+}
+
+/* ---------- playlists out: CSV file (any service) and Spotify ---------- */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  return ok;
+}
+async function exportPlaylistCsv(p) {
+  const safe = p.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Playlist';
+  let path;
+  try { path = await call('pick_save_file', { title: `Save "${p.title}" as a CSV file`, name: `${safe}.csv`, ext: 'csv' }); } catch { return; }
+  if (!path) return;
+  let r;
+  try { r = await runJob('export', () => call('playlist_export_csv', { key: p.key, name: p.title, path })); } catch { return; }
+  toast(`Saved ${plural(r.tracks, 'song')} to ${r.path.split(/[\\/]/).pop()}${r.with_isrc ? ` (${r.with_isrc.toLocaleString()} with exact song IDs)` : ''}.\nTo add it to Deezer, Apple Music or another service, upload the file to TuneMyMusic or Soundiiz.`, 'ok', 12000);
+}
+// Spotify's explanations can be long (what its rules allow), so show them in a window, not a toast.
+function spotifyProblem(title, err, retry) {
+  const m = modal(title, `<p style="margin:0;white-space:pre-wrap">${esc(String(err))}</p>`,
+    `<button class="btn ghost" data-close>Close</button>${retry ? '<button class="btn primary" id="spRetry">Try again</button>' : ''}`);
+  const again = $('#spRetry', m);
+  if (again) again.onclick = () => { closeModal(); retry(); };
+}
+// Make sure Plex Hub is connected to Spotify (walking through the one-time setup if not), then go on.
+async function spotifySetup(onConnected) {
+  const st = await call('spotify_status').catch(() => null);
+  if (!st) return;
+  if (st.connected) { onConnected?.(st); return; }
+  const m = modal('Connect to Spotify', `
+    <p class="muted" style="margin-top:0">Spotify only lets apps add playlists through a developer app that you own. Setting one up is free, takes a few minutes and is done once. The account that owns it needs Spotify Premium.</p>
+    <ol class="sp-steps">
+      <li>Open the <a href="#" id="spDash">Spotify developer dashboard</a> and sign in with the Spotify account you listen with (the one with Premium). Choose <b>Create app</b>, or open the app you already have there.</li>
+      <li>Give it any name and description. Under <b>Redirect URIs</b>, add exactly this address:<br><span class="sp-uri"><code>${esc(st.redirect_uri)}</code><button class="btn sm ghost" id="spCopy">Copy</button></span></li>
+      <li>If it asks which APIs you'll use, choose <b>Web API</b>. Accept the terms and save.</li>
+      <li>In the app's <b>Settings</b>, copy the <b>Client ID</b> and paste it here:</li>
+    </ol>
+    <input type="text" id="spId" placeholder="Client ID" value="${esc(st.client_id)}" spellcheck="false" style="width:100%">
+    <p class="muted small" style="margin-bottom:0">Then choose Connect. Your browser asks you to allow Plex Hub on your Spotify account: approve it with the same account that owns the developer app (or one added under the app's User Management), and come back here.</p>`,
+  '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="spGo">Connect</button>');
+  $('#spDash', m).onclick = (e) => { e.preventDefault(); invoke('open_path', { path: 'https://developer.spotify.com/dashboard' }); };
+  $('#spCopy', m).onclick = async () => { if (await copyText(st.redirect_uri)) toast('Copied.', 'ok', 1500); };
+  $('#spGo', m).onclick = async () => {
+    const id = $('#spId', m).value.trim();
+    if (!/^[0-9a-f]{32}$/i.test(id)) { toast("That doesn't look like a Client ID. It's 32 letters and numbers, on your app's Settings page at Spotify.", 'warn', 7000); return; }
+    try { await saveSettings((s) => { s.spotify.client_id = id; }); } catch { return; }
+    closeModal();
+    let res;
+    try { res = await runJob('spotifyauth', () => call('spotify_connect', {}, { quiet: true })); } catch (e) {
+      if (String(e) !== 'Cancelled') spotifyProblem("Couldn't connect to Spotify", e, () => spotifySetup(onConnected));
+      return;
+    }
+    S.settings = await call('get_settings', {}, { quiet: true }).catch(() => S.settings);
+    toast(`Connected to Spotify${res.user ? ` as ${res.user}` : ''}.`, 'ok');
+    if (S.route === 'settings') go('settings', false);
+    onConnected?.(res);
+  };
+}
+function copyToSpotify(p) {
+  spotifySetup(async () => {
+    let r;
+    try { r = await runJob('spotify', () => call('spotify_copy_playlist', { key: p.key, name: p.title }, { quiet: true })); } catch (e) {
+      if (String(e) !== 'Cancelled') spotifyProblem(`Couldn't copy "${p.title}" to Spotify`, e, () => copyToSpotify(p));
+      return;
+    }
+    if (r.cancelled) { toast('Stopped. Nothing was added to Spotify.', 'info'); return; }
+    const m = modal('Copied to Spotify', `
+      <p style="margin-top:0"><b>${r.added.toLocaleString()} of ${plural(r.total, 'song')}</b> from "${esc(r.name)}" are in a new private playlist on your Spotify${r.by_isrc ? `, ${r.by_isrc.toLocaleString()} of them matched exactly by song ID` : ''}.</p>
+      ${r.missing.length ? `<p class="muted">${plural(r.missing.length, 'song')} couldn't be found on Spotify. Edits, remixes and uploads often aren't on streaming services.</p>
+        <div class="list" style="max-height:300px">${r.missing.map((t) => `<div class="li small"><b>${esc(t.title)}</b><span class="muted">${esc(t.artist)}</span></div>`).join('')}</div>` : ''}`,
+    `<button class="btn ghost" data-close>Close</button>${r.url ? '<button class="btn primary" id="spOpen">Open in Spotify</button>' : ''}`);
+    const open = $('#spOpen', m);
+    if (open) open.onclick = () => invoke('open_path', { path: r.url });
+  });
+}
+

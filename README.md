@@ -142,7 +142,8 @@ core/        Rust engine: library scan (lofty), tags, art, organize, import, Mus
 app/         Tauri shell shared by both apps: commands/events for the UI (src/lib.rs),
              Android glue (src/android.rs), window config, icons
 app/gen/android/  The Android project (Gradle), with Plex Hub's Kotlin code
-ui/          The interface (HTML/CSS/JS, no build step), the same on both
+ui/          The interface (HTML/CSS/JS, no build step), the same on both. Its code is in
+             ui/js, in parts by area that index.html loads in order (01-base … 15-friends)
 scripts/     setup-android.ps1 (toolchain), build-android.ps1 (the .apk)
 ```
 

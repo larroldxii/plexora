@@ -201,7 +201,7 @@ class Share(private val activity: MainActivity) {
 
 /**
  * How far the status bar (top), navigation bar (bottom, or a side on a phone turned sideways) and
- * a camera cutout reach into the screen, in CSS pixels, for the page (ui/app.js): it reads them as
+ * a camera cutout reach into the screen, in CSS pixels, for the page (ui/js/01-base.js): it reads them as
  * it starts (window.PlexHubBars.insets()) and is told when they change (turning the phone, the
  * keyboard) through window.plexHubInsets.
  */

@@ -1,0 +1,1188 @@
+'use strict';
+/* Plex Hub's page, part 7 of 15 (index.html loads them in order): mixes, friends listening, pins, stats and recap, the equalizer, downloads, search. */
+/* =====================================================================
+   MIXES, FRIENDS LISTENING NOW, PINNED (Home), STATS, RECAP, EQUALIZER
+   ===================================================================== */
+// A random number generator that gives the same numbers for the same seed (the day's mixes).
+function mixRandom(seed) {
+  let s = ((seed * 2654435761) >>> 0) || 1;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+function mixShuffle(arr, rnd = Math.random) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+// Today, as a number that changes at local midnight.
+const dayNum = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 864e5);
+// The library's songs (read once, as the Tracks page does): plays, ratings and lengths.
+function libSongs() {
+  if (S.tracks) return Promise.resolve(S.tracks);
+  if (!HS.loading) {
+    HS.loading = invoke('library_tracks')
+      .then((l) => { S.tracks = l || []; HS.failed = false; return S.tracks; })
+      .catch(() => { HS.failed = true; return null; })
+      .finally(() => { HS.loading = null; hsRedraw('most'); hsRedraw('rated'); });
+  }
+  return HS.loading;
+}
+
+/* ---------- Mixes for you ----------
+   Up to three mixes a day, each around a few of the artists you play most that share a genre:
+   their songs you play most, mixed with songs that sound like them (Plex's sonic analysis), many
+   of which you've hardly heard. Made once a day, or again with New mix; kept on this device. */
+const MIX_BANDS = ['#2f6fed', '#a834be', '#c2410c', '#0f766e', '#be123c', '#b45309'];
+const MIXES = { list: null, day: 0, server: '', busy: null, reroll: 0, tried: 0 };
+const MIXES_V = 2; // (mixes kept from an older version are made again)
+try {
+  const m = JSON.parse(localStorage.getItem('mh-mixes') || 'null');
+  if (m && m.v === MIXES_V && Array.isArray(m.list)) Object.assign(MIXES, { list: m.list, day: m.day || 0, server: m.server || '', reroll: m.reroll || 0 });
+} catch { /* made again */ }
+function mixesSave() {
+  try { localStorage.setItem('mh-mixes', JSON.stringify({ v: MIXES_V, list: MIXES.list, day: MIXES.day, server: MIXES.server, reroll: MIXES.reroll })); } catch { /* this session only */ }
+}
+// A mix's card: its artist's photo, its name on it, and a wave into a panel in the photo's colour
+// with the other artists in it.
+function mixCard(m) {
+  const pic = m.photo ? `<img src="${esc(m.photo)}" alt="" loading="lazy" decoding="async">` : hsPic('mx-fill', m.covers[0] || '', '', 'album');
+  const col = m.hue != null ? ` style="--mh:${m.hue};--ms:${m.sat}%"` : '';
+  return `<div class="mx-card" data-route="mix:${esc(m.id)}" data-mix="${esc(m.id)}" tabindex="0"${col}>
+    <div class="mx-pic">${pic}
+      <svg class="mx-wave" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path class="w1" d="M0 14 C45 0 95 30 140 18 S190 4 200 8 L200 40 L0 40Z"></path><path class="w2" d="M0 26 C50 12 110 40 160 24 S195 16 200 18 L200 40 L0 40Z"></path></svg>
+      <b class="mx-name">${esc(m.title)}</b></div>
+    <div class="mx-artists">${esc(m.sub)}</div></div>`;
+}
+// The cards' colours, from their pictures (kept with the mix once found). An artist photo Plex
+// can't send (it has none): an album cover instead, from then on.
+function mixTint(root) {
+  $$('.mx-card[data-mix]', root).forEach((card) => {
+    const m = (MIXES.list || []).find((x) => x.id === card.dataset.mix);
+    if (!m) return;
+    const img = $('.mx-pic > img', card);
+    if (img && m.photo) {
+      const fail = () => {
+        if (!img.isConnected || !m.photo) return;
+        m.photo = '';
+        m.hue = null;
+        mixesSave();
+        const t = document.createElement('template');
+        t.innerHTML = hsPic('mx-fill', m.covers[0] || '', '', 'album');
+        img.replaceWith(t.content);
+        if (m.covers[0]) wantArt(m.covers[0]);
+        mixTint(root);
+      };
+      if (img.complete && !img.naturalWidth) { fail(); return; }
+      img.addEventListener('error', fail, { once: true });
+    }
+    if (m.hue != null) return;
+    const apply = (f) => {
+      if (!f || f.failed || !f.auto) return;
+      m.hue = Math.round(f.auto[0]);
+      m.sat = Math.round(Math.min(f.auto[1], 48));
+      card.style.setProperty('--mh', String(m.hue));
+      card.style.setProperty('--ms', `${m.sat}%`);
+      mixesSave();
+    };
+    const found = (url) => { if (!url) return; const f = npFound(url, apply); if (f) apply(f); };
+    if (m.photo) found(m.photo);
+    else if (m.covers[0]) wantArt(m.covers[0]).then(found);
+  });
+}
+// Today's mixes; yesterday's while today's are made (null when there are none yet).
+function mixesNow() {
+  const server = S.settings?.plex?.server_url || '';
+  const fresh = MIXES.list && MIXES.day === dayNum() && MIXES.server === server;
+  if (!fresh && MIXES.tried !== dayNum()) mixesMake();
+  return MIXES.list && MIXES.server === server ? MIXES.list : MIXES.tried === dayNum() && !MIXES.busy ? [] : null;
+}
+async function mixesMake() {
+  if (MIXES.busy) return MIXES.busy;
+  MIXES.tried = dayNum();
+  if (S.source !== 'plex') { MIXES.list = []; return []; }
+  const server = S.settings?.plex?.server_url || '';
+  MIXES.busy = (async () => {
+    const songs = await libSongs();
+    if (!songs?.length) return [];
+    const rnd = mixRandom(dayNum() * 31 + MIXES.reroll * 977 + 7);
+    const keyed = songs.filter((t) => t.key);
+    const byKey = new Map(keyed.map((t) => [t.key, t]));
+    // The artists played most (Plex's play counts, and what this device played lately).
+    const plays = new Map();
+    for (const t of keyed) if (t.plays && t.artist) plays.set(t.artist, (plays.get(t.artist) || 0) + t.plays);
+    for (const { t } of histEntries()) if (t.artist) plays.set(t.artist, (plays.get(t.artist) || 0) + 1);
+    let artists = [...plays].sort((a, b) => b[1] - a[1]).map(([a]) => a);
+    if (artists.length < 9) artists = artists.concat(mixShuffle([...new Set(keyed.map((t) => t.artist).filter(Boolean))], rnd).filter((a) => !artists.includes(a)));
+    artists = artists.slice(0, 24);
+    // Each artist's genre: the one most of their albums have.
+    const genreOf = new Map();
+    for (const name of artists) {
+      const c = new Map();
+      for (const a of S.albums) if (a.artist === name && a.genre) c.set(a.genre, (c.get(a.genre) || 0) + 1);
+      genreOf.set(name, [...c].sort((x, y) => y[1] - x[1])[0]?.[0] || '');
+    }
+    // Up to three groups, played most first: artists sharing a genre (else the next ones along).
+    const groups = [];
+    const used = new Set();
+    for (const name of artists) {
+      if (used.has(name) || groups.length >= 3) continue;
+      const g = genreOf.get(name);
+      let grp = g ? artists.filter((x) => !used.has(x) && genreOf.get(x) === g).slice(0, 4) : [name];
+      if (grp.length < 2) grp = [name, ...artists.filter((x) => !used.has(x) && x !== name && !genreOf.get(x)).slice(0, 2)];
+      grp.forEach((x) => used.add(x));
+      groups.push({ genre: g, artists: grp });
+    }
+    const mixes = [];
+    for (const grp of groups) {
+      const mine = [];
+      const seeds = [];
+      for (const name of grp.artists) {
+        const theirs = keyed.filter((t) => t.artist === name).sort((a, b) => (b.plays || 0) - (a.plays || 0));
+        const top = theirs.slice(0, 12);
+        mine.push(...mixShuffle(top, rnd).slice(0, 6));
+        seeds.push(...mixShuffle(top.slice(0, 6), rnd).slice(0, 2).map((t) => t.key));
+      }
+      let like = [];
+      try { like = (await invoke('plex_similar', { keys: seeds, per: 12 })) || []; } catch { /* no sonic analysis */ }
+      const seen = new Set();
+      const pick = [];
+      const add = (key) => { if (key && !seen.has(key)) { seen.add(key); pick.push(key); } };
+      // Mostly songs like theirs, theirs in among them.
+      const a = mixShuffle(mine, rnd).map((t) => t.key);
+      const b = mixShuffle(like.filter((t) => t.key), rnd).map((t) => t.key);
+      while ((a.length || b.length) && pick.length < 50) {
+        if (a.length) add(a.shift());
+        if (b.length) add(b.shift());
+        if (b.length) add(b.shift());
+      }
+      // Too few (no sonic analysis): more of theirs, then others of the same genre.
+      if (pick.length < 25) {
+        const more = mixShuffle(keyed.filter((t) => grp.artists.includes(t.artist) || (grp.genre && S.albumById.get(t.album_id)?.genre === grp.genre)), rnd);
+        for (const t of more) { if (pick.length >= 40) break; add(t.key); }
+      }
+      if (pick.length < 8) continue;
+      // Its picture: four covers, of the artists it's made around first.
+      const covers = [];
+      const cover = (id) => { if (id && !covers.includes(id) && S.albumById.get(id)?.has_art) covers.push(id); };
+      for (const name of grp.artists) cover(keyed.filter((t) => t.artist === name).sort((x, y) => (y.plays || 0) - (x.plays || 0))[0]?.album_id);
+      for (const k of pick) { if (covers.length >= 4) break; cover(byKey.get(k)?.album_id); }
+      for (const t of like) { if (covers.length >= 4) break; cover(t.album_key ? `plex:${t.album_key}` : ''); }
+      // Named after the artist it's made around; the others in it listed under that, most first.
+      const lead = grp.artists[0];
+      const likeArtist = new Map(like.map((t) => [t.key, t.artist]));
+      const count = new Map();
+      for (const k of pick) {
+        const a = byKey.get(k)?.artist || likeArtist.get(k);
+        if (a && a !== lead) count.set(a, (count.get(a) || 0) + 1);
+      }
+      const others = [...count].sort((x, y) => y[1] - x[1]).map(([a]) => a).slice(0, 6);
+      // Its picture: the artist's photo from Plex (an album cover without one).
+      let photo = ARTISTS.get(lead)?.photo_url || '';
+      if (!photo && !ARTISTS.has(lead)) {
+        const a = await invoke('plex_artist', { name: lead, albumId: covers[0] || null }).catch(() => null);
+        if (a) { ARTISTS.set(lead, a); photo = a.photo_url || ''; }
+      }
+      const n = mixes.length + 1;
+      mixes.push({
+        id: String(n),
+        title: `${lead} Mix`,
+        sub: others.length ? others.join(', ') : grp.artists.slice(1).join(', ') || grp.genre || '',
+        lead,
+        photo,
+        covers,
+        keys: pick,
+        fresh: pick.filter((k) => !byKey.get(k)?.plays),
+      });
+    }
+    MIXES.list = mixes;
+    MIXES.day = dayNum();
+    MIXES.server = server;
+    mixesSave();
+    return mixes;
+  })().catch(() => (MIXES.list = MIXES.list || [])).finally(() => { MIXES.busy = null; hsRedraw('mixes'); });
+  return MIXES.busy;
+}
+// A mix's picture: four covers, and its number on a band of colour.
+function mixCollage(m, i, cls = 'cover') {
+  const ids = m.covers.length ? m.covers : [''];
+  return `<div class="${cls} mx-col">${[0, 1, 2, 3].map((k) => hsPic('', ids[k % ids.length], '', 'album')).join('')}<span class="mx-band" style="background:${MIX_BANDS[i % MIX_BANDS.length]}">Mix ${i + 1}</span></div>`;
+}
+// A mix's page: like a playlist's, with Save as a playlist and New mix.
+async function viewMix(id) {
+  const list = MIXES.list || [];
+  const i = list.findIndex((x) => x.id === id);
+  const m = list[i];
+  if (!m) {
+    topbar({ icon: 'stack', parent: 'Home', title: 'Mix' });
+    emptyState('stack', 'This mix has gone', 'Mixes are made again every day. Today\'s are on Home.', 'Go to Home', () => go('home'));
+    return;
+  }
+  topbar({ icon: 'stack', parent: 'Home', title: m.title, actions: arTopActions() });
+  const who = [m.lead, m.sub].filter(Boolean).join(', ');
+  view().innerHTML = `<div class="pl-page mx-page" id="plPage" data-art="${m.photo || m.covers.length ? '1' : ''}">
+    <div class="pl-bg" aria-hidden="true"><img class="pl-bg-img" id="mxBg" alt="" hidden></div>
+    <section class="pl-head">
+      <div class="pl-art">${m.photo ? `<img src="${esc(plexBigger(m.photo, 600))}" alt="">` : mixCollage(m, i, 'mx-big')}</div>
+      <div class="pl-info">
+        <div><p class="pl-kind">Mix for you</p><h1 class="pl-name">${esc(m.title)}</h1><p class="pl-meta" id="plMeta">${plural(m.keys.length, 'song')}</p></div>
+        <p class="pl-desc">${esc(who)}, and songs that sound like them${m.fresh.length ? ' that you\'ve hardly played' : ''}. A new mix every day.</p>
+      </div>
+    </section>
+    <div class="pl-btns">
+      <button class="pl-gbtn" id="plShuf" title="Shuffle" aria-label="Shuffle ${esc(m.title)}" disabled>${ic('shuffle')}</button>
+      <button class="ar-play pl-play" id="plPlay" aria-label="Play ${esc(m.title)}" disabled>${ic('play')}Play</button>
+      <button class="pl-gbtn" id="mxSave" title="Save as a playlist" aria-label="Save as a playlist" disabled>${ic('playlistAdd')}</button>
+      <button class="pl-gbtn" id="mxNew" title="Make new mixes" aria-label="Make new mixes">${ic('sync')}</button>
+      <button class="pl-gbtn" id="plMore" title="More" aria-label="More" aria-haspopup="menu">${ic('moreV')}</button>
+    </div>
+    <div class="ar-songs pl-songs" id="plSongs">${'<div class="ar-song pl-song wait"><span class="ar-sart"></span><span class="ar-st"><b></b><small></small></span></div>'.repeat(10)}</div>
+  </div>`;
+  plApplyLook();
+  S.onScroll = () => {
+    const n = $('.pl-name');
+    if (n) document.body.classList.toggle('ar-solid', n.getBoundingClientRect().bottom < $('#topbar').getBoundingClientRect().bottom);
+  };
+  document.body.classList.add('ar-on');
+  document.body.classList.remove('ar-solid');
+  const here = () => S.route === `mix:${id}` && $('#plSongs');
+  // The backdrop: the first cover, blurred, and the page in its colour.
+  document.documentElement.style.setProperty('--ar-s', '0%');
+  if (m.photo || m.covers[0]) {
+    (m.photo ? Promise.resolve(plexBigger(m.photo, 600)) : wantArt(m.covers[0], 600)).then((url) => {
+      if (!url || !here()) return;
+      const bg = $('#mxBg');
+      bg.src = url;
+      bg.hidden = false;
+      const tint = (f) => {
+        if (!f || f.failed || !here()) return;
+        document.documentElement.style.setProperty('--ar-h', String(f.auto[0]));
+        document.documentElement.style.setProperty('--ar-s', `${Math.min(f.auto[1], 55)}%`);
+      };
+      const f = npFound(url, tint);
+      if (f) tint(f);
+    });
+  }
+  observeArt(view());
+  // The artist's photo, when Plex can't send it: the mix's covers instead.
+  const art = $('.pl-art > img', view());
+  if (art) {
+    art.onerror = () => {
+      m.photo = '';
+      mixesSave();
+      art.parentElement.innerHTML = mixCollage(m, i, 'mx-big');
+      observeArt(view());
+    };
+  }
+  $('#mxNew').onclick = async () => {
+    const b = $('#mxNew');
+    b.disabled = true;
+    b.innerHTML = '<span class="spinner sm"></span>';
+    MIXES.reroll++;
+    MIXES.day = 0;
+    MIXES.tried = 0;
+    await mixesMake();
+    if (S.route === `mix:${id}`) go(`mix:${id}`, false);
+    toast('New mixes are ready.', 'ok');
+  };
+  let tracks = null;
+  bindArTop(() => shareWithFriend({ title: m.title, keys: async () => m.keys }));
+  $('#plMore').onclick = (e) => npMenuAt(e.currentTarget, [
+    ...(tracks?.length ? [
+      { icon: 'next', label: 'Play next', run: () => enqueue(tracks.map((t) => ({ ...t })), true) },
+      { icon: 'queue', label: 'Add to queue', run: () => enqueue(tracks.map((t) => ({ ...t }))) },
+      '-',
+    ] : []),
+    { icon: 'playlistAdd', label: 'Save as a playlist…', run: () => $('#mxSave').click() },
+    { icon: 'users', label: 'Share with a friend…', run: () => shareWithFriend({ title: m.title, keys: async () => m.keys }) },
+  ]);
+  try { tracks = await call('plex_tracks', { keys: m.keys }); } catch { if (here()) $('#plSongs').innerHTML = '<p class="muted">Plex couldn\'t be reached for this mix\'s songs.</p>'; return; }
+  if (!here()) return;
+  const fresh = new Set(m.fresh);
+  const secs = tracks.reduce((n, t) => n + (t.duration || 0), 0);
+  $('#plMeta').textContent = [plural(tracks.length, 'song'), secs ? fmtLong(secs) : ''].filter(Boolean).join(' · ');
+  const box = $('#plSongs');
+  box.innerHTML = tracks.map((t, k) => `<div class="ar-song pl-song" data-i="${k}" data-key="${esc(t.key)}" tabindex="0">
+      <span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy" decoding="async">` : ic('tracks')}</span>
+      <span class="ar-st"><b>${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist)}</span>${fresh.has(t.key) ? '<em class="mx-new">New to you</em>' : ''}</small></span>
+      <span class="d">${fmtDur(t.duration)}</span>
+      <button class="iconbtn ar-dots" data-more="${k}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`).join('') || '<p class="muted">This mix has no songs.</p>';
+  markPlaying();
+  ['plPlay', 'plShuf', 'mxSave'].forEach((b) => { $(`#${b}`).disabled = !tracks.length; });
+  $('#plPlay').onclick = () => playTracks(tracks, 0, false);
+  $('#plShuf').onclick = () => playTracks(tracks, 0, true);
+  $('#mxSave').onclick = () => mixSave(m, tracks);
+  const songMenu = (k, anchor) => {
+    const t = tracks[k];
+    const album = t.album_key ? `plex:${t.album_key}` : '';
+    npMenuAt(anchor, [
+      { icon: 'play', label: 'Play', run: () => playTracks(tracks, k, false) },
+      { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
+      { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
+      ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
+      '-',
+      ...(album && S.albumById.has(album) ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
+      ...(t.artist ? [{ icon: 'artist', label: 'Go to artist', run: () => go(`artist:${t.artist}`) }] : []),
+    ]);
+  };
+  box.onclick = (e) => {
+    const more = e.target.closest('[data-more]');
+    if (more) { songMenu(+more.dataset.more, more); return; }
+    const row = e.target.closest('.ar-song[data-i]');
+    if (row) playTracks(tracks, +row.dataset.i, false);
+  };
+  box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('.ar-song[data-i]')) playTracks(tracks, +e.target.dataset.i, false); };
+}
+// Save as a playlist: a Plex playlist of the mix's songs, kept when the mix changes.
+function mixSave(m, tracks) {
+  const name = `${m.title} · ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+  const md = modal('Save as a playlist', `<label class="fld">Name<input type="text" id="mxName" value="${esc(name)}" maxlength="120" style="width:100%"></label>
+    <p class="muted small" style="margin-bottom:0">A playlist in Plex with these ${plural(tracks.length, 'song')}. It stays as it is when the mix changes tomorrow.</p>`,
+  '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="mxGo">Save</button>');
+  const input = $('#mxName', md);
+  input.focus();
+  input.select();
+  $('#mxGo', md).onclick = async () => {
+    const title = input.value.trim();
+    if (!title) { input.focus(); return; }
+    let key;
+    try { key = await call('plex_playlist_from', { title, keys: tracks.map((t) => t.key) }); } catch { return; }
+    closeModal();
+    await loadPlaylists();
+    renderNav();
+    toast(`Saved "${title}" as a playlist.`, 'ok', 6000, key ? { label: 'Open', run: () => go(`playlist:${key}`) } : undefined);
+  };
+}
+
+/* ---------- Friends listening now ----------
+   Who's playing music from this server right now (the server's own list of what's streaming, which
+   its owner can read): Join plays the same song from the same spot, and keeps following theirs
+   until you leave or play something else. */
+const LIVE = { list: null, at: 0, busy: null, follow: null };
+function liveLoad(force = false) {
+  if (S.source !== 'plex' || !S.settings?.plex?.server_url) return Promise.resolve([]);
+  if (!force && LIVE.list && Date.now() - LIVE.at < 15000) return Promise.resolve(LIVE.list);
+  if (!LIVE.busy) {
+    const sig = (l) => JSON.stringify((l || []).map((x) => [x.user_id, x.key, x.state]));
+    LIVE.busy = invoke('plex_sessions')
+      .then((l) => (l || []).filter((x) => x.key))
+      .catch(() => [])
+      .then((l) => {
+        const changed = sig(l) !== sig(LIVE.list);
+        LIVE.list = l;
+        LIVE.at = Date.now();
+        if (changed) hsRedraw('live');
+        return l;
+      })
+      .finally(() => { LIVE.busy = null; });
+  }
+  return LIVE.busy;
+}
+async function liveJoin(userId) {
+  const l = (LIVE.list || []).find((x) => x.user_id === userId);
+  if (!l) return;
+  let tracks;
+  try { tracks = await call('plex_tracks', { keys: [l.key] }); } catch { return; }
+  if (!tracks?.length) { toast(`"${l.title}" isn't in your library.`, 'warn'); return; }
+  const at = l.state === 'playing' ? l.offset + (Date.now() - LIVE.at) / 1000 + 0.6 : l.offset;
+  liveLeave(true);
+  playTracks(tracks, 0, false, { offset: Math.max(0, Math.min(at, (l.duration || at + 1) - 1)), follow: true });
+  LIVE.follow = { user_id: l.user_id, user: l.user, key: l.key, timer: setInterval(liveTick, 5000) };
+  toast(`Listening along with ${l.user}: what they play plays here too.`, 'ok', 6000, { label: 'Leave', run: () => liveLeave() });
+  hsRedraw('live');
+}
+async function liveTick() {
+  const f = LIVE.follow;
+  if (!f) return;
+  const l = (await liveLoad(true)).find((x) => x.user_id === f.user_id);
+  if (LIVE.follow !== f) return;
+  if (!l) { liveLeave(false, `${f.user} stopped playing, so you're no longer listening along.`); return; }
+  if (l.key === f.key) return;
+  f.key = l.key;
+  let tracks;
+  try { tracks = await invoke('plex_tracks', { keys: [l.key] }); } catch { return; }
+  if (LIVE.follow !== f || !tracks?.length) return;
+  playTracks(tracks, 0, false, { offset: l.state === 'playing' ? l.offset + 0.6 : l.offset, follow: true });
+}
+function liveLeave(quiet = false, msg = '') {
+  const f = LIVE.follow;
+  if (!f) return;
+  clearInterval(f.timer);
+  LIVE.follow = null;
+  if (!quiet) toast(msg || `You're no longer listening along with ${f.user}.`);
+  hsRedraw('live');
+}
+// Kept up to date while Home shows them.
+setInterval(() => {
+  if (S.route === 'home' && document.visibilityState === 'visible' && CUSTOM.home.find((x) => x.id === 'live')?.on) liveLoad(true);
+}, 30000);
+
+/* ---------- Pinned ----------
+   Albums, artists, playlists, genres, moods, styles and years pinned to Home (Pin to Home in their
+   ⋮ menu, or the pin on their page), newest first; kept on this device. */
+const PINS = { list: [] };
+try {
+  const p = JSON.parse(localStorage.getItem('mh-pins') || '[]');
+  if (Array.isArray(p)) PINS.list = p.filter((x) => x && typeof x.t === 'string' && typeof x.id === 'string');
+} catch { /* none yet */ }
+function pinsSave() {
+  try { localStorage.setItem('mh-pins', JSON.stringify(PINS.list)); } catch { /* this session only */ }
+}
+const isPinned = (t, id) => PINS.list.some((x) => x.t === t && x.id === id);
+// Pin or unpin { t, id, name, sub?, icon? }; Pinned comes on on Home if it was off.
+function pinToggle(item, on = !isPinned(item.t, item.id)) {
+  PINS.list = PINS.list.filter((x) => !(x.t === item.t && x.id === item.id));
+  if (on) PINS.list.unshift({ t: item.t, id: item.id, name: item.name || '', sub: item.sub || '', icon: item.icon || '' });
+  pinsSave();
+  if (on && !CUSTOM.home.find((x) => x.id === 'pinned')?.on) setCustom((x) => { x.home.find((s) => s.id === 'pinned').on = true; });
+  hsRedraw('pinned');
+  toast(on ? `${item.name} is pinned to Home.` : `${item.name} is unpinned.`, 'ok', 4000,
+    { label: on ? 'See Home' : 'Undo', run: () => { if (on) go('home'); else pinToggle(item, true); } });
+  return on;
+}
+// The menu choice that pins (or unpins) something.
+function pinItem(item) {
+  const on = isPinned(item.t, item.id);
+  return { icon: 'pin', label: on ? 'Unpin from Home' : 'Pin to Home', hint: on ? '' : 'Keep it in Pinned on Home', run: () => pinToggle(item, !on) };
+}
+// A pin button on a page (an artist's, a genre's).
+function pinButton(b, item) {
+  if (!b) return;
+  const paint = () => {
+    const on = isPinned(item.t, item.id);
+    b.innerHTML = ic('pin');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.title = on ? 'Pinned to Home (tap to unpin)' : 'Pin to Home';
+    b.setAttribute('aria-label', on ? `Unpin ${item.name} from Home` : `Pin ${item.name} to Home`);
+  };
+  paint();
+  b.onclick = () => { pinToggle(item); paint(); };
+}
+// What's pinned that's still there.
+function pinsNow() {
+  const pls = S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists;
+  return PINS.list.map((p) => {
+    if (p.t === 'album') { const a = S.albumById.get(p.id); return a && { ...p, a }; }
+    if (p.t === 'artist') { const als = S.albums.filter((a) => a.artist === p.id); return als.length && { ...p, als }; }
+    if (p.t === 'playlist') { const pl = pls.find((x) => x.key === p.id); return pl && { ...p, pl }; }
+    return p.t === 'browse' ? p : null;
+  }).filter(Boolean);
+}
+function pinCard(p, L) {
+  const data = `data-pin="${esc(`${p.t}|${p.id}`)}" tabindex="0"`;
+  const cover = L.card === 'cover';
+  let pic, name, sub, attr;
+  if (p.t === 'album') {
+    pic = hsPic(cover ? 'cover' : 'tile', p.a.id, '', 'album');
+    name = p.a.album;
+    sub = `Album · ${p.a.artist}`;
+    attr = `data-al="${esc(p.a.id)}"`;
+  } else if (p.t === 'artist') {
+    const a = p.als.find((x) => x.has_art) || p.als[0];
+    const photo = ARTISTS.get(p.id)?.photo_url || '';
+    pic = hsPic(cover ? 'cover' : 'tile', photo ? '' : a.id, photo, 'artist');
+    name = p.id;
+    sub = 'Artist';
+    attr = `data-artist="${esc(p.id)}"`;
+  } else if (p.t === 'playlist') {
+    pic = hsPic(cover ? 'cover' : 'tile', '', p.pl.art_url, 'playlist');
+    name = p.pl.title;
+    sub = `Playlist · ${plural(p.pl.count || 0, 'song')}`;
+    attr = `data-route="playlist:${esc(p.pl.key)}"`;
+  } else {
+    pic = `<div class="${cover ? 'cover' : 'tile'} hs-tilec" style="--h:${hueOf(p.name)}">${ic(p.icon || 'tag')}</div>`;
+    name = p.name;
+    sub = p.sub || '';
+    attr = `data-route="${esc(p.id)}"`;
+  }
+  const round = p.t === 'artist';
+  return cover
+    ? `<div class="album hs-pin${round ? ' artist' : ''}" ${attr} ${data}>${pic}<div class="t ellipsis">${esc(name)}</div><div class="a ellipsis">${esc(sub)}</div></div>`
+    : `<div class="hcard${round ? ' round' : ''}" ${attr} ${data}>${pic}<div style="min-width:0"><b class="ellipsis">${esc(name)}</b><span class="ellipsis">${esc(sub)}</span></div></div>`;
+}
+
+/* ---------- Your stats and the year's recap ----------
+   From Plex's play history: what was played under your account on this server, by Plex Hub,
+   Plexamp or any other Plex app. Listening time adds up the songs' lengths (the library's list
+   has them; a song that's gone counts 3½ minutes). */
+const STATS = { plays: null, since: -1, at: 0, busy: null, err: '', period: 'year' };
+const YEAR = () => new Date().getFullYear();
+const jan1 = (y) => Math.floor(new Date(y, 0, 1).getTime() / 1000);
+function statsSince(period) {
+  const now = Math.floor(Date.now() / 1000);
+  return { week: now - 7 * 86400, month: now - 30 * 86400, year: jan1(YEAR()), all: 0 }[period] ?? 0;
+}
+// Plays since then (null when Plex couldn't say). Read again after ten minutes.
+async function statsLoad(since) {
+  const covers = () => STATS.plays && (STATS.since === 0 || (since !== 0 && STATS.since <= since)) && Date.now() - STATS.at < 600000;
+  if (STATS.busy) await STATS.busy;
+  if (!covers()) {
+    STATS.busy = invoke('plex_history', { since })
+      .then((l) => { STATS.plays = l || []; STATS.since = since; STATS.at = Date.now(); STATS.err = ''; })
+      .catch((e) => { STATS.err = String(e); })
+      .finally(() => { STATS.busy = null; });
+    await STATS.busy;
+    if (STATS.err) return null;
+  }
+  return STATS.plays.filter((p) => !since || p.at >= since);
+}
+// Totals, the busiest artists, songs and albums, and listening time over the period in bars.
+function statsOf(plays, period, year = YEAR()) {
+  const dur = new Map((S.tracks || []).map((t) => [t.key, t.duration]));
+  const len = (p) => dur.get(p.key) || 210;
+  const rank = (f) => {
+    const m = new Map();
+    for (const p of plays) {
+      const k = f(p);
+      if (!k) continue;
+      const e = m.get(k) || { n: 0, p };
+      e.n++;
+      m.set(k, e);
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n);
+  };
+  const secs = plays.reduce((n, p) => n + len(p), 0);
+  // Bars: months of the year, years (all time), or days.
+  let bars;
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  if (period === 'year') {
+    bars = MONTHS.map((name) => ({ name, l: name[0], s: 0 }));
+    for (const p of plays) { const d = new Date(p.at * 1000); if (d.getFullYear() === year) bars[d.getMonth()].s += len(p); }
+  } else if (period === 'all') {
+    const first = plays.reduce((y, p) => Math.min(y, new Date(p.at * 1000).getFullYear()), YEAR());
+    const from = Math.max(first, YEAR() - 9);
+    bars = [];
+    for (let y = from; y <= YEAR(); y++) bars.push({ name: String(y), l: `’${String(y).slice(2)}`, s: 0, y });
+    for (const p of plays) { const b = bars.find((x) => x.y === new Date(p.at * 1000).getFullYear()); if (b) b.s += len(p); }
+  } else {
+    const n = period === 'week' ? 7 : 30;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (n - 1));
+    bars = Array.from({ length: n }, (_, i) => {
+      const d = new Date(start);
+      d.setDate(d.getDate() + i);
+      return { name: d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }), l: n === 7 ? d.toLocaleDateString(undefined, { weekday: 'narrow' }) : (i % 5 === 4 ? String(d.getDate()) : ''), s: 0, t: d.getTime() };
+    });
+    for (const p of plays) { const i = Math.floor((p.at * 1000 - start.getTime()) / 864e5); if (i >= 0 && i < n) bars[i].s += len(p); }
+  }
+  return { secs, plays: plays.length, songs: rank((p) => p.key), artists: rank((p) => p.artist), albums: rank((p) => p.album_key), bars };
+}
+const fmtHours = (s) => (s >= 36000 ? `${Math.round(s / 3600).toLocaleString()} h` : s >= 3600 ? `${(s / 3600).toFixed(1).replace(/\.0$/, '')} h` : `${Math.round(s / 60)} min`);
+// The songs of a list, playable (Plex's own), from one of them.
+async function statsPlay(keys, at = 0) {
+  let tracks;
+  try { tracks = await call('plex_tracks', { keys: keys.slice(0, 200) }); } catch { return; }
+  playTracks(tracks, Math.max(0, tracks.findIndex((t) => t.key === keys[at])), false);
+}
+function viewStats() {
+  topbar({ icon: 'chart', title: 'Your stats', actions: `<button class="iconbtn tb-round" id="tbRecap" title="Your ${YEAR()} recap" aria-label="Your ${YEAR()} recap">${ic('sparkle')}</button>` });
+  $('#tbRecap').onclick = () => go('recap');
+  if (S.source !== 'plex') { emptyState('chart', 'Stats come from Plex', 'Your stats are read from your Plex server\'s play history. Connect Plex to see them.', 'Connect Plex', () => go('plex')); return; }
+  const route = S.route;
+  const draw = async () => {
+    const period = STATS.period;
+    const seg = `<div class="st-seg" role="group" aria-label="Period">${[['week', 'Week'], ['month', 'Month'], ['year', String(YEAR())], ['all', 'All time']].map(([v, l]) => `<button data-period="${v}" class="${v === period ? 'on' : ''}" aria-pressed="${v === period}">${l}</button>`).join('')}</div>`;
+    view().innerHTML = `${seg}<div class="st-body"><div class="spinner"></div></div>`;
+    view().onclick = (e) => {
+      const b = e.target.closest('[data-period]');
+      if (b && b.dataset.period !== STATS.period) { STATS.period = b.dataset.period; draw(); }
+    };
+    const plays = await statsLoad(statsSince(period));
+    if (S.route !== route || STATS.period !== period) return;
+    const body = $('.st-body', view());
+    if (!plays) {
+      body.innerHTML = `<div class="empty"><div class="art">${ic('chart')}</div><h2>No play history</h2><p>Plex didn't send its play history. Stats need the server's owner account. ${esc(STATS.err)}</p><button class="btn" id="stAgain">Try again</button></div>`;
+      $('#stAgain').onclick = () => { STATS.at = 0; draw(); };
+      return;
+    }
+    if (!plays.length) {
+      body.innerHTML = `<div class="empty"><div class="art">${ic('chart')}</div><h2>Nothing played ${{ week: 'this week', month: 'this month', year: 'this year', all: 'yet' }[period]}</h2><p>Songs you play from Plex, here or in Plexamp, show up here.</p></div>`;
+      return;
+    }
+    const st = statsOf(plays, period);
+    const top = Math.max(1, ...st.bars.map((b) => b.s));
+    const best = st.bars.reduce((a, b) => (b.s > a.s ? b : a), st.bars[0]);
+    const songs = st.songs.slice(0, 10);
+    const most = songs[0]?.n || 1;
+    body.innerHTML = `
+      <section class="st-hero">
+        <div class="st-big"><b>${fmtHours(st.secs)}</b><span>of music ${{ week: 'in the last 7 days', month: 'in the last 30 days', year: 'this year', all: 'in all' }[period]}</span></div>
+        <div class="st-nums"><div><b>${st.plays.toLocaleString()}</b><span>plays</span></div><div><b>${st.songs.length.toLocaleString()}</b><span>different songs</span></div><div><b>${st.artists.length.toLocaleString()}</b><span>artists</span></div></div>
+      </section>
+      <a class="st-recap" href="#" id="stRecap">
+        <span class="st-rpics">${st.songs.slice(0, 2).map((e) => (e.p.art_url ? `<img src="${esc(e.p.art_url)}" alt="">` : '')).join('')}</span>
+        <span class="st-rt"><b>Your ${YEAR()} recap</b><small>Your year in music, ready to share</small></span>${ic('right')}</a>
+      <section class="st-card"><div class="st-ch"><b>${{ year: 'Each month', all: 'Each year' }[period] || 'Each day'}</b><span>Most ${period === 'year' || period === 'all' ? 'in' : 'on'} ${esc(best.name)}: ${fmtHours(best.s)}</span></div>
+        <div class="st-bars" style="--n:${st.bars.length}">${st.bars.map((b) => `<span title="${esc(`${b.name}: ${fmtHours(b.s)}`)}" style="height:${Math.max(2, Math.round((b.s / top) * 100))}%" class="${b === best ? 'on' : ''}"></span>`).join('')}</div>
+        <div class="st-blabels" style="--n:${st.bars.length}">${st.bars.map((b) => `<span>${esc(b.l)}</span>`).join('')}</div></section>
+      <h2 class="sec-title">Top artists</h2>
+      <div class="st-artists">${st.artists.slice(0, 5).map((e, i) => `<button class="st-artist" data-artist="${esc(e.p.artist)}"><span class="st-apic">${e.p.art_url ? `<img src="${esc(e.p.art_url)}" alt="" loading="lazy">` : ic('artist')}<i>${i + 1}</i></span><b>${esc(e.p.artist)}</b><small>${plural(e.n, 'play')}</small></button>`).join('')}</div>
+      <h2 class="sec-title">Top songs</h2>
+      <div class="st-songs">${songs.map((e, i) => `<div class="st-song" data-song="${i}" tabindex="0"><span class="n">${i + 1}</span><span class="st-sart">${e.p.art_url ? `<img src="${esc(e.p.art_url)}" alt="" loading="lazy">` : ic('tracks')}</span>
+        <span class="st-st"><span class="st-l1"><b>${esc(e.p.title)}</b><span>${plural(e.n, 'play')}</span></span><small>${esc(e.p.artist)}</small><span class="st-meter"><span style="width:${Math.round((e.n / most) * 100)}%"></span></span></span></div>`).join('')}</div>
+      <h2 class="sec-title">Top albums</h2>
+      <div class="st-albums">${st.albums.slice(0, 6).map((e) => `<button class="st-album" data-alkey="${esc(e.p.album_key)}"><span class="st-cov">${e.p.art_url ? `<img src="${esc(e.p.art_url)}" alt="" loading="lazy">` : ic('album')}</span><b>${esc(e.p.album)}</b><small>${esc(e.p.artist)} · ${plural(e.n, 'play')}</small></button>`).join('')}</div>`;
+    $('#stRecap').onclick = (e) => { e.preventDefault(); go('recap'); };
+    body.onclick = (e) => {
+      const ar = e.target.closest('[data-artist]');
+      if (ar) { go(`artist:${ar.dataset.artist}`); return; }
+      const al = e.target.closest('[data-alkey]');
+      if (al) { const id = `plex:${al.dataset.alkey}`; if (S.albumById.has(id)) openAlbum(id); return; }
+      const sg = e.target.closest('[data-song]');
+      if (sg) statsPlay(songs.map((x) => x.p.key), +sg.dataset.song);
+    };
+    body.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-song]')) e.target.click(); };
+  };
+  draw();
+  // Listening time needs the songs' lengths: again once they're in.
+  if (!S.tracks) libSongs().then(() => { if (S.route === route) draw(); });
+}
+
+// The recap's year: this one, or last year's in the first fortnight of January.
+function recapYear() {
+  const d = new Date();
+  return d.getMonth() === 0 && d.getDate() < 15 ? d.getFullYear() - 1 : d.getFullYear();
+}
+async function viewRecap() {
+  const y = recapYear();
+  topbar({ icon: 'sparkle', parent: 'Your stats', title: `Your ${y} recap` });
+  if (S.source !== 'plex') { emptyState('chart', 'The recap comes from Plex', 'It\'s made from your Plex server\'s play history. Connect Plex to see it.', 'Connect Plex', () => go('plex')); return; }
+  view().innerHTML = '<div class="spinner"></div>';
+  const route = S.route;
+  const [all] = await Promise.all([statsLoad(jan1(y)), libSongs()]);
+  if (S.route !== route) return;
+  const plays = (all || []).filter((p) => p.at < jan1(y + 1));
+  if (!plays.length) {
+    emptyState('sparkle', all ? `Nothing played in ${y} yet` : 'No play history', all ? 'Your recap fills up as you listen.' : `Plex didn't send its play history. ${esc(STATS.err)}`, 'Your stats', () => go('stats'));
+    return;
+  }
+  const st = statsOf(plays, 'year', y);
+  const r = {
+    y,
+    secs: st.secs,
+    songsN: st.songs.length,
+    artist: st.artists[0],
+    songs: st.songs.slice(0, 4).map((e) => e.p),
+    keys: st.songs.slice(0, 25).map((e) => e.p.key),
+  };
+  const so = y === YEAR() && new Date().getMonth() < 11 ? ' so far' : '';
+  view().innerHTML = `<div class="rc-wrap">
+    <article class="rc-card" aria-label="My ${y} in music">
+      ${r.artist.p.art_url ? `<img class="rc-cover" src="${esc(plexBigger(r.artist.p.art_url, 600))}" alt="">` : ''}
+      <div class="rc-k">My year in music${so}</div>
+      <div class="rc-year">${y}</div>
+      <div class="rc-top"><span class="rc-k">Top artist</span><b>${esc(r.artist.p.artist)}</b><span>${plural(r.artist.n, 'play')}</span></div>
+      <div class="rc-tiles"><div><b>${fmtHours(r.secs)}</b><span>of music</span></div><div><b>${r.songsN.toLocaleString()}</b><span>different songs</span></div></div>
+      <div class="rc-songs"><span class="rc-k">Top songs</span>${r.songs.map((p, i) => `<div class="rc-song"><b>${i + 1}</b>${p.art_url ? `<img src="${esc(p.art_url)}" alt="">` : '<span></span>'}<span class="ellipsis"><b>${esc(p.title)}</b> · ${esc(p.artist)}</span></div>`).join('')}</div>
+      <div class="rc-foot">${ic('tracks')}Plex Hub</div>
+    </article>
+    <div class="rc-btns">
+      <button class="btn primary" id="rcSend">${ic('users')}Send to friends</button>
+      <button class="btn" id="rcImg">${ic(IS_ANDROID ? 'share' : 'download')}${IS_ANDROID ? 'Share image' : 'Save image'}</button>
+    </div>
+    <p class="muted small rc-note">Send to friends puts your ${r.keys.length} top songs in their Plex as a playlist.</p>
+  </div>`;
+  $('#rcSend').onclick = () => shareWithFriend({ title: `My ${y} top songs`, keys: async () => r.keys });
+  $('#rcImg').onclick = async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const jpeg = await recapImage(r);
+      const text = `My ${y} in music: ${fmtHours(r.secs)}, and ${r.artist.p.artist} most of all.`;
+      if (IS_ANDROID && window.PlexHubShare) window.PlexHubShare.share(text, jpeg.split(',')[1]);
+      else {
+        const a = document.createElement('a');
+        a.href = jpeg;
+        a.download = `My ${y} in music.jpg`;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        toast('Saved the picture to your Downloads folder.', 'ok');
+      }
+    } catch { toast('Couldn\'t make the picture.', 'error'); }
+    b.disabled = false;
+  };
+}
+// The recap card as a picture (1080 px wide), drawn the way the page shows it.
+async function recapImage(r) {
+  const W = 1080;
+  const k = W / 404;
+  const H = Math.round(690 * k);
+  const font = getComputedStyle(document.body).fontFamily;
+  const img = (url) => new Promise((done) => {
+    if (!url) { done(null); return; }
+    const i = new Image();
+    i.crossOrigin = 'anonymous'; // Plex allows it, so the picture can be saved
+    i.onload = () => done(i);
+    i.onerror = () => done(null);
+    setTimeout(() => done(null), 8000);
+    i.src = url;
+  });
+  const [cover, ...pics] = await Promise.all([img(plexBigger(r.artist.p.art_url, 900)), ...r.songs.map((p) => img(p.art_url))]);
+  const draw = (withPics) => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    const rr = (x, y, w, h, rad) => { g.beginPath(); g.roundRect(x * k, y * k, w * k, h * k, rad * k); };
+    const fit = (im, x, y, w, h) => { const s = Math.max(w / im.width, h / im.height); const iw = w / s, ih = h / s; g.drawImage(im, (im.width - iw) / 2, (im.height - ih) / 2, iw, ih, x, y, w, h); };
+    const text = (t, x, y, size, weight, color, maxW) => {
+      g.font = `${weight} ${size * k}px ${font}`;
+      g.fillStyle = color;
+      let s = t;
+      if (maxW) while (s.length > 1 && g.measureText(s).width > maxW * k) s = `${s.slice(0, -2)}…`;
+      g.fillText(s, x * k, y * k);
+    };
+    g.fillStyle = '#16224f';
+    g.fillRect(0, 0, W, H);
+    if (withPics && cover) {
+      g.save();
+      g.translate(304 * k, 220 * k);
+      g.rotate((8 * Math.PI) / 180);
+      g.shadowColor = 'rgba(0,0,0,.5)';
+      g.shadowBlur = 50 * k;
+      g.shadowOffsetY = 20 * k;
+      rr(-150, -150, 300, 300, 22);
+      g.fillStyle = '#000';
+      g.fill();
+      g.shadowColor = 'transparent';
+      g.clip();
+      fit(cover, -150 * k, -150 * k, 300 * k, 300 * k);
+      g.restore();
+    }
+    const so = r.y === YEAR() && new Date().getMonth() < 11 ? ' SO FAR' : '';
+    text(`MY YEAR IN MUSIC${so}`, 24, 44, 13, 800, '#c4d6ff');
+    text(String(r.y), 22, 118, 76, 900, '#ffffff');
+    text('TOP ARTIST', 24, 314, 12.5, 800, '#c4d6ff');
+    text(r.artist.p.artist, 24, 350, 30, 900, '#ffffff', 356);
+    text(plural(r.artist.n, 'play'), 24, 374, 14, 400, 'rgba(255,255,255,.85)');
+    [[fmtHours(r.secs), 'of music'], [r.songsN.toLocaleString(), 'different songs']].forEach(([a, b], i) => {
+      const x = 24 + i * 183;
+      rr(x, 400, 173, 74, 16);
+      g.fillStyle = 'rgba(255,255,255,.1)';
+      g.fill();
+      text(a, x + 14, 438, 26, 900, '#ffffff', 150);
+      text(b, x + 14, 460, 12.5, 400, 'rgba(255,255,255,.8)');
+    });
+    text('TOP SONGS', 24, 508, 12.5, 800, '#c4d6ff');
+    r.songs.forEach((p, i) => {
+      const y = 520 + i * 40;
+      text(String(i + 1), 24, y + 23, 14, 900, '#ffffff');
+      if (withPics && pics[i]) { g.save(); rr(52, y + 3, 34, 34, 6); g.clip(); fit(pics[i], 52 * k, (y + 3) * k, 34 * k, 34 * k); g.restore(); }
+      text(`${p.title} · ${p.artist}`, 96, y + 25, 14, 700, '#ffffff', 284);
+    });
+    text('♪ Plex Hub', 24, 674, 12, 700, 'rgba(255,255,255,.75)');
+    return c.toDataURL('image/jpeg', 0.92);
+  };
+  try { return draw(true); } catch { return draw(false); } // (a cover that couldn't be read: none)
+}
+
+/* ---------- the equalizer (Settings › Playback › Equalizer; core/src/player/eq.rs) ----------
+   Ten bands from 31 Hz to 16 kHz, each up to 12 dB up or down, a preamp, presets and presets of
+   your own. It shapes what plays on this device (not casting, which plays elsewhere). */
+const EQ_HZ = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
+const EQ_PRESETS = [
+  ['flat', 'Flat', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+  ['bass', 'Bass boost', [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]],
+  ['vocal', 'Vocal', [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1]],
+  ['treble', 'Treble', [0, 0, 0, 0, 0, 1, 2, 4, 5, 6]],
+  ['rock', 'Rock', [4, 3, 1, -1, -2, -1, 1, 3, 4, 4]],
+  ['electronic', 'Electronic', [5, 4, 1, 0, -2, 1, 0, 2, 4, 5]],
+  ['acoustic', 'Acoustic', [3, 2, 1, 1, 2, 2, 3, 3, 2, 1]],
+  ['night', 'Late night', [-4, -3, -1, 0, 1, 2, 2, 1, -1, -3]],
+];
+const EQ = { on: false, preset: 'flat', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preamp: 0, limit: true, mine: [] };
+try {
+  const e = JSON.parse(localStorage.getItem('mh-eq') || 'null');
+  if (e) {
+    if (typeof e.on === 'boolean') EQ.on = e.on;
+    if (typeof e.limit === 'boolean') EQ.limit = e.limit;
+    if (typeof e.preset === 'string') EQ.preset = e.preset;
+    if (Array.isArray(e.bands) && e.bands.length === 10) EQ.bands = e.bands.map((v) => Math.max(-12, Math.min(12, +v || 0)));
+    if (Number.isFinite(e.preamp)) EQ.preamp = Math.max(-12, Math.min(12, e.preamp));
+    if (Array.isArray(e.mine)) EQ.mine = e.mine.filter((m) => m && typeof m.name === 'string' && Array.isArray(m.bands) && m.bands.length === 10);
+  }
+} catch { /* flat */ }
+function eqSave() {
+  try { localStorage.setItem('mh-eq', JSON.stringify(EQ)); } catch { /* this session only */ }
+}
+function eqApply() {
+  invoke('player_eq', { eq: { on: EQ.on, bands: EQ.bands, preamp: EQ.preamp, limit: EQ.limit } }).catch(() => {});
+}
+const eqName = () => (EQ.preset.startsWith('mine:') ? EQ.mine[+EQ.preset.slice(5)]?.name : EQ_PRESETS.find((p) => p[0] === EQ.preset)?.[1]) || 'Custom';
+const fmtDb = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(Math.round(v) === v ? 0 : 1)}`;
+// The curve through the bands' knobs (a smooth line, the area under it filled down to 0 dB).
+function eqCurve() {
+  const pts = EQ.bands.map((v, i) => [((i + 0.5) / 10) * 1000, 100 - v * (100 / 12)]);
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [p0, p1, p2, p3] = [pts[i - 1] || pts[i], pts[i], pts[i + 1], pts[i + 2] || pts[i + 1]];
+    d += ` C${p1[0] + (p2[0] - p0[0]) / 6},${p1[1] + (p2[1] - p0[1]) / 6} ${p2[0] - (p3[0] - p1[0]) / 6},${p2[1] - (p3[1] - p1[1]) / 6} ${p2[0]},${p2[1]}`;
+  }
+  return { line: d, fill: `${d} L${pts[9][0]},100 L${pts[0][0]},100 Z` };
+}
+function viewEq() {
+  topbar({ icon: 'eq', parent: 'Settings', title: 'Equalizer' });
+  const chips = () => [...EQ_PRESETS.map(([id, name]) => [id, name]), ...EQ.mine.map((m, i) => [`mine:${i}`, m.name])]
+    .map(([id, name]) => `<button class="eq-chip ${EQ.preset === id ? 'on' : ''}" data-preset="${esc(id)}" aria-pressed="${EQ.preset === id}">${esc(name)}</button>`).join('')
+    + (EQ.preset === 'custom' ? '<button class="eq-chip on" aria-pressed="true">Custom</button>' : '');
+  view().innerHTML = `<div class="eq-page ${EQ.on ? '' : 'off'}" id="eqPage">
+    <div class="eq-top"><div><b>Equalizer</b><span>${EQ.on ? esc(eqName()) : 'Off'}</span></div>
+      <label class="tgl"><input type="checkbox" role="switch" id="eqOn" ${EQ.on ? 'checked' : ''} aria-label="Equalizer"><span></span></label></div>
+    <div class="eq-chips" id="eqChips" role="group" aria-label="Presets">${chips()}</div>
+    <section class="eq-graph" aria-label="Bands">
+      <div class="eq-axis" aria-hidden="true"><span>+12</span><span>0 dB</span><span>−12</span></div>
+      <div class="eq-bands" id="eqBands">
+        <svg class="eq-curve" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="100" x2="1000" y2="100"></line><path class="f" id="eqFill"></path><path class="l" id="eqLine"></path></svg>
+        ${EQ_HZ.map((hz, i) => `<div class="eq-band"><output id="eqV${i}"></output><div class="eq-track" data-band="${i}" role="slider" tabindex="0" aria-label="${hz}${hz.endsWith('k') ? 'Hz' : ' Hz'}" aria-valuemin="-12" aria-valuemax="12"><span class="eq-knob" id="eqK${i}"></span></div><small>${hz}</small></div>`).join('')}
+      </div>
+    </section>
+    <div class="eq-panel"><div class="eq-pre"><label for="eqPre">Preamp</label><output id="eqPreV"></output></div>
+      <input type="range" id="eqPre" min="-12" max="12" step="0.5" value="${EQ.preamp}"></div>
+    <div class="eq-panel"><div class="eq-row"><span><b>Keep it from distorting</b><small>Turns everything down by as much as the biggest boost, so loud songs don't crackle</small></span>
+      <label class="tgl"><input type="checkbox" role="switch" id="eqLimit" ${EQ.limit ? 'checked' : ''} aria-label="Keep it from distorting"><span></span></label></div></div>
+    <div class="eq-acts"><button class="btn" id="eqMine">${ic('plus')}Save as a preset</button><button class="btn ghost" id="eqFlat">Back to flat</button></div>
+    <p class="muted small">It shapes everything Plex Hub plays on this ${IS_ANDROID ? 'phone' : 'computer'}. Music cast to another player isn't changed. Hold a preset of your own to delete it.</p>
+  </div>`;
+  const page = $('#eqPage');
+  let sendT = 0;
+  // Shown at once; sent to the player a few times a second while dragging, and saved when let go.
+  const send = () => { clearTimeout(sendT); sendT = setTimeout(eqApply, 40); };
+  const paint = () => {
+    EQ.bands.forEach((v, i) => {
+      $(`#eqK${i}`).style.top = `${50 - (v / 12) * 50}%`;
+      $(`#eqV${i}`).textContent = fmtDb(v);
+      const t = $(`.eq-track[data-band="${i}"]`);
+      t.setAttribute('aria-valuenow', String(v));
+      t.setAttribute('aria-valuetext', `${fmtDb(v)} dB`);
+    });
+    const c = eqCurve();
+    $('#eqFill').setAttribute('d', c.fill);
+    $('#eqLine').setAttribute('d', c.line);
+    $('#eqPreV').textContent = `${fmtDb(EQ.preamp)} dB`;
+    $('.eq-top span', page).textContent = EQ.on ? eqName() : 'Off';
+    page.classList.toggle('off', !EQ.on);
+  };
+  const chipsPaint = () => { $('#eqChips').innerHTML = chips(); };
+  paint();
+  const setBand = (i, v) => {
+    v = Math.max(-12, Math.min(12, Math.round(v * 2) / 2));
+    if (EQ.bands[i] === v && EQ.on) return;
+    EQ.bands[i] = v;
+    if (EQ.preset !== 'custom') { EQ.preset = 'custom'; chipsPaint(); }
+    if (!EQ.on) { EQ.on = true; $('#eqOn').checked = true; }
+    paint();
+    send();
+  };
+  // Dragging a band's knob (or anywhere on its track).
+  $('#eqBands').onpointerdown = (e) => {
+    const t = e.target.closest('.eq-track');
+    if (!t) return;
+    e.preventDefault();
+    const i = +t.dataset.band;
+    const at = (y) => { const r = t.getBoundingClientRect(); setBand(i, (0.5 - (y - r.top) / r.height) * 24); };
+    try { t.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    t.focus();
+    at(e.clientY);
+    t.onpointermove = (m) => at(m.clientY);
+    t.onpointerup = t.onpointercancel = () => { t.onpointermove = null; eqSave(); };
+  };
+  $('#eqBands').onkeydown = (e) => {
+    const t = e.target.closest('.eq-track');
+    if (!t) return;
+    const i = +t.dataset.band;
+    const step = { ArrowUp: 0.5, ArrowRight: 0.5, ArrowDown: -0.5, ArrowLeft: -0.5, PageUp: 3, PageDown: -3 }[e.key];
+    if (step === undefined && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    setBand(i, e.key === 'Home' ? 12 : e.key === 'End' ? -12 : EQ.bands[i] + step);
+    eqSave();
+  };
+  $('#eqChips').onclick = (e) => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    const id = b.dataset.preset;
+    const mine = id.startsWith('mine:') ? EQ.mine[+id.slice(5)] : null;
+    const bands = mine ? mine.bands : EQ_PRESETS.find((p) => p[0] === id)?.[2];
+    if (!bands) return;
+    EQ.bands = bands.slice();
+    if (mine && Number.isFinite(mine.preamp)) EQ.preamp = mine.preamp;
+    EQ.preset = id;
+    EQ.on = true;
+    $('#eqOn').checked = true;
+    $('#eqPre').value = EQ.preamp;
+    chipsPaint();
+    paint();
+    eqSave();
+    eqApply();
+  };
+  // Hold (or right-click) a preset of your own: delete it.
+  $('#eqChips').oncontextmenu = (e) => {
+    const b = e.target.closest('[data-preset^="mine:"]');
+    if (!b) return;
+    e.preventDefault();
+    const i = +b.dataset.preset.slice(5);
+    const m = EQ.mine[i];
+    contextMenu(e.clientX, e.clientY, [{ head: m.name }, { icon: 'trash', label: 'Delete this preset', run: () => {
+      EQ.mine.splice(i, 1);
+      if (EQ.preset === `mine:${i}`) EQ.preset = 'custom';
+      else if (EQ.preset.startsWith('mine:') && +EQ.preset.slice(5) > i) EQ.preset = `mine:${+EQ.preset.slice(5) - 1}`;
+      eqSave();
+      chipsPaint();
+      paint();
+      toast(`Deleted the preset "${m.name}".`, 'ok');
+    } }]);
+  };
+  $('#eqOn').onchange = (e) => { EQ.on = e.target.checked; paint(); eqSave(); eqApply(); };
+  $('#eqLimit').onchange = (e) => { EQ.limit = e.target.checked; eqSave(); eqApply(); };
+  $('#eqPre').oninput = (e) => { EQ.preamp = +e.target.value; if (!EQ.on) { EQ.on = true; $('#eqOn').checked = true; } paint(); send(); };
+  $('#eqPre').onchange = () => eqSave();
+  $('#eqFlat').onclick = () => {
+    EQ.bands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    EQ.preamp = 0;
+    EQ.preset = 'flat';
+    $('#eqPre').value = 0;
+    chipsPaint();
+    paint();
+    eqSave();
+    eqApply();
+  };
+  $('#eqMine').onclick = () => {
+    const m = modal('Save as a preset', `<input type="text" id="eqName" placeholder="Name" maxlength="30" style="width:100%">`,
+      '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="eqNameGo">Save</button>');
+    const input = $('#eqName', m);
+    input.focus();
+    const go_ = () => {
+      const name = input.value.trim();
+      if (!name) { input.focus(); return; }
+      EQ.mine.push({ name, bands: EQ.bands.slice(), preamp: EQ.preamp });
+      EQ.preset = `mine:${EQ.mine.length - 1}`;
+      eqSave();
+      closeModal();
+      chipsPaint();
+      paint();
+      toast(`Saved the preset "${name}".`, 'ok');
+    };
+    $('#eqNameGo', m).onclick = go_;
+    input.onkeydown = (e) => { if (e.key === 'Enter') go_(); };
+  };
+}
+
+/* ---------- Downloads, and favourites kept downloaded ----------
+   Keep favourites downloaded: every ♥ playlist is downloaded, and downloaded again whenever it
+   changes in Plex, over Wi-Fi only unless you say otherwise. Checked as the app starts, every
+   quarter of an hour, when the connection changes and when a favourite is added. */
+const AUTODL = { on: false, net: 'wifi', quality: 'original', checked: 0, running: false };
+try {
+  const a = JSON.parse(localStorage.getItem('mh-autodl') || 'null');
+  if (a) {
+    if (typeof a.on === 'boolean') AUTODL.on = a.on;
+    if (['wifi', 'any'].includes(a.net)) AUTODL.net = a.net;
+    if (['original', 'mp3'].includes(a.quality)) AUTODL.quality = a.quality;
+  }
+} catch { /* off */ }
+function autoDlSave() {
+  try { localStorage.setItem('mh-autodl', JSON.stringify({ on: AUTODL.on, net: AUTODL.net, quality: AUTODL.quality })); } catch { /* this session only */ }
+}
+// The connection: 'wifi' (Wi-Fi, or another one that isn't charged by the megabyte), 'metered'
+// (mobile data) or 'none'. Windows counts as Wi-Fi.
+function netKind() {
+  try { if (window.PlexHubNet) return window.PlexHubNet.kind(); } catch { /* ask the browser */ }
+  if (navigator.onLine === false) return 'none';
+  const t = navigator.connection?.type;
+  if (!IS_ANDROID) return 'wifi';
+  return t === 'cellular' ? 'metered' : t === 'wifi' || t === 'ethernet' ? 'wifi' : 'metered';
+}
+const netOk = () => { const n = netKind(); return n !== 'none' && (AUTODL.net === 'any' || n === 'wifi'); };
+// A favourite's download: 'ok' (up to date), 'busy', 'missing' (never downloaded) or 'changed'.
+function favDlState(p) {
+  if (OFF.busy === p.key) return 'busy';
+  const k = offlineOf(p.key);
+  if (!k) return 'missing';
+  if (!k.complete || k.count !== (p.count || k.count) || (p.updated && p.updated > k.saved_at)) return 'changed';
+  return 'ok';
+}
+const favPlaylists = () => FAVS.pl.map((k) => (S.plexPlaylists || []).find((p) => p.key === k)).filter(Boolean);
+async function autoDlTick() {
+  if (!AUTODL.on || AUTODL.running || OFF.busy || !S.plexPlaylists?.length) return;
+  AUTODL.running = true;
+  try {
+    AUTODL.checked = Date.now();
+    for (;;) {
+      const p = favPlaylists().find((x) => favDlState(x) !== 'ok');
+      if (!p || !AUTODL.on || !netOk() || OFF.busy) break;
+      const k = offlineOf(p.key);
+      const before = JSON.stringify(k || null);
+      await downloadPlaylist(p, k?.quality || AUTODL.quality, { quiet: true });
+      // Nothing changed (it failed, or Plex's count is off): don't go round again now.
+      if (JSON.stringify(offlineOf(p.key) || null) === before) break;
+    }
+  } finally {
+    AUTODL.running = false;
+    if (S.route === BAR_ROUTE.downloads) browseDownloaded();
+  }
+}
+setInterval(autoDlTick, 15 * 60000);
+window.addEventListener('online', () => setTimeout(autoDlTick, 3000));
+navigator.connection?.addEventListener?.('change', () => setTimeout(autoDlTick, 3000));
+function browseDownloaded() {
+  const v = view();
+  const favs = favPlaylists();
+  const favKeys = new Set(favs.map((p) => p.key));
+  const others = OFF.playlists.filter((p) => !favKeys.has(p.key));
+  const favSize = OFF.playlists.filter((p) => favKeys.has(p.key)).reduce((n, p) => n + (p.size || 0), 0);
+  const otherSize = OFF.size - favSize;
+  const free = AUTODL.free || 0;
+  const total = OFF.size + free;
+  const pct = (n) => (total ? Math.max(n ? 0.6 : 0, (100 * n) / total) : 0);
+  const net = netOk();
+  const status = (p) => {
+    const st = favDlState(p);
+    const k = offlineOf(p.key);
+    if (st === 'busy') { const pr = OFF.progress?.key === p.key ? OFF.progress : null; return { icon: 'download', tone: 'busy', text: pr?.total ? `Downloading ${pr.done} of ${pr.total}` : 'Downloading…', done: pr?.total ? Math.round((100 * pr.done) / pr.total) : 0 }; }
+    if (st === 'ok') return { icon: 'check', tone: '', text: `${plural(k.count, 'song')} · up to date` };
+    const what = st === 'missing' ? 'Not downloaded yet' : k && k.count !== p.count ? `${plural(Math.abs((p.count || 0) - k.count), 'song')} ${p.count > k.count ? 'new' : 'fewer'}` : 'Changed in Plex';
+    if (!AUTODL.on) return { icon: st === 'missing' ? 'download' : 'sync', tone: '', text: `${what} · ⋮ to ${st === 'missing' ? 'download' : 'update'}` };
+    if (!net) return { icon: 'wifi', tone: 'wait', text: `${what} · waiting for ${AUTODL.net === 'any' ? 'a connection' : 'Wi-Fi'}` };
+    return { icon: 'clock', tone: 'busy', text: `${what} · next in line` };
+  };
+  const row = (p, st) => `<div class="dl-row" data-dl="${esc(p.key)}">
+      <span class="dl-art" data-route="playlist:${esc(p.key)}"${bgArt(p.art_url)}>${p.art_url ? '' : ic('playlist')}</span>
+      <span class="dl-t" data-route="playlist:${esc(p.key)}"><b class="ellipsis">${esc(p.title)}</b><small class="${st.tone}">${ic(st.icon)}<span class="ellipsis">${esc(st.text)}</span></small>${st.tone === 'busy' && st.done !== undefined ? `<span class="dl-bar"><span style="width:${st.done}%"></span></span>` : ''}</span>
+      <button class="iconbtn" data-dlmore="${esc(p.key)}" title="More" aria-label="More for ${esc(p.title)}">${ic('moreV')}</button></div>`;
+  v.innerHTML = `<div class="dl-page">
+    <div class="dl-store"><div class="dl-meter"><span class="fav" style="width:${pct(favSize)}%"></span><span class="oth" style="width:${pct(otherSize)}%"></span></div>
+      <div class="dl-keys"><span><i class="fav"></i>Favourites ${fmtBytes(favSize)}</span><span><i class="oth"></i>Other ${fmtBytes(Math.max(0, otherSize))}</span>${free ? `<span>${fmtBytes(free)} free</span>` : ''}</div></div>
+    <section class="dl-auto">
+      <div class="dl-arow"><span class="dl-aicon">${ic('heart')}</span><span class="dl-at"><b>Keep favourites downloaded</b><small>Every ♥ playlist stays on this ${IS_ANDROID ? 'phone' : 'computer'} and picks up its new songs by itself</small></span>
+        <label class="tgl"><input type="checkbox" role="switch" id="adOn" ${AUTODL.on ? 'checked' : ''} aria-label="Keep favourites downloaded"><span></span></label></div>
+      ${AUTODL.on ? `
+      <div class="dl-opt"><span>Download over</span><div class="seg" data-ad="net">${[['wifi', 'Wi-Fi only'], ['any', 'Any network']].map(([x, l]) => `<button class="${AUTODL.net === x ? 'on' : ''}" data-v="${x}" aria-pressed="${AUTODL.net === x}">${l}</button>`).join('')}</div></div>
+      <div class="dl-opt"><span>Quality</span><div class="seg" data-ad="quality">${[['original', 'Original'], ['mp3', 'MP3 320']].map(([x, l]) => `<button class="${AUTODL.quality === x ? 'on' : ''}" data-v="${x}" aria-pressed="${AUTODL.quality === x}">${l}</button>`).join('')}</div></div>` : ''}
+    </section>
+    <div class="dl-head"><h2 class="sec-title">Favourites</h2>${AUTODL.on && AUTODL.checked ? `<span>Checked ${esc(fmtAgo(Math.floor(AUTODL.checked / 1000)))}</span>` : ''}${AUTODL.on ? '<button class="btn sm ghost" id="adCheck">Check now</button>' : ''}</div>
+    ${favs.length ? `<div class="dl-list">${favs.map((p) => row(p, status(p))).join('')}</div>`
+      : `<div class="hs-empty">${ic('heart')}<p>Tap ♥ on a playlist to make it a favourite${AUTODL.on ? ': it downloads by itself' : ''}.</p><button class="btn sm" data-fav-pick="pl">Choose</button></div>`}
+    ${others.length ? `<h2 class="sec-title">Other downloads</h2><div class="dl-list">${others.map((k) => row({ key: k.key, title: k.title, art_url: k.art_url, count: k.count }, OFF.busy === k.key ? status({ key: k.key }) : { icon: k.complete ? 'check' : 'download', tone: '', text: `${k.complete ? plural(k.count, 'song') : `${k.saved} of ${k.count} songs`} · ${fmtBytes(k.size)}${k.quality === 'mp3' ? ' · MP3' : ''}` })).join('')}</div>` : ''}
+    ${!favs.length && !others.length ? '<p class="muted">Nothing is downloaded yet. Open a playlist and tap Download: its songs are saved here and play without streaming, even with no connection.</p>' : ''}
+  </div>`;
+  bindRoutes(v);
+  v.onclick = (e) => {
+    const fav = e.target.closest('[data-fav-pick]');
+    if (fav) { favPick('pl'); return; }
+    const more = e.target.closest('[data-dlmore]');
+    if (more) {
+      const key = more.dataset.dlmore;
+      const p = (S.plexPlaylists || []).find((x) => x.key === key) || offlineOf(key);
+      if (p) dlMenu(more, { key, title: p.title, art_url: p.art_url, count: p.count });
+      return;
+    }
+    if (e.target.closest('#adCheck')) { autoDlTick(); toast(netOk() ? 'Checking your favourites…' : `They'll download once you're on ${AUTODL.net === 'any' ? 'a connection' : 'Wi-Fi'}.`); return; }
+    const b = e.target.closest('[data-ad] [data-v]');
+    if (b) { AUTODL[b.parentElement.dataset.ad] = b.dataset.v; autoDlSave(); browseDownloaded(); autoDlTick(); }
+  };
+  v.onchange = (e) => {
+    if (e.target.id !== 'adOn') return;
+    AUTODL.on = e.target.checked;
+    autoDlSave();
+    browseDownloaded();
+    if (AUTODL.on) { if (!FAVS.pl.length) toast('Tap ♥ on a playlist to make it a favourite: it downloads by itself.', 'info', 6000); autoDlTick(); }
+  };
+  v.oncontextmenu = (e) => {
+    const r = e.target.closest('[data-dl]');
+    if (!r) return;
+    e.preventDefault();
+    $(`[data-dlmore="${CSS.escape(r.dataset.dl)}"]`, r)?.click();
+  };
+  if (!AUTODL.freeAt || Date.now() - AUTODL.freeAt > 60000) {
+    AUTODL.freeAt = Date.now();
+    invoke('offline_free').then((n) => { AUTODL.free = n || 0; if (S.route === BAR_ROUTE.downloads && n) browseDownloaded(); }).catch(() => {});
+  }
+}
+
+/* ---------- Search (the banner's search button) ----------
+   The whole library at once, as you type: artists, albums, playlists and songs, the ones whose name
+   starts with what's typed first. The songs come from the library's full list, read once (as the
+   Tracks page does). */
+async function viewSearch() {
+  topbar({ icon: 'search', title: 'Search', search: true });
+  if (needLibrary()) return;
+  const input = $('#tbSearch');
+  input.placeholder = 'Artists, albums, songs, playlists';
+  const draw = () => {
+    const q = S.q.trim().toLowerCase();
+    if (!q) {
+      view().innerHTML = `<div class="empty"><div class="art">${ic('search')}</div><h2>Search your music</h2><p>Artists, albums, songs and playlists${S.source === 'plex' ? ' in your Plex library' : ''}.</p></div>`;
+      return;
+    }
+    const has = (s) => (s || '').toLowerCase().includes(q);
+    const first = (s) => ((s || '').toLowerCase().startsWith(q) ? 0 : 1);
+    const byName = (f) => (x, y) => first(f(x)) - first(f(y)) || String(f(x)).localeCompare(String(f(y)));
+    const by = new Map();
+    for (const a of S.albums) if (has(a.artist)) { if (!by.has(a.artist)) by.set(a.artist, []); by.get(a.artist).push(a); }
+    const artists = [...by.entries()].sort(byName((e) => e[0])).slice(0, 12);
+    const albums = S.albums.filter((a) => has(a.album) || has(a.artist)).sort(byName((a) => (has(a.album) ? a.album : a.artist))).slice(0, 24);
+    const pls = (S.plexPlaylists || []).filter((p) => has(p.title)).sort(byName((p) => p.title)).slice(0, 8);
+    const songs = S.tracks ? S.tracks.filter((t) => has(t.title) || has(t.artist) || has(t.album)).sort(byName((t) => t.title)).slice(0, 60) : null;
+    const artCell = (id, icon, tag = 'span') => { const url = id && S.art.get(id); return `<${tag} class="cover"${id ? ` data-art="${esc(id)}"` : ''}>${url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${ic(icon)}</div>`}</${tag}>`; };
+    const none = !artists.length && !albums.length && !pls.length && songs && !songs.length;
+    view().innerHTML = none ? `<div class="empty"><div class="art">${ic('search')}</div><h2>Nothing matches</h2><p>No artist, album, song or playlist has “${esc(S.q.trim())}” in its name.</p></div>` : `
+      ${artists.length ? `<h2 class="sec-title">Artists</h2><div class="shelf" id="srArtists">${artists.map(([name, als]) => {
+        const a = als.find((x) => x.has_art) || als[0];
+        return `<div class="album artist" data-artist="${esc(name)}" tabindex="0">${artCell(a.id, 'artist', 'div')}<div class="t ellipsis">${esc(name)}</div><div class="a">${plural(als.length, 'album')}</div></div>`;
+      }).join('')}</div>` : ''}
+      ${albums.length ? `<h2 class="sec-title">Albums</h2><div class="shelf" id="srAlbums">${albums.map(albumCard).join('')}</div>` : ''}
+      ${pls.length ? `<h2 class="sec-title">Playlists</h2>${playlistCards(pls)}` : ''}
+      <h2 class="sec-title">Songs</h2>${songs === null ? '<div class="spinner"></div>' : songs.length
+        ? `<div class="sr-songs" id="srSongs">${songs.map((t, i) => `<div class="sr-song" data-si="${i}" tabindex="0">${artCell(t.album_id, 'tracks')}<span class="sr-t"><b class="ellipsis">${esc(t.title)}</b><small class="ellipsis">${esc([t.artist, t.album].filter(Boolean).join(' • '))}</small></span><span class="sr-d">${fmtDur(t.duration)}</span></div>`).join('')}</div>`
+        : '<p class="muted">No songs match.</p>'}`;
+    const v = view();
+    const ar = $('#srArtists', v);
+    if (ar) {
+      ar.onclick = (e) => { const c = e.target.closest('[data-artist]'); if (c) go(`artist:${c.dataset.artist}`); };
+      ar.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.artist) go(`artist:${e.target.dataset.artist}`); };
+    }
+    if ($('#srAlbums', v)) bindAlbumCards($('#srAlbums', v));
+    bindRoutes(v);
+    const sg = $('#srSongs', v);
+    if (sg) {
+      const play = (e) => { const r = e.target.closest('[data-si]'); if (!r) return; const t = songs[+r.dataset.si]; playAlbum(t.album_id, 'play', { startPath: t.path }); };
+      sg.onclick = play;
+      sg.onkeydown = (e) => { if (e.key === 'Enter') play(e); };
+    }
+    observeArt(v);
+  };
+  input.oninput = debounce((e) => { S.q = e.target.value; draw(); }, 150);
+  draw();
+  input.focus();
+  if (!S.tracks) {
+    call('library_tracks').then((list) => { S.tracks = list; }).catch(() => { S.tracks = []; }).then(() => { if (S.route === 'search') draw(); });
+  }
+}
+
+// Every Plex playlist (the bottom bar's Playlists; the sidebar lists them itself).
+function viewPlaylists() {
+  topbar({ icon: 'playlist', title: 'Playlists', actions: `<button class="btn" id="plNew">${ic('plus')}New playlist</button>` });
+  $('#plNew').onclick = newPlaylistHint;
+  // No server: the downloaded ones.
+  const offline = !S.plexPlaylists?.length && OFF.playlists.length > 0;
+  const pls = offline ? OFF.playlists : S.plexPlaylists || [];
+  if (!pls.length) {
+    if (S.settings?.plex?.server_url) emptyState('playlist', 'No playlists yet', 'Playlists you make in Plex, or here from albums, show up here.', 'New playlist', newPlaylistHint);
+    else emptyState('plex', 'Connect Plex', 'Your playlists come from your Plex server.', 'Connect Plex', () => go('plex'));
+    return;
+  }
+  view().innerHTML = `${offline ? '<p class="muted" style="margin:0 0 16px">Plex can\'t be reached: these are your downloaded playlists, which play from this device.</p>' : ''}
+    ${playlistCards(pls)}`;
+  bindRoutes(view());
+}
+// Playlist cards (Playlists, Library's Downloaded); a downloaded one has a mark on its cover.
+function playlistCards(pls, sub = (p) => `${plural(p.count, 'track')} • ${fmtLong(p.duration)}`) {
+  return `<div class="hcards">${pls.map((p) => `<div class="hcard" data-route="playlist:${esc(p.key)}" data-pl="${esc(p.key)}" tabindex="0"><div class="tile"${bgArt(p.art_url)}>${p.art_url ? '' : ic('playlist')}${offlineOf(p.key) ? `<span class="dl-badge" title="Downloaded">${ic('download')}</span>` : ''}</div><div style="min-width:0"><b class="ellipsis">${esc(p.title)}</b><span>${sub(p)}</span></div></div>`).join('')}</div>`;
+}
+function bindRoutes(root) {
+  $$('[data-route]', root).forEach((el) => {
+    el.onclick = () => go(el.dataset.route);
+    el.onkeydown = (e) => { if (e.key === 'Enter') go(el.dataset.route); };
+  });
+}
+

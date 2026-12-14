@@ -1,0 +1,484 @@
+'use strict';
+/* Plex Hub UI — plain JS talking to the Rust backend through Tauri commands. */
+
+const TAURI = window.__TAURI__;
+const invoke = (cmd, args = {}) => TAURI.core.invoke(cmd, args);
+const listen = (ev, cb) => TAURI.event.listen(ev, cb);
+
+/* The same page runs in the Windows app and the Android app. On Android there's no library folder,
+   import, devices, cleanup or ffmpeg (a phone can't reach the NAS share): the library is browsed in
+   Plex, and those pages and buttons are hidden (class "desktop-only", or left out of menus). */
+const IS_ANDROID = /\bAndroid\b/i.test(navigator.userAgent);
+document.documentElement.classList.toggle('android', IS_ANDROID);
+/* Android draws the page edge to edge, under see-through status and navigation bars (and a camera
+   cutout), so each screen's own colours run beneath them. The app (MainActivity.kt) gives how far
+   they reach in, read here at start and sent again when that changes (turning the phone, the
+   keyboard). The page keeps its controls clear of them with --sat, --sab, --sal and --sar (top,
+   bottom, left, right), which are 0 on Windows. */
+function setSystemBars(b) {
+  const r = document.documentElement.style;
+  for (const [v, side] of [['--sat', 'top'], ['--sab', 'bottom'], ['--sal', 'left'], ['--sar', 'right']]) {
+    r.setProperty(v, `${Math.max(0, Number(b?.[side]) || 0)}px`);
+  }
+}
+window.plexHubInsets = setSystemBars;
+try { if (window.PlexHubBars) setSystemBars(JSON.parse(window.PlexHubBars.insets())); } catch { /* not in the Android app */ }
+
+/* ---------- customizing (the Customize page) ----------
+   The look and layout the user picks: colours, the full-screen player's buttons, the menu, Home, the
+   start page and the size of album covers. Kept on this device and applied at start and on change. */
+const CUSTOM_DEFAULTS = {
+  accent: '#2f6fed', // buttons, selections and highlights
+  base: 'dark', // background: 'dark', 'black' (OLED), 'dim' (softer) or 'tint' (tinted with the accent)
+  npColor: 'cover', // full-screen player: 'cover' (colour from each cover), 'accent', 'plain' or 'black'
+  glass: 'off', // the top bar, menu and player bar: 'off' (solid), or 'black' or 'clear' glass the page scrolls under
+  // Getting around: 'side' (the sidebar; on a phone the menu behind ☰) or 'bar' (a bar of buttons
+  // floating along the bottom, ☰ still opening the menu). The bar's buttons in order, each shown or
+  // not (see BAR_ITEMS), their size and whether their names show under them.
+  navStyle: 'side',
+  bar: [
+    { id: 'home', on: true }, { id: 'library', on: true }, { id: 'albums', on: true }, { id: 'artists', on: true }, { id: 'tracks', on: false },
+    { id: 'playlists', on: true }, { id: 'downloads', on: false }, { id: 'friends', on: false }, { id: 'stats', on: false }, { id: 'nowplaying', on: false }, { id: 'plex', on: false }, { id: 'import', on: false },
+    { id: 'cleanup', on: false }, { id: 'customize', on: false }, { id: 'settings', on: true }, { id: 'menu', on: false },
+  ],
+  barSize: 'm',
+  barLabels: true,
+  // The bottom bar and the player above it: 'round' (pill-shaped) or 'soft' (rounded squares).
+  barShape: 'round',
+  // The library pages (Library, Albums, Artists, genres...): 'covers' (a grid) or 'list' (rows).
+  libView: 'covers',
+  // The Library page: its banner (how many songs) and its tiles, shown or not, in order (LIB_CATS).
+  libHero: true,
+  lib: ['artists', 'albums', 'tracks', 'genres', 'playlists', 'compilations', 'years', 'moods', 'styles', 'downloaded'].map((id) => ({ id, on: true })),
+  // The player bar's play button: 'round' (white circle) or 'plain' (an outline, like Next).
+  playBtn: 'round',
+  lyrTuck: true, // full-screen player: tuck the title and buttons away while lyrics play (npTuck)
+  npTabs: true, // full-screen player: the tabs along the bottom (off: the player takes their room)
+  covers: 'm', // album cover size: 's', 'm' or 'l'
+  start: 'home', // the page shown at start
+  // The full-screen player's buttons in order, each beside the controls ('row'), a tab along the
+  // bottom ('tab'), between the times under the progress bar ('bar', the format), in the top right
+  // corner ('top', Lyrics) or hidden ('off'). See NP_ITEMS.
+  np: [
+    { id: 'like', at: 'row' }, { id: 'format', at: 'row' }, { id: 'cast', at: 'row' }, { id: 'output', at: 'row' },
+    { id: 'playlist', at: 'row' }, { id: 'dj', at: 'row' }, { id: 'volume', at: 'row' },
+    { id: 'history', at: 'tab' }, { id: 'queue', at: 'tab' }, { id: 'lyrics', at: 'tab' }, { id: 'related', at: 'tab' },
+  ],
+  nav: [], // menu entries hidden from the sidebar
+  // Home's sections, top to bottom (HOME_SECTIONS), each shown or not, and each with its own layout
+  // if it's been changed (HOME_LOOK has the usual one): look 'row' (scrolls sideways) or 'grid';
+  // card 'cover' (big pictures) or 'list' (a small picture beside the name); rows; cols (0: as many
+  // as fit); and title, a name of your own ('' for the usual one).
+  home: ['heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'favArtists', 'again', 'most', 'rated', 'rediscover', 'downloaded', 'shortcuts']
+    .map((id) => ({ id, on: ['heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'shortcuts'].includes(id) })),
+  // The bars in the colours of the cover of the song playing (glassTint): 'off', 'player' (the player
+  // bar only) or 'all' (the top bar, menu and bottom bar too).
+  glassTint: 'off',
+  // Home's banner (an image, GIF or video of your own; BANNER): shown, its height, and which part
+  // of it shows when it's cropped.
+  banner: false,
+  bannerH: 40, // its height, as a share of the screen's (%): BANNER_H's range
+  bannerPos: 'center',
+  // A playlist's page (viewPlaylist): behind it, 'blur' (its cover blurred across the top, fading
+  // into the page), 'wash' (blurred behind the whole page), 'fade' (a colour from the cover, fading
+  // down) or 'plain'; and the colour of its glass buttons and song list: 'art' (from the cover),
+  // 'clear', 'dark' or a #rrggbb colour.
+  plBg: 'blur',
+  plGlass: 'art',
+};
+const CUSTOM_CHOICES = { base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
+const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
+function loadCustom() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('mh-custom') || '{}') || {}; } catch { /* defaults */ }
+  const d = structuredClone(CUSTOM_DEFAULTS);
+  const c = { ...d };
+  if (/^#[0-9a-f]{6}$/i.test(saved.accent || '')) c.accent = saved.accent.toLowerCase();
+  for (const [k, ok] of Object.entries(CUSTOM_CHOICES)) if (ok.includes(saved[k])) c[k] = saved[k];
+  if (typeof saved.lyrTuck === 'boolean') c.lyrTuck = saved.lyrTuck;
+  if (typeof saved.npTabs === 'boolean') c.npTabs = saved.npTabs;
+  if (typeof saved.barLabels === 'boolean') c.barLabels = saved.barLabels;
+  if (saved.glassTint === true) c.glassTint = 'all'; // (0.3.45 had it on or off, for every bar)
+  if (typeof saved.banner === 'boolean') c.banner = saved.banner;
+  if (Number.isFinite(saved.bannerH)) c.bannerH = Math.round(Math.min(BANNER_H.max, Math.max(BANNER_H.min, saved.bannerH)));
+  else if (saved.bannerSize) c.bannerH = { s: 30, m: 40, l: 56 }[saved.bannerSize] || 40; // (0.3.47 and before: three sizes)
+  // Lists keep their saved order; entries that no longer exist go, new ones (added in an update) join
+  // just before the entry they come before by default (History before Up next), or at the end.
+  const merge = (list, def, check) => {
+    const out = (Array.isArray(list) ? list : []).filter((x) => x && def.some((y) => y.id === x.id) && check(x));
+    for (let i = def.length - 1; i >= 0; i--) {
+      if (out.some((x) => x.id === def[i].id)) continue;
+      const at = i + 1 < def.length ? out.findIndex((x) => x.id === def[i + 1].id) : -1;
+      if (at >= 0) out.splice(at, 0, def[i]); else out.push(def[i]);
+    }
+    return out.map((x) => ({ ...x }));
+  };
+  c.np = merge(saved.np, d.np, (x) => ['row', 'tab', 'bar', 'top', 'off'].includes(x.at));
+  c.home = merge(saved.home, d.home, (x) => typeof x.on === 'boolean').map(homeLookClean);
+  c.bar = merge(saved.bar, d.bar, (x) => typeof x.on === 'boolean');
+  // Downloads (new in 0.3.56) and Friends (0.3.58) start on the bar for a bar set up before them.
+  for (const id of ['downloads', 'friends']) if (Array.isArray(saved.bar) && !saved.bar.some((x) => x?.id === id)) c.bar.find((x) => x.id === id).on = true;
+  c.lib = merge(saved.lib, d.lib, (x) => typeof x.on === 'boolean');
+  if (typeof saved.libHero === 'boolean') c.libHero = saved.libHero;
+  if (['art', 'clear', 'dark'].includes(saved.plGlass) || /^#[0-9a-f]{6}$/i.test(saved.plGlass || '')) c.plGlass = saved.plGlass.toLowerCase();
+  c.nav = Array.isArray(saved.nav) ? saved.nav.filter((x) => typeof x === 'string') : [];
+  return c;
+}
+// A Home section's saved layout, with anything that isn't a layout left out (so the usual one shows).
+function homeLookClean(x) {
+  const o = { id: x.id, on: x.on };
+  if (['row', 'grid'].includes(x.look)) o.look = x.look;
+  if (['cover', 'list'].includes(x.card)) o.card = x.card;
+  if (Number.isInteger(x.rows) && x.rows >= 1 && x.rows <= 6) o.rows = x.rows;
+  if (Number.isInteger(x.cols) && x.cols >= 0 && x.cols <= 6) o.cols = x.cols;
+  if (Number.isFinite(x.size) && x.size >= 0.5 && x.size <= 2 && Math.abs(x.size - 1) > 0.001) o.size = Math.round(x.size * 100) / 100;
+  if (Number.isFinite(x.wide) && x.wide >= 0.5 && x.wide <= 2.5 && Math.abs(x.wide - 1) > 0.001) o.wide = Math.round(x.wide * 100) / 100;
+  if (typeof x.title === 'string' && x.title.trim()) o.title = x.title.trim().slice(0, 60);
+  return o;
+}
+let CUSTOM = loadCustom();
+function saveCustom() {
+  try { localStorage.setItem('mh-custom', JSON.stringify(CUSTOM)); } catch { /* kept for this session */ }
+}
+// [hue 0..360, saturation 0..100, lightness 0..100] of a #rrggbb colour.
+// (Here rather than with the visualizers that also use it: the colours are set as the page loads,
+// before the later files are read.)
+function rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (!d) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
+}
+function hexHsl(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const [h, s, l] = rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255);
+  return [Math.round(h), Math.round(s * 100), Math.round(l * 100)];
+}
+// The accent and background colours as CSS variables (styles.css uses --blue for the accent).
+function applyCustom() {
+  const r = document.documentElement;
+  const [h, s, l] = hexHsl(CUSTOM.accent);
+  const set = (k, v) => r.style.setProperty(k, v);
+  set('--blue', CUSTOM.accent);
+  set('--blue-hi', `hsl(${h} ${s}% ${Math.min(l + 9, 88)}%)`);
+  set('--blue-soft', `hsl(${h} ${s}% ${l}% / .2)`);
+  set('--blue-text', `hsl(${h} ${Math.min(s, 100)}% ${Math.max(l + 26, 80)}%)`);
+  // bg, side, surface, surface-2, hover, active, line, line-2, dock, panel, modal, menu, btn-hover
+  const shades = {
+    dark: ['#0b0b0c', '#0b0b0c', '#141416', '#1c1c1f', '#18181a', '#242427', '#222225', '#323236', '#0d0d0e', '#111113', '#161618', '#1c1c1ef5', '#2a2a2e'],
+    black: ['#000000', '#000000', '#0f0f11', '#18181b', '#121214', '#1f1f22', '#1b1b1e', '#2b2b2f', '#040405', '#09090a', '#111113', '#151517f5', '#232327'],
+    dim: ['#1a1a1d', '#161619', '#242428', '#2d2d32', '#27272b', '#34343a', '#303035', '#404046', '#1d1d20', '#202024', '#26262a', '#2a2a2ff5', '#38383e'],
+  };
+  const ts = Math.min(s, 28);
+  const tint = (L, sat = ts, a = '') => `hsl(${h} ${sat}% ${L}%${a})`;
+  const v = shades[CUSTOM.base] || [tint(6), tint(6), tint(10), tint(14, ts * 0.85), tint(9), tint(17, ts * 0.8), tint(15, ts * 0.7), tint(22, ts * 0.6), tint(7), tint(8), tint(10), tint(13, ts, ' / .96'), tint(19, ts * 0.8)];
+  ['--bg', '--side', '--surface', '--surface-2', '--hover', '--active', '--line', '--line-2', '--dock', '--panel', '--modal', '--menu', '--btn-hover'].forEach((k, i) => set(k, v[i]));
+  r.classList.remove('cov-s', 'cov-l');
+  if (CUSTOM.covers !== 'm') r.classList.add(`cov-${CUSTOM.covers}`);
+  r.classList.remove('glass', 'glass-black', 'glass-clear');
+  if (CUSTOM.glass !== 'off') r.classList.add('glass', `glass-${CUSTOM.glass}`);
+  r.classList.toggle('nav-bar', CUSTOM.navStyle === 'bar');
+  r.classList.toggle('lib-list', CUSTOM.libView === 'list');
+  r.classList.toggle('play-plain', CUSTOM.playBtn === 'plain');
+  r.classList.toggle('bars-soft', CUSTOM.barShape === 'soft');
+}
+applyCustom();
+// The top bar's, player bar's and bottom bar's heights (--tb-h, --dock-h, --bar-h): with glass the
+// page runs on under the first two, and the bottom bar floats over it; it starts and ends clear of
+// them. And the bottom bar's width (--bar-w), which the player above it takes.
+if (window.ResizeObserver) {
+  const tb = document.getElementById('topbar');
+  const dock = document.getElementById('dock');
+  const bar = document.getElementById('navbar');
+  const ro = new ResizeObserver(() => {
+    const r = document.documentElement.style;
+    r.setProperty('--tb-h', `${tb.offsetHeight}px`);
+    r.setProperty('--dock-h', `${dock.offsetHeight}px`);
+    r.setProperty('--bar-h', `${bar.offsetHeight}px`);
+    if (bar.offsetWidth) r.setProperty('--bar-w', `${bar.offsetWidth}px`); else r.removeProperty('--bar-w');
+  });
+  ro.observe(tb);
+  ro.observe(dock);
+  ro.observe(bar);
+}
+// Phone-sized window: the sidebar slides in, the player bar is a mini player, tables lose columns.
+const NARROW_MQ = matchMedia('(max-width: 760px)');
+const NARROW = () => NARROW_MQ.matches;
+
+const S = {
+  // source: where the library pages come from: 'local' (the scanned folder), 'plex', or 'none'.
+  source: 'none',
+  settings: null, profiles: [], albums: [], albumById: new Map(), tracks: null,
+  art: new Map(), q: '', chip: 'all', sel: new Set(), devices: [], devCfg: {},
+  importGroups: [], plexPlaylists: null, report: null, route: 'home',
+  modal: null, drawer: null, menu: null, io: null, job: null, jobLabel: '', running: false,
+  gridSource: null, tsort: { key: 'title', dir: 1 }, onScroll: null,
+};
+// Playlists downloaded to play offline (core/src/offline.rs): files: song key -> its saved file (the
+// player plays that instead of streaming); playlists: what's kept; busy: the playlist downloading
+// now; progress: how far it is ({ key, done, total }).
+const OFF = { files: new Map(), playlists: [], size: 0, busy: '', progress: null };
+
+/* ---------- helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+const view = () => $('#view');
+
+function fmtBytes(n) {
+  if (!n) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${n.toFixed(n >= 100 || i === 0 ? 0 : 1)} ${u[i]}`;
+}
+function fmtDur(s) {
+  s = Math.round(s || 0);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+}
+function fmtLong(s) {
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+function fmtAgo(ts) {
+  if (!ts) return 'never';
+  const d = Date.now() / 1000 - ts;
+  if (d < 90) return 'just now';
+  if (d < 3600) return `${Math.round(d / 60)} min ago`;
+  if (d < 86400) return `${Math.round(d / 3600)} h ago`;
+  return new Date(ts * 1000).toLocaleDateString();
+}
+// Surround layouts by channel count ('' for stereo).
+const layoutName = (n) => ({ 1: 'mono', 3: '2.1', 4: '4.0', 5: '5.0', 6: '5.1', 7: '6.1', 8: '7.1' })[n] || (n > 8 ? `${n} ch` : '');
+function fmtFormat(t) {
+  const c = (t.codec || '?').toUpperCase();
+  const lay = t.channels > 2 ? ` ${layoutName(t.channels)}` : '';
+  if (t.sample_rate && ['FLAC', 'ALAC', 'WAV', 'AIFF'].includes(c)) {
+    const k = t.sample_rate / 1000;
+    return `${c} ${Number.isInteger(k) ? k : k.toFixed(1)}/${t.bit_depth || 16}${lay}`;
+  }
+  if (t.bitrate) return `${c} ${t.bitrate} kbps${lay}`;
+  return c + lay;
+}
+const isHires = (t) => ['flac', 'alac', 'wav', 'aiff'].includes((t.codec || '').toLowerCase()) && ((t.bit_depth || 0) > 16 || (t.sample_rate || 0) > 48000);
+function relToLib(p) {
+  const root = (S.settings?.library_path || '').replace(/[\\/]+$/, '');
+  if (root && p.toLowerCase().startsWith(root.toLowerCase())) return p.slice(root.length).replace(/^[\\/]/, '');
+  return p;
+}
+function debounce(fn, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+// action: optional { label, run } shown as a button in the toast (e.g. Undo).
+function toast(msg, kind = 'info', ms = 4500, action = null) {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-act';
+    b.textContent = action.label;
+    b.onclick = (e) => { e.stopPropagation(); el.remove(); action.run(); };
+    el.append(b);
+  }
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), ms);
+  el.onclick = () => el.remove();
+}
+async function call(cmd, args = {}, opts = {}) {
+  try {
+    return await invoke(cmd, args);
+  } catch (e) {
+    if (!opts.quiet) toast(String(e), 'error', 9000);
+    throw e;
+  }
+}
+async function saveSettings(mutate) {
+  const s = structuredClone(S.settings);
+  mutate(s);
+  S.settings = await call('save_settings', { settings: s });
+  return S.settings;
+}
+const pickFolder = (title) => call('pick_folder', { title });
+
+/* ---------- icons ---------- */
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  library: '<path d="M5 4v16M9.5 4v16"/><path d="m14 4.6 5 14.8"/>',
+  tag: '<path d="M3.5 12V4.5a1 1 0 0 1 1-1H12l8.5 8.5-8.5 8.5z"/><circle cx="8" cy="8" r="1.5"/>',
+  layers: '<path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>',
+  smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2a4.5 4.5 0 0 0 7 0"/><path d="M9.2 9.6h.01M14.8 9.6h.01" stroke-width="2.4"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  stack: '<rect x="7.5" y="7.5" width="13" height="13" rx="1.5"/><path d="M4 16.5V5.5A1.5 1.5 0 0 1 5.5 4h11"/>',
+  download: '<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5"/><path d="M5 19.5h14"/>',
+  grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.6"/>',
+  album: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 6.5A5.5 5.5 0 0 0 6.5 12"/>',
+  artist: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7"/>',
+  tracks: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  playlist: '<path d="M4 6h11M4 11h11M4 16h6"/><path d="M19 9v8"/><circle cx="17" cy="17.5" r="2"/>',
+  device: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><circle cx="12" cy="15" r="3"/><path d="M9.5 6.5h5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  import: '<path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/>',
+  cleanup: '<path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.8 1.7 1.7.8-1.7.8L19 20l-.8-1.7-1.7-.8 1.7-.8z"/>',
+  plex: '<path d="M8 4h4l5 8-5 8H8l5-8z"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  fwd: '<path d="m9 18 6-6-6-6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
+  video: '<rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="m15.5 10.5 6-3.5v10l-6-3.5z"/>',
+  trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
+  eject: '<path d="M5 15h14L12 6z"/><path d="M5 19h14"/>',
+  sync: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  up: '<path d="m6 15 6-6 6 6"/>',
+  play: '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/>',
+  pause: '<rect x="6.5" y="4.5" width="4" height="15" rx="1.2" fill="currentColor"/><rect x="13.5" y="4.5" width="4" height="15" rx="1.2" fill="currentColor"/>',
+  prev: '<path d="M18 6v12l-9-6z"/><path d="M6 6v12"/>',
+  next: '<path d="M6 6v12l9-6z"/><path d="M18 6v12"/>',
+  shuffle: '<path d="M3 7h3.5a4 4 0 0 1 3.3 1.7l4.4 6.6a4 4 0 0 0 3.3 1.7H21"/><path d="M3 17h3.5a4 4 0 0 0 3.3-1.7M14.2 8.7A4 4 0 0 1 17.5 7H21"/><path d="m18 4 3 3-3 3M18 14l3 3-3 3"/>',
+  repeat: '<path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="m17 3 3 3-3 3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/><path d="m7 21-3-3 3-3"/>',
+  repeat1: '<path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="m17 3 3 3-3 3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/><path d="m7 21-3-3 3-3"/><path d="M11 10.5l1.5-1v5"/>',
+  heart: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/>',
+  star: '<path d="M12 3.6l2.6 5.3 5.8.85-4.2 4.1 1 5.8L12 16.9l-5.2 2.75 1-5.8-4.2-4.1 5.8-.85z"/>',
+  pin: '<path d="M9 3.5h6l-1 5.5 3.5 3v2h-11v-2L10 9z"/><path d="M12 14v6.5"/>',
+  minus: '<path d="M5 12h14"/>',
+  chart: '<path d="M5 20v-8M10 20V5M15 20v-6M20 20V9"/>',
+  sparkle: '<path d="M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9-1.9 5.6-1.9-5.6-5.6-1.9 5.6-1.9z"/><path d="M19 15.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
+  eq: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
+  wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 15.9a5 5 0 0 1 6.8 0"/><path d="M12 19.5h.01" stroke-width="2.6"/>',
+  right: '<path d="m9 5 7 7-7 7"/>',
+  levels: '<path d="M5 20v-6M10 20V6M15 20v-9M20 20V9"/>',
+  dj: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="7" rx="1.5"/><rect x="16.5" y="14" width="4.5" height="7" rx="1.5"/>',
+  queue: '<path d="M4 6h12M4 11h12M4 16h7"/><path d="M15 14.5v6l4.5-3z"/>',
+  output: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  cast: '<path d="M3 8.5V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4"/><path d="M3.2 19.8h.1"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/>',
+  moreV: '<path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3.2"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+  speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/>',
+  volume: '<path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  collapse: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+  viz: '<path d="M4 20v-5M8 20V9M12 20V4M16 20v-8M20 20v-3"/>',
+  lyrics: '<path d="M5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 4v-4A1.5 1.5 0 0 1 4 14.5v-9A1.5 1.5 0 0 1 5.5 4z"/><path d="M8 8.5h8M8 12h5"/>',
+  playlistAdd: '<path d="M4 6h12M4 11h12M4 16h7"/><path d="M18 13v8M14 17h8"/>',
+  related: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>',
+  history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-1.9 2-1.9h2a4 4 0 0 0 4-4C21 6.5 17 3 12 3z"/><circle cx="7.5" cy="11.5" r="1.2"/><circle cx="10" cy="7.5" r="1.2"/><circle cx="14.5" cy="7.5" r="1.2"/>',
+  share: '<path d="M12 15V3m0 0L7 8m5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 4.7a3.5 3.5 0 0 1 0 6.6M17.5 14.2A6.5 6.5 0 0 1 21.5 20"/>',
+  grip: '<path d="M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01"/>',
+};
+const ic = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+// Style attribute showing an image as a tile's cover ('' when there's no image).
+const bgArt = (url) => (url ? ` style="background-image:url('${esc(url)}')"` : '');
+
+/* ---------- overlays ---------- */
+function closeModal() {
+  if (S.modal) { S.modal.forEach((e) => e.remove()); S.modal = null; }
+  if (S.onModalClose) { const f = S.onModalClose; S.onModalClose = null; f(); }
+}
+function modal(title, body, foot = '', wide = false) {
+  closeModal();
+  const scrim = document.createElement('div');
+  scrim.className = 'scrim modal-scrim';
+  scrim.onclick = closeModal;
+  const m = document.createElement('div');
+  m.className = `modal${wide ? ' wide' : ''}`;
+  m.setAttribute('role', 'dialog');
+  m.innerHTML = `<div class="modal-head"><h2>${esc(title)}</h2><button class="x" data-close aria-label="Close">×</button></div>
+    <div class="modal-body">${body}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ''}`;
+  $$('[data-close]', m).forEach((b) => (b.onclick = closeModal));
+  document.body.append(scrim, m);
+  S.modal = [scrim, m];
+  return m;
+}
+function closeDrawer() {
+  if (S.drawer) { S.drawer.forEach((e) => e.remove()); S.drawer = null; }
+}
+function drawer(html) {
+  closeDrawer();
+  const scrim = document.createElement('div');
+  scrim.className = 'scrim';
+  scrim.onclick = closeDrawer;
+  const d = document.createElement('div');
+  d.className = 'drawer';
+  d.setAttribute('role', 'dialog');
+  d.innerHTML = html;
+  $$('[data-close]', d).forEach((b) => (b.onclick = closeDrawer));
+  document.body.append(scrim, d);
+  S.drawer = [scrim, d];
+  return d;
+}
+function closeMenu() {
+  if (S.menu) { S.menu.el.remove(); S.menu.onClose?.(); S.menu = null; }
+}
+/* items: [{icon, label, run}] or '-' for a divider */
+function contextMenu(x, y, items, onClose) {
+  closeMenu();
+  const el = document.createElement('div');
+  el.className = 'ctx-menu';
+  el.setAttribute('role', 'menu');
+  // Items: '-' a line, { head } a small heading, { icon, label, hint?, run } a choice (hint: a
+  // second, smaller line saying what it does).
+  el.innerHTML = items.map((it, i) => (it === '-' ? '<hr>' : it.head ? `<div class="ctx-head">${esc(it.head)}</div>`
+    : `<button role="menuitem" data-i="${i}">${ic(it.icon)}${it.hint ? `<span class="ctx-two"><span>${esc(it.label)}</span><small>${esc(it.hint)}</small></span>` : esc(it.label)}</button>`)).join('');
+  document.body.append(el);
+  const r = el.getBoundingClientRect();
+  el.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
+  el.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
+  $$('button', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; closeMenu(); it.run(); }));
+  S.menu = { el, onClose };
+  // Focus starts on the item marked current (e.g. the chosen setting), else the first. (Not on a
+  // touch screen, where the focused item would look already chosen.)
+  const cur = items.findIndex((it) => it.current);
+  if (!matchMedia('(hover: none)').matches) (cur >= 0 ? $(`button[data-i="${cur}"]`, el) : $('button', el))?.focus();
+}
+document.addEventListener('mousedown', (e) => { if (S.menu && !S.menu.el.contains(e.target)) closeMenu(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (S.menu) closeMenu();
+  else if (S.modal) closeModal();
+  else if (S.drawer) closeDrawer();
+  else if (NP.open) { if ($('#npScroll')?.scrollTop > 40) npShowQueue(false); else closeNowPlaying(); }
+});
+window.addEventListener('blur', closeMenu);
+
+// Phones: the sidebar slides in over the page (the ☰ button in the top bar).
+function toggleNav(open = !document.body.classList.contains('nav-open')) {
+  document.body.classList.toggle('nav-open', open);
+}
+$('#navScrim').onclick = () => toggleNav(false);
+// Android's back button or gesture (MainActivity.kt asks this first): close whatever is on top, else
+// go back a page. False when there's nothing left, and the app then goes to the background.
+window.plexHubBack = () => {
+  if (S.menu) closeMenu();
+  else if (S.modal) closeModal();
+  else if ($('.hb-adjust')) bannerAdjustDone();
+  else if (document.body.classList.contains('nav-open')) toggleNav(false);
+  else if (S.drawer) closeDrawer();
+  else if (NP.open) { if ($('#npScroll')?.scrollTop > 40) npShowQueue(false); else closeNowPlaying(); }
+  else if (R.idx > 0) back();
+  else return false;
+  return true;
+};
+

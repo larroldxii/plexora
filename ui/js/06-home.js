@@ -1,0 +1,1185 @@
+'use strict';
+/* Plex Hub's page, part 6 of 15 (index.html loads them in order): library data, album art, favourites and Home. */
+/* ---------- data ---------- */
+async function loadAlbums() {
+  S.source = await invoke('library_source').catch(() => 'none');
+  S.albums = S.source === 'none' ? [] : await call('library_albums', {}, { quiet: true }).catch(() => []);
+  S.albumById = new Map(S.albums.map((a) => [a.id, a]));
+  for (const id of [...S.sel]) if (!S.albumById.has(id)) S.sel.delete(id);
+  S.tracks = null;
+}
+async function loadDevices() {
+  S.devices = await call('list_devices', {}, { quiet: true }).catch(() => []);
+}
+/* ---------- the newest albums ("Recently added") ----------
+   A library browsed in Plex: Plex's own dates. A library folder (Windows) with Plex set up too: as
+   Plex added them, like Plex (its order fetched now and then: plex_recent_albums), and above them
+   any album newer than anything Plex has (copied in, not scanned by Plex yet). Without Plex: when
+   each came into the folder (library.rs, Track::added_at). */
+const PLEX_RECENT = { list: null, at: 0, busy: false };
+function plexRecent() {
+  const plex = S.settings?.plex || {};
+  if (S.source !== 'local' || !plex.section_key || !plex.server_url) return null;
+  if (!PLEX_RECENT.busy && Date.now() - PLEX_RECENT.at > 5 * 60000) {
+    PLEX_RECENT.busy = true;
+    invoke('plex_recent_albums')
+      .then((list) => {
+        const changed = JSON.stringify(list) !== JSON.stringify(PLEX_RECENT.list);
+        PLEX_RECENT.list = list;
+        if (changed && S.route === 'home' && !S.drawer && !S.modal) go('home', false);
+      })
+      .catch(() => {}) // (Plex not reached: the folder's own order meanwhile)
+      .finally(() => { PLEX_RECENT.at = Date.now(); PLEX_RECENT.busy = false; });
+  }
+  return PLEX_RECENT.list;
+}
+function recentAlbums(n) {
+  const byFolder = [...S.albums].sort((a, b) => b.added - a.added);
+  const plex = plexRecent();
+  if (!plex?.length) return byFolder.slice(0, n);
+  const top = plex[0].added;
+  const inPlex = new Set(plex.map((r) => r.id));
+  const fresh = byFolder.filter((a) => !inPlex.has(a.id) && a.added > top);
+  const ordered = plex.map((r) => S.albumById.get(r.id)).filter(Boolean);
+  const rest = byFolder.filter((a) => !inPlex.has(a.id) && a.added <= top);
+  return [...fresh, ...ordered, ...rest].slice(0, n);
+}
+async function loadPlaylists() {
+  if (!S.settings?.plex?.server_url) { S.plexPlaylists = null; return; }
+  S.plexPlaylists = await invoke('plex_playlists').catch(() => null);
+}
+
+/* ---------- downloaded playlists (offline) ----------
+   A playlist's Download saves its songs on this device (the original files, or MP3 320 to save
+   room); they then play from there, never streamed, and the playlist's page and the player work
+   with no connection. Download again to bring it up to date. */
+async function loadOffline() {
+  try {
+    const s = await invoke('offline_state');
+    OFF.files = new Map(Object.entries(s.files || {}));
+    OFF.playlists = s.playlists || [];
+    OFF.size = s.size || 0;
+    if (!OFF.busy) OFF.busy = s.busy || '';
+  } catch { /* nothing kept */ }
+}
+const offlineOf = (key) => OFF.playlists.find((x) => x.key === key);
+listen('offline', (e) => {
+  const m = e.payload || {};
+  if (m.finished) return;
+  OFF.busy = m.key;
+  OFF.progress = m;
+  paintDl();
+  if (S.route === BAR_ROUTE.downloads && !S.menu) browseDownloaded();
+});
+// The playlist page's Download button: what it shows now.
+function dlState(key) {
+  const k = offlineOf(key);
+  if (OFF.busy === key) {
+    const pr = OFF.progress?.key === key ? OFF.progress : null;
+    return { icon: 'download', busy: true, text: pr?.total ? `Downloading ${pr.done} of ${pr.total}` : 'Downloading…', short: pr?.total ? `${pr.done}/${pr.total}` : '…' };
+  }
+  if (k) return { icon: 'check', text: k.complete ? 'Downloaded' : `Downloaded ${k.saved} of ${k.count}` };
+  return { icon: 'download', text: 'Download' };
+}
+// A round button beside Play: the icon (and the count while it downloads), the words as its name.
+function paintDl() {
+  const b = $('#plDl');
+  if (!b) return;
+  const st = dlState(b.dataset.key);
+  b.innerHTML = `${ic(st.icon)}${st.busy ? `<span>${st.short}</span>` : ''}`;
+  b.title = st.text;
+  b.setAttribute('aria-label', st.text);
+  b.classList.toggle('busy', !!st.busy);
+  b.classList.toggle('on', !!offlineOf(b.dataset.key));
+}
+function dlMenu(anchor, p) {
+  const r = anchor.getBoundingClientRect();
+  const k = offlineOf(p.key);
+  const items = OFF.busy === p.key ? [{ icon: 'stop', label: 'Stop downloading', hint: 'The songs saved so far stay', run: () => invoke('offline_cancel') }]
+    : k ? [
+      { head: k.complete ? `On this device: ${fmtBytes(k.size)}` : `${k.saved} of ${k.count} songs on this device`, },
+      { icon: 'sync', label: k.complete ? 'Update the download' : 'Finish the download', hint: 'Fetches songs added since, and drops ones taken out', run: () => downloadPlaylist(p, k.quality) },
+      { icon: 'x', label: 'Remove the download', hint: `Frees ${fmtBytes(k.size)}; it streams again`, run: () => removeDownload(p) },
+    ] : [
+      { head: 'Download to play offline' },
+      { icon: 'download', label: 'Original quality', hint: 'The files as they are in Plex; lossless ones are big (about 30 MB a song)', run: () => downloadPlaylist(p, 'original') },
+      { icon: 'download', label: 'MP3 320', hint: 'Smaller (about 10 MB a song)', run: () => downloadPlaylist(p, 'mp3') },
+    ];
+  contextMenu(Math.max(8, r.right - 280), r.bottom + 6, items);
+}
+// quiet: a favourite kept downloaded by itself (no word unless something goes wrong).
+async function downloadPlaylist(p, quality, { quiet = false } = {}) {
+  if (OFF.busy) { if (!quiet) toast('Another playlist is downloading. Wait for it to finish, or stop it.', 'warn'); return; }
+  OFF.busy = p.key;
+  OFF.progress = { key: p.key, done: 0, total: p.count || 0 };
+  paintDl();
+  if (S.route === BAR_ROUTE.downloads) browseDownloaded();
+  if (IS_ANDROID && !quiet) toast(`Downloading "${p.title}". Keep Plex Hub open, or music playing, until it's done.`, 'info', 6000);
+  try {
+    const r = await invoke('offline_download', { key: p.key, title: p.title, artUrl: p.art_url || '', quality });
+    if (r.cancelled) toast(`Stopped downloading "${p.title}". The songs saved so far play offline.`);
+    else if (r.failed) toast(`"${p.title}": ${plural(r.failed, 'song')} couldn't be downloaded (the rest play offline). ${r.error}`, 'warn', 10000, { label: 'Try again', run: () => downloadPlaylist(p, quality) });
+    else if (!quiet) toast(r.downloaded ? `"${p.title}" is downloaded (${fmtBytes(r.bytes)}): it plays without streaming, even with no connection.` : `"${p.title}" is up to date.`, 'ok', 7000);
+  } catch (e) {
+    toast(`Couldn't download "${p.title}". ${e}`, 'error', 9000);
+  }
+  OFF.busy = '';
+  OFF.progress = null;
+  await loadOffline();
+  paintDl();
+  renderNav();
+  if (S.route === 'browse:downloaded' || S.route === 'playlists') go(S.route, false);
+}
+async function removeDownload(p) {
+  try { await call('offline_remove', { key: p.key }); } catch { return; }
+  await loadOffline();
+  paintDl();
+  renderNav();
+  toast(`Removed the download of "${p.title}": it streams again.`);
+  if (S.route === 'browse:downloaded' || S.route === 'playlists') go(S.route, false);
+}
+async function loadImportBadge() {
+  if (!S.settings.import_path) { S.importGroups = []; return; }
+  S.importGroups = await invoke('import_scan').catch(() => []);
+}
+// Reads the library again: the folder (a scan), or Plex's albums (a refresh).
+async function scanLibrary() {
+  if (S.source === 'none') { go(IS_ANDROID ? 'plex' : 'settings'); return; }
+  try {
+    const r = await runJob('scan', () => call('scan_library'));
+    if (S.source === 'plex') toast(`Library refreshed: ${plural(r.albums, 'album')}${r.added ? `, ${r.added} new` : ''}${r.removed ? `, ${r.removed} gone` : ''}.`, 'ok', 5000);
+    else toast(`Scan finished: ${plural(r.tracks, 'track')} in ${plural(r.albums, 'album')}, ${r.added} new, ${r.removed} removed${r.unreadable ? `, ${r.unreadable} unreadable` : ''}.`, 'ok', 7000);
+    await loadAlbums();
+    if (!curTrack()) renderDock();
+    if (['home', 'albums', 'artists', 'tracks'].includes(S.route) || /^(artist|album):/.test(S.route)) go(S.route, false);
+  } catch { /* shown */ }
+}
+
+function emptyState(icon, title, text, btnLabel, onClick) {
+  view().innerHTML = `<div class="empty"><div class="art">${ic(icon)}</div><h2>${esc(title)}</h2><p>${text}</p>${btnLabel ? `<button class="btn primary lg" id="emptyBtn">${esc(btnLabel)}</button>` : ''}</div>`;
+  if (btnLabel) $('#emptyBtn').onclick = onClick;
+}
+// The library pages need a library: the folder (Windows) or Plex's (Android, or Windows without a
+// folder). Shows how to set one up when there's none.
+function needLibrary() {
+  if (S.source !== 'none') return false;
+  if (IS_ANDROID) {
+    emptyState('plex', 'Connect to Plex', 'Plex Hub on your phone plays and manages the music on your Plex server. Sign in with Plex and pick your music library to get started.', 'Connect Plex', () => go('plex'));
+    return true;
+  }
+  return needLocalLibrary();
+}
+// Pages that work on the files themselves (Cleanup) need the library folder, even when the albums
+// are browsed in Plex.
+function needLocalLibrary() {
+  if (S.source === 'local') return false;
+  emptyState('folder', 'Point Plex Hub at your library', 'Choose the music folder on your Synology: a mapped drive like M:\\ or a network path like \\\\DS920\\music.<br><span class="muted small">Away from home? Connect Plex instead, and the Albums, Artists and Tracks pages show your Plex library.</span>', 'Choose library folder', async () => {
+    const p = await pickFolder('Choose your music library folder');
+    if (!p) return;
+    await saveSettings((s) => (s.library_path = p));
+    await loadAlbums();
+    await scanLibrary();
+  });
+  return true;
+}
+
+/* ---------- album art loading ---------- */
+const artQueue = [];
+let artBusy = 0;
+function wantArt(id, size = 320) {
+  return new Promise((resolve) => {
+    if (S.art.has(id)) { resolve(S.art.get(id)); return; }
+    artQueue.push({ id, size, resolve });
+    pumpArt();
+  });
+}
+function pumpArt() {
+  while (artBusy < 4 && artQueue.length) {
+    const job = artQueue.shift();
+    if (S.art.has(job.id)) { job.resolve(S.art.get(job.id)); continue; }
+    artBusy++;
+    invoke('album_art', { id: job.id, size: job.size })
+      .then((url) => { S.art.set(job.id, url || null); job.resolve(url || null); paintArt(job.id); })
+      .catch(() => { S.art.set(job.id, null); job.resolve(null); })
+      .finally(() => { artBusy--; pumpArt(); });
+  }
+}
+function paintArt(id) {
+  const url = S.art.get(id);
+  if (!url) return;
+  $$(`[data-art="${CSS.escape(id)}"] .ph`).forEach((ph) => {
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = '';
+    ph.replaceWith(img);
+  });
+}
+function observeArt(root) {
+  if (S.io) S.io.disconnect();
+  S.io = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      S.io.unobserve(en.target);
+      wantArt(en.target.dataset.art);
+    }
+  }, { root: $('#main'), rootMargin: '500px' });
+  $$('[data-art]', root).forEach((el) => { if (!S.art.has(el.dataset.art)) S.io.observe(el); });
+}
+
+/* =====================================================================
+   HOME
+   ===================================================================== */
+/* ---------- the banner across the top (Customize › Home) ----------
+   An image, an animated GIF or a video of your own, full width across the top of Home and fading
+   into the page, the first section starting over its faded end. With glass it runs up under the top
+   bar, which stays clear over it (a soft shade for the status bar) until it has scrolled away. A
+   video plays silently, on a loop, and rests while the full-screen player covers it. The file is
+   kept in the app's own storage (IndexedDB), so it stays when the original is moved or deleted.
+   Without one, the cover of the album added last. On it: search and ⋮ (bannerMenu) in the top bar's
+   top right, and at its foot you (picture, greeting, name, server) and the server's highlights. */
+const BANNER = { url: '', type: '', name: '', loaded: false };
+const BANNER_MAX = 300 * 1024 * 1024;
+function mediaStore(mode, run) {
+  return new Promise((ok, fail) => {
+    const open = indexedDB.open('mh-media', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('files');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('files', mode);
+      const rq = run(tx.objectStore('files'));
+      tx.oncomplete = () => { open.result.close(); ok(rq?.result); };
+      tx.onerror = () => { open.result.close(); fail(tx.error); };
+    };
+  });
+}
+async function bannerLoad() {
+  if (BANNER.loaded) return;
+  BANNER.loaded = true;
+  try {
+    const rec = await mediaStore('readonly', (st) => st.get('banner'));
+    if (rec?.blob) { BANNER.url = URL.createObjectURL(rec.blob); BANNER.type = rec.type || rec.blob.type || ''; BANNER.name = rec.name || ''; }
+  } catch { /* none kept */ }
+}
+// What kind a picked file is: 'video', 'image' (a GIF too), or '' (neither).
+function bannerKind(file) {
+  const t = file.type || '';
+  if (t.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|3gp)$/i.test(file.name)) return 'video';
+  if (t.startsWith('image/') || /\.(gif|png|jpe?g|webp|avif|bmp)$/i.test(file.name)) return 'image';
+  return '';
+}
+async function bannerSet(file) {
+  const kind = bannerKind(file);
+  if (!kind) { toast(`${file.name} isn't an image, GIF or video.`, 'warn'); return false; }
+  if (file.size > BANNER_MAX) { toast(`${file.name} is ${fmtBytes(file.size)}: a banner can be up to ${fmtBytes(BANNER_MAX)}. A shorter or smaller video will do.`, 'warn', 8000); return false; }
+  const type = file.type || (kind === 'video' ? 'video/mp4' : 'image/*');
+  if (file.size > 20 * 1024 * 1024) toast(`Keeping a copy of ${file.name} (${fmtBytes(file.size)})…`, 'info', 6000);
+  try {
+    await mediaStore('readwrite', (st) => st.put({ blob: file, type, name: file.name }, 'banner'));
+  } catch (e) {
+    toast(`Couldn't keep ${file.name} (${e?.message || 'no room'}).`, 'error', 8000);
+    return false;
+  }
+  if (BANNER.url) URL.revokeObjectURL(BANNER.url);
+  Object.assign(BANNER, { url: URL.createObjectURL(file), type, name: file.name, loaded: true });
+  return true;
+}
+async function bannerClear() {
+  try { await mediaStore('readwrite', (st) => st.delete('banner')); } catch { /* gone anyway below */ }
+  if (BANNER.url) URL.revokeObjectURL(BANNER.url);
+  Object.assign(BANNER, { url: '', type: '', name: '', loaded: true });
+}
+const bannerIsVideo = () => BANNER.type.startsWith('video/');
+function bannerMedia(cls = '') {
+  const pos = { top: '50% 0%', center: '50% 50%', bottom: '50% 100%' }[CUSTOM.bannerPos] || '50% 50%';
+  if (!BANNER.url) return '';
+  return bannerIsVideo()
+    ? `<video class="${cls}" src="${BANNER.url}" style="object-position:${pos}" autoplay muted loop playsinline disablepictureinpicture disableremoteplayback></video>`
+    : `<img class="${cls}" src="${BANNER.url}" style="object-position:${pos}" alt="">`;
+}
+// Without a banner of your own: the cover of the album added last, big enough for the screen's
+// width (fetched once a session; the small one if that fails).
+async function bannerArt(id) {
+  if (BANNER.art?.id === id) return BANNER.art.url;
+  let url = null;
+  try { url = await invoke('album_art', { id, size: 1280 }); } catch { /* the small one below */ }
+  url = url || (await wantArt(id));
+  BANNER.art = { id, url };
+  return url;
+}
+// A video banner rests while the full-screen player covers it or the app is away, and plays again after.
+function bannerPlay(on) {
+  const v = $('.hbanner video');
+  if (v) { if (on && !NP.open && !document.hidden) v.play().catch(() => {}); else v.pause(); }
+}
+document.addEventListener('visibilitychange', () => bannerPlay(!document.hidden));
+/* ---------- you, on the banner: picture, name, and your server's highlights ----------
+   The picture is your Plex account's, or one of your own (kept like the banner, in the app); the
+   name your Plex account's (else the server's). Both come from plex.tv once a session and are kept
+   for the next start, so they show straight away. */
+const ME = { pic: '', picLoaded: false, account: null };
+try { ME.account = JSON.parse(localStorage.getItem('mh-account') || 'null'); } catch { /* asked for below */ }
+async function meLoad() {
+  if (!ME.picLoaded) {
+    ME.picLoaded = true;
+    try {
+      const rec = await mediaStore('readonly', (st) => st.get('avatar'));
+      if (rec?.blob) ME.pic = URL.createObjectURL(rec.blob);
+    } catch { /* none of your own */ }
+  }
+  if (ME.asked || !S.settings?.plex?.token) return;
+  ME.asked = true;
+  invoke('plex_account').then((a) => {
+    const same = JSON.stringify(a) === JSON.stringify(ME.account);
+    ME.account = a;
+    try { localStorage.setItem('mh-account', JSON.stringify(a)); } catch { /* this session */ }
+    if (!same && S.route === 'home') homeMe();
+  }).catch(() => { ME.asked = false; }); // (asked again next time Home shows)
+}
+async function meSetPic(file) {
+  if (bannerKind(file) !== 'image') { toast(`${file.name} isn't an image.`, 'warn'); return false; }
+  if (file.size > 25 * 1024 * 1024) { toast(`${file.name} is ${fmtBytes(file.size)}: a picture can be up to 25 MB.`, 'warn'); return false; }
+  try { await mediaStore('readwrite', (st) => st.put({ blob: file, type: file.type, name: file.name }, 'avatar')); } catch (e) {
+    toast(`Couldn't keep ${file.name} (${e?.message || 'no room'}).`, 'error', 8000);
+    return false;
+  }
+  if (ME.pic) URL.revokeObjectURL(ME.pic);
+  ME.pic = URL.createObjectURL(file);
+  return true;
+}
+async function meClearPic() {
+  try { await mediaStore('readwrite', (st) => st.delete('avatar')); } catch { /* gone anyway below */ }
+  if (ME.pic) URL.revokeObjectURL(ME.pic);
+  ME.pic = '';
+}
+// A file picked from the phone or PC (null if none was): a tap on one of the app's own buttons opens
+// the picker, which is what the system asks for.
+function pickFile(accept) {
+  return new Promise((done) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = accept;
+    inp.hidden = true;
+    document.body.append(inp);
+    inp.onchange = () => { done(inp.files?.[0] || null); inp.remove(); };
+    inp.addEventListener('cancel', () => { done(null); inp.remove(); });
+    inp.click();
+  });
+}
+const meName = () => ME.account?.name || S.settings?.plex?.server_name || 'Plex Hub';
+function mePicHtml() {
+  const src = ME.pic || ME.account?.thumb || '';
+  const letter = esc((meName().trim()[0] || '?').toUpperCase());
+  return src ? `<img src="${esc(src)}" alt="" data-letter="${letter}">` : `<span>${letter}</span>`;
+}
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+// The server's highlights: what's in the library, each opening its page.
+function homeStats() {
+  const artists = new Set(S.albums.map((a) => a.artist)).size;
+  const songs = S.albums.reduce((n, a) => n + (a.tracks || 0), 0);
+  const hires = S.source === 'local' ? S.albums.filter((a) => a.hires).length : 0;
+  return [
+    ['album', plural(S.albums.length, 'album'), 'albums'],
+    ['artist', plural(artists, 'artist'), 'artists'],
+    songs && ['tracks', plural(songs, 'song'), 'tracks'],
+    S.plexPlaylists?.length && ['playlist', plural(S.plexPlaylists.length, 'playlist'), 'playlists'],
+    OFF.playlists.length && ['download', `${OFF.playlists.length.toLocaleString()} downloaded`, 'browse:downloaded'],
+    hires && ['tracks', `${hires.toLocaleString()} hi-res`, 'albums'],
+  ].filter(Boolean);
+}
+function homeMeHtml() {
+  const plex = S.settings?.plex || {};
+  const via = { home: 'At home', outside: 'Away from home', relay: 'Through Plex\'s relay' }[plex.server_via] || '';
+  const server = S.source === 'plex' ? plex.server_name || 'Plex' : S.source === 'local' ? 'Your library folder' : '';
+  return `<div class="hb-me">
+      <button class="hb-pfp" id="hbPfp" title="Your picture" aria-label="Your picture: change it">${mePicHtml()}</button>
+      <div class="hb-who"><div class="hb-k">${greeting()}</div><h2 class="hb-name ellipsis">${esc(meName())}</h2>
+        ${server ? `<div class="hb-sub ellipsis">${S.source === 'plex' ? `<i class="hb-dot ${plex.server_via === 'relay' ? 'slow' : ''}"></i>` : ''}${esc(server)}${via ? ` • ${via}` : ''}</div>` : ''}</div>
+    </div>
+    <div class="hb-stats">${homeStats().map(([icon, label, route]) => `<button class="hb-stat" data-route="${esc(route)}">${ic(icon)}${esc(label)}</button>`).join('')}</div>`;
+}
+// Redraws just you on the banner (the account or picture arrived or changed).
+function homeMe() {
+  const box = $('.hbanner .hb-over');
+  if (!box) return;
+  box.innerHTML = homeMeHtml();
+  bindHomeMe(box);
+}
+function bindHomeMe(box) {
+  bindRoutes(box);
+  picFallback(box);
+  $('#hbPfp', box).onclick = (e) => meMenu(e.currentTarget, homeMe);
+}
+// Your picture, when it doesn't load (offline, say): the first letter of the name instead.
+function picFallback(root) {
+  $$('img[data-letter]', root).forEach((im) => im.addEventListener('error', () => { const s = document.createElement('span'); s.textContent = im.dataset.letter; im.replaceWith(s); }, { once: true }));
+}
+// Your picture's menu (on Home's banner, and at the top of the Library page); `after` redraws it.
+function meMenu(anchor, after) {
+  const r = anchor.getBoundingClientRect();
+  contextMenu(r.left, r.bottom + 6, [
+    { head: meName() },
+    { icon: 'chart', label: 'Your stats', hint: 'What you play most, and your year\'s recap', run: () => go('stats') },
+    { icon: 'image', label: 'Change your picture', hint: 'An image or GIF from this device', run: async () => { const f = await pickFile('image/*'); if (f && (await meSetPic(f))) after(); } },
+    ...(ME.pic ? [{ icon: 'plex', label: ME.account?.thumb ? 'Use your Plex picture' : 'Remove your picture', run: async () => { await meClearPic(); after(); } }] : []),
+  ]);
+}
+// The banner's height, set on Home itself: a slider floating under the top bar, the banner taller or
+// shorter as it's dragged. Kept when Done is tapped, or when Home is left.
+function bannerAdjust() {
+  bannerAdjustDone();
+  const hb = $('.hbanner');
+  if (!hb) return;
+  const el = document.createElement('div');
+  el.className = 'hb-adjust';
+  el.setAttribute('role', 'group');
+  el.setAttribute('aria-label', 'Banner height');
+  el.innerHTML = `<span class="k">Height</span><input type="range" min="${BANNER_H.min}" max="${BANNER_H.max}" step="1" value="${CUSTOM.bannerH}" aria-label="Banner height, as a share of the screen"><output>${CUSTOM.bannerH}%</output><button class="btn sm primary">Done</button>`;
+  document.body.append(el);
+  const range = $('input', el);
+  range.oninput = () => {
+    hb.style.setProperty('--hb-v', range.value);
+    // Below what you and the highlights need, it stays at its shortest.
+    const floor = $('.hb-zone', hb).offsetHeight > (innerHeight * range.value) / 100 + 2;
+    $('output', el).textContent = floor ? 'Shortest' : `${range.value}%`;
+    S.onScroll?.(); // (the top bar turns to glass where the banner ends)
+  };
+  range.oninput();
+  $('button', el).onclick = bannerAdjustDone;
+  range.focus();
+}
+function bannerAdjustDone() {
+  const el = $('.hb-adjust');
+  if (!el) return;
+  const v = +$('input', el).value;
+  el.remove();
+  if (v !== CUSTOM.bannerH) { CUSTOM.bannerH = v; saveCustom(); }
+}
+// The banner's ⋮: what it shows and how.
+function bannerMenu(anchor) {
+  const r = anchor.getBoundingClientRect();
+  const redo = () => { if (S.route === 'home') VIEWS.home(); };
+  const pick = async (accept) => {
+    const f = await pickFile(accept);
+    if (f && (await bannerSet(f))) { redo(); toast(`${f.name} is the banner now.`, 'ok'); }
+  };
+  contextMenu(r.right - 250, r.bottom + 6, [
+    { head: 'Banner' },
+    { icon: 'image', label: 'Image or GIF', hint: 'From this device', run: () => pick('image/*') },
+    { icon: 'video', label: 'Video', hint: 'Plays silently, on a loop', run: () => pick('video/*') },
+    ...(BANNER.url ? [{ icon: 'album', label: 'Use the newest album cover', hint: 'Instead of yours', run: async () => { await bannerClear(); redo(); } }] : []),
+    { icon: 'image', label: 'Your picture', hint: 'The round one beside your name', run: async () => { const f = await pickFile('image/*'); if (f && (await meSetPic(f))) homeMe(); } },
+    { icon: 'expand', label: 'Height', hint: 'Drag a slider and watch it change', run: bannerAdjust },
+    '-',
+    { icon: 'palette', label: 'More banner settings', hint: 'Customize › Home', run: () => go('customize') },
+    { icon: 'x', label: 'Hide the banner', run: () => { setCustom((x) => { x.banner = false; }); redo(); toast('The banner is off. Customize › Home brings it back.', 'ok', 6000, { label: 'Undo', run: () => { setCustom((x) => { x.banner = true; }); redo(); } }); } },
+  ]);
+}
+async function viewHome() {
+  bannerAdjustDone(); // (Home redrawn with the height slider out: its height kept)
+  // With the banner: search and its ⋮ in the top right, over it.
+  topbar({ icon: 'home', title: 'Home', actions: CUSTOM.banner ? `<button class="iconbtn hb-tool" id="hbSearch" title="Search" aria-label="Search">${ic('search')}</button><button class="iconbtn hb-tool" id="hbMore" title="Banner" aria-label="Banner options" aria-haspopup="menu">${ic('moreV')}</button>` : '' });
+  if (CUSTOM.banner) {
+    $('#hbSearch').onclick = () => { S.q = ''; go('search'); };
+    $('#hbMore').onclick = (e) => bannerMenu(e.currentTarget);
+  }
+  if (needLibrary()) return;
+  const route = S.route;
+  await Promise.all([bannerLoad(), CUSTOM.banner ? meLoad() : null]);
+  if (S.route !== route) return; // somewhere else meanwhile
+  if (!S.albums.length) {
+    if (S.source === 'plex') emptyState('plex', 'No albums from Plex', "Plex didn't send any albums. Check that the server is on and reachable, and that the right music library is picked on the Plex page.", 'Try again', scanLibrary);
+    else emptyState('album', 'Scan your library', 'The first scan of a big NAS library can take a few minutes. After that only changes are read.', 'Scan library', scanLibrary);
+    return;
+  }
+  // The banner: yours, or the cover of the album added last; you and your server's highlights over it.
+  const newest = recentAlbums(16).find((a) => a.has_art);
+  const banner = !CUSTOM.banner ? '' : `<div class="hbanner" style="--hb-v:${CUSTOM.bannerH}"><div class="hb-media" aria-hidden="true">${BANNER.url ? bannerMedia()
+    : newest ? `<img data-banner-art="${esc(newest.id)}" alt="" style="object-position:${{ top: '50% 0%', center: '50% 50%', bottom: '50% 100%' }[CUSTOM.bannerPos]}">` : ''}</div>
+    <div class="hb-zone"><div class="hb-over">${homeMeHtml()}</div></div></div>`;
+  // The sections, in the order and with the layout set for each (⋮ beside a section's name, Edit Home
+  // at the bottom, or the Customize page).
+  HS.lists = {};
+  HS.w = hsWidth();
+  const secs = CUSTOM.home.filter((s) => s.on && HOME_SECTIONS[s.id]).map(hsHtml).join('');
+  view().innerHTML = banner + (secs || (banner ? '' : `<div class="empty"><div class="art">${ic('home')}</div><h2>Home is empty</h2><p>Every section of Home is turned off.</p><button class="btn primary" id="hsEmptyEdit">Choose what Home shows</button></div>`))
+    + (secs || banner ? `<div class="hs-foot"><button class="btn ghost" id="hsEdit">${ic('grid')}Edit Home</button></div>` : '');
+  const v = view();
+  const hb = $('.hbanner', v);
+  if (hb) {
+    const art = $('[data-banner-art]', hb);
+    if (art) bannerArt(art.dataset.bannerArt).then((url) => { if (url) art.src = url; });
+    if (NP.open) bannerPlay(false);
+    bindHomeMe($('.hb-over', hb));
+    // The glass top bar stays clear over the banner, and turns to glass once it has scrolled away.
+    const solid = () => {
+      const r = hb.getBoundingClientRect();
+      document.body.classList.toggle('hb-solid', r.bottom - Math.min(70, r.height * 0.2) < $('#topbar').getBoundingClientRect().bottom);
+    };
+    S.onScroll = solid;
+    document.body.classList.add('hb-on');
+    solid();
+  }
+  $$('.hs', v).forEach(hsBind);
+  for (const id of ['hsEdit', 'hsEmptyEdit']) { const b = $(`#${id}`, v); if (b) b.onclick = () => hsSections(); }
+  observeArt(v);
+  $$('.hs', v).forEach(hsAfter);
+}
+
+/* ---------- Home's sections ----------
+   Each shows one thing (HOME_SECTIONS) in a layout of its own (CUSTOM.home; HOME_LOOK has the usual
+   ones): a row that scrolls sideways (one row or several) or a grid; big covers or a list beside
+   small pictures; how many rows, and how many columns (or how many across the screen, in a row).
+   ⋮ beside a section's name changes its layout, moves it or hides it; Edit Home at the bottom of
+   the page turns sections on and off. Favourites (♥ on a playlist's or an artist's page) are kept
+   on this device (FAVS). */
+// kind: what it shows (its layout choices go with it); all: the page "See all" opens.
+const HOME_SECTIONS = {
+  heroes: { icon: 'image', name: 'Highlights', long: 'Highlights (the big cards)', kind: 'hero' },
+  mixes: { icon: 'stack', name: 'Mixes for you', long: 'Mixes for you (new every day)', kind: 'mix' },
+  favorites: { icon: 'heart', name: 'Favourite playlists', kind: 'playlist' },
+  pinned: { icon: 'pin', name: 'Pinned', long: 'Pinned (albums, artists, playlists, genres…)', kind: 'pin' },
+  live: { icon: 'levels', name: 'Friends listening now', kind: 'friend', all: 'friends' },
+  recent: { icon: 'album', name: 'Recently added', kind: 'album', all: 'albums' },
+  played: { icon: 'history', name: 'Recently played', kind: 'song' },
+  playlists: { icon: 'playlist', name: 'Playlists', kind: 'playlist', all: 'playlists' },
+  favArtists: { icon: 'artist', name: 'Favourite artists', kind: 'artist' },
+  again: { icon: 'clock', name: 'Albums you played lately', kind: 'album' },
+  most: { icon: 'tracks', name: 'Most played', long: 'Most played songs', kind: 'song', all: 'tracks' },
+  rated: { icon: 'star', name: 'Top rated', long: 'Top rated songs', kind: 'song', all: 'tracks' },
+  rediscover: { icon: 'stack', name: 'Rediscover', long: 'Rediscover (other albums every day)', kind: 'album' },
+  downloaded: { icon: 'download', name: 'Downloaded', long: 'Downloaded playlists', kind: 'playlist', all: 'browse:downloaded' },
+  shortcuts: { icon: 'shuffle', name: 'Jump back in', kind: 'short' },
+};
+const HOME_LOOK = {
+  hero: { look: 'grid', card: 'cover', rows: 1, cols: 0 },
+  album: { look: 'row', card: 'cover', rows: 1, cols: 0 },
+  artist: { look: 'row', card: 'cover', rows: 1, cols: 0 },
+  playlist: { look: 'grid', card: 'list', rows: 4, cols: 0 },
+  song: { look: 'row', card: 'list', rows: 4, cols: 0 },
+  short: { look: 'grid', card: 'list', rows: 6, cols: 0 },
+  mix: { look: 'row', card: 'cover', rows: 1, cols: 0 },
+  friend: { look: 'grid', card: 'list', rows: 4, cols: 0 },
+  pin: { look: 'grid', card: 'cover', rows: 2, cols: 0 },
+};
+// What can be changed for each kind of section.
+const hsCan = (kind) => (kind === 'hero' ? ['look', 'cols'] : kind === 'short' || kind === 'friend' ? ['look', 'rows', 'cols'] : ['look', 'card', 'rows', 'cols']);
+const hsLook = (s) => ({ ...HOME_LOOK[HOME_SECTIONS[s.id].kind], ...s });
+// lists: what each section shows now (for its taps); reroll: Rediscover's "Pick other albums";
+// loading / failed: the library's songs (Most played, Top rated); w: the width laid out for.
+const HS = { lists: {}, reroll: 0, loading: null, failed: false, w: 0 };
+
+/* ---------- favourites ---------- */
+const FAVS = { pl: [], ar: [] }; // playlist keys, artist names: in the order they were picked
+try {
+  const f = JSON.parse(localStorage.getItem('mh-favs') || 'null');
+  if (f) for (const k of ['pl', 'ar']) if (Array.isArray(f[k])) FAVS[k] = f[k].filter((x) => typeof x === 'string');
+} catch { /* none yet */ }
+function favSave() {
+  try { localStorage.setItem('mh-favs', JSON.stringify(FAVS)); } catch { /* kept for this session */ }
+}
+const isFav = (kind, id) => FAVS[kind].includes(id);
+// Add (or take away) a favourite; its section on Home comes on if it was off. Returns whether it's one now.
+function favToggle(kind, id, on = !isFav(kind, id)) {
+  FAVS[kind] = FAVS[kind].filter((x) => x !== id);
+  if (on) FAVS[kind].push(id);
+  favSave();
+  const sec = kind === 'pl' ? 'favorites' : 'favArtists';
+  if (on && !CUSTOM.home.find((x) => x.id === sec)?.on) setCustom((x) => { x.home.find((s) => s.id === sec).on = true; });
+  hsRedraw(sec);
+  if (kind === 'pl' && on) setTimeout(autoDlTick, 500); // (kept downloaded, when that's on)
+  return on;
+}
+// The ♥ on a playlist's or an artist's page.
+function favButton(b, kind, id, name) {
+  if (!b) return;
+  const paint = () => {
+    const on = isFav(kind, id);
+    b.innerHTML = ic('heart');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.title = on ? 'In your favourites on Home (tap to take it out)' : 'Add to your favourites on Home';
+    b.setAttribute('aria-label', on ? `Take ${name} out of your favourites` : `Add ${name} to your favourites`);
+  };
+  paint();
+  b.onclick = () => {
+    const on = favToggle(kind, id);
+    paint();
+    toast(on ? `${name} is in your favourites on Home.` : `${name} is out of your favourites.`, 'ok', 4000,
+      { label: on ? 'See Home' : 'Undo', run: () => { if (on) go('home'); else { favToggle(kind, id, true); paint(); } } });
+  };
+}
+// Pick favourites from a list (with a search box when it's long). Their order on Home is the order picked.
+function favPick(kind) {
+  const pl = kind === 'pl';
+  let all;
+  if (pl) all = (S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists).map((p) => ({ id: p.key, name: p.title, sub: plural(p.count || 0, 'song'), art: p.art_url }));
+  else {
+    const by = new Map();
+    for (const a of S.albums) by.set(a.artist, (by.get(a.artist) || 0) + 1);
+    all = [...by].map(([name, n]) => ({ id: name, name, sub: plural(n, 'album'), art: ARTISTS.get(name)?.photo_url || '' }));
+  }
+  if (!all.length) { toast(pl ? 'There are no playlists yet.' : 'There are no artists yet.', 'info'); return; }
+  const m = modal(pl ? 'Favourite playlists' : 'Favourite artists', `
+    ${all.length > 10 ? `<input type="search" id="favQ" class="fav-q" placeholder="${pl ? 'Find a playlist' : 'Find an artist'}" autocomplete="off">` : ''}
+    <div class="fav-list" id="favList"></div>
+    <p class="hint">Tap ♥ to keep ${pl ? 'a playlist' : 'an artist'} on Home. They show in the order you pick them.</p>`, '<button class="btn primary" data-close>Done</button>');
+  m.classList.add('fav-sheet');
+  const list = $('#favList', m);
+  let q = '';
+  // Favourites first, in their order; then the rest by name.
+  const draw = () => {
+    const ql = q.trim().toLowerCase();
+    const favs = FAVS[kind];
+    const rows = all.filter((x) => !ql || x.name.toLowerCase().includes(ql))
+      .sort((a, b) => { const ia = favs.indexOf(a.id), ib = favs.indexOf(b.id); return (ia < 0) - (ib < 0) || (ia >= 0 ? ia - ib : a.name.localeCompare(b.name)); })
+      .slice(0, 300);
+    list.innerHTML = rows.map((x) => { const on = favs.includes(x.id); return `<button class="fav-row ${on ? 'on' : ''}" data-fav="${esc(x.id)}" aria-pressed="${on}">
+      <span class="fav-tile ${pl ? '' : 'round'}"${bgArt(x.art)}>${x.art ? '' : pl ? ic('playlist') : esc((x.name.trim()[0] || '?').toUpperCase())}</span>
+      <span class="fav-nm"><b>${esc(x.name)}</b><small>${esc(x.sub)}</small></span><span class="fav-h">${ic('heart')}</span></button>`; }).join('') || '<p class="muted">Nothing matches.</p>';
+  };
+  draw();
+  list.onclick = (e) => {
+    const b = e.target.closest('[data-fav]');
+    if (!b) return;
+    const on = favToggle(kind, b.dataset.fav);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  };
+  const qi = $('#favQ', m);
+  if (qi) qi.oninput = debounce((e) => { q = e.target.value; draw(); }, 120);
+  S.onModalClose = () => { if (S.route === 'customize') drawCustomize(); }; // (its counts)
+}
+
+/* ---------- what each section shows ---------- */
+// The width the sections have (the page's, less its sides).
+function hsWidth() {
+  const v = view();
+  const cs = getComputedStyle(v);
+  return Math.max(200, v.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0));
+}
+// A grid's columns: as set, or as many as fit at the usual size.
+function hsCols(L) {
+  if (L.cols) return L.cols;
+  const narrow = NARROW();
+  const k = ({ s: 0.8, m: 1, l: 1.35 }[CUSTOM.covers] || 1) * (L.size || 1) * (L.wide || 1);
+  const min = (L.card === 'list' ? (narrow ? 280 : 320) * (L.size || 1) * (L.wide || 1) : (narrow ? 130 : 170) * k);
+  const gap = L.card === 'list' ? 12 : narrow ? 14 : 22;
+  return Math.max(1, Math.floor((hsWidth() + gap) / (min + gap)));
+}
+// How many things a section shows: a grid what fills it, a row enough to scroll through.
+function hsCount(L) {
+  if (L.look === 'grid') return L.rows * hsCols(L);
+  return Math.min(60, L.rows * (L.card === 'list' ? 5 : 16));
+}
+function hsBodyAttrs(L, extra = '') {
+  const cls = ['hs-body', `hs-${L.look}`, `hs-${L.card}`];
+  let style = `--rows:${L.rows};--k:${L.size || 1};--w:${L.wide || 1}`;
+  if (L.look === 'grid') style += `;--c:${hsCols(L)}`;
+  else if (L.cols) { cls.push('hs-fix'); style += `;--c:${L.cols};--peek:${L.card === 'list' ? 0.12 : 0.3}`; }
+  return `class="${cls.join(' ')}${extra}" style="${style}"`;
+}
+// The highlights: devices plugged in, imports ready, the library, the Plex server.
+function hsHeroes() {
+  const heroes = [];
+  S.devices.filter((d) => d.connected && !d.folder_target).forEach((d) => {
+    const prof = S.profiles.find((p) => p.id === deviceConfig(d).profile_id);
+    heroes.push({ k: 'DEVICE', title: deviceConfig(d).name, sub: `${fmtBytes(d.free)} free of ${fmtBytes(d.total)} • ${prof ? prof.name : ''}`, route: `device:${d.key}` });
+  });
+  const ready = S.importGroups.filter((g) => g.ready);
+  if (ready.length) heroes.push({ k: 'IMPORT', title: `${plural(ready.length, 'album')} ready`, sub: ready.map((g) => g.album || g.rel).join(', '), route: 'import' });
+  const artists = [...new Set(S.albums.map((a) => a.artist))];
+  heroes.push({ k: 'LIBRARY', title: plural(S.albums.length, 'album'), sub: artists.slice(0, 8).join(', '), route: 'albums' });
+  if (S.plexPlaylists?.length) heroes.push({ k: 'PLEX', title: S.settings.plex.server_name || 'Plex', sub: S.plexPlaylists.map((p) => p.title).join(', '), route: 'plex' });
+  else heroes.push({ k: 'ARTISTS', title: plural(artists.length, 'artist'), sub: artists.slice(8, 16).join(', ') || 'Browse by artist', route: 'artists' });
+  if (S.plexPlaylists?.length) heroes.push({ k: 'ARTISTS', title: plural(artists.length, 'artist'), sub: artists.slice(8, 16).join(', ') || 'Browse by artist', route: 'artists' });
+  return heroes;
+}
+// Jump back in: shuffle everything, and the library's loose ends.
+function hsShortcuts() {
+  const local = S.source === 'local';
+  const artists = new Set(S.albums.map((a) => a.artist)).size;
+  const noArt = S.albums.filter((a) => !a.has_art).length;
+  const noFolder = S.albums.filter((a) => !a.has_folder_jpg).length;
+  const hires = S.albums.filter((a) => a.hires).length;
+  // (A Plex library has no file details: no hi-res or folder.jpg shortcuts, and no Cleanup.)
+  return [
+    { icon: 'shuffle', b: 'Shuffle my library', s: `${plural(artists, 'artist')}, ${plural(S.albums.length, 'album')}`, run: shuffleLibrary },
+    local && hires && { icon: 'tracks', b: 'Hi-res albums', s: plural(hires, 'album'), run: () => { S.chip = 'hires'; go('albums'); } },
+    noArt && { icon: 'image', b: 'Albums without a cover', s: plural(noArt, 'album'), run: () => { S.chip = 'noart'; go('albums'); } },
+    local && noFolder && { icon: 'image', b: 'Missing folder.jpg', s: `${plural(noFolder, 'album')} for Rockbox`, run: () => { S.chip = 'nofolder'; go('albums'); } },
+    local && { icon: 'cleanup', b: 'Library check', s: 'Tags, duplicates, file names', run: () => go('cleanup') },
+    !local && { icon: 'tracks', b: 'All songs', s: 'Every track in your Plex library', run: () => go('tracks') },
+  ].filter(Boolean);
+}
+// Albums picked at random, the same all day (and others with ⋮ › Pick other albums); not the newest.
+function hsRediscover(n) {
+  let seed = ((Math.floor(Date.now() / 864e5) + HS.reroll * 7919) * 2654435761) >>> 0;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const newest = new Set(recentAlbums(24).map((a) => a.id));
+  let pool = S.albums.filter((a) => a.has_art && !newest.has(a.id));
+  if (pool.length < n) pool = S.albums.slice();
+  for (let i = 0; i < Math.min(n, pool.length); i++) {
+    const j = i + Math.floor(rnd() * (pool.length - i));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, n);
+}
+// The songs played lately on this device, each once, newest first.
+function hsPlayed(n) {
+  const seen = new Set();
+  const out = [];
+  for (const { t } of histEntries()) {
+    const k = t.key || t.stream_url || t.title;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+    if (out.length >= n) break;
+  }
+  return out;
+}
+// What each section shows (n at most). null: still loading.
+const HS_DATA = {
+  favorites: () => { const all = S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists; return FAVS.pl.map((k) => all.find((p) => p.key === k)).filter(Boolean); },
+  recent: (n) => recentAlbums(n),
+  played: (n) => hsPlayed(n),
+  playlists: (n) => (S.plexPlaylists || []).slice(0, n),
+  favArtists: () => FAVS.ar.map((name) => [name, S.albums.filter((a) => a.artist === name)]).filter(([, als]) => als.length),
+  again: (n) => {
+    const seen = new Set();
+    const out = [];
+    for (const { t } of histEntries()) {
+      const id = t.album_key ? `plex:${t.album_key}` : '';
+      const a = id && !seen.has(id) && S.albumById.get(id);
+      if (!a) continue;
+      seen.add(id);
+      out.push(a);
+      if (out.length >= n) break;
+    }
+    return out;
+  },
+  most: (n) => (S.tracks ? S.tracks.filter((t) => t.plays > 0).sort((a, b) => b.plays - a.plays).slice(0, n) : HS.failed ? [] : null),
+  rated: (n) => (S.tracks ? S.tracks.map((t) => [t, trRated(t).r]).filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1] || (b[0].plays || 0) - (a[0].plays || 0)).slice(0, n).map(([t]) => t) : HS.failed ? [] : null),
+  rediscover: (n) => hsRediscover(n),
+  downloaded: (n) => OFF.playlists.slice(0, n),
+  mixes: () => mixesNow(),
+  pinned: () => pinsNow(),
+  live: () => { liveLoad(); return LIVE.list || []; },
+};
+
+/* ---------- drawing them ---------- */
+// A small picture: a link of its own, an album's cover (data-art: it's fetched once in view), or an icon.
+function hsPic(cls, artId, url, icon, extra = '') {
+  const have = url || (artId && S.art.get(artId));
+  return `<div class="${cls}"${artId && !url ? ` data-art="${esc(artId)}"` : ''}>${have ? `<img src="${esc(have)}" alt="" loading="lazy" decoding="async">` : `<div class="ph">${ic(icon)}</div>`}${extra}</div>`;
+}
+const hsSongPic = (t, cls) => hsPic(cls, t.art_url ? '' : t.album_id || '', t.art_url || '', 'tracks');
+// Under a song's name: its artist, and how many plays or its stars where that's what the section is about.
+function hsSongSub(id, t) {
+  const who = `<span>${esc(t.artist || '')}${id === 'most' ? ` · ${plural(t.plays || 0, 'play')}` : ''}</span>`;
+  if (id !== 'rated') return who;
+  const { key, r } = trRated(t);
+  return who + starsHtml(key, r, true);
+}
+function hsItems(id, kind, L, list) {
+  const playing = curTrack()?.key;
+  switch (kind) {
+    case 'album': return list.map((a) => (L.card === 'cover' ? albumCard(a)
+      : `<div class="hcard" data-al="${esc(a.id)}" tabindex="0">${hsPic('tile', a.id, '', 'album')}<div style="min-width:0"><b class="ellipsis">${esc(a.album)}</b><span class="ellipsis">${esc([a.artist, a.year || ''].filter(Boolean).join(' • '))}</span></div></div>`));
+    case 'playlist': return list.map((p) => {
+      const dl = offlineOf(p.key) ? `<span class="dl-badge" title="Downloaded">${ic('download')}</span>` : '';
+      return L.card === 'cover'
+        ? `<div class="album hs-pc" data-route="playlist:${esc(p.key)}" tabindex="0">${hsPic('cover', '', p.art_url, 'playlist', dl)}<div class="t ellipsis">${esc(p.title)}</div><div class="a ellipsis">${plural(p.count || 0, 'song')}</div></div>`
+        : `<div class="hcard" data-route="playlist:${esc(p.key)}" tabindex="0">${hsPic('tile', '', p.art_url, 'playlist', dl)}<div style="min-width:0"><b class="ellipsis">${esc(p.title)}</b><span class="ellipsis">${[plural(p.count || 0, 'song'), p.duration ? fmtLong(p.duration) : ''].filter(Boolean).join(' • ')}</span></div></div>`;
+    });
+    case 'artist': return list.map(([name, als]) => {
+      const a = als.find((x) => x.has_art) || als[0];
+      const photo = ARTISTS.get(name)?.photo_url || '';
+      return L.card === 'cover'
+        ? `<div class="album artist" data-artist="${esc(name)}" tabindex="0">${hsPic('cover', photo ? '' : a.id, photo, 'artist')}<div class="t ellipsis">${esc(name)}</div><div class="a">${plural(als.length, 'album')}</div></div>`
+        : `<div class="hcard round" data-artist="${esc(name)}" tabindex="0">${hsPic('tile', photo ? '' : a.id, photo, 'artist')}<div style="min-width:0"><b class="ellipsis">${esc(name)}</b><span>${plural(als.length, 'album')}</span></div></div>`;
+    });
+    case 'song': return list.map((t, i) => {
+      const key = t.key ? ` data-key="${esc(t.key)}"` : '';
+      const on = t.key && t.key === playing ? ' playing' : '';
+      return L.card === 'cover'
+        ? `<div class="album hs-sc${on}" data-si="${i}"${key} tabindex="0">${hsSongPic(t, 'cover')}<div class="t ellipsis">${esc(t.title)}</div><div class="a ellipsis">${esc(t.artist || '')}</div></div>`
+        : `<div class="hs-song${on}" data-si="${i}"${key} tabindex="0">${hsSongPic(t, 'hs-sart')}<span class="hs-st"><b>${esc(t.title)}</b><small>${hsSongSub(id, t)}</small></span><button class="iconbtn hs-dots" data-smore="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
+    });
+    case 'short': return list.map((c, i) => `<div class="hcard" data-short="${i}" tabindex="0"><div class="tile">${ic(c.icon)}</div><div style="min-width:0"><b>${esc(c.b)}</b><span>${esc(c.s)}</span></div></div>`);
+    case 'mix': return list.map((m, i) => (L.card === 'cover' ? mixCard(m)
+      : `<div class="hcard" data-route="mix:${esc(m.id)}" tabindex="0">${m.photo ? `<div class="tile"><img src="${esc(m.photo)}" alt="" loading="lazy"></div>` : mixCollage(m, i, 'tile')}<div style="min-width:0"><b class="ellipsis">${esc(m.title)}</b><span class="ellipsis">${esc(m.sub)}</span></div></div>`));
+    case 'pin': return list.map((p) => pinCard(p, L));
+    case 'friend': return list.map((l) => {
+      const along = LIVE.follow?.user_id === l.user_id;
+      const playing = l.state === 'playing';
+      return `<div class="hs-live">
+        <span class="hs-av">${l.user_thumb ? `<img src="${esc(l.user_thumb)}" alt="" loading="lazy">` : esc(((l.user || '?').trim()[0] || '?').toUpperCase())}<i class="${playing ? 'on' : ''}" title="${playing ? 'Playing now' : 'Paused'}"></i></span>
+        <span class="hs-lt"><b class="ellipsis">${esc(l.user)}</b><small>${ic(playing ? 'levels' : 'pause')}<span class="ellipsis">${esc([l.title, l.artist].filter(Boolean).join(' · '))}</span></small></span>
+        ${l.art_url ? `<img class="hs-lart" src="${esc(l.art_url)}" alt="" loading="lazy">` : ''}
+        <button class="btn sm ${along ? '' : 'primary'}" data-join="${esc(l.user_id)}" aria-label="${along ? `Stop listening along with ${esc(l.user)}` : `Listen along with ${esc(l.user)}`}">${along ? 'Leave' : 'Join'}</button></div>`;
+    });
+    default: return [];
+  }
+}
+function hsHeroBody(L) {
+  const heroes = hsHeroes();
+  const withArt = S.albums.filter((a) => a.has_art);
+  const pickArt = (i) => (withArt.length ? withArt[(i * 7 + 3) % withArt.length].id : '');
+  let cls = 'heroes';
+  let style = `--k:${L.size || 1};--w:${L.wide || 1};`;
+  let count = 3;
+  if (L.look === 'row') {
+    cls += ' hs-hrow';
+    count = 6;
+    if (L.cols) { cls += ' hs-fix'; style += `--c:${L.cols};--peek:${L.cols === 1 ? 0.12 : 0.2}`; }
+  } else if (L.cols) {
+    cls += ' hs-hfix';
+    style += `grid-template-columns:repeat(${L.cols},minmax(0,1fr))`;
+    count = L.cols * Math.ceil(3 / L.cols);
+  }
+  if (L.cols >= 2 && NARROW()) cls += ' hs-hsmall';
+  return `<div class="${cls}" style="${style}">${heroes.slice(0, count).map((h, i) => `<div class="hero ${i % 3 === 1 ? 'tint' : ''}" data-route="${esc(h.route)}" data-hero-art="${esc(pickArt(i))}" tabindex="0"><div class="bg"></div><div class="k">${esc(h.k)}</div><h3>${esc(h.title)}</h3><div class="s">${esc(h.sub)}</div></div>`).join('')}</div>`;
+}
+// A section: its name (with See all and ⋮) and what it shows; '' when it has nothing to show.
+function hsHtml(s) {
+  const def = HOME_SECTIONS[s.id];
+  const L = hsLook(s);
+  const title = s.title || def.name;
+  let body;
+  if (def.kind === 'hero') body = hsHeroBody(L);
+  else if (def.kind === 'short') {
+    const list = hsShortcuts();
+    HS.lists.shortcuts = list;
+    body = `<div ${hsBodyAttrs(L)}>${hsItems(s.id, 'short', L, list.slice(0, hsCount(L))).join('')}</div>`;
+  } else {
+    const n = hsCount(L);
+    const list = HS_DATA[s.id](n);
+    if (list === null) body = `<div class="hs-wait"><span class="spinner sm"></span>${s.id === 'mixes' ? 'Making your mixes…' : 'Reading your songs…'}</div>`;
+    else if (!list.length) {
+      if (s.id === 'favorites' && (S.plexPlaylists?.length || OFF.playlists.length)) body = `<div class="hs-empty">${ic('heart')}<p>Tap ♥ on a playlist to keep it here.</p><button class="btn sm" data-fav-pick="pl">Choose</button></div>`;
+      else if (s.id === 'favArtists') body = `<div class="hs-empty">${ic('heart')}<p>Tap ♥ on an artist's page to keep them here.</p><button class="btn sm" data-fav-pick="ar">Choose</button></div>`;
+      else if (s.id === 'pinned') body = `<div class="hs-empty">${ic('pin')}<p>Pin albums, artists, playlists, genres and moods here: Pin to Home in their ⋮ menu, or the pin on their page.</p></div>`;
+      else return '';
+    } else {
+      HS.lists[s.id] = list.slice(0, n);
+      body = `<div ${hsBodyAttrs(L, def.kind === 'mix' ? ' hs-mixes' : '')}>${hsItems(s.id, def.kind, L, HS.lists[s.id]).join('')}</div>`;
+    }
+  }
+  const head = def.kind === 'hero' && !s.title ? ''
+    : `<div class="hs-head"><h2 class="sec-title">${esc(title)}</h2>${def.all ? `<button class="hs-all" data-route="${def.all}">See all</button>` : ''}<button class="iconbtn hs-more" data-hs-more title="Layout and more" aria-label="${esc(title)}: layout and more" aria-haspopup="menu">${ic('moreV')}</button></div>`;
+  return `<section class="hs" data-sec="${s.id}">${head}${body}</section>`;
+}
+// Taps in a section.
+function hsBind(sec) {
+  const id = sec.dataset.sec;
+  const kind = HOME_SECTIONS[id]?.kind;
+  bindRoutes(sec);
+  if (kind === 'album') { const body = $('.hs-body', sec); if (body) bindAlbumCards(body); }
+  const more = $('[data-hs-more]', sec);
+  if (more) more.onclick = (e) => { e.stopPropagation(); hsMenu(id, more); };
+  sec.onclick = (e) => {
+    const t = e.target;
+    const fav = t.closest('[data-fav-pick]');
+    if (fav) { favPick(fav.dataset.favPick); return; }
+    const join = t.closest('[data-join]');
+    if (join) { if (LIVE.follow?.user_id === join.dataset.join) liveLeave(); else liveJoin(join.dataset.join); return; }
+    const sm = t.closest('[data-smore]');
+    if (sm) { e.stopPropagation(); hsSongMenu(id, +sm.dataset.smore, sm); return; }
+    const si = t.closest('[data-si]');
+    if (si) { hsPlaySongs(HS.lists[id], +si.dataset.si); return; }
+    const al = t.closest('[data-al]');
+    if (al) { openAlbum(al.dataset.al); return; }
+    const ar = t.closest('[data-artist]');
+    if (ar) { go(`artist:${ar.dataset.artist}`); return; }
+    const sh = t.closest('[data-short]');
+    if (sh) HS.lists.shortcuts?.[+sh.dataset.short]?.run();
+  };
+  sec.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-si], [data-al], [data-artist], [data-short]')) e.target.click(); };
+  // Hold a song (or right-click it): its menu. A pinned thing: unpin it.
+  sec.oncontextmenu = (e) => {
+    const pin = e.target.closest('[data-pin]');
+    if (pin) {
+      e.preventDefault();
+      const [t, ...rest] = pin.dataset.pin.split('|');
+      const p = PINS.list.find((x) => x.t === t && x.id === rest.join('|'));
+      if (p) contextMenu(e.clientX, e.clientY, [{ head: p.name }, pinItem(p), { icon: 'grid', label: 'Layout…', run: () => hsEdit(id) }]);
+      return;
+    }
+    const si = e.target.closest('[data-si]');
+    if (!si) return;
+    e.preventDefault();
+    hsSongMenu(id, +si.dataset.si, null, e.clientX, e.clientY);
+  };
+}
+// Once a section is on the page: the pictures that come separately, and what's still to load.
+function hsAfter(sec) {
+  const id = sec.dataset.sec;
+  $$('[data-hero-art]', sec).forEach(async (el) => {
+    if (!el.dataset.heroArt) return;
+    const url = await wantArt(el.dataset.heroArt);
+    if (url) el.style.backgroundImage = `url('${url}')`;
+  });
+  if ($('.hs-wait', sec) && id !== 'mixes') libSongs();
+  if (id === 'mixes') mixTint(sec);
+  if (id === 'favArtists' || id === 'pinned') hsArtistPhotos(sec);
+}
+// Favourite artists: their photos from Plex, one at a time (an album cover until then).
+async function hsArtistPhotos(sec) {
+  if (S.source !== 'plex') return;
+  for (const el of $$('[data-artist]', sec)) {
+    const name = el.dataset.artist;
+    if (ARTISTS.has(name)) continue;
+    const box = $('.cover, .tile', el);
+    const a = await invoke('plex_artist', { name, albumId: box?.dataset.art || null }).catch(() => null);
+    if (!a) continue;
+    ARTISTS.set(name, a);
+    if (a.photo_url && el.isConnected && box) { box.removeAttribute('data-art'); box.innerHTML = `<img src="${esc(a.photo_url)}" alt="">`; }
+  }
+}
+// Draw one section again (after its layout or what it shows changed), if Home is showing.
+function hsRedraw(id) {
+  if (S.route !== 'home') return;
+  const v = view();
+  const old = $(`.hs[data-sec="${id}"]`, v);
+  const s = CUSTOM.home.find((x) => x.id === id);
+  HS.w = hsWidth();
+  const html = s?.on && HOME_SECTIONS[id] ? hsHtml(s) : '';
+  if (!old) { if (html) VIEWS.home(); return; } // (it had nothing to show: its place is found again)
+  if (!html) { old.remove(); return; }
+  const box = document.createElement('div');
+  box.innerHTML = html;
+  const sec = box.firstElementChild;
+  const across = $('.hs-body, .heroes', old)?.scrollLeft || 0; // (a row stays scrolled where it was)
+  old.replaceWith(sec);
+  const body = $('.hs-body, .heroes', sec);
+  if (body && across) body.scrollLeft = across;
+  hsBind(sec);
+  observeArt(v);
+  hsAfter(sec);
+}
+// Unfolding the phone (or a wider window): grids fit their columns again.
+window.addEventListener('resize', debounce(() => {
+  if (S.route !== 'home' || S.modal || !$('.hs', view())) return;
+  if (Math.abs(hsWidth() - HS.w) > 40) VIEWS.home();
+}, 250));
+
+/* ---------- playing a section's songs ---------- */
+// From this one on; songs from the library's list are fetched from Plex first (the first 200).
+async function hsPlaySongs(list, i = 0, shuffle = false) {
+  if (!list?.length) return;
+  const t = list[i] || list[0];
+  if (t.stream_url || t.transcode_url) { playTracks(list, shuffle ? 0 : i, shuffle); return; }
+  if (!t.key) { playAlbum(t.album_id, 'play', { startPath: t.path }); return; }
+  const keyed = list.filter((x) => x.key).slice(0, 200);
+  let tracks;
+  try { tracks = await call('plex_tracks', { keys: keyed.map((x) => x.key) }); } catch { return; }
+  playTracks(tracks, shuffle ? 0 : Math.max(0, tracks.findIndex((x) => x.key === t.key)), shuffle);
+}
+async function hsSongMenu(id, i, anchor, x, y) {
+  const list = HS.lists[id];
+  const t = list?.[i];
+  if (!t) return;
+  const playable = async () => {
+    if (t.stream_url || t.transcode_url) return [{ ...t }];
+    if (t.key) return call('plex_tracks', { keys: [t.key] }).catch(() => []);
+    return null;
+  };
+  const add = async (next) => {
+    const p = await playable();
+    if (p) enqueue(p, next);
+    else playAlbum(t.album_id, next ? 'next' : 'queue', { onlyPath: t.path });
+  };
+  const album = t.album_id || (t.album_key ? `plex:${t.album_key}` : '');
+  const a = album && S.albumById.get(album);
+  const items = [
+    { icon: 'play', label: 'Play', run: () => hsPlaySongs(list, i) },
+    { icon: 'next', label: 'Play next', run: () => add(true) },
+    { icon: 'queue', label: 'Add to queue', run: () => add(false) },
+    ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
+    '-',
+    ...(a ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
+    ...(a || t.artist ? [{ icon: 'artist', label: 'Go to artist', run: () => go(`artist:${a ? a.artist : t.artist}`) }] : []),
+  ];
+  if (anchor) npMenuAt(anchor, items);
+  else contextMenu(x, y, items);
+}
+
+/* ---------- changing them ---------- */
+// A section's ⋮.
+function hsMenu(id, anchor) {
+  const s = CUSTOM.home.find((x) => x.id === id);
+  const def = HOME_SECTIONS[id];
+  if (!s || !def) return;
+  const shown = CUSTOM.home.filter((x) => x.on);
+  const at = shown.indexOf(s);
+  const songs = def.kind === 'song' && HS.lists[id]?.length;
+  npMenuAt(anchor, [
+    { head: s.title || def.name },
+    ...(songs ? [
+      { icon: 'play', label: 'Play all', run: () => hsPlaySongs(HS.lists[id], 0) },
+      { icon: 'shuffle', label: 'Shuffle', run: () => hsPlaySongs(HS.lists[id], 0, true) },
+      '-',
+    ] : []),
+    ...(id === 'favorites' ? [{ icon: 'heart', label: 'Choose playlists…', run: () => favPick('pl') }] : []),
+    ...(id === 'favArtists' ? [{ icon: 'heart', label: 'Choose artists…', run: () => favPick('ar') }] : []),
+    ...(id === 'rediscover' ? [{ icon: 'shuffle', label: 'Pick other albums', run: () => { HS.reroll++; hsRedraw(id); } }] : []),
+    ...(id === 'mixes' ? [{ icon: 'sync', label: 'Make new mixes', hint: 'Other songs, around the same artists', run: () => { MIXES.reroll++; MIXES.day = 0; MIXES.tried = 0; MIXES.list = null; hsRedraw(id); } }] : []),
+    { icon: 'grid', label: 'Size and layout…', hint: 'Bigger or smaller, row or grid, rows, columns', run: () => hsEdit(id) },
+    ...(at > 0 ? [{ icon: 'up', label: 'Move up', run: () => hsMove(id, -1) }] : []),
+    ...(at >= 0 && at < shown.length - 1 ? [{ icon: 'down', label: 'Move down', run: () => hsMove(id, 1) }] : []),
+    { icon: 'x', label: 'Hide this section', run: () => hsHide(id) },
+    '-',
+    { icon: 'plus', label: 'Add or change sections…', run: () => hsSections() },
+  ]);
+}
+function hsMove(id, dir) {
+  setCustom((x) => moveEntry(x.home, id, dir, (e) => e.on));
+  if (S.route !== 'home') return;
+  VIEWS.home();
+  requestAnimationFrame(() => hsShow(id));
+}
+function hsHide(id) {
+  const name = CUSTOM.home.find((x) => x.id === id)?.title || HOME_SECTIONS[id].name;
+  const set = (on) => { setCustom((x) => { x.home.find((s) => s.id === id).on = on; }); hsRedraw(id); };
+  set(false);
+  toast(`${name} is hidden. Edit Home at the bottom brings it back.`, 'ok', 7000, { label: 'Undo', run: () => set(true) });
+}
+// Scroll Home so a section starts just under the top bar.
+function hsShow(id) {
+  const sec = $(`.hs[data-sec="${id}"]`, view());
+  if (!sec) return;
+  const main = $('#main');
+  const top = $('#topbar').getBoundingClientRect().bottom;
+  main.scrollTo({ top: main.scrollTop + sec.getBoundingClientRect().top - top - 8, behavior: 'smooth' });
+}
+const HS_ROWS = [1, 2, 3, 4, 5, 6];
+// A section's Size (60% to 180% of the usual) and Width (its cards 60% to 220% as wide, as tall as before).
+const HS_DIMS = { size: { min: 0.6, max: 1.8 }, wide: { min: 0.6, max: 2.2 } };
+// A section's layout, changed while it's seen on Home behind (on a phone, from the bottom of the
+// screen). back: what Done returns to (the list of sections, when it came from there).
+function hsEdit(id, back) {
+  const def = HOME_SECTIONS[id];
+  if (!def) return;
+  const can = hsCan(def.kind);
+  const entry = () => CUSTOM.home.find((x) => x.id === id);
+  const seg = (key, opts, val) => `<div class="seg" data-hsk="${key}" role="group">${opts.map(([v, l]) => `<button class="${val === v ? 'on' : ''}" data-v="${v}" aria-pressed="${val === v}">${l}</button>`).join('')}</div>`;
+  const draw = () => {
+    const s = entry();
+    const L = hsLook(s);
+    const row = (label, body) => `<div class="pl-look-row"><span class="k">${label}</span>${body}</div>`;
+    const hint = def.kind === 'hero' ? (L.look === 'row' ? 'The cards scroll sideways. Across the screen: how many show at once (Auto: one, peeking at the next).' : 'Columns: how many cards side by side (Auto: as many as suit the screen).')
+      : L.look === 'row' ? 'A row scrolls sideways. Rows: how many rows it has. Across the screen: how many show before the rest scrolls on (Auto: the usual size).'
+        : `A grid: ${plural(L.rows, 'row')}, ${L.cols ? `${plural(L.cols, 'column')}` : 'as many columns as fit'}, with nothing to scroll sideways.`;
+    // A slider (with − and +) for Size or Width.
+    const slide = (key, label, less, more) => {
+      const v = L[key] || 1;
+      const r = HS_DIMS[key];
+      return row(label, `<div class="hs-size"><button class="iconbtn" data-step="${key}:-0.1" aria-label="${less}" title="${less}">${ic('minus')}</button>
+        <input type="range" data-dim="${key}" min="${r.min}" max="${r.max}" step="0.05" value="${v}" aria-label="${label}">
+        <button class="iconbtn" data-step="${key}:0.1" aria-label="${more}" title="${more}">${ic('plus')}</button><output data-dimv="${key}">${Math.round(v * 100)}%</output></div>`);
+    };
+    return `
+      ${row('Name', `<input type="text" id="hsName" maxlength="60" value="${esc(s.title || '')}" placeholder="${esc(def.name)}" autocomplete="off">`)}
+      ${slide('size', 'Size', 'Smaller', 'Bigger')}
+      ${slide('wide', 'Width', 'Narrower', 'Wider')}
+      ${can.includes('look') ? row('Style', seg('look', [['row', 'Row'], ['grid', 'Grid']], L.look)) : ''}
+      ${can.includes('card') ? row('Show as', seg('card', [['cover', 'Covers'], ['list', 'List']], L.card)) : ''}
+      ${can.includes('rows') ? row('Rows', seg('rows', HS_ROWS.map((n) => [n, String(n)]), L.rows)) : ''}
+      ${can.includes('cols') ? row(L.look === 'row' ? 'Across the screen' : 'Columns', seg('cols', [[0, 'Auto'], ...(def.kind === 'hero' ? [1, 2, 3] : HS_ROWS).map((n) => [n, String(n)])], L.cols)) : ''}
+      <p class="hint">${hint} Size makes its cards bigger or smaller; Width makes them wider or narrower, as tall as before${L.cols ? `. Changing either sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.</p>`;
+  };
+  const m = modal(entry().title || def.name, draw(), `<button class="btn ghost" id="hsReset">Usual layout</button><button class="btn primary" id="hsDone">Done</button>`);
+  m.classList.add('np-colpanel', 'hs-sheet');
+  if (S.route === 'home') { S.modal[0].classList.add('clear'); hsShow(id); }
+  const body = $('.modal-body', m);
+  const set = (fn) => {
+    setCustom((x) => { const e = x.home.find((s) => s.id === id); fn(e); Object.assign(e, homeLookClean(e)); });
+    hsRedraw(id);
+    const name = $('#hsName', body);
+    const keep = name && document.activeElement === name;
+    body.innerHTML = draw();
+    if (keep) $('#hsName', body).focus();
+  };
+  // Size or Width: kept, and Auto columns again (the cards' size decides how many fit).
+  const setDim = (key, v) => set((x) => { x[key] = Math.max(HS_DIMS[key].min, Math.min(HS_DIMS[key].max, Math.round(v * 100) / 100)); x.cols = 0; });
+  body.onclick = (e) => {
+    const st = e.target.closest('[data-step]');
+    if (st) { const [key, d] = st.dataset.step.split(':'); setDim(key, (hsLook(entry())[key] || 1) + +d); return; }
+    const b = e.target.closest('[data-hsk] [data-v]');
+    if (!b) return;
+    const key = b.parentElement.dataset.hsk;
+    const val = key === 'rows' || key === 'cols' ? +b.dataset.v : b.dataset.v;
+    set((x) => { x[key] = val; });
+  };
+  // The name: shown on Home as it's typed ('' for the usual one).
+  const named = debounce((e) => {
+    const v = e.target.value.trim();
+    setCustom((x) => { const s = x.home.find((y) => y.id === id); if (v) s.title = v.slice(0, 60); else delete s.title; });
+    $('.modal-head h2', m).textContent = v || def.name;
+    hsRedraw(id);
+  }, 300);
+  body.oninput = (e) => {
+    if (e.target.id === 'hsName') { named(e); return; }
+    const key = e.target.dataset.dim;
+    if (!key) return;
+    // Size or Width as it's dragged: the cards on Home follow (kept when it's let go).
+    const v = +e.target.value;
+    $(`[data-dimv="${key}"]`, body).textContent = `${Math.round(v * 100)}%`;
+    const sec = $(`.hs[data-sec="${id}"]`, view());
+    const box = sec && $('.hs-body, .heroes', sec);
+    if (box && !box.classList.contains('hs-fix') && !box.classList.contains('hs-grid')) box.style.setProperty(key === 'size' ? '--k' : '--w', String(v));
+  };
+  body.onchange = (e) => { const key = e.target.dataset.dim; if (key) setDim(key, +e.target.value); };
+  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide']) delete x[k]; });
+  $('#hsDone', m).onclick = () => { closeModal(); back?.(); };
+}
+// The sections and their layouts (Customize › Home, and Edit Home at the bottom of Home).
+function cuArrows(list, id, first, last, label) {
+  return `<span class="cu-move">
+    <button class="iconbtn" data-move="${list}:${id}:-1" ${first ? 'aria-disabled="true"' : ''} aria-label="Move ${esc(label)} up" title="Move up">${ic('up')}</button>
+    <button class="iconbtn" data-move="${list}:${id}:1" ${last ? 'aria-disabled="true"' : ''} aria-label="Move ${esc(label)} down" title="Move down">${ic('down')}</button></span>`;
+}
+function homeRowsHtml() {
+  const c = CUSTOM.home;
+  return c.map((s, i) => {
+    const d = HOME_SECTIONS[s.id];
+    const label = s.title || d.long || d.name;
+    return `<div class="cu-item ${s.on ? '' : 'off'}">${ic(d.icon)}<span class="lbl">${esc(label)}</span><label class="check"><input type="checkbox" data-home="${s.id}" ${s.on ? 'checked' : ''}> Show</label>
+      <button class="iconbtn cu-look" data-hs-edit="${s.id}" title="Layout" aria-label="Layout of ${esc(label)}">${ic('grid')}</button>${cuArrows('home', s.id, i === 0, i === c.length - 1, label)}</div>`;
+  }).join('');
+}
+// Edit Home: every section, on or off, in order, and each one's layout.
+function hsSections() {
+  const m = modal('Edit Home', `<p class="muted small" style="margin-top:0">Turn sections on or off and put them in order. ${ic('grid')} changes a section's layout: a row or a grid, covers or a list, its rows and columns.</p>
+    <div class="cu-list" id="hsList">${homeRowsHtml()}</div>
+    <div class="hs-favs"><button class="btn sm" data-fav-pick="pl">${ic('heart')}Favourite playlists</button><button class="btn sm" data-fav-pick="ar">${ic('heart')}Favourite artists</button></div>`, '<button class="btn primary" data-close>Done</button>');
+  m.classList.add('hs-edit');
+  const list = $('#hsList', m);
+  const redo = (focus) => {
+    list.innerHTML = homeRowsHtml();
+    if (focus) $(focus, list)?.focus();
+    if (S.route === 'home') VIEWS.home();
+  };
+  list.onchange = (e) => {
+    const t = e.target;
+    if (!t.dataset.home) return;
+    setCustom((x) => { x.home.find((s) => s.id === t.dataset.home).on = t.checked; });
+    redo(`[data-home="${t.dataset.home}"]`);
+  };
+  m.onclick = (e) => {
+    const fav = e.target.closest('[data-fav-pick]');
+    if (fav) { favPick(fav.dataset.favPick); return; }
+    const ed = e.target.closest('[data-hs-edit]');
+    if (ed) { hsEdit(ed.dataset.hsEdit, hsSections); return; }
+    const mv = e.target.closest('[data-move]');
+    if (mv && mv.getAttribute('aria-disabled') !== 'true') {
+      const [, id, dir] = mv.dataset.move.split(':');
+      setCustom((x) => moveEntry(x.home, id, +dir));
+      redo(`[data-move="${mv.dataset.move}"]`);
+    }
+  };
+}
+

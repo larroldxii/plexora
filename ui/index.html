@@ -21,6 +21,23 @@
     <nav class="navbar hidden" id="navbar" aria-label="Pages"></nav>
   </div>
   <div class="toasts" id="toasts"></div>
-  <script src="app.js"></script>
+  <!-- The page's code, in parts by area (ui/js). They're plain scripts sharing one set of names,
+       loaded in this order: code that runs as the page loads may only call functions in its own
+       part or an earlier one. -->
+  <script src="js/01-base.js"></script>
+  <script src="js/02-shell.js"></script>
+  <script src="js/03-player.js"></script>
+  <script src="js/04-now-playing.js"></script>
+  <script src="js/05-lyrics-visualizers.js"></script>
+  <script src="js/06-home.js"></script>
+  <script src="js/07-home-extras.js"></script>
+  <script src="js/08-library.js"></script>
+  <script src="js/09-tracks.js"></script>
+  <script src="js/10-playlists.js"></script>
+  <script src="js/11-album.js"></script>
+  <script src="js/12-manage.js"></script>
+  <script src="js/13-settings.js"></script>
+  <script src="js/14-customize.js"></script>
+  <script src="js/15-friends.js"></script>
 </body>
 </html>
