@@ -1,0 +1,1253 @@
+// Plex Hub — Tauri shell, shared by the Windows and Android apps. All real work lives in the
+// `musichub-core` crate; this file exposes it to the UI as commands and forwards progress events.
+
+#[cfg(target_os = "android")]
+mod android;
+
+use musichub_core as mh;
+use mh::cleanup::CleanupReport;
+use mh::covers::{CoverApplyResult, CoverPushResult, CoverScan};
+use mh::export::CsvExportResult;
+use mh::spotify::{SpotifyCopyResult, SpotifyStatus};
+use mh::devices::Device;
+use mh::ffmpeg::FfmpegStatus;
+use mh::importer::{ImportGroup, ImportResult};
+use mh::library::{AlbumDetail, AlbumSummary, FolderArtResult, ScanSummary, TrackRow};
+use mh::lyrics::{Lyrics, LyricsQuery};
+use mh::musicbrainz::MbRelease;
+use mh::offline::{DownloadResult, OfflineState};
+use mh::organize::{Move, OrganizeResult};
+use mh::plexlib::{BrowseValue, RecentAlbum};
+use mh::player::{output::OutputInfo, Player, Status as PlayerStatus, TrackReq};
+use mh::cast::{Cast, CastPlayer, CastSession};
+use mh::plex::PlexPlayQueue;
+use mh::remote::{Ctx as RemoteCtx, Remote, RemoteStatus};
+use mh::sleep::{Hooks as SleepHooks, SleepTimer};
+use mh::plex::{PlexAccount, PlexAlbum, PlexPin, PlexPlaylist, PlexSection, PlexServer, PlexStatus, PlexTrack, TrackRating};
+use mh::profiles::Profile;
+use mh::settings::{DeviceConfig, Settings};
+use mh::sync::{SyncResult, SyncSummary};
+use mh::tags::TagEdit;
+use mh::Core;
+use std::sync::Arc;
+#[cfg(not(target_os = "android"))]
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+struct AppState {
+    core: Arc<Core>,
+    player: Arc<Player>,
+    remote: Arc<Remote>,
+    cast: Arc<Cast>,
+    sleep: SleepTimer,
+}
+
+type Res<T> = Result<T, String>;
+
+fn emitter(app: &AppHandle) -> impl Fn(&str, serde_json::Value) + Send + Sync + 'static {
+    let app = app.clone();
+    move |event: &str, payload: serde_json::Value| {
+        let _ = app.emit(event, payload);
+    }
+}
+
+/// Run blocking core work on a worker thread so the UI stays responsive.
+async fn work<T, F>(state: &State<'_, AppState>, f: F) -> Res<T>
+where
+    T: Send + 'static,
+    F: FnOnce(Arc<Core>) -> anyhow::Result<T> + Send + 'static,
+{
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || f(core))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+// ---------- audio engine (core/src/player) ----------
+
+#[tauri::command]
+fn player_load(state: State<'_, AppState>, req: TrackReq, start: f64, play: bool, next: Option<TrackReq>) -> Res<()> {
+    state.player.load(req, start, play, next);
+    Ok(())
+}
+
+#[tauri::command]
+fn player_next(state: State<'_, AppState>, req: Option<TrackReq>) -> Res<()> {
+    state.player.set_next(req);
+    Ok(())
+}
+
+#[tauri::command]
+fn player_play(state: State<'_, AppState>) -> Res<()> {
+    state.player.play();
+    Ok(())
+}
+
+#[tauri::command]
+fn player_pause(state: State<'_, AppState>) -> Res<()> {
+    state.player.pause();
+    Ok(())
+}
+
+#[tauri::command]
+fn player_stop(state: State<'_, AppState>) -> Res<()> {
+    state.player.stop();
+    Ok(())
+}
+
+#[tauri::command]
+fn player_seek(state: State<'_, AppState>, pos: f64) -> Res<()> {
+    state.player.seek(pos);
+    Ok(())
+}
+
+#[tauri::command]
+fn player_volume(state: State<'_, AppState>, volume: f32) -> Res<()> {
+    state.player.set_volume(volume);
+    Ok(())
+}
+
+#[tauri::command]
+fn player_output(state: State<'_, AppState>, name: Option<String>) -> Res<()> {
+    state.player.set_output(name);
+    Ok(())
+}
+
+#[tauri::command]
+fn player_options(state: State<'_, AppState>, transition: String, secs: f64) -> Res<()> {
+    state.player.set_options(&transition, secs);
+    Ok(())
+}
+
+/// The equalizer: { on, bands (ten, dB), preamp (dB), limit }.
+#[tauri::command]
+fn player_eq(state: State<'_, AppState>, eq: mh::player::eq::EqSettings) -> Res<()> {
+    state.player.set_eq(eq);
+    Ok(())
+}
+
+#[tauri::command]
+async fn player_status(state: State<'_, AppState>) -> Res<PlayerStatus> {
+    Ok(state.player.status())
+}
+
+#[tauri::command]
+async fn player_outputs() -> Res<Vec<OutputInfo>> {
+    tauri::async_runtime::spawn_blocking(Player::outputs).await.map_err(|e| e.to_string())
+}
+
+/// The visualizers' numbers for this moment: 2048 frequency bytes, then 4096 waveform bytes.
+#[tauri::command]
+async fn player_viz(state: State<'_, AppState>) -> Res<tauri::ipc::Response> {
+    Ok(tauri::ipc::Response::new(state.player.viz()))
+}
+
+// ---------- remote control: Plexamp and Plex apps drive Plex Hub (core/src/remote.rs) ----------
+
+#[tauri::command]
+async fn remote_status(state: State<'_, AppState>) -> Res<RemoteStatus> {
+    Ok(state.remote.status())
+}
+
+/// Opens Plex's page to approve Plex Hub as a player on the account.
+#[tauri::command]
+async fn remote_link_start(state: State<'_, AppState>) -> Res<PlexPin> {
+    work(&state, |c| c.remote_link_start()).await
+}
+
+/// True once approved; the player then starts answering on the home network.
+#[tauri::command]
+async fn remote_link_check(state: State<'_, AppState>, id: u64) -> Res<bool> {
+    let remote = state.remote.clone();
+    work(&state, move |c| {
+        let done = c.remote_link_check(id)?;
+        if done {
+            remote.start()?;
+        }
+        Ok(done)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remote_unlink(state: State<'_, AppState>) -> Res<()> {
+    state.remote.stop();
+    work(&state, |c| c.remote_unlink()).await
+}
+
+#[tauri::command]
+fn remote_context(state: State<'_, AppState>, ctx: RemoteCtx) -> Res<()> {
+    state.remote.set_context(ctx);
+    Ok(())
+}
+
+// ---------- casting: Plex Hub plays on another Plex player (core/src/cast.rs) ----------
+
+#[tauri::command]
+async fn cast_players(state: State<'_, AppState>) -> Res<Vec<CastPlayer>> {
+    work(&state, |c| c.cast_players()).await
+}
+
+/// Plays these songs on the player; what it plays then comes as "cast" events.
+#[tauri::command]
+async fn cast_start(state: State<'_, AppState>, player: CastPlayer, keys: Vec<String>, start: usize, offset: u64, shuffle: bool, repeat: u8) -> Res<CastSession> {
+    let cast = state.cast.clone();
+    work(&state, move |_| cast.start(player, keys, start, offset, shuffle, repeat)).await
+}
+
+#[tauri::command]
+async fn cast_command(state: State<'_, AppState>, cmd: String, params: Option<std::collections::HashMap<String, String>>) -> Res<()> {
+    let cast = state.cast.clone();
+    let params: Vec<(String, String)> = params.unwrap_or_default().into_iter().collect();
+    work(&state, move |_| cast.command(&cmd, &params)).await
+}
+
+#[tauri::command]
+async fn cast_queue(state: State<'_, AppState>, id: Option<String>) -> Res<PlexPlayQueue> {
+    let cast = state.cast.clone();
+    work(&state, move |_| cast.queue(id.as_deref())).await
+}
+
+#[tauri::command]
+async fn cast_add(state: State<'_, AppState>, keys: Vec<String>, after: Option<String>) -> Res<PlexPlayQueue> {
+    let cast = state.cast.clone();
+    work(&state, move |_| cast.add(&keys, after.as_deref())).await
+}
+
+#[tauri::command]
+async fn cast_remove(state: State<'_, AppState>, item: String) -> Res<PlexPlayQueue> {
+    let cast = state.cast.clone();
+    work(&state, move |_| cast.remove(&item)).await
+}
+
+#[tauri::command]
+async fn cast_stop(state: State<'_, AppState>, stop_player: bool) -> Res<()> {
+    let cast = state.cast.clone();
+    work(&state, move |_| {
+        cast.stop(stop_player);
+        Ok(())
+    })
+    .await
+}
+
+/// The sleep timer (core/src/sleep.rs): in `secs` seconds the music here, or on the player being
+/// cast to, pauses, fading out over the last `fade` seconds. No `secs`: the timer goes off. The
+/// timer's number comes back, and with it a "sleep" event once it has paused the music.
+#[tauri::command]
+fn sleep_timer(app: AppHandle, state: State<'_, AppState>, secs: Option<f64>, fade: Option<f64>) -> u64 {
+    let Some(secs) = secs else { return state.sleep.cancel() };
+    let (p1, p2, p3) = (state.player.clone(), state.player.clone(), state.player.clone());
+    let cast = state.cast.clone();
+    state.sleep.start(
+        secs,
+        fade.unwrap_or(0.0),
+        SleepHooks {
+            volume: Box::new(move || p1.status().volume),
+            set_volume: Box::new(move |v| p2.set_volume(v)),
+            pause: Box::new(move || {
+                p3.pause();
+                // Not casting: there's no player to tell.
+                let _ = cast.command("pause", &[]);
+            }),
+            done: Box::new(move |id| {
+                let _ = app.emit("sleep", serde_json::json!({ "id": id }));
+            }),
+        },
+    )
+}
+
+/// Windows' media keys and the "now playing" card in the volume flyout. (The web view used to
+/// provide these, but the music no longer plays there.) Button presses go to the UI as
+/// "media-key" events; what's playing is read from the engine.
+#[cfg(windows)]
+fn start_media_controls(app: &AppHandle, window: &tauri::WebviewWindow, player: Arc<Player>) {
+    use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig};
+    let Ok(hwnd) = window.hwnd() else { return };
+    let config = PlatformConfig { dbus_name: "plexhub", display_name: "Plex Hub", hwnd: Some(hwnd.0 as *mut std::ffi::c_void) };
+    let Ok(mut controls) = MediaControls::new(config) else { return };
+    let a = app.clone();
+    let attached = controls.attach(move |e: MediaControlEvent| {
+        let payload = match e {
+            MediaControlEvent::Play => serde_json::json!({ "action": "play" }),
+            MediaControlEvent::Pause | MediaControlEvent::Stop => serde_json::json!({ "action": "pause" }),
+            MediaControlEvent::Toggle => serde_json::json!({ "action": "toggle" }),
+            MediaControlEvent::Next => serde_json::json!({ "action": "next" }),
+            MediaControlEvent::Previous => serde_json::json!({ "action": "previous" }),
+            MediaControlEvent::SetPosition(MediaPosition(d)) => serde_json::json!({ "action": "seek", "pos": d.as_secs_f64() }),
+            _ => return,
+        };
+        let _ = a.emit("media-key", payload);
+    });
+    if attached.is_err() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut shown: (u64, String) = (u64::MAX, String::new());
+        let mut state = String::new();
+        loop {
+            std::thread::sleep(Duration::from_millis(400));
+            let s = player.status();
+            if (s.id, s.title.clone()) != shown {
+                shown = (s.id, s.title.clone());
+                let _ = controls.set_metadata(MediaMetadata {
+                    title: Some(&s.title),
+                    artist: Some(&s.artist),
+                    album: Some(&s.album),
+                    cover_url: (!s.art_url.is_empty()).then_some(s.art_url.as_str()),
+                    duration: (s.dur > 0.0).then(|| Duration::from_secs_f64(s.dur)),
+                });
+                state.clear();
+            }
+            if s.state != state {
+                state = s.state.clone();
+                let progress = Some(MediaPosition(Duration::from_secs_f64(s.pos.max(0.0))));
+                let _ = controls.set_playback(match s.state.as_str() {
+                    "playing" => MediaPlayback::Playing { progress },
+                    "paused" | "loading" => MediaPlayback::Paused { progress },
+                    _ => MediaPlayback::Stopped,
+                });
+            }
+        }
+    });
+}
+
+// ---------- settings & misc ----------
+
+#[tauri::command]
+async fn get_settings(state: State<'_, AppState>) -> Res<Settings> {
+    Ok(state.core.settings())
+}
+
+#[tauri::command]
+async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Res<Settings> {
+    work(&state, move |c| c.save_settings(settings)).await
+}
+
+// File dialogs are desktop-only: on Android the pages that need them (library folder, import,
+// devices, covers from files) aren't shown.
+#[cfg(target_os = "android")]
+const NO_FILES_HERE: &str = "Choosing files isn't available in the Android app. Do this in Plex Hub on Windows.";
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn pick_folder(title: Option<String>) -> Res<Option<String>> {
+    let _ = title;
+    Err(NO_FILES_HERE.into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn pick_file(title: Option<String>, kind: Option<String>) -> Res<Option<String>> {
+    let _ = (title, kind);
+    Err(NO_FILES_HERE.into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn pick_save_file(title: String, name: String, ext: String) -> Res<Option<String>> {
+    let _ = (title, name, ext);
+    Err(NO_FILES_HERE.into())
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+async fn pick_folder(title: Option<String>) -> Res<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title(title.unwrap_or_else(|| "Choose a folder".into()))
+            .pick_folder()
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+async fn pick_file(title: Option<String>, kind: Option<String>) -> Res<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut d = rfd::FileDialog::new().set_title(title.unwrap_or_else(|| "Choose a file".into()));
+        d = match kind.as_deref() {
+            Some("image") => d.add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp"]),
+            Some("exe") => d.add_filter("Programs", &["exe"]),
+            _ => d,
+        };
+        d.pick_file().map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// "Save as" dialog; `name` is the suggested file name, `ext` its extension (e.g. "csv").
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+async fn pick_save_file(title: String, name: String, ext: String) -> Res<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .set_file_name(name)
+            .add_filter(ext.to_uppercase(), &[ext.as_str()])
+            .save_file()
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn open_path(path: String) -> Res<()> {
+    mh::util::open_url(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ffmpeg_status(state: State<'_, AppState>) -> Res<FfmpegStatus> {
+    work(&state, |c| Ok(mh::ffmpeg::status(&c.settings().ffmpeg_path))).await
+}
+
+#[tauri::command]
+fn cancel_job(state: State<'_, AppState>) {
+    state.core.cancel();
+}
+
+#[tauri::command]
+fn job_status(state: State<'_, AppState>) -> Option<String> {
+    state.core.current_job()
+}
+
+#[tauri::command]
+async fn clear_cache(state: State<'_, AppState>) -> Res<u64> {
+    work(&state, |c| c.clear_cache()).await
+}
+
+/// `platform` is "windows" or "android" (the page hides what a platform can't do).
+#[tauri::command]
+fn app_info(state: State<'_, AppState>) -> serde_json::Value {
+    serde_json::json!({
+        "version": mh::VERSION,
+        "data_dir": state.core.data_dir.to_string_lossy(),
+        "platform": std::env::consts::OS,
+    })
+}
+
+/// Where the Albums, Artists and Tracks pages come from: "local" (the scanned library folder),
+/// "plex" (browsed straight from the Plex server: always on Android, and on Windows when no
+/// library folder is set), or "none" (neither is set up yet).
+#[tauri::command]
+fn library_source(state: State<'_, AppState>) -> &'static str {
+    state.core.library_source().as_str()
+}
+
+// ---------- library ----------
+
+#[tauri::command]
+async fn scan_library(app: AppHandle, state: State<'_, AppState>) -> Res<ScanSummary> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.scan_library(&emit)).await
+}
+
+/// Look for music added to the library folder since the last scan (see Core::library_check):
+/// when the window comes back to the front, and every few minutes (start_background).
+#[tauri::command]
+async fn library_check(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
+    let emit = emitter(&app);
+    work(&state, move |c| {
+        tell_library_checked(&app, c.library_check(&emit));
+        Ok(())
+    })
+    .await
+}
+
+/// After a check found and scanned changes, tell the page what came in (for a short message).
+fn tell_library_checked(app: &AppHandle, r: anyhow::Result<Option<ScanSummary>>) {
+    if let Ok(Some(s)) = r {
+        if s.added > 0 || s.removed > 0 {
+            let _ = app.emit("library-checked", &s);
+        }
+    }
+}
+
+#[tauri::command]
+async fn library_albums(state: State<'_, AppState>) -> Res<Vec<AlbumSummary>> {
+    work(&state, |c| c.library_albums()).await
+}
+
+#[tauri::command]
+async fn library_tracks(state: State<'_, AppState>) -> Res<Vec<TrackRow>> {
+    work(&state, |c| c.library_track_rows()).await
+}
+
+#[tauri::command]
+async fn library_album(state: State<'_, AppState>, id: String) -> Res<AlbumDetail> {
+    work(&state, move |c| c.album_detail(&id)).await
+}
+
+#[tauri::command]
+async fn album_art(state: State<'_, AppState>, id: String, size: u32) -> Res<Option<String>> {
+    work(&state, move |c| c.album_art(&id, size)).await
+}
+
+#[tauri::command]
+async fn track_art_hd(state: State<'_, AppState>, path: String) -> Res<Option<String>> {
+    work(&state, move |c| c.track_art_hd(&path, 2000)).await
+}
+
+#[tauri::command]
+async fn image_preview(state: State<'_, AppState>, path: String) -> Res<String> {
+    work(&state, move |c| c.image_preview(&path)).await
+}
+
+#[tauri::command]
+async fn save_tags(state: State<'_, AppState>, edits: Vec<TagEdit>, cover: Option<String>) -> Res<usize> {
+    work(&state, move |c| c.save_tags(&edits, cover.as_deref())).await
+}
+
+#[tauri::command]
+async fn write_folder_art(app: AppHandle, state: State<'_, AppState>, ids: Vec<String>, overwrite: bool) -> Res<FolderArtResult> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.write_folder_art(&ids, overwrite, &emit)).await
+}
+
+#[tauri::command]
+async fn organize_preview(state: State<'_, AppState>) -> Res<Vec<Move>> {
+    work(&state, |c| c.organize_preview()).await
+}
+
+#[tauri::command]
+async fn organize_apply(app: AppHandle, state: State<'_, AppState>, moves: Vec<Move>) -> Res<OrganizeResult> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.organize_apply(&moves, &emit)).await
+}
+
+#[tauri::command]
+async fn cleanup_report(state: State<'_, AppState>) -> Res<CleanupReport> {
+    work(&state, |c| c.cleanup_report()).await
+}
+
+// ---------- sharper album art ----------
+
+#[tauri::command]
+async fn cover_scan(app: AppHandle, state: State<'_, AppState>, min_size: u32) -> Res<CoverScan> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.cover_scan(min_size, &emit)).await
+}
+
+#[tauri::command]
+async fn cover_candidate_preview(state: State<'_, AppState>, id: String) -> Res<Option<String>> {
+    work(&state, move |c| c.cover_candidate_preview(&id)).await
+}
+
+#[tauri::command]
+async fn cover_apply(app: AppHandle, state: State<'_, AppState>, ids: Vec<String>, embed: bool, plex: bool) -> Res<CoverApplyResult> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.cover_apply(&ids, embed, plex, &emit)).await
+}
+
+#[tauri::command]
+async fn cover_push_plex(app: AppHandle, state: State<'_, AppState>) -> Res<CoverPushResult> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.cover_push_plex(&emit)).await
+}
+
+// ---------- MusicBrainz ----------
+
+#[tauri::command]
+async fn mb_search(state: State<'_, AppState>, artist: String, album: String) -> Res<Vec<MbRelease>> {
+    work(&state, move |c| c.mb_search(&artist, &album)).await
+}
+
+#[tauri::command]
+async fn mb_apply(state: State<'_, AppState>, paths: Vec<String>, release: String, cover: bool) -> Res<usize> {
+    work(&state, move |c| c.mb_apply(&paths, &release, cover)).await
+}
+
+// ---------- import ----------
+
+#[tauri::command]
+async fn import_scan(state: State<'_, AppState>) -> Res<Vec<ImportGroup>> {
+    work(&state, |c| c.import_scan()).await
+}
+
+#[tauri::command]
+async fn import_run(app: AppHandle, state: State<'_, AppState>, dirs: Vec<String>) -> Res<ImportResult> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.import_run(&dirs, &emit)).await
+}
+
+// ---------- Plex ----------
+
+#[tauri::command]
+async fn plex_pin_start(state: State<'_, AppState>) -> Res<PlexPin> {
+    work(&state, |c| c.plex_pin_start()).await
+}
+
+#[tauri::command]
+async fn plex_pin_check(state: State<'_, AppState>, id: u64) -> Res<bool> {
+    work(&state, move |c| c.plex_pin_check(id)).await
+}
+
+#[tauri::command]
+async fn plex_servers(state: State<'_, AppState>) -> Res<Vec<PlexServer>> {
+    work(&state, |c| c.plex_servers()).await
+}
+
+#[tauri::command]
+async fn plex_use_server(state: State<'_, AppState>, url: String, token: String, name: String) -> Res<Settings> {
+    work(&state, move |c| c.plex_use_server(&url, &token, &name)).await
+}
+
+#[tauri::command]
+async fn plex_sections(state: State<'_, AppState>) -> Res<Vec<PlexSection>> {
+    work(&state, |c| c.plex_sections()).await
+}
+
+#[tauri::command]
+async fn plex_select_section(state: State<'_, AppState>, key: String) -> Res<Settings> {
+    work(&state, move |c| c.plex_select_section(&key)).await
+}
+
+#[tauri::command]
+async fn plex_status(state: State<'_, AppState>) -> Res<PlexStatus> {
+    work(&state, |c| Ok(c.plex_status())).await
+}
+
+#[tauri::command]
+async fn plex_scan(state: State<'_, AppState>) -> Res<()> {
+    work(&state, |c| c.plex_scan(None)).await
+}
+
+#[tauri::command]
+async fn plex_empty_trash(state: State<'_, AppState>) -> Res<()> {
+    work(&state, |c| c.plex_empty_trash()).await
+}
+
+#[tauri::command]
+async fn plex_playlists(state: State<'_, AppState>) -> Res<Vec<PlexPlaylist>> {
+    work(&state, |c| c.plex_playlists()).await
+}
+
+#[tauri::command]
+async fn plex_playlist_tracks(state: State<'_, AppState>, key: String) -> Res<Vec<PlexTrack>> {
+    work(&state, move |c| c.plex_playlist_tracks(&key)).await
+}
+
+// ---------- the Library page's genres, styles, moods and release types (core/src/plexlib.rs) ----------
+
+#[tauri::command]
+async fn plex_browse_values(state: State<'_, AppState>, field: String) -> Res<Vec<BrowseValue>> {
+    work(&state, move |c| c.plex_browse_values(&field)).await
+}
+
+#[tauri::command]
+async fn plex_recent_albums(state: State<'_, AppState>) -> Res<Vec<RecentAlbum>> {
+    work(&state, |c| c.plex_recent_albums()).await
+}
+
+#[tauri::command]
+async fn plex_browse_albums(state: State<'_, AppState>, field: String, value: String) -> Res<Vec<String>> {
+    work(&state, move |c| c.plex_browse_albums(&field, &value)).await
+}
+
+// ---------- playlists kept on this device to play offline (core/src/offline.rs) ----------
+
+#[tauri::command]
+async fn offline_state(state: State<'_, AppState>) -> Res<OfflineState> {
+    work(&state, |c| Ok(c.offline_state())).await
+}
+
+/// Saves a playlist's songs (or brings them up to date); progress comes as "offline" events.
+#[tauri::command]
+async fn offline_download(app: AppHandle, state: State<'_, AppState>, key: String, title: String, art_url: String, quality: String) -> Res<DownloadResult> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.offline_download(&key, &title, &art_url, &quality, &emit)).await
+}
+
+#[tauri::command]
+fn offline_cancel(state: State<'_, AppState>) {
+    state.core.offline_cancel();
+}
+
+#[tauri::command]
+async fn offline_remove(state: State<'_, AppState>, key: String) -> Res<()> {
+    work(&state, move |c| c.offline_remove(&key)).await
+}
+
+/// A kept playlist's songs, for its page when the server can't be reached.
+#[tauri::command]
+async fn offline_tracks(state: State<'_, AppState>, key: String) -> Res<Vec<PlexTrack>> {
+    work(&state, move |c| c.offline_tracks(&key).ok_or_else(|| anyhow::anyhow!("This playlist isn't downloaded."))).await
+}
+
+#[tauri::command]
+async fn plex_playlist_remove(state: State<'_, AppState>, key: String, item_id: String) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_remove(&key, &item_id)).await
+}
+
+#[tauri::command]
+async fn plex_playlist_move(state: State<'_, AppState>, key: String, item_id: String, after: Option<String>) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_move(&key, &item_id, after.as_deref())).await
+}
+
+#[tauri::command]
+async fn plex_playlist_restore(state: State<'_, AppState>, key: String, track_key: String, after: Option<String>) -> Res<String> {
+    work(&state, move |c| c.plex_playlist_restore(&key, &track_key, after.as_deref())).await
+}
+
+#[tauri::command]
+async fn plex_playlist_add(state: State<'_, AppState>, key: String, track_key: String) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_add(&key, &track_key)).await
+}
+
+#[tauri::command]
+async fn plex_playlist_new(state: State<'_, AppState>, title: String, track_key: String) -> Res<String> {
+    work(&state, move |c| c.plex_playlist_new(&title, &track_key)).await
+}
+
+#[tauri::command]
+async fn plex_related(state: State<'_, AppState>, key: String) -> Res<Vec<PlexTrack>> {
+    work(&state, move |c| c.plex_related(&key)).await
+}
+
+/// An artist's page: their photo, biography and top songs (album_id: one of their albums).
+#[tauri::command]
+async fn plex_artist(state: State<'_, AppState>, name: String, album_id: Option<String>) -> Res<mh::plexlib::PlexArtist> {
+    work(&state, move |c| c.plex_artist(&name, album_id.as_deref())).await
+}
+
+/// An album's page: its review, genres, label and release date (its songs: plex_album_tracks).
+#[tauri::command]
+async fn plex_album_info(state: State<'_, AppState>, id: String) -> Res<mh::plexlib::PlexAlbumInfo> {
+    work(&state, move |c| c.plex_album_info(&id)).await
+}
+
+/// Over to a better address for the server when one answers now (the home one at home, or the
+/// remote one when set to use it; see Core::plex_prefer_best). True when it switched.
+#[tauri::command]
+async fn plex_prefer_best(state: State<'_, AppState>) -> Res<bool> {
+    work(&state, move |c| c.plex_prefer_best()).await
+}
+
+/// One song with all its details (Plex's lists of an album's or playlist's songs leave out the
+/// sample rate and bit depth; the player asks for them for the song playing).
+#[tauri::command]
+async fn plex_track(state: State<'_, AppState>, key: String) -> Res<PlexTrack> {
+    work(&state, move |c| c.plex_track(&key)).await
+}
+
+/// The lyrics of a song (null when there are none): from Plex and the song's file, or with
+/// `online` from LRCLIB.
+#[tauri::command]
+async fn track_lyrics(state: State<'_, AppState>, q: LyricsQuery, online: bool) -> Res<Option<Lyrics>> {
+    work(&state, move |c| c.track_lyrics(&q, online)).await
+}
+
+#[tauri::command]
+async fn plex_dj_pick(state: State<'_, AppState>, mode: String, key: String, next_key: Option<String>, avoid: Vec<String>) -> Res<Option<PlexTrack>> {
+    work(&state, move |c| c.plex_dj_pick(&mode, &key, next_key.as_deref(), &avoid)).await
+}
+
+#[tauri::command]
+async fn plex_playlist_rename(state: State<'_, AppState>, key: String, title: String) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_rename(&key, &title)).await
+}
+
+// ---------- friends: sharing and listening together (core/src/together.rs) ----------
+
+#[tauri::command]
+async fn plex_friends(state: State<'_, AppState>) -> Res<Vec<mh::together::Friend>> {
+    work(&state, move |c| c.plex_friends()).await
+}
+
+#[tauri::command]
+async fn plex_share(state: State<'_, AppState>, friend: String, title: String, keys: Vec<String>, append: bool) -> Res<String> {
+    work(&state, move |c| c.plex_share(&friend, &title, &keys, append)).await
+}
+
+#[tauri::command]
+async fn together_open(state: State<'_, AppState>, friends: Vec<String>, title: String, key: String, state_json: String) -> Res<Vec<(String, String)>> {
+    work(&state, move |c| c.together_open(&friends, &title, &key, &state_json)).await
+}
+
+#[tauri::command]
+async fn together_push(state: State<'_, AppState>, targets: Vec<(String, String)>, state_json: String) -> Res<Vec<(String, u64)>> {
+    work(&state, move |c| Ok(c.together_push(&targets, &state_json))).await
+}
+
+#[tauri::command]
+async fn together_close(state: State<'_, AppState>, targets: Vec<(String, String)>, state_json: String) -> Res<()> {
+    work(&state, move |c| {
+        c.together_close(&targets, &state_json);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn together_invites(state: State<'_, AppState>) -> Res<Vec<mh::together::TogetherInvite>> {
+    work(&state, move |c| c.together_invites()).await
+}
+
+#[tauri::command]
+async fn together_read(state: State<'_, AppState>, playlist: String) -> Res<Option<String>> {
+    work(&state, move |c| c.together_read(&playlist)).await
+}
+
+#[tauri::command]
+async fn together_heard(state: State<'_, AppState>, playlist: String) -> Res<()> {
+    work(&state, move |c| c.together_heard(&playlist)).await
+}
+
+#[tauri::command]
+async fn plex_tracks(state: State<'_, AppState>, keys: Vec<String>) -> Res<Vec<mh::plex::PlexTrack>> {
+    work(&state, move |c| c.plex_tracks(&keys)).await
+}
+
+/// Plex's play history since `since` (seconds since 1970; 0: all), newest first.
+#[tauri::command]
+async fn plex_history(state: State<'_, AppState>, since: i64) -> Res<Vec<mh::listening::Play>> {
+    work(&state, move |c| c.plex_history(since)).await
+}
+
+/// What friends are playing from this server now.
+#[tauri::command]
+async fn plex_sessions(state: State<'_, AppState>) -> Res<Vec<mh::listening::Listening>> {
+    work(&state, |c| c.plex_sessions()).await
+}
+
+/// Songs that sound like these (up to `per` for each).
+#[tauri::command]
+async fn plex_similar(state: State<'_, AppState>, keys: Vec<String>, per: u32) -> Res<Vec<mh::plex::PlexTrack>> {
+    work(&state, move |c| c.plex_similar(&keys, per)).await
+}
+
+/// A new playlist of these songs; its key.
+#[tauri::command]
+async fn plex_playlist_from(state: State<'_, AppState>, title: String, keys: Vec<String>) -> Res<String> {
+    work(&state, move |c| c.plex_playlist_from(&title, &keys)).await
+}
+
+/// Room left for downloads (bytes; 0 if unknown).
+#[tauri::command]
+async fn offline_free(state: State<'_, AppState>) -> Res<u64> {
+    work(&state, |c| Ok(c.offline_free())).await
+}
+
+#[tauri::command]
+async fn plex_playlist_cover_data(state: State<'_, AppState>, key: String, data: String) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_cover_data(&key, &data)).await
+}
+
+#[tauri::command]
+async fn plex_playlist_summary(state: State<'_, AppState>, key: String, summary: String) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_summary(&key, &summary)).await
+}
+
+#[tauri::command]
+async fn plex_playlist_cover(state: State<'_, AppState>, key: String, path: String) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_cover(&key, &path)).await
+}
+
+#[tauri::command]
+async fn plex_album_tracks(state: State<'_, AppState>, id: String) -> Res<Vec<PlexTrack>> {
+    work(&state, move |c| c.plex_album_tracks(&id)).await
+}
+
+#[tauri::command]
+async fn plex_scrobble(state: State<'_, AppState>, key: String) -> Res<()> {
+    work(&state, move |c| c.plex_scrobble(&key)).await
+}
+
+#[tauri::command]
+async fn plex_rate(state: State<'_, AppState>, key: String, rating: f64) -> Res<()> {
+    work(&state, move |c| c.plex_rate(&key, rating)).await
+}
+
+#[tauri::command]
+async fn plex_ratings(state: State<'_, AppState>) -> Res<std::collections::HashMap<String, TrackRating>> {
+    work(&state, move |c| c.plex_ratings()).await
+}
+
+#[tauri::command]
+async fn plex_missing_art(state: State<'_, AppState>) -> Res<Vec<PlexAlbum>> {
+    work(&state, |c| c.plex_missing_art()).await
+}
+
+#[tauri::command]
+async fn plex_refresh_item(state: State<'_, AppState>, key: String) -> Res<()> {
+    work(&state, move |c| c.plex_refresh_item(&key)).await
+}
+
+#[tauri::command]
+async fn plex_create_playlist(state: State<'_, AppState>, title: String, ids: Vec<String>) -> Res<usize> {
+    work(&state, move |c| c.plex_create_playlist(&title, &ids)).await
+}
+
+#[tauri::command]
+async fn plex_sign_out(state: State<'_, AppState>) -> Res<Settings> {
+    work(&state, |c| c.plex_sign_out()).await
+}
+
+#[tauri::command]
+async fn plex_account(state: State<'_, AppState>) -> Res<PlexAccount> {
+    work(&state, |c| c.plex_account()).await
+}
+
+// ---------- playlists out: CSV and Spotify ----------
+
+#[tauri::command]
+async fn playlist_export_csv(app: AppHandle, state: State<'_, AppState>, key: String, name: String, path: String) -> Res<CsvExportResult> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.playlist_export_csv(&key, &name, &path, &emit)).await
+}
+
+#[tauri::command]
+async fn spotify_status(state: State<'_, AppState>) -> Res<SpotifyStatus> {
+    work(&state, |c| Ok(c.spotify_status())).await
+}
+
+#[tauri::command]
+async fn spotify_connect(app: AppHandle, state: State<'_, AppState>) -> Res<SpotifyStatus> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.spotify_connect(&emit)).await
+}
+
+#[tauri::command]
+async fn spotify_disconnect(state: State<'_, AppState>) -> Res<SpotifyStatus> {
+    work(&state, |c| c.spotify_disconnect()).await
+}
+
+#[tauri::command]
+async fn spotify_copy_playlist(app: AppHandle, state: State<'_, AppState>, key: String, name: String) -> Res<SpotifyCopyResult> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.spotify_copy_playlist(&key, &name, &emit)).await
+}
+
+// ---------- devices ----------
+
+#[tauri::command]
+async fn list_devices(state: State<'_, AppState>) -> Res<Vec<Device>> {
+    work(&state, |c| Ok(c.list_devices())).await
+}
+
+#[tauri::command]
+fn profiles(state: State<'_, AppState>) -> Vec<Profile> {
+    state.core.all_profiles()
+}
+
+#[tauri::command]
+async fn save_device(state: State<'_, AppState>, key: String, config: DeviceConfig) -> Res<()> {
+    work(&state, move |c| c.save_device(&key, config)).await
+}
+
+#[tauri::command]
+async fn add_folder_target(state: State<'_, AppState>, name: String, path: String, profile: String) -> Res<String> {
+    work(&state, move |c| c.add_folder_target(&name, &path, &profile)).await
+}
+
+#[tauri::command]
+async fn remove_folder_target(state: State<'_, AppState>, key: String) -> Res<()> {
+    work(&state, move |c| c.remove_folder_target(&key)).await
+}
+
+#[tauri::command]
+async fn sync_preview(state: State<'_, AppState>, key: String) -> Res<SyncSummary> {
+    work(&state, move |c| c.sync_preview(&key)).await
+}
+
+#[tauri::command]
+async fn sync_run(app: AppHandle, state: State<'_, AppState>, key: String) -> Res<SyncResult> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.sync_run(&key, &emit)).await
+}
+
+#[tauri::command]
+async fn eject_device(state: State<'_, AppState>, key: String) -> Res<()> {
+    work(&state, move |c| c.eject_device(&key)).await
+}
+
+// ---------- window ----------
+
+/// Paint the Windows title bar like the app (the sidebar's near-black, light title, subtle edge)
+/// instead of the system's white. Windows 11 takes exact colours; older Windows ignores these and
+/// just uses the dark title bar from the window's "Dark" theme in tauri.conf.json.
+#[cfg(windows)]
+fn style_title_bar(window: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: *mut c_void, attr: u32, value: *const c_void, size: u32) -> i32;
+    }
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWA_TEXT_COLOR: u32 = 36;
+    // 0xRRGGBB (as in styles.css) to a Windows COLORREF, 0x00BBGGRR.
+    let colorref = |rgb: u32| ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF);
+    let Ok(hwnd) = window.hwnd() else { return };
+    let hwnd = hwnd.0 as *mut c_void;
+    // --side, --text and --line in styles.css.
+    for (attr, rgb) in [(DWMWA_CAPTION_COLOR, 0x0B0B0C), (DWMWA_TEXT_COLOR, 0xF5F5F7), (DWMWA_BORDER_COLOR, 0x222225)] {
+        let value = colorref(rgb);
+        // Fails harmlessly before Windows 11.
+        unsafe { DwmSetWindowAttribute(hwnd, attr, (&value as *const u32).cast(), 4) };
+    }
+}
+
+/// Give the window its large icon too, the one the taskbar and Alt+Tab show. Tauri only sets the
+/// small title-bar icon, so the taskbar would fall back to the exe's icon from Windows' icon cache,
+/// which keeps showing an old icon after it changes.
+#[cfg(windows)]
+fn set_taskbar_icon(window: &tauri::WebviewWindow) {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetDpiForWindow(hwnd: *mut c_void) -> u32;
+        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+        fn LoadImageW(inst: *mut c_void, name: *const u16, kind: u32, cx: i32, cy: i32, flags: u32) -> *mut c_void;
+        fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+    }
+    // tauri-build embeds icons/icon.ico in the exe as icon resource 32512.
+    const APP_ICON: usize = 32512;
+    const IMAGE_ICON: u32 = 1;
+    const SM_CXICON: i32 = 11;
+    const SM_CYICON: i32 = 12;
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_BIG: usize = 1;
+    let Ok(hwnd) = window.hwnd() else { return };
+    let hwnd = hwnd.0 as *mut c_void;
+    unsafe {
+        // Sized for the screen's scaling, so it stays sharp at 125% / 150%.
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        let (w, h) = (GetSystemMetricsForDpi(SM_CXICON, dpi), GetSystemMetricsForDpi(SM_CYICON, dpi));
+        let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), APP_ICON as *const u16, IMAGE_ICON, w, h, 0);
+        if !icon.is_null() {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, icon as isize);
+        }
+    }
+}
+
+// ---------- background loops ----------
+
+/// Plugged-in players and the import folder only exist on the desktop.
+#[cfg(target_os = "android")]
+fn start_background(_app: AppHandle, _core: Arc<Core>) {}
+
+#[cfg(not(target_os = "android"))]
+fn start_background(app: AppHandle, core: Arc<Core>) {
+    // Tell the UI when drives come and go.
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let mut last = mh::devices::signature();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let now = mh::devices::signature();
+            if now != last {
+                last = now;
+                // Give Windows a moment to mount the volume before the UI asks about it.
+                std::thread::sleep(Duration::from_millis(800));
+                let _ = a.emit("devices-changed", serde_json::json!({}));
+            }
+        }
+    });
+    // Pick up music copied into the library folder: soon after starting, then every 5 minutes.
+    let (a, c) = (app.clone(), core.clone());
+    std::thread::spawn(move || {
+        let emit = emitter(&a);
+        std::thread::sleep(Duration::from_secs(3));
+        loop {
+            tell_library_checked(&a, c.library_check(&emit));
+            std::thread::sleep(Duration::from_secs(300));
+        }
+    });
+    // Albums just imported: give Plex their sharp covers once it has added them.
+    let c = core.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(30));
+        c.plex_cover_followup();
+    });
+    // Watch the import folder when auto-import is on.
+    std::thread::spawn(move || {
+        let emit = emitter(&app);
+        loop {
+            std::thread::sleep(Duration::from_secs(20));
+            if let Err(e) = core.auto_import_tick(&emit) {
+                let _ = app.emit("import-error", serde_json::json!({ "message": format!("{e:#}") }));
+            }
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            #[cfg(target_os = "android")]
+            android::init(app.handle());
+            let core = Arc::new(Core::open(dir)?);
+            let c2 = core.clone();
+            let player = Arc::new(Player::start(
+                core.http.clone(),
+                Arc::new(move |key: &str| c2.plex_loudness(key)),
+                Arc::new(emitter(app.handle())),
+            ));
+            let remote = Remote::new(core.clone(), player.clone(), Arc::new(emitter(app.handle())));
+            if remote.linked() {
+                let r = remote.clone();
+                std::thread::spawn(move || {
+                    let _ = r.start();
+                });
+            }
+            let cast = Cast::new(core.clone(), Arc::new(emitter(app.handle())));
+            app.manage(AppState { core: core.clone(), player: player.clone(), remote, cast, sleep: SleepTimer::default() });
+            #[cfg(windows)]
+            if let Some(w) = app.get_webview_window("main") {
+                style_title_bar(&w);
+                set_taskbar_icon(&w);
+                start_media_controls(app.handle(), &w, player);
+            }
+            // The media notification: lock-screen and headset controls, and it keeps the music
+            // playing with the screen off.
+            #[cfg(target_os = "android")]
+            android::start_media_controls(player);
+            start_background(app.handle().clone(), core);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            player_load,
+            player_next,
+            player_play,
+            player_pause,
+            player_stop,
+            player_seek,
+            player_volume,
+            player_output,
+            player_options,
+            player_eq,
+            player_status,
+            player_outputs,
+            player_viz,
+            remote_status,
+            remote_link_start,
+            remote_link_check,
+            remote_unlink,
+            remote_context,
+            sleep_timer,
+            cast_players,
+            cast_start,
+            cast_command,
+            cast_queue,
+            cast_add,
+            cast_remove,
+            cast_stop,
+            get_settings,
+            save_settings,
+            pick_folder,
+            pick_file,
+            pick_save_file,
+            open_path,
+            ffmpeg_status,
+            cancel_job,
+            job_status,
+            clear_cache,
+            app_info,
+            library_source,
+            scan_library,
+            library_check,
+            library_albums,
+            library_tracks,
+            library_album,
+            album_art,
+            track_art_hd,
+            image_preview,
+            save_tags,
+            write_folder_art,
+            organize_preview,
+            organize_apply,
+            cleanup_report,
+            cover_scan,
+            cover_candidate_preview,
+            cover_apply,
+            cover_push_plex,
+            mb_search,
+            mb_apply,
+            import_scan,
+            import_run,
+            plex_pin_start,
+            plex_pin_check,
+            plex_servers,
+            plex_use_server,
+            plex_sections,
+            plex_select_section,
+            plex_status,
+            plex_scan,
+            plex_empty_trash,
+            plex_playlists,
+            plex_playlist_tracks,
+            plex_browse_values,
+            plex_browse_albums,
+            plex_recent_albums,
+            offline_state,
+            offline_download,
+            offline_cancel,
+            offline_remove,
+            offline_tracks,
+            plex_playlist_remove,
+            plex_playlist_move,
+            plex_playlist_restore,
+            plex_playlist_add,
+            plex_playlist_new,
+            plex_related,
+            plex_artist,
+            plex_album_info,
+            plex_track,
+            plex_prefer_best,
+            track_lyrics,
+            plex_dj_pick,
+            plex_playlist_rename,
+            plex_playlist_summary,
+            plex_playlist_cover_data,
+            plex_friends,
+            plex_share,
+            together_open,
+            together_push,
+            together_close,
+            together_invites,
+            together_read,
+            together_heard,
+            plex_tracks,
+            plex_history,
+            plex_sessions,
+            plex_similar,
+            plex_playlist_from,
+            offline_free,
+            plex_playlist_cover,
+            plex_missing_art,
+            plex_album_tracks,
+            plex_scrobble,
+            plex_rate,
+            plex_ratings,
+            plex_refresh_item,
+            plex_create_playlist,
+            plex_sign_out,
+            plex_account,
+            playlist_export_csv,
+            spotify_status,
+            spotify_connect,
+            spotify_disconnect,
+            spotify_copy_playlist,
+            list_devices,
+            profiles,
+            save_device,
+            add_folder_target,
+            remove_folder_target,
+            sync_preview,
+            sync_run,
+            eject_device,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Plex Hub");
+}

@@ -1,0 +1,10 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme: Plex Hub's near-black from the first frame (no white flash). -->
+    <style name="Theme.music_hub" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/plexhub_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <color name="plexhub_bg">#FF0B0B0C</color>
+</resources>

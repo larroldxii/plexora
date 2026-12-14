@@ -1,0 +1,40 @@
+[package]
+name = "music-hub"
+version = "0.3.69"
+edition = "2021"
+description = "Music library manager, Plex tools and device sync"
+default-run = "music-hub"
+
+# The app is a library so the same code runs as the Windows exe (src/main.rs) and inside the
+# Android app (Tauri loads it as libmusic_hub_lib.so).
+[lib]
+name = "music_hub_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Serves the UI from the embedded ui/ folder (no dev server needed). Keep this on.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+musichub-core = { path = "../core" }
+
+# Desktop file dialogs.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = "0.15"
+
+# Windows media keys and the volume flyout's "now playing" (the audio engine plays outside the web view).
+[target.'cfg(windows)'.dependencies]
+souvlaki = "0.8"
+
+# Android: talking to the app's Kotlin side (media notification, lock-screen controls, links).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"

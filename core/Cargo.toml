@@ -1,0 +1,28 @@
+[package]
+name = "musichub-core"
+version = "0.1.0"
+edition = "2021"
+description = "Library, Plex and device-sync engine for Plex Hub"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+lofty = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+walkdir = "2"
+rayon = "1"
+sha1_smol = "1"
+base64 = "0.22"
+# Spotify sign-in (PKCE): a SHA-256 code challenge from a random verifier.
+sha2 = "0.10"
+getrandom = "0.3"
+# Audio engine (player.rs): decoding, output, resampling, and the visualizers' spectrum.
+symphonia = { version = "0.5.4", features = ["all"] }
+cpal = "0.15.3"
+rubato = "0.16"
+realfft = "3.4"
+
+[target.'cfg(unix)'.dependencies]
+fs2 = "0.4"

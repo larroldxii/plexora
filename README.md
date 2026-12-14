@@ -1,0 +1,148 @@
+# Plex Hub
+
+A music app for **Windows and Android** (Rust + Tauri, one codebase). On Windows it manages the music library on your Synology NAS, controls Plex, and syncs music to your players, converting files a player can't play on the way. On Android it's a Plex music player and manager for your phone.
+
+## Windows and Android
+
+Both apps share the same engine, pages and player. A phone can't open the NAS share, so the Android app works through Plex alone.
+
+| | Windows | Android |
+|---|---|---|
+| Library (albums, artists, tracks) | From the library folder on the NAS, or from Plex when no folder is set | From Plex |
+| Playback: gapless, sweet fades, Guest DJ, queue, history, ratings, related songs | ✓ | ✓ with lock-screen, notification and headset controls, and it keeps playing with the screen off |
+| Lyrics in the full-screen player, lit line by line when they're synced | ✓ (also from the songs' tags) | ✓ |
+| Customize: accent colour, background, the full-screen player's buttons and tabs, Home, the menu, cover size, start page | ✓ | ✓ |
+| Plex playlists: play, reorder, rename, new from albums | ✓ (and change covers) | ✓ |
+| Copy playlists to Spotify | ✓ (and save as CSV) | ✓ |
+| Plex: sign in, scans, empty trash, albums without artwork | ✓ | ✓ |
+| Plexamp can cast to it (Settings → Remote control) | ✓ | ✓ |
+| Cast to Plexamp, Plex Hub on a PC or a Plex app on a TV, and control it from here | ✓ | ✓ |
+| Tag editing, MusicBrainz, covers, folder.jpg | ✓ | — |
+| Import, Cleanup, Devices (sync to players), audio output choice | ✓ | — |
+
+On a narrow window or a phone the layout adapts. The sidebar slides in from ☰, the player bar becomes a mini player (tap it for the full-screen player, and swipe that down to shrink it back), and menus open from the bottom. Long-press an album, song or playlist entry for its menu. On Android the back button closes what's open, then goes back a page.
+
+Windows also gains the Plex library mode. If no library folder is set (say, on a laptop away from home), the Albums, Artists and Tracks pages show your Plex library instead.
+
+| Page | What it does |
+|---|---|
+| **Library** | Browse albums from the NAS with cover art. Edit tags and covers, look albums up on MusicBrainz, write Rockbox `folder.jpg`. Filter by lossless, hi-res, missing art and more. |
+| **Import** | A drop folder for purchases (Qobuz, Bandcamp, 7digital…) and CD rips. Files get renamed into `Artist/Album/NN - Title` on the NAS and get a `folder.jpg`, then Plex scans the new album. Plex would take that small `folder.jpg` as the album's cover, so once Plex has added the album, Plex Hub sends it the album's sharpest cover instead. Auto-import is optional. |
+| **Devices** | Detects USB players when you plug them in. Pick all music, or chosen artists, albums and Plex playlists. Previews space before syncing. Converts FLAC/hi-res when needed, writes playlists, and on later syncs copies only what changed. |
+| **Playback** | Streams from your Plex server: play albums, artists, tracks or Plex playlists, with shuffle, repeat, a queue, likes, and Windows media keys. Plex play counts update as you listen. Pick any output device, such as a Voicemeeter AUX input, from the player or Settings. FLAC (including hi-res), MP3, AAC, Opus and Ogg play as-is; ALAC and WMA are converted to MP3 320 by Plex on the fly. |
+| **Plex** | Sign in with Plex and pick your server and music library. Run scans, empty the trash, browse playlists, and refresh albums that have no artwork. Can create Plex playlists from albums you select. |
+| **Cleanup** | Finds missing tags, missing art and duplicates. Renames the whole library to your naming pattern (with a preview first) and fills in missing `folder.jpg`. Finds bigger covers online, and **Send covers to Plex** gives Plex each album's sharpest cover (the art in its songs, or its `cover.jpg`) wherever Plex only has the 500 px `folder.jpg`, so covers are sharp in Plex Hub on a phone and in Plexamp too. |
+
+## Supported devices
+
+| Device | How it works |
+|---|---|
+| iPod with **Rockbox** | Copied directly. FLAC plays natively. Writes `folder.jpg` at 500×500 and `.m3u8` playlists. There's also a "space saver" profile that converts to MP3 V0. |
+| **PSP** | Converted to MP3 320 (or AAC) in `MUSIC/` with 300×300 embedded art. |
+| **Sony Walkman** | Two profiles: FLAC models (NW-A/ZX) and MP3/AAC models (NWZ). The player must be in **Mass Storage (MSC)** USB mode. |
+| Generic MP3 player | Everything becomes MP3 320 with ID3v2.3 tags. Works on almost anything. |
+| **Zune** | Zunes only accept music through Microsoft's Zune software. Add a **Zune export folder** on the Devices page, then point the Zune software at that folder. |
+| iPod with **Apple firmware** | Same idea: add an **iTunes export folder** and add it to iTunes / Apple Devices. Or install Rockbox. |
+| Anything else | Duplicate any profile in Settings and set the formats, sample-rate limit, folders, art size and playlist style. |
+
+## Build it on Windows
+
+1. **Install Rust.** Get `rustup-init.exe` from https://rustup.rs and take the default (MSVC) toolchain. If it asks for the Visual Studio C++ Build Tools, install the "Desktop development with C++" workload.
+2. **Install ffmpeg.** Only conversions need it.
+   ```
+   winget install Gyan.FFmpeg
+   ```
+3. **Install the Tauri CLI.** This is needed once, for building the installer.
+   ```
+   cargo install tauri-cli --version "^2" --locked
+   ```
+4. **Build.** Open a terminal in this folder (the one with this README):
+   ```
+   cargo tauri build
+   ```
+   The installer appears in `target\release\bundle\nsis\Plex Hub_0.3.69_x64-setup.exe`, and the app itself is `target\release\Plex Hub.exe`.
+   To just run it while trying things out: `cargo tauri dev`.
+   Without the CLI, `cargo build --release` gives you `target\release\music-hub.exe`.
+
+The first build downloads and compiles the dependencies, which takes a few minutes. Later builds are fast.
+
+The Windows app keeps the same app ID as before (`com.musichub.desktop`), so the installer updates an existing Plex Hub in place and keeps its settings.
+
+## Build it for Android
+
+1. **Install the Android toolchain once.** This needs no admin rights and downloads about 2 GB: a JDK, the Android SDK and NDK into `%LOCALAPPDATA%`, and Rust's Android targets. Running it accepts the Android SDK licence.
+   ```
+   powershell -ExecutionPolicy Bypass -File scripts\setup-android.ps1
+   ```
+2. **Build the app.**
+   ```
+   powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1
+   ```
+   The app appears in `dist\PlexHub-<version>-android.apk`, one file for 64-bit and 32-bit ARM devices. Add `-Emulator` to include the x86_64 code the Android emulator needs.
+
+The first build makes a signing key in `signing\`. **Back up that folder and keep it private.** Android only installs an update over the app when it's signed with the same key. Without the key you'd have to uninstall, and lose the app's settings, before installing a new version.
+
+The Android project is `app\gen\android`. Plex Hub's own Android code is in `app\gen\android\app\src\main\java\com\musichub\app\`:
+- `MainActivity.kt`: the page drawing under the status and navigation bars (it's told their heights), and the back button.
+- `PlaybackService.kt`: the media notification, lock screen and keeping the music playing.
+- `PlaybackBridge.kt`: where the Rust side (`app\src\android.rs`) talks to Android.
+
+## Install it on your phone
+
+1. Copy `PlexHub-…-android.apk` to the phone, for example over USB, Google Drive or email to yourself.
+2. Open it on the phone. Android asks to allow installing apps from that source (Files, Drive, Gmail…). Allow it, then choose **Install**.
+3. To update later, install the new APK over the old one. Settings are kept.
+
+It runs on Android 8 and later, on ARM phones and tablets, both 64-bit and older 32-bit ones such as many Rockchip tablets and car units.
+
+## First run on Android
+
+1. **Plex:** open ☰ → **Plex**, choose *Sign in with Plex* and approve in the browser, then come back. Pick your server (the **Local** address while you're at home) and your music library.
+2. **Library:** your albums, artists and songs load from Plex. Long-press for options, or tap an album to open it.
+3. **Playback:** the music keeps playing with the screen off. Control it from the lock screen, the notification or your headphones. *Close* on the notification stops it. It pauses for phone calls and picks up again after, pauses when headphones are unplugged or Bluetooth disconnects, and stops when another app starts playing music.
+
+## First run
+
+1. **Library:** choose your Synology music share, either a mapped drive (`M:\`) or `\\DS920\music`. Then scan. The first scan reads every file. Later scans only read what changed. After that, music copied into the share turns up by itself: Plex Hub looks for changes shortly after it starts, every 5 minutes, and when you switch back to its window (it only lists the folders, a few seconds even for a big library, and scans only when something changed).
+2. **Plex:** click *Sign in with Plex* and approve in the browser, then pick your server and music library. The path mapping fills itself in. Check it says something like `/volume1/music` ↔ `\\DS920\music`. This also turns on playback.
+3. **Import:** choose a folder on your PC, such as `Music\Import`. Drop albums in, check they show **Ready**, and import.
+4. **Devices:** plug in a player, check its device type, choose what to sync, then **Preview** and **Sync now**.
+
+## Good to know
+
+- **The app only deletes files it put on a device.** It keeps a `.musichub-sync.json` list on each device. "Remove music I've unselected" only touches files on that list.
+- **Conversions run in parallel and copying runs one file at a time.** Both are fast on flash storage. Converted files are temporary and deleted after copying, so nothing piles up on your PC.
+- **Organizing the library moves files.** Plex may treat moved tracks as new, so play counts and ratings on those tracks can reset. The preview warns you before anything moves.
+- **Players in MTP mode** (no drive letter in File Explorer) aren't supported. Switch them to Mass Storage/MSC.
+- **Where lyrics come from:** Plex first, which has `.lrc` (synced) or `.txt` lyrics files saved beside your songs with the same name, and LyricFind's lyrics with Plex Pass. On Windows, lyrics saved in a song's tags count too. When those have none, Plex Hub looks on [LRCLIB](https://lrclib.net), a free lyrics library, sending it the song's title, artist, album and length. Turn that off in Settings → Playback → Lyrics. The **Lyrics** tab at the bottom of the full-screen player (or **L**) shows them over the cover. Tap a synced line to play from there. On a phone held upright, the title, artist, the buttons beside them and the progress bar fade away as soon as the lyrics show, so the lyrics get more room, with the song's name moving to the top bar; playing or paused; a tap anywhere else brings them back for a few seconds.
+- **Customize** (in the menu, above Settings) changes how the app looks and is laid out, live: the accent colour (presets or any colour), the background (dark, black for OLED, dim, or tinted), the full-screen player's colour (from the cover, accent, plain or black), where each of its buttons goes (a round button beside the controls, a tab along the bottom, or hidden; the format can also sit under the progress bar, between the times) and in what order, whether the title and buttons tuck away for lyrics, the sections of Home and their order, which pages the menu lists, album cover size and the start page. It's kept on each device; **Reset all** puts everything back (with Undo).
+- **The full-screen player's colour** (what the cover fades into, and the Up next list below): from each album's cover, your accent colour, plain grey or black, set on the Customize page. When the colour taken from a cover doesn't suit an album, tap ⋮ at the end of the full-screen player's buttons while it plays and choose *Background colour*. You can pick another colour from the cover, black or any colour, and it shows straight away. The album keeps that colour (Auto puts it back to the usual one). Very light colours are darkened so the white text stays readable. The panel also changes the usual colour for every album. Choices are kept on each device. The Customize page says how many albums have their own colour and can put them all back.
+- **An artist's page** (tap an artist, or *Go to artist*): their photo from Plex runs edge to edge at the top (down the left side on a wide window) and fades into a backdrop in its colour, as the cover does in the full-screen player. The top bar floats over it and turns solid, with the artist's name, once you scroll past. Then their name, genres, how many albums and songs, and the years. Below are Shuffle and Play (all their albums, oldest first) and Plex's biography (*More* shows the rest). Then their five top songs: the ones most listened to everywhere, which Plex knows from Last.fm, or, when Plex doesn't have that, the ones you play and rate most (*Your top songs*). A song on both a single and an album counts once. Tap one to play the five from there; ⋯ (or a long-press) has *Play next*, *Add to queue* and *Go to album*. Their albums are below, newest first. With no photo in Plex, the newest album's cover stands in. On Windows with a library folder, the photo, biography and top songs come from Plex too, by the artist's name.
+- **An album's page** (tap an album, or *Go to album*) is laid out the same way, on a backdrop in its cover's colour, or the colour you picked for it in the full-screen player. The cover fades into that backdrop as the artist's photo does, at the same size: across the top on a phone, down the left side on a wider window. Then the title, the artist (tap for their page), genres, year, how many songs, how long and the format. Below are Shuffle, Play and ⋮ (*Play next*, *Add to queue*, *New Plex playlist…*, *Go to artist*), and Plex's review of the album (*More* shows the rest). Then all its songs, under *Disc 1*, *Disc 2*… on an album with several discs. Tap one to play the album from there. ⋯ (or a long-press) has *Play next*, *Add to queue* and *Add to playlist…*. Underneath: when it came out and the label, then the artist's other albums. Back returns to where you were in the list you came from. On Windows with a library folder, an album opens in the tag editor as before.
+- **Visualizers:** tap the cover in the full-screen player to show a visualizer in its place (tap again for the cover), swipe sideways on it for the next or the one before, or long-press it (right-click on Windows) for the list and their colour; **V** and **Shift+V** step through them on a keyboard. There are 25, named after Plexamp's (Plexamp's own code isn't public, so these are Plex Hub's take on each): bars and lines (Spectrum with falling peaks, Dot Matrix, Strings, Pulsar, Soundprint, Freaqy, Spiderweb, Waffles, Tralis), shapes (Neutrona, Shuriken, Amoeba, Amnesiac, Tahitian Pearls, Disco Ball, Scratch, Retrospect, Galaxy) and colour and light (Lava Lamp, Aurora, Rothko, Bloodstream, Trails, Sick Vape, Hyper Paint). It plays in the album cover's place (dimmed behind the lyrics when they're on), in colours taken from the cover or one you choose.
+- **Casting:** the cast button (beside the controls in the full-screen player, and in the player bar on Windows) lists the Plex players on your account: Plexamp on another phone, tablet or computer (including a headless Plexamp), Plex Hub on a computer (with Settings → Remote control on there), and Plex apps on TVs. Pick one and what's playing carries on there, from the same spot. It gets the song playing and up to 249 after it, as a Plex play queue, so it plays on by itself even with this phone asleep or Plex Hub closed. While casting, play and pause, Next and Previous, seeking, shuffle and repeat, picking a song in Up next, adding songs (*Play next*, *Add to queue*) and taking them out all go to that player. The button shows its name, and the panel has its volume. Pick *This phone* (or *This computer*) to bring the music back, from where it was. If the player stops answering for 30 seconds, the music comes back here, paused. The Guest DJ waits while casting. Players are reached on the home network: on Android 17 that takes local network access, which Plex Hub asks for. A player that Plex doesn't know an address for shows as *Can't be reached from here*.
+- **⋮ in the full-screen player** (at the end of its buttons) has *Background colour* (above), the sleep timer, *Share*, *Go to album* and *Go to artist*.
+- **Sleep timer** (⋮ in the full-screen player): after 15 or 30 minutes up to 2 hours, the music fades out over ten seconds and pauses, or it stops at the end of the song playing (the next one waits, paused). While it's set, the time left shows after the other buttons, and a tap there changes it or turns it off. It works with the phone's screen off, and on a Plex player you're casting to.
+- **Share** (⋮ in the full-screen player) sends the song's name, artist and album, with its cover as a picture, to any app through Android's share sheet. On Windows it uses the system's share window if it can, or copies the name.
+- **History**, next to Up next at the bottom of the full-screen player, lists the songs played lately on that device (the last 100), newest first. Tap one to play it again, or + to play it next. *Clear history* at the end of the list empties it (with Undo).
+- **When the server's address changes** (a router handing it a new one, or a phone leaving home), Plex Hub asks plex.tv where the server is now and switches to the best address that answers: the home network first, then from outside, then Plex's relay. Your queue and History move over with it. If it still can't reach the server, the Plex page lists your servers to pick from. Once back home (the phone joins the Wi-Fi, or the app comes back to the front), it switches back to a home address that answers, trying the ones that have worked before first.
+- **Plex's relay won't send original files.** When the server can only be reached through Plex's relay (away from home with Remote Access off), Plex refuses the original files there, so songs play as Plex's MP3 conversion (320 kbps). The Plex page says when that's happening and why. To get the originals away from home, turn on Remote Access on the server (Plex: Settings → Remote Access).
+- **Connection** (on the Plex page): *Automatic* uses the server's home address at home and its remote one away. *Remote address only* uses the remote address (Remote Access) everywhere, falling back to the home address or the relay only when it doesn't answer. On Android 17 that also means no home-network permission is needed. It works at home as long as the router lets devices inside reach its own public address (most do).
+- **Android 17 asks before an app can reach the home network** ("local network" access, listed under Nearby devices in the app's permissions). Without it the server's home address never answers and Plex Hub can only use the relay. Plex Hub asks once; if you said no, the Plex page has the button to allow it.
+- **Choosing an output:** Windows only reveals audio output names after audio-device access is allowed once. Click *Show all outputs* and allow it. Plex Hub never records anything.
+- **Settings and the library index** are stored in `%APPDATA%\com.musichub.desktop\`.
+
+## Project layout
+
+```
+core/        Rust engine: library scan (lofty), tags, art, organize, import, MusicBrainz,
+             Plex API, the library browsed in Plex (plexlib.rs), lyrics (lyrics.rs),
+             device detection, sync + ffmpeg conversion, the audio player
+app/         Tauri shell shared by both apps: commands/events for the UI (src/lib.rs),
+             Android glue (src/android.rs), window config, icons
+app/gen/android/  The Android project (Gradle), with Plex Hub's Kotlin code
+ui/          The interface (HTML/CSS/JS, no build step), the same on both
+scripts/     setup-android.ps1 (toolchain), build-android.ps1 (the .apk)
+```
+
+Run the engine's unit tests with `cargo test -p musichub-core`.

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Source for the app icons. Regenerate them with:
+       cargo tauri icon app-icon.svg -o <temp folder>, then copy 32x32.png, 128x128.png,
+       128x128@2x.png, icon.png and icon.ico into icons/. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2e3136"/>
+      <stop offset="1" stop-color="#141518"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e4e5e8"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect x="40" y="40" width="944" height="944" rx="208" fill="url(#bg)"/>
+  <rect x="41.5" y="41.5" width="941" height="941" rx="206.5" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="3"/>
+  <polygon points="292,232 492,232 732,512 492,792 292,792 532,512"
+           fill="url(#mark)" stroke="url(#mark)" stroke-width="28" stroke-linejoin="round"
+           filter="url(#shadow)"/>
+</svg>

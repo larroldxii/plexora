@@ -1,0 +1,91 @@
+package com.musichub.app
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+
+/**
+ * Where the Rust side (app/src/android.rs) meets Android. Rust calls [update] whenever the song
+ * or play state changes and [openUrl] for sign-in pages; buttons on the notification, lock
+ * screen or headset go back to Rust through [nativeMediaAction].
+ */
+object PlaybackBridge {
+  private const val TAG = "PlexHub"
+  private val main = Handler(Looper.getMainLooper())
+
+  /** What's playing, as Rust last said. Read by [PlaybackService]. */
+  class NowPlaying(
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val artUrl: String = "",
+    /** "playing", "paused" or "stopped". */
+    val state: String = "stopped",
+    val posMs: Long = 0,
+    val durMs: Long = 0,
+    /** When [posMs] was true (SystemClock.elapsedRealtime). */
+    val at: Long = 0,
+  )
+
+  @Volatile
+  var now = NowPlaying()
+    private set
+
+  @JvmStatic
+  fun update(ctx: Context, title: String, artist: String, album: String, art: String, state: String, posMs: Long, durMs: Long) {
+    val app = ctx.applicationContext
+    main.post {
+      now = NowPlaying(title, artist, album, art, state, posMs, durMs, android.os.SystemClock.elapsedRealtime())
+      val svc = PlaybackService.current
+      when {
+        state == "stopped" -> svc?.shutdown()
+        svc != null -> svc.render()
+        // The service starts with the music. Android may refuse while the app is in the
+        // background (for instance when Plexamp starts the music); it then plays on without it.
+        state == "playing" -> try {
+          app.startForegroundService(Intent(app, PlaybackService::class.java))
+        } catch (e: Exception) {
+          Log.w(TAG, "Couldn't start the playback service: $e")
+        }
+      }
+    }
+  }
+
+  @JvmStatic
+  fun openUrl(ctx: Context, url: String) {
+    val app = ctx.applicationContext
+    main.post {
+      try {
+        app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      } catch (e: Exception) {
+        Log.w(TAG, "Couldn't open $url: $e")
+      }
+    }
+  }
+
+  /** A media button: "play", "pause", "toggle", "next", "previous", "stop" or "seek". */
+  fun action(name: String, posMs: Long = 0) {
+    try {
+      nativeMediaAction(name, posMs)
+    } catch (e: UnsatisfiedLinkError) {
+      // The app's Rust library isn't loaded (the app was closed): nothing to control.
+    }
+  }
+
+  /** Turns the music down (true) under another app's short sound, or back up (false). */
+  fun duck(on: Boolean) {
+    try {
+      nativeDuck(on)
+    } catch (e: UnsatisfiedLinkError) {
+    }
+  }
+
+  @JvmStatic
+  external fun nativeMediaAction(action: String, posMs: Long)
+
+  @JvmStatic
+  external fun nativeDuck(on: Boolean)
+}

@@ -1,0 +1,9 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Same as values/themes.xml: Plex Hub is always dark. -->
+    <style name="Theme.music_hub" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/plexhub_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

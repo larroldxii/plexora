@@ -1,0 +1,245 @@
+//! The engine's decoding and mixing, checked offline with small WAV files (no sound card needed).
+
+use super::*;
+use std::path::{Path, PathBuf};
+
+/// A 16-bit stereo WAV of `frames` frames, each sample from `f(frame, channel)`.
+fn wav(path: &Path, rate: u32, frames: usize, f: impl Fn(usize, usize) -> f32) {
+    let ch = 2u16;
+    let data_len = (frames * ch as usize * 2) as u32;
+    let mut b = Vec::with_capacity(44 + data_len as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data_len).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&ch.to_le_bytes());
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * ch as u32 * 2).to_le_bytes());
+    b.extend_from_slice(&(ch * 2).to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data_len.to_le_bytes());
+    for i in 0..frames {
+        for c in 0..ch as usize {
+            let v = (f(i, c).clamp(-1.0, 1.0) * 32767.0).round() as i16;
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("plexhub-player-test-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d.join(name)
+}
+
+fn track(path: &Path, id: u64, album: &str, rate: u32, ch: usize, edges: Edges) -> Track {
+    let file = std::fs::File::open(path).unwrap();
+    let voice = Voice::open(Box::new(file), "wav", 0.0, 0.0, rate, ch).unwrap();
+    let req = TrackReq { id, url: path.to_string_lossy().into(), album_key: album.into(), ..Default::default() };
+    let len_secs = voice.len.unwrap() as f64 / rate as f64;
+    let info = Arc::new(Info { req: req.clone(), format: voice.desc.clone(), converted: None, len_secs });
+    Track { req, voice, edges, info }
+}
+
+/// Runs the mixer to the end, returning every frame (interleaved) and the marks.
+fn run(mix: &mut Mixer) -> (Vec<f32>, Vec<Mark>) {
+    let mut all = Vec::new();
+    let mut chunk = Vec::new();
+    let mut pushed = 0u64;
+    loop {
+        let got = mix.produce(1000, pushed, &mut chunk);
+        all.extend_from_slice(&chunk[..got * mix.ch]);
+        pushed += got as u64;
+        if got == 0 {
+            break;
+        }
+    }
+    (all, mix.marks.iter().cloned().collect())
+}
+
+#[test]
+fn songs_join_with_no_gap() {
+    let (a, b) = (tmp("gap-a.wav"), tmp("gap-b.wav"));
+    wav(&a, 44_100, 44_100, |_, _| 0.25);
+    wav(&b, 44_100, 22_050, |_, _| -0.25);
+    let mut mix = Mixer::new(44_100, 2);
+    mix.mode = Mode::Crossfade;
+    mix.cur = Some(track(&a, 1, "album", 44_100, 2, Edges::default()));
+    mix.next = Some(track(&b, 2, "album", 44_100, 2, Edges::default()));
+    mix.replan();
+    let (out, marks) = run(&mut mix);
+    assert_eq!(out.len(), (44_100 + 22_050) * 2, "every frame of both songs, nothing more");
+    assert!(out[..44_100 * 2].iter().all(|&x| (x - 0.25).abs() < 1e-3));
+    assert!(out[44_100 * 2..].iter().all(|&x| (x + 0.25).abs() < 1e-3));
+    // The second song starts exactly where the first ends; then nothing more.
+    assert_eq!(marks[0].at, 44_100);
+    assert_eq!(marks[0].info.as_ref().unwrap().req.id, 2);
+    assert_eq!(marks[1].kind, MarkKind::End);
+    assert_eq!(marks[1].at, 44_100 + 22_050);
+}
+
+#[test]
+fn songs_join_with_no_gap_when_the_rate_is_converted() {
+    let (a, b) = (tmp("rate-a.wav"), tmp("rate-b.wav"));
+    wav(&a, 44_100, 44_100, |_, _| 0.25);
+    wav(&b, 44_100, 30_000, |_, _| 0.25);
+    let mut mix = Mixer::new(48_000, 2);
+    mix.mode = Mode::Gapless;
+    mix.cur = Some(track(&a, 1, "", 48_000, 2, Edges::default()));
+    mix.next = Some(track(&b, 2, "", 48_000, 2, Edges::default()));
+    mix.replan();
+    let (out, marks) = run(&mut mix);
+    let la = (44_100u64 * 48_000 + 22_050) / 44_100;
+    let lb = (30_000u64 * 48_000 + 22_050) / 44_100;
+    assert_eq!(out.len() as u64, (la + lb) * 2);
+    // The second song takes over the converter with the first one's last moments still in it
+    // (up to a chunk and a half, ~35 ms), so "now playing" switches that much early.
+    assert!(marks[0].at <= la && marks[0].at + 2400 > la, "{} vs {la}", marks[0].at);
+    // A steady level straight through the join: no dip, no click.
+    let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+    let join = la as usize;
+    for (i, &x) in left[join - 3000..join + 3000].iter().enumerate() {
+        assert!((x - 0.25).abs() < 0.01, "frame {} = {x}", join - 3000 + i);
+    }
+    // And it still ends cleanly.
+    assert!((left[left.len() - 3000] - 0.25).abs() < 0.01);
+}
+
+#[test]
+fn a_held_tail_still_plays_when_nothing_follows() {
+    let (a, b) = (tmp("tail-a.wav"), tmp("tail-b.wav"));
+    wav(&a, 44_100, 44_100, |_, _| 0.25);
+    wav(&b, 44_100, 44_100, |_, _| 0.25);
+    let mut mix = Mixer::new(48_000, 2);
+    mix.mode = Mode::Gapless;
+    mix.cur = Some(track(&a, 1, "", 48_000, 2, Edges::default()));
+    mix.next = Some(track(&b, 2, "", 48_000, 2, Edges::default()));
+    mix.replan();
+    // The UI changes its mind: nothing next after all.
+    mix.next = None;
+    mix.replan();
+    let (out, marks) = run(&mut mix);
+    assert_eq!(out.len() as u64, ((44_100u64 * 48_000 + 22_050) / 44_100) * 2);
+    assert_eq!(marks[0].kind, MarkKind::End);
+}
+
+#[test]
+fn crossfade_overlaps_by_the_planned_length() {
+    let (a, b) = (tmp("xf-a.wav"), tmp("xf-b.wav"));
+    wav(&a, 44_100, 44_100, |_, _| 0.5);
+    wav(&b, 44_100, 44_100, |_, _| -0.5);
+    let mut mix = Mixer::new(44_100, 2);
+    mix.mode = Mode::Crossfade;
+    mix.max_secs = 0.2;
+    mix.cur = Some(track(&a, 1, "one", 44_100, 2, Edges::default()));
+    mix.next = Some(track(&b, 2, "two", 44_100, 2, Edges::default()));
+    mix.replan();
+    let overlap = (0.2 * 44_100.0) as usize;
+    let (out, marks) = run(&mut mix);
+    assert_eq!(out.len(), (44_100 * 2 - overlap) * 2);
+    // "Now playing" switches when the overlap starts.
+    assert_eq!(marks[0].at as usize, 44_100 - overlap);
+    // Halfway through, both play at about 0.707 (equal power).
+    let mid = (44_100 - overlap / 2) * 2;
+    let expect = 0.5 * std::f32::consts::FRAC_1_SQRT_2 - 0.5 * std::f32::consts::FRAC_1_SQRT_2;
+    assert!((out[mid] - expect).abs() < 0.01, "{}", out[mid]);
+    // Just after the overlap it's the second song alone.
+    assert!((out[(44_100 + 10) * 2] + 0.5).abs() < 1e-3);
+}
+
+#[test]
+fn sweet_fade_starts_as_the_song_fades_out() {
+    let (a, b) = (tmp("sw-a.wav"), tmp("sw-b.wav"));
+    wav(&a, 44_100, 44_100 * 4, |_, _| 0.3);
+    wav(&b, 44_100, 44_100 * 4, |_, _| -0.3);
+    // The first song goes quiet over its last 1.5 seconds; the second starts loud.
+    let fading = Edges::from_plex("-50 0;5 0.1;", "-50 0.1;-30 1.0;-15 1.4;-2 1.6;5 3.0;");
+    let loud = Edges::from_plex("-50 0;5 0.05;", "-50 0.1;5 0.2;");
+    let mut mix = Mixer::new(44_100, 2);
+    mix.mode = Mode::Sweet;
+    mix.max_secs = 8.0;
+    mix.cur = Some(track(&a, 1, "x", 44_100, 2, fading));
+    mix.next = Some(track(&b, 2, "y", 44_100, 2, loud));
+    mix.replan();
+    let start = mix.fade_start.expect("a planned overlap");
+    let overlap = (44_100 * 4 - start as usize) as f64 / 44_100.0;
+    assert!(overlap > 1.3 && overlap < 1.7, "{overlap}");
+    let (_, marks) = run(&mut mix);
+    assert_eq!(marks[0].at, start);
+}
+
+#[test]
+fn same_album_never_fades() {
+    let (a, b) = (tmp("al-a.wav"), tmp("al-b.wav"));
+    wav(&a, 44_100, 44_100, |_, _| 0.1);
+    wav(&b, 44_100, 44_100, |_, _| 0.1);
+    let mut mix = Mixer::new(44_100, 2);
+    mix.mode = Mode::Crossfade;
+    mix.cur = Some(track(&a, 1, "live", 44_100, 2, Edges::default()));
+    mix.next = Some(track(&b, 2, "live", 44_100, 2, Edges::default()));
+    mix.replan();
+    assert!(mix.fade_start.is_none());
+    let (out, _) = run(&mut mix);
+    assert_eq!(out.len(), 44_100 * 2 * 2);
+}
+
+#[test]
+fn seeking_lands_on_the_exact_sample() {
+    let a = tmp("seek.wav");
+    wav(&a, 44_100, 44_100 * 3, |i, _| (i % 1000) as f32 / 1000.0 * 0.5);
+    let file = std::fs::File::open(&a).unwrap();
+    let mut v = Voice::open(Box::new(file), "wav", 0.0, 0.0, 44_100, 2).unwrap();
+    v.seek(1.5).unwrap();
+    let mut buf = vec![0.0f32; 20];
+    assert_eq!(v.read(&mut buf), 10);
+    let i = 66_150usize;
+    let want = (i % 1000) as f32 / 1000.0 * 0.5;
+    assert!((buf[0] - want).abs() < 1e-3, "{} vs {want}", buf[0]);
+    assert_eq!(v.pos, 66_160);
+    // Opening part-way through does the same.
+    let file = std::fs::File::open(&a).unwrap();
+    let mut w = Voice::open(Box::new(file), "wav", 2.0, 0.0, 44_100, 2).unwrap();
+    w.read(&mut buf);
+    let want = (88_200 % 1000) as f32 / 1000.0 * 0.5;
+    assert!((buf[0] - want).abs() < 1e-3);
+}
+
+#[test]
+fn stereo_plays_on_the_front_pair_of_a_surround_output() {
+    let a = tmp("surround.wav");
+    wav(&a, 48_000, 4800, |_, c| if c == 0 { 0.4 } else { -0.2 });
+    let file = std::fs::File::open(&a).unwrap();
+    let mut v = Voice::open(Box::new(file), "wav", 0.0, 0.0, 48_000, 8).unwrap();
+    let mut buf = vec![0.0f32; 8 * 100];
+    assert_eq!(v.read(&mut buf), 100);
+    let f = &buf[8 * 50..8 * 51];
+    assert!((f[0] - 0.4).abs() < 1e-3 && (f[1] + 0.2).abs() < 1e-3);
+    assert!(f[2..].iter().all(|&x| x == 0.0));
+}
+
+#[test]
+fn the_visualizer_sees_a_tone_where_it_is() {
+    let mut viz = Viz::new();
+    // 1 kHz at 48 kHz: bin 1000 / (48000 / 4096) ≈ 85.
+    let s: Vec<f32> = (0..VIZ_LEN).map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 1000.0 / 48_000.0).sin() * 0.5).collect();
+    let mut f = Vec::new();
+    for _ in 0..20 {
+        f = viz.frame(&s);
+    }
+    let peak = (0..2048).max_by_key(|&k| f[k]).unwrap();
+    assert!((84..=86).contains(&peak), "{peak}");
+    assert!(f[peak] > 200 && f[600] < 40);
+    assert_eq!(f.len(), 2048 + 4096);
+}
+
+#[test]
+fn soft_clip_leaves_normal_levels_alone() {
+    assert_eq!(soft_clip(0.5), 0.5);
+    assert_eq!(soft_clip(-0.9), -0.9);
+    assert!(soft_clip(1.8) <= 1.0 && soft_clip(1.8) > 0.95);
+    assert!(soft_clip(0.97) < 0.97 && soft_clip(0.97) > 0.95);
+    assert!(soft_clip(-3.0) >= -1.0);
+}

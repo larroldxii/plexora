@@ -1,0 +1,7 @@
+/target
+/app/gen/schemas
+# The Android project in app/gen/android is kept (it has Plex Hub's own Kotlin code); its build
+# output is ignored by app/gen/android/.gitignore.
+/dist
+# The release signing key and its password: never commit these.
+/signing

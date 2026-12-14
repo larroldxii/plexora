@@ -1,0 +1,551 @@
+//! Casting: Plex Hub plays on another Plex player (Plexamp on a phone, tablet or PC, Plex Hub on a
+//! PC, a Plex app on a TV), the way Plexamp's cast button does. The other side of remote.rs.
+//!
+//! - The players: plex.tv lists the devices on the Plex account that provide "player", with the
+//!   addresses they answer on (players publish them there, as Plex Hub's own does).
+//! - The songs go over as a Plex play queue on the server, so the player plays through them by
+//!   itself (also with this phone asleep or the app closed), and this app follows along.
+//! - Plex's remote-control ("companion") protocol, from the controller's side: commands to
+//!   /player/playback/... and what's playing from /player/timeline/poll, which the UI gets as
+//!   "cast" events.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::player::EmitFn;
+use crate::plex::{s, xml_attr, PlexPlayQueue, PRODUCT};
+use crate::{Core, VERSION};
+
+/// A Plex player on the account, as the cast list shows it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct CastPlayer {
+    /// Its clientIdentifier.
+    pub id: String,
+    pub name: String,
+    /// "Plexamp", "Plex Hub", "Plex for Android (TV)"...
+    pub product: String,
+    pub platform: String,
+    /// plex.tv has heard from it lately.
+    pub online: bool,
+    /// Where it answers, home-network addresses first.
+    pub uris: Vec<String>,
+    /// One of them is on the home network (on Android 17 that needs local network access).
+    pub local: bool,
+}
+
+/// Playing on a player: the session (the "cast" events carry it) and the play queue sent there.
+#[derive(Serialize, Clone, Debug)]
+pub struct CastSession {
+    pub session: u64,
+    pub player: CastPlayer,
+    pub queue: PlexPlayQueue,
+}
+
+/// What a player says it's playing (its music timeline).
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Timeline {
+    /// "playing", "paused", "buffering" or "stopped".
+    pub state: String,
+    /// Milliseconds.
+    pub time: u64,
+    pub duration: u64,
+    /// The song's rating key, and its entry in the play queue.
+    pub key: String,
+    pub item_id: String,
+    pub queue_id: String,
+    pub queue_version: u64,
+    /// 0 to 100, when the player says.
+    pub volume: Option<u32>,
+    pub shuffle: bool,
+    pub repeat: u8,
+}
+
+/// The music timeline in a /player/timeline/poll answer; None when there's none.
+pub fn parse_timeline(xml: &str) -> Option<Timeline> {
+    let head = xml
+        .split("<Timeline ")
+        .skip(1)
+        .map(|t| t.split('>').next().unwrap_or(""))
+        .find(|h| xml_attr(&format!(" {h}"), "type") == "music")?;
+    let h = format!(" {head}");
+    let a = |k: &str| xml_attr(&h, k);
+    let num = |k: &str| a(k).parse::<f64>().ok().map(|v| v.max(0.0) as u64).unwrap_or(0);
+    let key = {
+        let r = a("ratingKey");
+        if r.is_empty() { a("key").rsplit('/').next().unwrap_or("").to_string() } else { r }
+    };
+    let queue_id = {
+        let q = a("playQueueID");
+        if q.is_empty() {
+            a("containerKey").split("/playQueues/").nth(1).map(|r| r.chars().take_while(char::is_ascii_digit).collect()).unwrap_or_default()
+        } else {
+            q
+        }
+    };
+    let state = a("state");
+    Some(Timeline {
+        state: if state.is_empty() { "stopped".into() } else { state },
+        time: num("time"),
+        duration: num("duration"),
+        key,
+        item_id: a("playQueueItemID"),
+        queue_id,
+        queue_version: num("playQueueVersion"),
+        volume: a("volume").parse::<f64>().ok().map(|v| v.clamp(0.0, 100.0).round() as u32),
+        shuffle: a("shuffle") == "1",
+        repeat: a("repeat").parse().unwrap_or(0),
+    })
+}
+
+/// The player being played on.
+#[derive(Clone, Debug)]
+struct Target {
+    session: u64,
+    player: CastPlayer,
+    /// The address that answered.
+    uri: String,
+    queue_id: String,
+}
+
+pub struct Cast {
+    core: Arc<Core>,
+    emit: EmitFn,
+    target: Mutex<Option<Target>>,
+    sessions: AtomicU64,
+    /// Goes up with every request to a player (players echo it, and some want it to grow).
+    command: AtomicU64,
+}
+
+/// Commands the UI may send to the player.
+const COMMANDS: &[&str] = &["play", "pause", "stop", "skipNext", "skipPrevious", "seekTo", "skipTo", "setParameters", "stepForward", "stepBack"];
+/// Parameters those commands take.
+const PARAMS: &[&str] = &["offset", "key", "playQueueItemID", "volume", "shuffle", "repeat"];
+/// How long a player may go unheard from before casting gives up on it.
+const LOST_AFTER: Duration = Duration::from_secs(30);
+
+impl Core {
+    /// The Plex players on the account that Plex Hub could play on (not this app itself).
+    pub fn cast_players(&self) -> Result<Vec<CastPlayer>> {
+        let st = self.settings();
+        if st.plex.token.is_empty() {
+            bail!("Sign in to Plex first (Plex page).");
+        }
+        let rb = self
+            .http
+            .get(format!("{}/api/v2/resources", self.plextv))
+            .query(&[("includeHttps", "1"), ("includeRelay", "0"), ("includeIPv6", "0")])
+            .timeout(Duration::from_secs(15))
+            .header("Accept", "application/json")
+            .header("X-Plex-Client-Identifier", &st.plex.client_id)
+            .header("X-Plex-Product", PRODUCT)
+            .header("X-Plex-Version", VERSION)
+            .header("X-Plex-Token", &st.plex.token);
+        let resp = rb.send().context("Couldn't reach plex.tv. Is this device online?")?;
+        match resp.status().as_u16() {
+            401 | 403 => bail!("Plex didn't accept the sign-in. Sign in to Plex again on the Plex page."),
+            s if !(200..300).contains(&s) => bail!("plex.tv answered {}. Try again in a moment.", resp.status()),
+            _ => {}
+        }
+        let v: Value = resp.json().context("plex.tv's answer couldn't be read")?;
+        let me = [st.plex.client_id.as_str(), st.plex.player_client_id.as_str()];
+        let mut out = Vec::new();
+        for r in v.as_array().cloned().unwrap_or_default() {
+            let id = s(&r["clientIdentifier"]);
+            if id.is_empty() || me.contains(&id.as_str()) || !s(&r["provides"]).split(',').any(|p| p.trim() == "player") {
+                continue;
+            }
+            let mut conns: Vec<(String, bool)> = r["connections"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .filter(|c| !c["relay"].as_bool().unwrap_or(false))
+                .map(|c| (s(&c["uri"]).trim_end_matches('/').to_string(), c["local"].as_bool().unwrap_or(false)))
+                .filter(|(u, _)| u.starts_with("http"))
+                .collect();
+            conns.sort_by_key(|(_, local)| !*local);
+            let mut uris: Vec<String> = Vec::new();
+            for (u, _) in &conns {
+                if !uris.contains(u) {
+                    uris.push(u.clone());
+                }
+            }
+            out.push(CastPlayer {
+                id,
+                name: s(&r["name"]),
+                product: s(&r["product"]),
+                platform: s(&r["platform"]),
+                online: r["presence"].as_bool().unwrap_or(false),
+                local: conns.iter().any(|(_, l)| *l),
+                uris,
+            });
+        }
+        // Ones that can be reached first, then by name.
+        out.sort_by(|a, b| (b.online && !b.uris.is_empty()).cmp(&(a.online && !a.uris.is_empty())).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        Ok(out)
+    }
+}
+
+impl Cast {
+    pub fn new(core: Arc<Core>, emit: EmitFn) -> Arc<Cast> {
+        Arc::new(Cast { core, emit, target: Mutex::new(None), sessions: AtomicU64::new(0), command: AtomicU64::new(0) })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Target>> {
+        self.target.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn current(&self) -> Result<Target> {
+        self.lock().clone().context("Not playing on another player.")
+    }
+
+    /// A request to a player, as a controller makes them.
+    fn send(&self, player: &CastPlayer, uri: &str, path: &str, query: &[(&str, String)], timeout: Duration) -> Result<String> {
+        let st = self.core.settings();
+        let mut q: Vec<(&str, String)> = query.to_vec();
+        q.push(("commandID", (self.command.fetch_add(1, Ordering::SeqCst) + 1).to_string()));
+        let resp = self
+            .core
+            .http
+            .get(format!("{uri}{path}"))
+            .query(&q)
+            .timeout(timeout)
+            .header("X-Plex-Client-Identifier", &st.plex.client_id)
+            .header("X-Plex-Target-Client-Identifier", &player.id)
+            .header("X-Plex-Token", &st.plex.token)
+            .header("X-Plex-Product", PRODUCT)
+            .header("X-Plex-Version", VERSION)
+            .header("X-Plex-Device-Name", PRODUCT)
+            .header("X-Plex-Platform", std::env::consts::OS)
+            .header("Accept", "application/xml")
+            .send()
+            .with_context(|| format!("Can't reach {}", player.name))?;
+        let status = resp.status();
+        if !status.is_success() {
+            bail!("{} answered {status}", player.name);
+        }
+        Ok(resp.text().unwrap_or_default())
+    }
+
+    /// The first of the player's addresses that answers.
+    fn reach(&self, p: &CastPlayer) -> Result<String> {
+        if p.uris.is_empty() {
+            bail!("{} hasn't told Plex where it can be reached. Is it on, signed in to your Plex account, and set to be found on the network?", p.name);
+        }
+        for u in &p.uris {
+            if self.send(p, u, "/resources", &[], Duration::from_secs(3)).is_ok() {
+                return Ok(u.clone());
+            }
+        }
+        bail!("{} isn't answering. Is it on and on the same network?", p.name)
+    }
+
+    /// Plays these songs (Plex rating keys) on the player, from `keys[start]`, `offset_ms` in.
+    pub fn start(self: &Arc<Self>, player: CastPlayer, keys: Vec<String>, start: usize, offset_ms: u64, shuffle: bool, repeat: u8) -> Result<CastSession> {
+        if keys.is_empty() {
+            bail!("Nothing to play there.");
+        }
+        let same = self.lock().as_ref().filter(|t| t.player.id == player.id).map(|t| t.uri.clone());
+        let uri = match same {
+            Some(u) => u,
+            None => self.reach(&player)?,
+        };
+        let queue = self.core.plex_queue_songs(&keys, start.min(keys.len() - 1), shuffle, repeat)?;
+        let first = queue.tracks.get(queue.selected).map(|t| t.key.clone()).unwrap_or_default();
+        let st = self.core.settings();
+        let server = reqwest::Url::parse(st.plex.server_url.trim()).context("The Plex server's address isn't set.")?;
+        let mid = self.core.plex_machine_id()?;
+        let params = [
+            ("key", format!("/library/metadata/{first}")),
+            ("offset", offset_ms.to_string()),
+            ("machineIdentifier", mid),
+            ("protocol", server.scheme().to_string()),
+            ("address", server.host_str().unwrap_or_default().to_string()),
+            ("port", server.port_or_known_default().unwrap_or(32400).to_string()),
+            ("token", st.plex_server_token().to_string()),
+            ("containerKey", format!("/playQueues/{}?own=1&window=200", queue.id)),
+            ("providerIdentifier", "com.plexapp.plugins.library".into()),
+            ("shuffle", u8::from(shuffle).to_string()),
+            ("repeat", repeat.min(2).to_string()),
+            ("type", "music".into()),
+        ];
+        self.send(&player, &uri, "/player/playback/playMedia", &params, Duration::from_secs(15))?;
+        let session = self.sessions.fetch_add(1, Ordering::SeqCst) + 1;
+        let before = self.lock().replace(Target { session, player: player.clone(), uri, queue_id: queue.id.clone() });
+        // Moved over from another player: that one stops.
+        if let Some(old) = before.filter(|t| t.player.id != player.id) {
+            let me = self.clone();
+            std::thread::spawn(move || {
+                let _ = me.send(&old.player, &old.uri, "/player/playback/stop", &[("type", "music".into())], Duration::from_secs(5));
+            });
+        }
+        let me = self.clone();
+        std::thread::Builder::new().name("cast-poll".into()).spawn(move || me.follow(session))?;
+        Ok(CastSession { session, player, queue })
+    }
+
+    /// A command to the player playing (see COMMANDS), with its parameters.
+    pub fn command(&self, cmd: &str, params: &[(String, String)]) -> Result<()> {
+        if !COMMANDS.contains(&cmd) {
+            bail!("Unknown command: {cmd}");
+        }
+        let t = self.current()?;
+        let mut q: Vec<(&str, String)> = params.iter().filter_map(|(k, v)| PARAMS.iter().find(|p| **p == k).map(|p| (*p, v.clone()))).collect();
+        q.push(("type", "music".into()));
+        self.send(&t.player, &t.uri, &format!("/player/playback/{cmd}"), &q, Duration::from_secs(8))?;
+        Ok(())
+    }
+
+    /// The play queue on the player now (after it changed it: shuffle, or another controller).
+    pub fn queue(&self, id: Option<&str>) -> Result<PlexPlayQueue> {
+        let t = self.current()?;
+        let id = id.filter(|i| !i.is_empty()).map(str::to_string).unwrap_or(t.queue_id);
+        let pq = self.core.plex_play_queue_window(&id, crate::plex::CAST_WINDOW)?;
+        if let Some(t) = self.lock().as_mut() {
+            t.queue_id = pq.id.clone();
+        }
+        Ok(pq)
+    }
+
+    /// Tells the player its play queue changed.
+    fn refresh(&self, t: &Target) {
+        let _ = self.send(&t.player, &t.uri, "/player/playback/refreshPlayQueue", &[("playQueueID", t.queue_id.clone()), ("type", "music".into())], Duration::from_secs(8));
+    }
+
+    /// Adds songs to what the player plays: at the end, or right after `after` (a playQueueItemID).
+    pub fn add(&self, keys: &[String], after: Option<&str>) -> Result<PlexPlayQueue> {
+        let t = self.current()?;
+        let pq = self.core.plex_queue_add(&t.queue_id, keys, after)?;
+        self.refresh(&t);
+        Ok(pq)
+    }
+
+    /// Takes a song (its playQueueItemID) out of what the player plays.
+    pub fn remove(&self, item: &str) -> Result<PlexPlayQueue> {
+        let t = self.current()?;
+        let pq = self.core.plex_queue_remove(&t.queue_id, item)?;
+        self.refresh(&t);
+        Ok(pq)
+    }
+
+    /// Stops playing on the player (with `stop_player`, it stops too; else it carries on).
+    pub fn stop(&self, stop_player: bool) {
+        let t = self.lock().take();
+        if let (Some(t), true) = (t, stop_player) {
+            let _ = self.send(&t.player, &t.uri, "/player/playback/stop", &[("type", "music".into())], Duration::from_secs(5));
+        }
+    }
+
+    /// Follows what the player plays while this session lasts, as "cast" events.
+    fn follow(self: Arc<Self>, session: u64) {
+        let mut unheard: Option<Instant> = None;
+        let mut last = Timeline::default();
+        loop {
+            let Some(t) = self.lock().clone().filter(|t| t.session == session) else { return };
+            let asked = Instant::now();
+            // wait=1: the player holds the answer until something changes (or a while passes).
+            match self.send(&t.player, &t.uri, "/player/timeline/poll", &[("wait", "1".into())], Duration::from_secs(25)) {
+                Ok(xml) => {
+                    unheard = None;
+                    if self.lock().as_ref().map(|t| t.session) != Some(session) {
+                        return;
+                    }
+                    let tl = parse_timeline(&xml).unwrap_or_else(|| Timeline { state: "stopped".into(), ..Default::default() });
+                    let mut v = serde_json::to_value(&tl).unwrap_or_default();
+                    v["session"] = json!(session);
+                    (self.emit)("cast", v);
+                    last = tl;
+                    // Players that answer at once instead of waiting: not more than once a second.
+                    if let Some(rest) = Duration::from_millis(900).checked_sub(asked.elapsed()) {
+                        std::thread::sleep(rest);
+                    }
+                }
+                Err(e) => {
+                    let since = *unheard.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= LOST_AFTER {
+                        let mut g = self.lock();
+                        if g.as_ref().map(|t| t.session) == Some(session) {
+                            *g = None;
+                            drop(g);
+                            (self.emit)("cast", json!({ "session": session, "gone": true, "error": format!("{e:#}"), "time": last.time, "key": last.key, "item_id": last.item_id }));
+                        }
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    /// A tiny HTTP server answering `(method, path, query)` with `body`; every request is kept.
+    fn serve(log: Arc<Mutex<Vec<String>>>, body: impl Fn(&str, &str, &HashMap<String, String>) -> Option<String> + Send + 'static) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in l.incoming().flatten() {
+                let mut r = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                if r.read_line(&mut line).is_err() {
+                    continue;
+                }
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).unwrap_or(0) <= 2 {
+                        break;
+                    }
+                }
+                let mut parts = line.split_whitespace();
+                let method = parts.next().unwrap_or("GET").to_string();
+                let target = parts.next().unwrap_or("/").to_string();
+                let url = reqwest::Url::parse(&format!("http://x{target}")).unwrap();
+                let q: HashMap<String, String> = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+                log.lock().unwrap().push(format!("{method} {} {}", url.path(), url.query().unwrap_or("")));
+                let (status, text) = match body(&method, url.path(), &q) {
+                    Some(b) => ("200 OK", b),
+                    None => ("404 Not Found", String::new()),
+                };
+                let mut out = stream;
+                let _ = write!(out, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+            }
+        });
+        addr
+    }
+
+    #[test]
+    fn reads_a_players_timeline() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><MediaContainer commandID="7" location="fullScreenMusic">
+            <Timeline type="video" state="stopped"/>
+            <Timeline state="playing" time="61234" duration="200000" ratingKey="1002" key="/library/metadata/1002" type="music" volume="80" shuffle="1" repeat="2" playQueueID="55" playQueueVersion="3" playQueueItemID="9002" containerKey="/playQueues/55"/>
+            <Timeline type="photo" state="stopped"/></MediaContainer>"#;
+        let t = parse_timeline(xml).unwrap();
+        assert_eq!(t.state, "playing");
+        assert_eq!((t.time, t.duration), (61234, 200000));
+        assert_eq!((t.key.as_str(), t.item_id.as_str(), t.queue_id.as_str(), t.queue_version), ("1002", "9002", "55", 3));
+        assert_eq!((t.volume, t.shuffle, t.repeat), (Some(80), true, 2));
+        // Nothing playing: the music timeline just says stopped.
+        let t = parse_timeline(r#"<MediaContainer><Timeline type="music" state="stopped" time="0"/></MediaContainer>"#).unwrap();
+        assert_eq!((t.state.as_str(), t.key.as_str()), ("stopped", ""));
+        // The queue named only in containerKey, the song only in key.
+        let t = parse_timeline(r#"<MediaContainer><Timeline state="paused" key="/library/metadata/77" containerKey="/playQueues/12?own=1" type="music"/></MediaContainer>"#).unwrap();
+        assert_eq!((t.key.as_str(), t.queue_id.as_str()), ("77", "12"));
+        assert!(parse_timeline("<MediaContainer/>").is_none());
+    }
+
+    #[test]
+    fn plays_the_queue_on_another_player() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        // The Plex server: its identity and the play queues made on it.
+        let queue = |sel: &str| {
+            format!(
+                r#"{{"MediaContainer":{{"playQueueID":55,"playQueueVersion":1,"playQueueSelectedItemID":"{sel}","Metadata":[
+                {{"ratingKey":"1001","title":"One","playQueueItemID":"9001","type":"track"}},
+                {{"ratingKey":"1002","title":"Two","playQueueItemID":"9002","type":"track"}},
+                {{"ratingKey":"1003","title":"Three","playQueueItemID":"9003","type":"track"}}]}}}}"#
+            )
+        };
+        let server = serve(log.clone(), move |m, p, _| match (m, p) {
+            (_, "/identity") => Some(r#"{"MediaContainer":{"machineIdentifier":"srv1"}}"#.into()),
+            ("POST", "/playQueues") => Some(queue("9002")),
+            (_, "/playQueues/55") => Some(queue("9002")),
+            ("PUT", _) => Some(queue("9002")),
+            _ => None,
+        });
+        // The player: Plexamp in the living room.
+        let player = serve(log.clone(), |_, p, _| match p {
+            "/resources" => Some("<MediaContainer><Player title=\"Living Room\"/></MediaContainer>".into()),
+            "/player/timeline/poll" => Some(r#"<MediaContainer><Timeline type="music" state="playing" time="5000" duration="180000" ratingKey="1002" playQueueID="55" playQueueItemID="9002" playQueueVersion="1"/></MediaContainer>"#.into()),
+            p if p.starts_with("/player/playback/") => Some("<Response code=\"200\" status=\"OK\"/>".into()),
+            _ => None,
+        });
+        // plex.tv: the account's devices (this app, its own player, a server, and two players).
+        let resources = format!(
+            r#"[{{"name":"Plex Hub","clientIdentifier":"me","provides":"client,controller","connections":[]}},
+               {{"name":"Plex Hub","clientIdentifier":"my-player","provides":"client,player,pubsub-player","connections":[{{"uri":"http://127.0.0.1:1","local":true}}]}},
+               {{"name":"Home","clientIdentifier":"srv1","provides":"server","connections":[]}},
+               {{"name":"Old TV","clientIdentifier":"tv","product":"Plex for Android (TV)","provides":"player","presence":false,"connections":[]}},
+               {{"name":"Living Room","clientIdentifier":"amp","product":"Plexamp","platform":"Linux","provides":"client,player,pubsub-player","presence":true,
+                 "connections":[{{"uri":"https://relay.example","local":false,"relay":true}},{{"uri":"{player}","local":true,"relay":false}}]}}]"#
+        );
+        let plextv = serve(Arc::new(Mutex::new(Vec::new())), move |_, p, _| (p == "/api/v2/resources").then(|| resources.clone()));
+
+        let dir = std::env::temp_dir().join(format!("plexhub-cast-{}", std::process::id()));
+        let mut core = Core::open(dir.clone()).unwrap();
+        core.plextv = plextv;
+        core.update_settings(|s| {
+            s.plex.token = "tok".into();
+            s.plex.client_id = "me".into();
+            s.plex.player_client_id = "my-player".into();
+            s.plex.server_url = server.clone();
+        })
+        .unwrap();
+        let core = Arc::new(core);
+
+        // The list: other players only, the one that can be reached first, without the relay.
+        let players = core.cast_players().unwrap();
+        assert_eq!(players.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["amp", "tv"]);
+        assert_eq!(players[0].uris, [player.clone()]);
+        assert!(players[0].online && players[0].local && !players[1].online);
+
+        let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let ev = events.clone();
+        let cast = Cast::new(core.clone(), Arc::new(move |name: &str, v: Value| if name == "cast" { ev.lock().unwrap().push(v) }));
+        let keys: Vec<String> = ["1001", "1002", "1003"].iter().map(|k| k.to_string()).collect();
+        let s = cast.start(players[0].clone(), keys.clone(), 1, 61000, false, 2).unwrap();
+        assert_eq!((s.queue.id.as_str(), s.queue.selected, s.queue.tracks.len()), ("55", 1, 3));
+
+        let reqs = log.lock().unwrap().clone();
+        // The play queue: these songs on this server, starting at the second.
+        let made = reqs.iter().find(|r| r.starts_with("POST /playQueues")).expect("play queue made");
+        assert!(made.contains("uri=server%3A%2F%2Fsrv1%2Fcom.plexapp.plugins.library%2Flibrary%2Fmetadata%2F1001%2C1002%2C1003"), "{made}");
+        assert!(made.contains("key=%2Flibrary%2Fmetadata%2F1002") && made.contains("repeat=2"), "{made}");
+        // The player is told to play it, from 61 seconds in, and where the server is.
+        let play = reqs.iter().find(|r| r.starts_with("GET /player/playback/playMedia")).expect("playMedia sent");
+        for want in ["key=%2Flibrary%2Fmetadata%2F1002", "offset=61000", "machineIdentifier=srv1", "containerKey=%2FplayQueues%2F55", "token=tok", "address=127.0.0.1", "commandID="] {
+            assert!(play.contains(want), "{want} missing from {play}");
+        }
+
+        // What it plays comes back as events.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while events.lock().unwrap().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let first = events.lock().unwrap().first().cloned().expect("a cast event");
+        assert_eq!((first["session"].as_u64(), first["item_id"].as_str(), first["time"].as_u64()), (Some(s.session), Some("9002"), Some(5000)));
+
+        // Commands, with only the parameters they take.
+        cast.command("seekTo", &[("offset".into(), "90000".into()), ("bogus".into(), "1".into())]).unwrap();
+        assert!(cast.command("format", &[]).is_err());
+        let seek = log.lock().unwrap().iter().rev().find(|r| r.contains("/player/playback/seekTo")).cloned().unwrap();
+        assert!(seek.contains("offset=90000") && !seek.contains("bogus"), "{seek}");
+
+        // Play next: added to the queue, moved after the song playing, and the player told.
+        cast.add(&["1004".to_string()], Some("9002")).unwrap();
+        let reqs = log.lock().unwrap().clone();
+        assert!(reqs.iter().any(|r| r.starts_with("PUT /playQueues/55 ") && r.contains("metadata%2F1004")));
+        assert!(reqs.iter().any(|r| r.starts_with("PUT /playQueues/55/items/9003/move") && r.contains("after=9002")));
+        assert!(reqs.iter().any(|r| r.contains("/player/playback/refreshPlayQueue") && r.contains("playQueueID=55")));
+
+        // Songs not from the Plex library can't go.
+        assert!(cast.add(&["../../x".to_string()], None).is_err());
+
+        // Stopping: the player is told, and the events stop.
+        cast.stop(true);
+        assert!(log.lock().unwrap().iter().any(|r| r.contains("/player/playback/stop")));
+        assert!(cast.command("play", &[]).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
