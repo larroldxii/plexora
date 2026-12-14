@@ -531,7 +531,7 @@ function albumMenu(x, y, id) {
 }
 
 function viewAlbums() {
-  topbar({ icon: 'album', parent: 'Library', title: 'Albums', search: true, actions: `${libViewBtn()}<button class="btn" id="tbScan">${ic('sync')}${S.source === 'plex' ? 'Refresh' : 'Rescan'}</button>` });
+  topbar({ icon: 'album', parent: 'Library', title: 'Albums', search: true, actions: `${libViewBtn()}<button class="btn tb-squeeze" id="tbScan" title="${S.source === 'plex' ? 'Refresh from Plex' : 'Rescan the library'}">${ic('sync')}<span>${S.source === 'plex' ? 'Refresh' : 'Rescan'}</span></button>` });
   bindLibView();
   $('#tbScan').onclick = scanLibrary;
   if (needLibrary()) return;

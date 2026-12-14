@@ -158,6 +158,12 @@ h2.sec-title:first-child { margin-top: 10px; }
 .hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background:
   radial-gradient(circle at center, #0008 0.9px, transparent 1.3px) 0 0 / 4px 4px,
   linear-gradient(180deg, #0000 30%, #000a 100%); }
+/* On a phone's sharp screen the dots read as a screen door: fainter there. */
+@media (hover: none) {
+  .hero::before { background:
+    radial-gradient(circle at center, #0003 0.9px, transparent 1.3px) 0 0 / 4px 4px,
+    linear-gradient(180deg, #0000 30%, #000a 100%); }
+}
 .hero .k { position: absolute; left: 22px; top: 18px; font-size: 13px; font-weight: 600; letter-spacing: .6px; color: #ffffffcc; }
 .hero h3 { position: absolute; left: 22px; top: 40px; right: 20px; margin: 0; font: 700 clamp(24px, 2.6vw, 34px)/1.1 var(--font-display); letter-spacing: -.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero .s { position: absolute; left: 22px; right: 22px; bottom: 18px; color: #ffffffd9; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1078,6 +1084,12 @@ button.fr-row:disabled { cursor: default; }
   .np-chip { width: clamp(40px, 5vw, 60px); }
   .np-pill svg.i, .np-chip svg.i { width: clamp(18px, 2.4vw, 26px); height: clamp(18px, 2.4vw, 26px); }
   .np-fmt { font-size: clamp(12px, 1.6vw, 16px); }
+  /* On a phone, Like is a round button like the ones beside it (its word is for the screen
+     reader), so the row fits on one line. */
+  @media (max-width: 560px) {
+    #npLike { width: clamp(40px, 5vw, 60px); padding: 0; justify-content: center; }
+    #npLike span { display: none; }
+  }
   .np-vol input[type=range] { width: clamp(100px, 18vw, 240px); }
   .np-times { font-size: clamp(12px, 1.7vw, 18px); }
   .np-btns .main { gap: clamp(24px, 6vw, 72px); }
@@ -1197,7 +1209,7 @@ button.fr-row:disabled { cursor: default; }
   .topbar .actions::-webkit-scrollbar { display: none; }
   .topbar .actions:empty { display: none; }
   .topbar .actions > * { flex: none; }
-  .search { flex: 1 0 160px; width: auto; height: 38px; }
+  .search, .topbar .actions > .search { flex: 1 0 160px; width: auto; height: 38px; }
 
   .view { padding: 4px 14px 28px; }
   h2.sec-title { font-size: 19px; margin: 24px 0 10px; }
@@ -1244,6 +1256,18 @@ button.fr-row:disabled { cursor: default; }
 
   /* Messages pop up above the mini player, clear of the top bar's buttons. */
   .toasts { top: auto; bottom: calc(76px + var(--sab)); left: calc(10px + var(--sal)); right: calc(10px + var(--sar)); max-width: none; }
+  /* In the full-screen player that spot holds play/pause and the other controls: messages come
+     from the top there instead. */
+  body:has(#np) .toasts { top: calc(12px + var(--sat)); bottom: auto; }
+
+  /* Top-bar buttons that are rarely needed (Refresh on Albums) lose their word, leaving the
+     search box the room. Their title still says what they do. */
+  .btn.tb-squeeze { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; flex: none; }
+  .btn.tb-squeeze > span { display: none; }
+
+  /* The page's icon beside its title is decoration here: the title gets the room. (A cover, on a
+     playlist's or album's page, stays.) */
+  .crumb .tile.plain { display: none; }
 
   /* The player bar is a mini player: the song (a tap opens the full-screen player), play and
      next, and a thin progress line along its top. */
@@ -1605,8 +1629,9 @@ body.hb-on:not(.hb-solid) .topbar .hb-tool { color: #fff; filter: drop-shadow(0 
 .hs-song.playing .hs-st b, .hs-sc.playing .t { color: var(--blue-text); }
 .hs-dots { width: 34px; height: 34px; color: var(--text-2); }
 .hs-wait { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 14px; padding: 8px 0; }
-.hs-empty { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r); background: var(--surface); color: var(--text-2); font-size: 14px; }
-.hs-empty > svg.i { width: 24px; height: 24px; flex: none; color: var(--text-3); }
+/* A section with nothing in it yet: one quiet line, not a box (it shouldn't outweigh the music). */
+.hs-empty { display: flex; align-items: center; gap: 10px; padding: 0; color: var(--text-3); font-size: 13.5px; }
+.hs-empty > svg.i { width: 18px; height: 18px; flex: none; color: var(--text-3); }
 .hs-empty p { margin: 0; flex: 1; min-width: 0; }
 .hs-foot { display: flex; justify-content: center; margin: 34px 0 6px; }
 .hs-foot .btn { color: var(--text-2); }

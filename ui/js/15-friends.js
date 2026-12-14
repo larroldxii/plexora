@@ -376,8 +376,6 @@ async function init() {
     if (!shown) lanIntro();
   }
   if (starsOn()) loadRatings();
-  const recent = recentAlbums(40).find((a) => a.has_art);
-  if (recent) wantArt(recent.id).then(() => { if (!curTrack()) renderDock(); });
   // A library browsed in Plex opens with the album list from last time; this picks up what's new
   // in Plex since ("library-changed" below redraws when anything is).
   if (S.source === 'plex') invoke('scan_library').catch(() => {});

@@ -841,6 +841,13 @@ function hsHeroBody(L) {
     count = L.cols * Math.ceil(3 / L.cols);
   }
   if (L.cols >= 2 && NARROW()) cls += ' hs-hsmall';
+  // On a phone, with no layout picked on the Customize page: two small cards side by side, so the
+  // music starts on the first screen (stacked, they'd fill it).
+  if (!L.cols && L.look !== 'row' && NARROW()) {
+    cls += ' hs-hfix hs-hsmall';
+    style += 'grid-template-columns:repeat(2,minmax(0,1fr))';
+    count = 2;
+  }
   return `<div class="${cls}" style="${style}">${heroes.slice(0, count).map((h, i) => `<div class="hero ${i % 3 === 1 ? 'tint' : ''}" data-route="${esc(h.route)}" data-hero-art="${esc(pickArt(i))}" tabindex="0"><div class="bg"></div><div class="k">${esc(h.k)}</div><h3>${esc(h.title)}</h3><div class="s">${esc(h.sub)}</div></div>`).join('')}</div>`;
 }
 // A section: its name (with See all and ⋮) and what it shows; '' when it has nothing to show.
@@ -859,9 +866,9 @@ function hsHtml(s) {
     const list = HS_DATA[s.id](n);
     if (list === null) body = `<div class="hs-wait"><span class="spinner sm"></span>${s.id === 'mixes' ? 'Making your mixes…' : 'Reading your songs…'}</div>`;
     else if (!list.length) {
-      if (s.id === 'favorites' && (S.plexPlaylists?.length || OFF.playlists.length)) body = `<div class="hs-empty">${ic('heart')}<p>Tap ♥ on a playlist to keep it here.</p><button class="btn sm" data-fav-pick="pl">Choose</button></div>`;
-      else if (s.id === 'favArtists') body = `<div class="hs-empty">${ic('heart')}<p>Tap ♥ on an artist's page to keep them here.</p><button class="btn sm" data-fav-pick="ar">Choose</button></div>`;
-      else if (s.id === 'pinned') body = `<div class="hs-empty">${ic('pin')}<p>Pin albums, artists, playlists, genres and moods here: Pin to Home in their ⋮ menu, or the pin on their page.</p></div>`;
+      if (s.id === 'favorites' && (S.plexPlaylists?.length || OFF.playlists.length)) body = `<div class="hs-empty">${ic('heart')}<p>No favourite playlists yet: tap ♥ on one.</p><button class="btn sm" data-fav-pick="pl">Choose</button></div>`;
+      else if (s.id === 'favArtists') body = `<div class="hs-empty">${ic('heart')}<p>No favourite artists yet: tap ♥ on their page.</p><button class="btn sm" data-fav-pick="ar">Choose</button></div>`;
+      else if (s.id === 'pinned') body = `<div class="hs-empty">${ic('pin')}<p>Nothing pinned yet: use Pin to Home in any ⋮ menu.</p></div>`;
       else return '';
     } else {
       HS.lists[s.id] = list.slice(0, n);

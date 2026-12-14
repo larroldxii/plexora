@@ -51,7 +51,7 @@ function topbar({ icon, art = '', parent = '', title, actions = '', search = fal
       <button class="iconbtn" id="tbBack" aria-label="Back" ${R.idx > 0 ? '' : 'aria-disabled="true"'}>${ic('back')}</button>
       <button class="iconbtn" id="tbFwd" aria-label="Forward" ${R.idx < R.hist.length - 1 ? '' : 'aria-disabled="true"'}>${ic('fwd')}</button>
     </div>
-    <div class="crumb"><div class="tile"${bgArt(art)}>${art ? '' : ic(icon)}</div><div class="txt">${parent ? `<div class="parent">${esc(parent)}</div>` : ''}<div class="title">${esc(title)}</div></div></div>
+    <div class="crumb"><div class="tile${art ? '' : ' plain'}"${bgArt(art)}>${art ? '' : ic(icon)}</div><div class="txt">${parent ? `<div class="parent">${esc(parent)}</div>` : ''}<div class="title">${esc(title)}</div></div></div>
     <div class="grow"></div>
     <div class="actions">${search ? `<label class="search">${ic('search')}<input class="qi" id="tbSearch" placeholder="Search" value="${esc(S.q)}" aria-label="Search"></label>` : ''}${actions}</div>`;
   $('#tbBack').onclick = back;
@@ -246,12 +246,11 @@ function renderDock() {
   if (NP.open) closeNowPlaying();
   const tracks = S.albums.reduce((n, a) => n + a.tracks, 0);
   const size = S.albums.reduce((n, a) => n + a.size, 0);
-  const recent = recentAlbums(40).find((a) => a.has_art);
-  const art = recent && S.art.get(recent.id);
   const player = S.devices.find((x) => x.connected && !x.folder_target);
   const canPlay = !!S.settings?.plex?.section_key;
+  // A plain note, not an album's cover: a cover here would look like a song waiting to play.
   d.innerHTML = `
-    <div class="now"><div class="tile" style="${art ? `background-image:url('${esc(art)}')` : ''}">${art ? '' : ic('album')}</div>
+    <div class="now"><div class="tile">${ic('tracks')}</div>
       <div style="min-width:0"><b>${S.source !== 'none' ? 'Nothing playing' : 'No library yet'}</b><span>${S.albums.length ? `${plural(S.albums.length, 'album')} • ${plural(tracks, 'track')}${size ? ` • ${fmtBytes(size)}` : ''}` : S.source !== 'none' ? 'No albums yet' : IS_ANDROID ? 'Connect Plex to get started' : 'Choose your library folder to get started'}</span></div></div>
     <div class="mid">
       <div class="btns"><button class="ctl" disabled aria-hidden="true">${ic('shuffle')}</button><button class="ctl" disabled aria-hidden="true">${ic('prev')}</button>
