@@ -596,3 +596,146 @@ impl Core {
         Ok(res)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{file, quiet, read, tree, Sandbox};
+
+    /// A library of two albums and an export folder ("the player", Rockbox profile) to sync to.
+    fn setup(name: &str) -> (Sandbox, String, PathBuf) {
+        let sb = Sandbox::new(name);
+        sb.index(vec![
+            sb.song("A/First/01.flac", "Ann", "First", "One", 1, b"one"),
+            sb.song("A/First/02.flac", "Ann", "First", "Two", 2, b"two"),
+            sb.song("B/Second/01.flac", "Bob", "Second", "Three", 1, b"three"),
+        ]);
+        let player = sb.dir("player");
+        let key = sb.core().add_folder_target("Player", &player.to_string_lossy(), "rockbox").unwrap();
+        (sb, key, player)
+    }
+
+    fn select(sb: &Sandbox, key: &str, albums: &[&str], delete_removed: bool) {
+        let mut cfg = sb.core().find_device(key).unwrap().config;
+        cfg.selection.all = albums.is_empty();
+        cfg.selection.albums = albums.iter().map(|a| a.to_string()).collect();
+        cfg.delete_removed = delete_removed;
+        sb.core().save_device(key, cfg).unwrap();
+    }
+
+    const ALL: [&str; 3] = ["Music/Ann/First/01 - One.flac", "Music/Ann/First/02 - Two.flac", "Music/Bob/Second/01 - Three.flac"];
+
+    #[test]
+    fn copies_everything_once_then_only_what_changed() {
+        let (sb, key, player) = setup("sync-first");
+        let p = sb.core().sync_preview(&key).unwrap();
+        assert_eq!((p.tracks, p.to_copy, p.to_convert, p.unchanged, p.to_delete), (3, 3, 0, 0, 0));
+        assert!(p.fits);
+        let r = sb.core().sync_run(&key, &quiet()).unwrap();
+        assert_eq!((r.copied, r.deleted, r.errors.len()), (3, 0, 0), "{:?}", r.errors);
+        let mut want: Vec<String> = ALL.iter().map(|s| s.to_string()).collect();
+        want.insert(0, MANIFEST.to_string());
+        assert_eq!(tree(&player), want);
+        assert_eq!(read(&player.join("Music/Bob/Second/01 - Three.flac")).unwrap(), b"three");
+
+        // Nothing changed: nothing to copy.
+        let p = sb.core().sync_preview(&key).unwrap();
+        assert_eq!((p.to_copy, p.unchanged), (0, 3));
+        assert_eq!(sb.core().sync_run(&key, &quiet()).unwrap().copied, 0);
+
+        // One song changed in the library (retagged, say): only it is copied again.
+        sb.index(vec![sb.song("A/First/02.flac", "Ann", "First", "Two", 2, b"two, retagged")]);
+        let r = sb.core().sync_run(&key, &quiet()).unwrap();
+        assert_eq!(r.copied, 1);
+        assert_eq!(read(&player.join("Music/Ann/First/02 - Two.flac")).unwrap(), b"two, retagged");
+
+        // Deleted from the player by hand: put back.
+        fs::remove_file(player.join("Music/Ann/First/01 - One.flac")).unwrap();
+        assert_eq!(sb.core().sync_run(&key, &quiet()).unwrap().copied, 1);
+        assert!(player.join("Music/Ann/First/01 - One.flac").exists());
+    }
+
+    #[test]
+    fn removes_only_what_it_put_on_the_player() {
+        let (sb, key, player) = setup("sync-remove");
+        sb.core().sync_run(&key, &quiet()).unwrap();
+        // The listener's own files on the player, one beside the synced songs.
+        file(&player.join("Music/Ann/First/my notes.txt"), b"mine");
+        file(&player.join("Podcasts/ep1.mp3"), b"podcast");
+        file(&player.join("Music/Carl/Own Rip/01.mp3"), b"rip");
+
+        // Unselecting Ann's album, without "Remove unselected": nothing goes, and it says so.
+        select(&sb, &key, &["B/Second"], false);
+        let p = sb.core().sync_preview(&key).unwrap();
+        assert_eq!(p.to_delete, 0);
+        assert!(p.warnings.iter().any(|w| w.contains("no longer selected")), "{:?}", p.warnings);
+        sb.core().sync_run(&key, &quiet()).unwrap();
+        assert!(player.join("Music/Ann/First/01 - One.flac").exists());
+
+        // With it: Ann's two songs go; everything the listener put there stays, and so does the
+        // folder their note is in.
+        select(&sb, &key, &["B/Second"], true);
+        assert_eq!(sb.core().sync_preview(&key).unwrap().to_delete, 2);
+        let r = sb.core().sync_run(&key, &quiet()).unwrap();
+        assert_eq!((r.deleted, r.copied), (2, 0));
+        assert_eq!(
+            tree(&player),
+            [MANIFEST, "Music/Ann/First/my notes.txt", "Music/Bob/Second/01 - Three.flac", "Music/Carl/Own Rip/01.mp3", "Podcasts/ep1.mp3"]
+        );
+
+        // The library's copies are never touched by a sync.
+        assert_eq!(read(&sb.music.join("A/First/01.flac")).unwrap(), b"one");
+    }
+
+    #[test]
+    fn removed_albums_leave_no_empty_folders() {
+        let (sb, key, player) = setup("sync-tidy");
+        sb.core().sync_run(&key, &quiet()).unwrap();
+        select(&sb, &key, &["A/First"], true);
+        let r = sb.core().sync_run(&key, &quiet()).unwrap();
+        assert_eq!(r.deleted, 1);
+        assert!(!player.join("Music/Bob").exists(), "Bob's emptied folders are gone");
+        assert!(player.join("Music").is_dir(), "the music folder itself stays");
+    }
+
+    #[test]
+    fn a_sync_list_naming_files_outside_the_player_is_not_followed() {
+        let (sb, key, player) = setup("sync-escape");
+        sb.core().sync_run(&key, &quiet()).unwrap();
+        // Files beside the player folder, and a sync list on the player that names them (written
+        // by something else, or damaged).
+        let outside = sb.base.join("precious.flac");
+        file(&outside, b"keep me");
+        let list = player.join(MANIFEST);
+        let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+        for k in ["../precious.flac", "Music/../../precious.flac"] {
+            m["files"][k] = serde_json::json!({ "src": "x", "size": 1, "mtime": 1, "sig": "copy" });
+        }
+        fs::write(&list, serde_json::to_vec(&m).unwrap()).unwrap();
+
+        let r = sb.core().sync_run(&key, &quiet()).unwrap();
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert_eq!(read(&outside).unwrap(), b"keep me");
+        // The bad entries are dropped from the list, and the real songs are all still there.
+        let m: serde_json::Value = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+        assert_eq!(m["files"].as_object().unwrap().len(), 3);
+        for f in ALL {
+            assert!(player.join(f).exists(), "{f}");
+        }
+    }
+
+    #[test]
+    fn nothing_selected_or_no_scan_stops_before_touching_the_player() {
+        let sb = Sandbox::new("sync-empty");
+        let player = sb.dir("player");
+        file(&player.join("mine.mp3"), b"mine");
+        let key = sb.core().add_folder_target("Player", &player.to_string_lossy(), "rockbox").unwrap();
+        let e = sb.core().sync_run(&key, &quiet()).unwrap_err();
+        assert!(format!("{e}").contains("scan your library"), "{e}");
+        sb.index(vec![sb.song("A/First/01.flac", "Ann", "First", "One", 1, b"one")]);
+        select(&sb, &key, &["No/Such Album"], true);
+        let e = sb.core().sync_run(&key, &quiet()).unwrap_err();
+        assert!(format!("{e}").contains("Nothing is selected"), "{e}");
+        assert_eq!(tree(&player), ["mine.mp3"]);
+    }
+}

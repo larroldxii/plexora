@@ -122,10 +122,17 @@ pub fn rel_string(root: &Path, p: &Path) -> String {
     }
 }
 
+/// `root` with a '/'-separated relative path under it. Only plain names are followed: "..", "."
+/// and drive or root parts are dropped, so the result stays inside `root` whatever `rel` says (a
+/// device's sync list is read back from the device, and is only trusted this far).
 pub fn join_rel(root: &Path, rel: &str) -> PathBuf {
     let mut p = root.to_path_buf();
-    for part in rel.split('/').filter(|s| !s.is_empty()) {
-        p.push(part);
+    for part in rel.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        for c in Path::new(part).components() {
+            if let std::path::Component::Normal(name) = c {
+                p.push(name);
+            }
+        }
     }
     p
 }
@@ -133,6 +140,13 @@ pub fn join_rel(root: &Path, rel: &str) -> PathBuf {
 /// Case-insensitive key for comparing paths from different sources.
 pub fn path_key(p: &str) -> String {
     p.replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+/// `path` is `root` or somewhere inside it. Whole folder names are compared, so `M:\music2` isn't
+/// inside `M:\music`.
+pub fn within(path: &str, root: &str) -> bool {
+    let (p, r) = (path_key(path), path_key(root));
+    p == r || p.starts_with(&format!("{r}/"))
 }
 
 /// Lowercase letters and digits only, for fuzzy duplicate matching.
@@ -213,11 +227,11 @@ pub fn move_file(src: &Path, dst: &Path) -> io::Result<()> {
 /// Remove `dir` and its parents while they're empty, stopping at `stop` (never removed).
 /// Synology `@eaDir` thumbnail folders don't count as content.
 pub fn remove_empty_dirs(dir: &Path, stop: &Path) {
-    let stop_key = path_key(&stop.to_string_lossy());
+    let stop_s = stop.to_string_lossy();
     let mut cur = dir.to_path_buf();
     loop {
-        let key = path_key(&cur.to_string_lossy());
-        if key == stop_key || !key.starts_with(&stop_key) {
+        let cur_s = cur.to_string_lossy();
+        if path_key(&cur_s) == path_key(&stop_s) || !within(&cur_s, &stop_s) {
             break;
         }
         let entries: Vec<_> = match fs::read_dir(&cur) {
@@ -324,5 +338,93 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"second, longer");
         assert!(!with_suffix(&path, ".tmp").exists(), "no temporary file left behind");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn sandbox(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("plexhub-util-{name}-{}", new_id()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn within_compares_whole_folder_names() {
+        assert!(within(r"\\NAS\music\A\01.flac", r"\\NAS\music"));
+        assert!(within(r"\\NAS\Music", r"\\nas\music\"));
+        assert!(within("M:/music/a", "M:\\music"));
+        assert!(!within(r"\\NAS\music2\A\01.flac", r"\\NAS\music"), "a sibling with a longer name");
+        assert!(!within(r"\\NAS\mus", r"\\NAS\music"));
+        assert!(!within(r"D:\music\a", r"M:\music"));
+        assert!(within("/storage/emulated/0/Music/x", "/storage/emulated/0/Music"));
+    }
+
+    #[test]
+    fn join_rel_stays_inside_its_folder() {
+        let root = Path::new("root");
+        assert_eq!(join_rel(root, "Artist/Album/01.flac"), root.join("Artist").join("Album").join("01.flac"));
+        assert_eq!(join_rel(root, ""), root);
+        assert_eq!(join_rel(root, "a//b/"), root.join("a").join("b"));
+        // Climbing out, "here" and a back-slashed path.
+        assert_eq!(join_rel(root, "../../Windows/x.dll"), root.join("Windows").join("x.dll"));
+        assert_eq!(join_rel(root, "./a/../b"), root.join("a").join("b"));
+        assert_eq!(join_rel(root, r"a\b"), root.join("a").join("b"));
+        // A drive or an absolute path is taken as names under the root, never as a place of its own.
+        let p = join_rel(root, "C:/Windows/x.dll");
+        assert!(p.starts_with(root), "{p:?}");
+        assert!(join_rel(root, "/etc/passwd").starts_with(root));
+    }
+
+    #[test]
+    fn empty_folders_are_removed_up_to_the_stop_and_no_further() {
+        let d = sandbox("empty");
+        let music = d.join("music");
+        // Empty but for Synology's thumbnails and Windows' Thumbs.db: removed, and so is its
+        // parent once that's empty, but not the library folder itself.
+        fs::create_dir_all(music.join("A/Old/@eaDir/x")).unwrap();
+        fs::write(music.join("A/Old/@eaDir/x/thumb.jpg"), b"t").unwrap();
+        fs::write(music.join("A/Old/Thumbs.db"), b"t").unwrap();
+        remove_empty_dirs(&music.join("A/Old"), &music);
+        assert!(!music.join("A").exists());
+        assert!(music.is_dir(), "the stop folder stays");
+        // A folder with music left in it stays, and so does everything above it.
+        fs::create_dir_all(music.join("B/Album")).unwrap();
+        fs::write(music.join("B/Album/01.flac"), b"x").unwrap();
+        remove_empty_dirs(&music.join("B/Album"), &music);
+        assert!(music.join("B/Album/01.flac").exists());
+        // A folder beside the library whose name starts the same isn't inside it: left alone.
+        let sibling = d.join("music2/Empty");
+        fs::create_dir_all(&sibling).unwrap();
+        remove_empty_dirs(&sibling, &music);
+        assert!(sibling.is_dir());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn copy_and_move_leave_no_half_files() {
+        let d = sandbox("copy");
+        let src = d.join("src.flac");
+        fs::write(&src, b"music").unwrap();
+        // Copy into a folder that doesn't exist yet, then over an older copy.
+        let dst = d.join("out/dst.flac");
+        assert_eq!(copy_atomic(&src, &dst).unwrap(), 5);
+        fs::write(&src, b"newer music").unwrap();
+        copy_atomic(&src, &dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"newer music");
+        assert!(!with_suffix(&dst, ".part").exists());
+        // A copy that can't be made leaves nothing behind, and the old file as it was.
+        assert!(copy_atomic(&d.join("missing.flac"), &dst).is_err());
+        assert_eq!(fs::read(&dst).unwrap(), b"newer music");
+        assert!(!with_suffix(&dst, ".part").exists());
+        // Move to a new folder: gone from the old place, whole in the new.
+        let moved = d.join("A/B/moved.flac");
+        move_file(&src, &moved).unwrap();
+        assert!(!src.exists());
+        assert_eq!(fs::read(&moved).unwrap(), b"newer music");
+        // A rename that only changes letter case (which Windows treats as the same name).
+        let upper = d.join("A/B/MOVED.flac");
+        move_file(&moved, &upper).unwrap();
+        let names: Vec<String> = fs::read_dir(d.join("A/B")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["MOVED.flac"]);
+        assert_eq!(fs::read(&upper).unwrap(), b"newer music");
+        let _ = fs::remove_dir_all(&d);
     }
 }

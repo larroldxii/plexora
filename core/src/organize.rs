@@ -94,8 +94,9 @@ impl Core {
             progress(emit, "organize", "Moving files", i, moves.len(), &m.to);
             let from = PathBuf::from(&m.from);
             let to = PathBuf::from(&m.to);
-            if !util::path_key(&m.to).starts_with(&util::path_key(&root.to_string_lossy())) {
-                res.errors.push(format!("Refusing to move outside the library: {}", m.to));
+            let root_s = root.to_string_lossy();
+            if !util::within(&m.from, &root_s) || !util::within(&m.to, &root_s) {
+                res.errors.push(format!("Refusing to move outside the library: {}", if util::within(&m.from, &root_s) { &m.to } else { &m.from }));
                 continue;
             }
             let case_only = util::path_key(&m.from) == util::path_key(&m.to);
@@ -166,5 +167,106 @@ impl Core {
         }
         let _ = self.plex_scan(None);
         Ok(res)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{file, quiet, read, tree, Sandbox};
+
+    const PATTERN: &str = "{albumartist}/{album}/{track:02} - {title}";
+
+    fn set_pattern(sb: &Sandbox) {
+        sb.core().update_settings(|s| s.organize_pattern = PATTERN.into()).unwrap();
+    }
+
+    #[test]
+    fn plans_moves_only_for_files_out_of_place() {
+        let sb = Sandbox::new("org-plan");
+        set_pattern(&sb);
+        sb.index(vec![
+            sb.song("Artist/Album/01 - One.flac", "Artist", "Album", "One", 1, b"1"),
+            sb.song("messy/track2.flac", "Artist", "Album", "Two", 2, b"2"),
+            // Two files that would land on the same name: the second gets " (2)".
+            sb.song("dupes/a.flac", "Artist", "Album", "Three", 3, b"3a"),
+            sb.song("dupes/b.flac", "Artist", "Album", "Three", 3, b"3b"),
+        ]);
+        let moves = sb.core().organize_preview().unwrap();
+        let to: Vec<String> = moves.iter().map(|m| crate::util::rel_string(&sb.music, Path::new(&m.to))).collect();
+        assert_eq!(to, ["Artist/Album/03 - Three.flac", "Artist/Album/03 - Three (2).flac", "Artist/Album/02 - Two.flac"]);
+        assert!(!moves.iter().any(|m| m.from.ends_with("01 - One.flac")), "already in place");
+    }
+
+    #[test]
+    fn moves_files_with_their_covers_and_tidies_up() {
+        let sb = Sandbox::new("org-apply");
+        set_pattern(&sb);
+        sb.index(vec![
+            sb.song("Messy Folder/t1.flac", "Artist", "Album", "One", 1, b"one"),
+            sb.song("Messy Folder/t2.flac", "Artist", "Album", "Two", 2, b"two"),
+        ]);
+        file(&sb.music.join("Messy Folder/cover.jpg"), b"cover");
+        file(&sb.music.join("Messy Folder/rip.log"), b"log");
+        file(&sb.music.join("Messy Folder/Thumbs.db"), b"junk");
+        let moves = sb.core().organize_preview().unwrap();
+        let r = sb.core().organize_apply(&moves, &quiet()).unwrap();
+        assert_eq!((r.moved, r.extras_moved, r.errors.len()), (2, 2, 0), "{:?}", r.errors);
+        assert_eq!(tree(&sb.music), ["Artist/Album/01 - One.flac", "Artist/Album/02 - Two.flac", "Artist/Album/cover.jpg", "Artist/Album/rip.log"]);
+        assert_eq!(read(&sb.music.join("Artist/Album/02 - Two.flac")).unwrap(), b"two");
+        // The index follows the files, so nothing is planned a second time.
+        let lib = sb.core().library.read().unwrap();
+        assert!(lib.tracks.iter().all(|t| t.rel_dir == "Artist/Album" && Path::new(&t.path).exists()));
+        drop(lib);
+        assert!(sb.core().organize_preview().unwrap().is_empty());
+    }
+
+    #[test]
+    fn leaves_shared_folders_extras_where_they_are() {
+        // A folder whose songs go to two different albums: its cover can't follow both, so it stays.
+        let sb = Sandbox::new("org-split");
+        set_pattern(&sb);
+        sb.index(vec![
+            sb.song("Mixed/a.flac", "Artist", "First", "A", 1, b"a"),
+            sb.song("Mixed/b.flac", "Artist", "Second", "B", 1, b"b"),
+        ]);
+        file(&sb.music.join("Mixed/cover.jpg"), b"cover");
+        let moves = sb.core().organize_preview().unwrap();
+        let r = sb.core().organize_apply(&moves, &quiet()).unwrap();
+        assert_eq!((r.moved, r.extras_moved), (2, 0));
+        assert_eq!(tree(&sb.music), ["Artist/First/01 - A.flac", "Artist/Second/01 - B.flac", "Mixed/cover.jpg"]);
+    }
+
+    #[test]
+    fn never_overwrites_or_moves_outside_the_library() {
+        let sb = Sandbox::new("org-safe");
+        set_pattern(&sb);
+        let t = sb.song("Old/t1.flac", "Artist", "Album", "One", 1, b"mine");
+        sb.index(vec![t.clone()]);
+        // Something already where it would go: skipped, both files as they were.
+        file(&sb.music.join("Artist/Album/01 - One.flac"), b"already here");
+        let moves = sb.core().organize_preview().unwrap();
+        let r = sb.core().organize_apply(&moves, &quiet()).unwrap();
+        assert_eq!(r.moved, 0);
+        assert!(r.errors[0].starts_with("Already exists"), "{:?}", r.errors);
+        assert_eq!(read(&sb.music.join("Old/t1.flac")).unwrap(), b"mine");
+        assert_eq!(read(&sb.music.join("Artist/Album/01 - One.flac")).unwrap(), b"already here");
+
+        // Moves the page hands back that point outside the library, including a folder beside it
+        // whose name starts the same: refused, nothing touched.
+        let sibling = sb.dir("music2");
+        let outside = sb.dir("elsewhere").join("x.flac");
+        file(&outside, b"not library");
+        let bad = [
+            Move { from: t.path.clone(), to: sibling.join("t1.flac").to_string_lossy().into_owned() },
+            Move { from: outside.to_string_lossy().into_owned(), to: sb.music.join("x.flac").to_string_lossy().into_owned() },
+        ];
+        let r = sb.core().organize_apply(&bad, &quiet()).unwrap();
+        assert_eq!(r.moved, 0);
+        assert_eq!(r.errors.len(), 2);
+        assert!(r.errors.iter().all(|e| e.starts_with("Refusing to move outside the library")), "{:?}", r.errors);
+        assert_eq!(read(&sb.music.join("Old/t1.flac")).unwrap(), b"mine");
+        assert_eq!(read(&outside).unwrap(), b"not library");
+        assert!(tree(&sibling).is_empty());
     }
 }

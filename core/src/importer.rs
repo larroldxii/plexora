@@ -236,7 +236,11 @@ impl Core {
                         continue;
                     }
                     let target = dest_dir.join(&name);
-                    if target.exists() || util::copy_atomic(&p, &target).is_ok() {
+                    // Only what's safely in the library may be removed here: copied now, or already
+                    // there as the very same file. A different file of the same name (another
+                    // disc's rip.log, say) stays in the import folder.
+                    let safe = if target.exists() { same_content(&p, &target) } else { util::copy_atomic(&p, &target).is_ok() };
+                    if safe {
                         extras.push(p);
                     }
                 }
@@ -320,6 +324,14 @@ impl Core {
     }
 }
 
+/// Two files hold the same bytes.
+fn same_content(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) if x.len() == y.len() => matches!((fs::read(a), fs::read(b)), (Ok(x), Ok(y)) if x == y),
+        _ => false,
+    }
+}
+
 fn find_image(dir: &Path) -> Option<PathBuf> {
     let names: Vec<String> = fs::read_dir(dir)
         .ok()?
@@ -328,4 +340,101 @@ fn find_image(dir: &Path) -> Option<PathBuf> {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     util::pick_cover(&names).map(|n| dir.join(n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{file, quiet, read, tagged_wav, tree, Sandbox};
+
+    /// A sandbox with an import folder ("drop", move mode, no Plex) holding one tagged album.
+    fn setup(name: &str, mode: &str) -> (Sandbox, PathBuf) {
+        let sb = Sandbox::new(name);
+        let drop = sb.dir("drop");
+        sb.core()
+            .update_settings(|s| {
+                s.import_path = drop.to_string_lossy().into_owned();
+                s.import_mode = mode.into();
+                s.organize_pattern = "{albumartist}/{album}/{track:02} - {title}".into();
+                s.folder_art_on_import = false;
+            })
+            .unwrap();
+        tagged_wav(&drop.join("Purchase/t1.wav"), "Ann", "First", "One", 1);
+        tagged_wav(&drop.join("Purchase/t2.wav"), "Ann", "First", "Two", 2);
+        file(&drop.join("Purchase/booklet.pdf"), b"booklet");
+        (sb, drop)
+    }
+
+    fn run(sb: &Sandbox, drop: &Path) -> ImportResult {
+        sb.core().import_run(&[drop.join("Purchase").to_string_lossy().into_owned()], &quiet()).unwrap()
+    }
+
+    #[test]
+    fn checks_what_is_waiting() {
+        let (sb, drop) = setup("imp-scan", "move");
+        tagged_wav(&drop.join("No Artist/t1.wav"), "", "Untitled", "Song", 1);
+        let groups = sb.core().import_scan().unwrap();
+        let g = groups.iter().find(|g| g.rel == "Purchase").unwrap();
+        assert!(g.ready, "{:?}", g.issues);
+        assert_eq!((g.artist.as_str(), g.album.as_str(), g.files.len()), ("Ann", "First", 2));
+        let dest = Path::new(&g.files[0].dest);
+        assert_eq!(crate::util::rel_string(&sb.music, dest), "Ann/First/01 - One.wav");
+        let bad = groups.iter().find(|g| g.rel == "No Artist").unwrap();
+        assert!(!bad.ready && bad.issues.iter().any(|i| i.contains("missing artist")), "{:?}", bad.issues);
+    }
+
+    #[test]
+    fn moves_an_album_into_the_library() {
+        let (sb, drop) = setup("imp-move", "move");
+        let r = run(&sb, &drop);
+        assert_eq!((r.albums, r.files, r.errors.len()), (1, 2, 0), "{:?}", r.errors);
+        assert_eq!(tree(&sb.music), ["Ann/First/01 - One.wav", "Ann/First/02 - Two.wav", "Ann/First/booklet.pdf"]);
+        assert!(tree(&drop).is_empty(), "the import folder is emptied");
+        assert!(!drop.join("Purchase").exists());
+        assert!(drop.is_dir(), "but the import folder itself stays");
+        // The new songs are in the index straight away.
+        let lib = sb.core().library.read().unwrap();
+        assert_eq!(lib.tracks.iter().filter(|t| t.rel_dir == "Ann/First").count(), 2);
+    }
+
+    #[test]
+    fn copy_mode_leaves_the_originals() {
+        let (sb, drop) = setup("imp-copy", "copy");
+        assert_eq!(run(&sb, &drop).files, 2);
+        assert_eq!(tree(&drop), ["Purchase/booklet.pdf", "Purchase/t1.wav", "Purchase/t2.wav"]);
+        assert_eq!(tree(&sb.music).len(), 3);
+    }
+
+    #[test]
+    fn never_overwrites_the_library_and_keeps_what_it_couldnt_place() {
+        let (sb, drop) = setup("imp-dupes", "move");
+        // The library already has song 1 (another copy) and a different booklet of the same name
+        // (disc 2 arriving after disc 1, say), and the same rip log.
+        file(&sb.music.join("Ann/First/01 - One.wav"), b"the library's own");
+        file(&sb.music.join("Ann/First/booklet.pdf"), b"disc 1 booklet");
+        file(&sb.music.join("Ann/First/rip.log"), b"same log");
+        file(&drop.join("Purchase/rip.log"), b"same log");
+
+        let r = run(&sb, &drop);
+        assert_eq!((r.files, r.duplicates), (1, 1));
+        // Nothing in the library was replaced.
+        assert_eq!(read(&sb.music.join("Ann/First/01 - One.wav")).unwrap(), b"the library's own");
+        assert_eq!(read(&sb.music.join("Ann/First/booklet.pdf")).unwrap(), b"disc 1 booklet");
+        assert!(sb.music.join("Ann/First/02 - Two.wav").exists());
+        // What wasn't brought over stays in the import folder: the song that was already there,
+        // and the booklet that differs. The identical log was safe to remove.
+        assert_eq!(tree(&drop), ["Purchase/booklet.pdf", "Purchase/t1.wav"]);
+        assert_eq!(read(&drop.join("Purchase/booklet.pdf")).unwrap(), b"booklet");
+    }
+
+    #[test]
+    fn albums_with_problems_are_left_alone() {
+        let (sb, drop) = setup("imp-bad", "move");
+        tagged_wav(&drop.join("Purchase/t3.wav"), "Ann", "", "Three", 3);
+        let r = run(&sb, &drop);
+        assert_eq!((r.albums, r.files), (0, 0));
+        assert!(r.skipped[0].contains("missing album"), "{:?}", r.skipped);
+        assert_eq!(tree(&drop).len(), 4, "nothing moved or deleted");
+        assert!(tree(&sb.music).is_empty());
+    }
 }

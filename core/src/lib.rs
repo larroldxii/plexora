@@ -30,6 +30,8 @@ pub mod sync;
 pub mod tags;
 pub mod together;
 pub mod util;
+#[cfg(test)]
+mod testkit;
 
 use anyhow::{bail, Result};
 use std::collections::HashMap;
