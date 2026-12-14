@@ -1,0 +1,12 @@
+{
+  "name": "plexora-page-check",
+  "private": true,
+  "description": "Loads Plexora's page in Edge with a stand-in for the Rust side and fails on any error (smoke.mjs).",
+  "type": "module",
+  "scripts": {
+    "test": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.55.0"
+  }
+}

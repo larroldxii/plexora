@@ -8,3 +8,6 @@
 
 # Build logs.
 /*.log
+
+# The page check's packages (tests/ui).
+node_modules/
