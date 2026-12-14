@@ -322,13 +322,12 @@ function drawFriends() {
 }
 
 /* ---------- the top bar of a playlist's, album's or artist's page ----------
-   Back on the left (on a phone too), and on the right Share (with a friend) and Play on (casting). */
+   Back on the left (on a phone too), and on the right Share (with a friend). (Casting is from the
+   cast button in the full-screen player, and the player bar on Windows.) */
 function arTopActions(share = true) {
-  return `${share ? `<button class="iconbtn tb-round" id="tbShare" title="Share with a friend" aria-label="Share with a friend">${ic('share')}</button>` : ''}<button class="iconbtn tb-round" id="tbCast" title="Play on…" aria-label="Play on another player">${ic('cast')}</button>`;
+  return share ? `<button class="iconbtn tb-round" id="tbShare" title="Share with a friend" aria-label="Share with a friend">${ic('share')}</button>` : '';
 }
 function bindArTop(onShare) {
-  const c = $('#tbCast');
-  if (c) c.onclick = castPanel;
   const s = $('#tbShare');
   if (s && onShare) s.onclick = onShare;
 }
