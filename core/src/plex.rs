@@ -471,8 +471,10 @@ impl Core {
         let id = v["id"].as_u64().context("plex.tv didn't return a PIN")?;
         let code = s(&v["code"]);
         let url = format!(
-            "https://app.plex.tv/auth#?clientID={}&code={}&context%5Bdevice%5D%5Bproduct%5D=Plex%20Hub",
-            st.plex.client_id, code
+            "https://app.plex.tv/auth#?clientID={}&code={}&context%5Bdevice%5D%5Bproduct%5D={}",
+            st.plex.client_id,
+            code,
+            pct(PRODUCT)
         );
         let _ = util::open_url(&url);
         Ok(PlexPin { id, code, url })
@@ -1339,7 +1341,8 @@ impl Core {
         let id = v["id"].as_u64().context("plex.tv didn't return a PIN")?;
         let code = s(&v["code"]);
         let url = format!(
-            "https://app.plex.tv/auth#?clientID={pcid}&code={code}&context%5Bdevice%5D%5Bproduct%5D=Plex%20Hub&context%5Bdevice%5D%5BdeviceName%5D=Plex%20Hub&context%5Bdevice%5D%5Bplatform%5D=Windows"
+            "https://app.plex.tv/auth#?clientID={pcid}&code={code}&context%5Bdevice%5D%5Bproduct%5D={p}&context%5Bdevice%5D%5BdeviceName%5D={p}&context%5Bdevice%5D%5Bplatform%5D=Windows",
+            p = pct(PRODUCT)
         );
         let _ = util::open_url(&url);
         Ok(PlexPin { id, code, url })
