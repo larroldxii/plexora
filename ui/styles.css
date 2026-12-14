@@ -710,7 +710,9 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .ar-song.wait small { width: 26%; height: 11px; }
 @media (max-width: 760px) {
   body.ar-on .app { padding-top: 0; }
-  body.ar-on .topbar { padding-top: calc(8px + var(--sat)); }
+  /* The cover or photo runs up behind the status bar: a darker shade at the very top keeps the
+     clock and icons readable over a light one. */
+  body.ar-on .topbar { padding-top: calc(8px + var(--sat)); background: linear-gradient(#000000c7, #00000059 55%, transparent); }
   .ar-hero { margin: -4px -14px 0; min-height: 0; display: block; text-align: center; }
   .ar-art { position: relative; width: 100%; height: calc(min(50vw, 33vh) + var(--sat)); -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent); }
   .ar-info { margin: -44px 0 0; padding: 0 14px; }
@@ -1375,6 +1377,16 @@ button.fr-row:disabled { cursor: default; }
 /* An artist's page has its own top: the photo runs under the bar, which stays a soft shade over it
    (no blur) until the name scrolls under, then turns to glass in the artist's colour. */
 .glass body.ar-on main { padding-top: var(--sat); }
+/* On a phone the photo or cover goes all the way up, behind the status bar (it's that much taller:
+   .ar-art), as it does without glass: no strip of plain colour above it. */
+@media (max-width: 760px) {
+  .glass body.ar-on main { padding-top: 0; }
+}
+/* Behind the status bar on a phone: a shade of its own, dark enough for the clock and icons over a
+   white cover. Gone once the bar turns solid (scrolled), and where there's no status bar (Windows). */
+@media (max-width: 760px) {
+  body.ar-on:not(.ar-solid) .topbar::before { content: ""; position: absolute; z-index: -1; left: 0; right: 0; top: 0; height: calc(var(--sat) * 2); background: linear-gradient(#000000b3 50%, transparent); pointer-events: none; }
+}
 .glass body.ar-on:not(.ar-solid) .topbar { -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom-color: transparent; background-origin: border-box; }
 .glass body.ar-on.ar-solid .topbar { background: hsl(var(--ar-h) var(--ar-s) 15% / .62); }
 @media (min-width: 761px) {
