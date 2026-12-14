@@ -720,7 +720,7 @@ function renderDock() {
   const player = S.devices.find((x) => x.connected && !x.folder_target);
   const canPlay = !!S.settings?.plex?.section_key;
   d.innerHTML = `
-    <div class="now"><div class="tile" style="${art ? `background-image:url('${art}')` : ''}">${art ? '' : ic('album')}</div>
+    <div class="now"><div class="tile" style="${art ? `background-image:url('${esc(art)}')` : ''}">${art ? '' : ic('album')}</div>
       <div style="min-width:0"><b>${S.source !== 'none' ? 'Nothing playing' : 'No library yet'}</b><span>${S.albums.length ? `${plural(S.albums.length, 'album')} • ${plural(tracks, 'track')}${size ? ` • ${fmtBytes(size)}` : ''}` : S.source !== 'none' ? 'No albums yet' : IS_ANDROID ? 'Connect Plex to get started' : 'Choose your library folder to get started'}</span></div></div>
     <div class="mid">
       <div class="btns"><button class="ctl" disabled aria-hidden="true">${ic('shuffle')}</button><button class="ctl" disabled aria-hidden="true">${ic('prev')}</button>
@@ -7028,7 +7028,7 @@ async function viewRecap() {
   if (S.route !== route) return;
   const plays = (all || []).filter((p) => p.at < jan1(y + 1));
   if (!plays.length) {
-    emptyState('sparkle', all ? `Nothing played in ${y} yet` : 'No play history', all ? 'Your recap fills up as you listen.' : `Plex didn't send its play history. ${STATS.err}`, 'Your stats', () => go('stats'));
+    emptyState('sparkle', all ? `Nothing played in ${y} yet` : 'No play history', all ? 'Your recap fills up as you listen.' : `Plex didn't send its play history. ${esc(STATS.err)}`, 'Your stats', () => go('stats'));
     return;
   }
   const st = statsOf(plays, 'year', y);
@@ -9425,7 +9425,7 @@ function openEditor(ctx) {
     </tr>`).join('');
   const d = drawer(`
     <div class="drawer-head">
-      <div class="art" id="edArt">${ctx.art ? `<img src="${ctx.art}" alt="">` : ic('album')}</div>
+      <div class="art" id="edArt">${ctx.art ? `<img src="${esc(ctx.art)}" alt="">` : ic('album')}</div>
       <div class="info">
         <label class="wide">Album<input type="text" id="edAlbum" value="${esc(ctx.album)}"></label>
         <label>Album artist<input type="text" id="edAA" value="${esc(ctx.artist)}"></label>
@@ -9452,7 +9452,7 @@ function openEditor(ctx) {
     if (!p) return;
     coverPath = p;
     const url = await call('image_preview', { path: p }).catch(() => null);
-    $('#edArt', d).innerHTML = url ? `<img src="${url}" alt="">` : 'New cover chosen';
+    $('#edArt', d).innerHTML = url ? `<img src="${esc(url)}" alt="">` : 'New cover chosen';
     toast('The new cover is embedded when you save.');
   };
   $('#edMB', d).onclick = () => openMB(ctx);
