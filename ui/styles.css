@@ -755,6 +755,17 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
   .al-song .n { width: 20px; }
   .al-song .d { display: block; }
 }
+/* Wider (a PC, a phone on its side, an unfolded Fold): the whole cover, sharp and square, with the
+   title, buttons and review beside it, lined up with its bottom edge, rather than a faded cover
+   under the title. The album's colour runs up behind the status bar too (with glass bars). */
+@media (min-width: 761px) {
+  .al-hero { margin: 0; min-height: 0; display: flex; align-items: flex-end; gap: clamp(20px, 3vw, 40px); padding-top: calc(var(--sat) + 76px); }
+  .al-hero .ar-art { position: relative; flex: none; width: clamp(180px, 24vw, 300px); height: auto; aspect-ratio: 1; border-radius: 10px; overflow: hidden; box-shadow: 0 18px 50px #0009; -webkit-mask-image: none; mask-image: none; }
+  .al-hero .ar-info { margin: 0; padding: 0 0 2px; }
+  .al-hero .ar-btns { margin-bottom: 0; }
+  .glass body.ar-on main:has(.al-hero) { padding-top: 0; }
+  body.ar-on:has(.al-hero) .app { background: none; }
+}
 /* Narrow phones with stars showing: no room for the times as well. */
 @media (max-width: 440px) { .al-song .al-stars ~ .d { display: none; } }
 /* ---------- a playlist's page (viewPlaylist) ----------
