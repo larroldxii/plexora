@@ -60,7 +60,7 @@ Windows also gains the Plex library mode. If no library folder is set (say, on a
    ```
    cargo tauri build
    ```
-   The installer appears in `target\release\bundle\nsis\Plex Hub_0.3.70_x64-setup.exe`, and the app itself is `target\release\Plex Hub.exe`.
+   The installer appears in `target\release\bundle\nsis\Plex Hub_0.3.71_x64-setup.exe`, and the app itself is `target\release\Plex Hub.exe`.
    To just run it while trying things out: `cargo tauri dev`.
    Without the CLI, `cargo build --release` gives you `target\release\music-hub.exe`.
 
