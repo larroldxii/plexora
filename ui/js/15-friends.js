@@ -383,6 +383,8 @@ async function init() {
   setTimeout(autoDlTick, 8000);
   // A newer Plexora (at most one look a day; Settings → Updates).
   setTimeout(updTick, 15000);
+  // Just updated: what's new in this version (once).
+  setTimeout(whatsNew, 2500);
 
   listen('progress', (e) => {
     const p = e.payload;

@@ -76,6 +76,25 @@ impl Core {
         }
         from_release(&r.json()?, current, suffix)
     }
+
+    /// What's new in `version`: its release's notes ("" when it has none, or wasn't published).
+    pub fn update_notes(&self, version: &str) -> Result<String> {
+        let r = self
+            .http
+            .get(format!("https://api.github.com/repos/{RELEASES}/releases/tags/v{}", version.trim_start_matches(['v', 'V'])))
+            .header("Accept", "application/vnd.github+json")
+            .timeout(Duration::from_secs(15))
+            .send()
+            .map_err(|e| anyhow!("Couldn't reach GitHub: {e}"))?;
+        if r.status().as_u16() == 404 {
+            return Ok(String::new());
+        }
+        if !r.status().is_success() {
+            return Err(anyhow!("GitHub answered {}", r.status()));
+        }
+        let v: Value = r.json()?;
+        Ok(v["body"].as_str().unwrap_or_default().trim().to_string())
+    }
 }
 
 #[cfg(test)]

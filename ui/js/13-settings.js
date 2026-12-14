@@ -24,6 +24,28 @@ function updGet(u) {
   invoke('open_path', { path: u.download_url || u.page_url }).catch((e) => toast(String(e), 'error', 9000));
   if (IS_ANDROID) toast('Once it has downloaded, open it to install the update. Your settings are kept.', 'info', 9000);
 }
+/* What's new: the release notes of this version, shown once after an update (and from Settings →
+   Updates). A new install isn't told; one that's offline is told at the next start. */
+function showNotes(version, notes) {
+  modal(`What's new in Plexora ${version}`, notes
+    ? `<p style="white-space:pre-wrap;margin:0">${esc(notes)}</p>`
+    : '<p class="muted" style="margin:0">This version has no notes.</p>', '<button class="btn primary" data-close>Got it</button>');
+}
+async function whatsNew() {
+  const v = (await invoke('app_info').catch(() => null))?.version;
+  if (!v) return;
+  let seen = '';
+  try { seen = localStorage.getItem('mh-seen-version') || ''; } catch { return; }
+  const mark = () => { try { localStorage.setItem('mh-seen-version', v); } catch { /* asked again next time */ } };
+  if (seen === v) return;
+  // Never noted: a new install (nothing to tell), or one updated from before this existed (signed in).
+  if (!seen && !S.settings?.plex?.token) { mark(); return; }
+  let notes;
+  try { notes = await invoke('update_notes', { version: v }); } catch { return; } // offline: next start
+  mark();
+  if (notes && !S.modal) showNotes(v, notes);
+}
+
 async function updTick() {
   if (!UPD.auto || Date.now() - UPD.last < 20 * 3600e3) return;
   let u;
@@ -92,7 +114,7 @@ async function viewSettings() {
         <tr><td><b>${esc(p.name)}</b>${p.builtin ? '' : ' <span class="pill blue">Custom</span>'}</td><td class="small muted">${esc(p.formats.join(', ').toUpperCase())}</td><td class="small">${esc(p.target.toUpperCase())} ${esc(p.quality)}</td>
         <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-dup="${i}">Duplicate</button>${p.builtin ? '' : ` <button class="btn sm" data-edit="${i}">Edit</button> <button class="btn sm ghost danger" data-del="${i}">Delete</button>`}</td></tr>`).join('')}</tbody></table></div></div>
     ${grp('Updates', 'New versions of Plexora, from its releases page on GitHub.', `
-      <div class="prow"><span class="k">This version</span><div><div class="ctl"><span>${esc(info.version || '')}</span><button class="btn sm" id="stUpd">Check for updates</button></div><div class="hint" id="stUpdHint"></div></div></div>
+      <div class="prow"><span class="k">This version</span><div><div class="ctl"><span>${esc(info.version || '')}</span><button class="btn sm" id="stUpd">Check for updates</button><button class="btn sm ghost" id="stNotes">What's new</button></div><div class="hint" id="stUpdHint"></div></div></div>
       <div class="prow"><span class="k">Automatically</span><div><label class="check"><input type="checkbox" id="stUpdAuto" ${UPD.auto ? 'checked' : ''}> Tell me when a new version is out</label>
         <div class="hint">Plexora asks GitHub once a day for the newest version. Nothing about you or your music is sent.</div></div></div>`)}
     ${grp('Diagnostics', 'When something goes wrong.', `
@@ -168,7 +190,12 @@ async function viewSettings() {
       $('textarea', m).select();
     }
   };
-  $('#stUpdAuto').onchange =(e) => { UPD.auto = e.target.checked; updSave(); };
+  $('#stNotes').onclick = async () => {
+    let notes;
+    try { notes = await call('update_notes', {}); } catch { return; }
+    showNotes(info.version || '', notes);
+  };
+  $('#stUpdAuto').onchange = (e) => { UPD.auto = e.target.checked; updSave(); };
   $('#stUpd').onclick = async () => {
     const hint = $('#stUpdHint');
     hint.textContent = 'Checking…';

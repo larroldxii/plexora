@@ -450,6 +450,13 @@ fn app_info(state: State<'_, AppState>) -> serde_json::Value {
 /// The app's own version (the one in tauri.conf.json and app/Cargo.toml).
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// What's new in `version` (this one when not given), from its release's notes.
+#[tauri::command]
+async fn update_notes(state: State<'_, AppState>, version: Option<String>) -> Res<String> {
+    let v = version.unwrap_or_else(|| APP_VERSION.to_string());
+    work(&state, move |c| c.update_notes(&v)).await
+}
+
 /// Something that went wrong in the page (an error in its code, or one it showed), for the log.
 #[tauri::command]
 fn log_page(text: String) {
@@ -1181,6 +1188,7 @@ pub fn run() {
             player_options,
             player_level,
             update_check,
+            update_notes,
             log_page,
             diagnostics,
             player_eq,
