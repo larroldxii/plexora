@@ -1,6 +1,25 @@
 # Plexora
 
-A music app for **Windows and Android** (Rust + Tauri, one codebase). On Windows it manages the music library on your Synology NAS, controls Plex, and syncs music to your players, converting files a player can't play on the way. On Android it's a Plex music player and manager for your phone.
+A music player and library manager for **Plex**, on **Windows and Android**. It plays your Plex music library with gapless playback, smooth fades, volume levelling, synced lyrics and visualizers. It manages your playlists and can cast to Plexamp and Plex apps. On Windows it also looks after the music files themselves: tags, covers, imports, and syncing to iPods, Walkmans and other players.
+
+<p>
+  <img src="docs/screenshots/desktop-album.png" alt="An album's page in Plexora on Windows" width="64%">
+  <img src="docs/screenshots/phone-player.png" alt="The full-screen player on a phone" width="22%">
+</p>
+
+**[Download the newest version](https://github.com/larroldxii/plexora/releases/latest)**: `Plexora-…-android.apk` for Android, `Plexora-…-windows-setup.exe` for Windows. You need a Plex Media Server with a music library. After that, Plexora tells you when a new version is out and updates from inside the app (Settings → Updates).
+
+On Android, opening the APK may first ask you to allow installing apps from your browser or file manager. Plexora isn't on the Play Store.
+
+<details>
+<summary>More screenshots</summary>
+
+<img src="docs/screenshots/desktop-home.png" alt="Home on Windows" width="64%"> <img src="docs/screenshots/phone-home.png" alt="Home on a phone" width="22%">
+
+The covers in these screenshots are placeholders.
+</details>
+
+Plexora is written in Rust with [Tauri](https://tauri.app), one codebase for both apps. It's free and open source under the [MIT License](LICENSE).
 
 ## Windows and Android
 
