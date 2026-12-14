@@ -36,6 +36,7 @@ const ANSWERS = {
   offline_state: { files: {}, playlists: [], size: 0, busy: '' }, plex_playlists: [], player_outputs: [],
   ffmpeg_status: { found: false }, plex_status: { signed_in: false }, remote_status: { linked: false }, spotify_status: { connected: false },
   plex_recent_albums: [], plex_history: [], plex_sessions: [], plex_friends: [], together_invites: [], cast_players: [],
+  diagnostics: 'Plexora 0.0.0-test\nRecent log (newest last):\n(nothing logged)',
   update_check: { current: '0.0.0-test', latest: '0.0.0-test', newer: false, notes: '', page_url: '', download_url: '' },
 };
 const stub = `
@@ -79,6 +80,15 @@ for (const phone of [false, true]) {
     const drawn = await page.evaluate(() => document.querySelector('#view')?.innerHTML.length || 0);
     if (!drawn) errs.push(`'${r}' drew nothing`);
     for (const e of errs.splice(before)) problems.push(`${name}, page '${r}': ${e}`);
+  }
+  // Settings → Copy diagnostics (the clipboard may be refused here: it then shows them instead).
+  {
+    const before = errs.length;
+    await page.evaluate(() => go('settings'));
+    await page.waitForSelector('#stDiag');
+    await page.click('#stDiag');
+    await page.waitForTimeout(300);
+    for (const e of errs.splice(before)) problems.push(`${name}, Copy diagnostics: ${e}`);
   }
   for (const e of errs) problems.push(`${name}, at start: ${e}`);
   for (const e of await page.evaluate(() => window.__errs)) problems.push(`${name}: ${e}`);

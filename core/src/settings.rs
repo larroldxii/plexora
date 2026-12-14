@@ -194,6 +194,15 @@ impl Settings {
         self.save_with(path, secrets::secret_box())
     }
 
+    /// Every sign-in kept here, to keep out of the log (log.rs).
+    pub fn sign_ins(&self) -> Vec<String> {
+        [&self.plex.token, &self.plex.server_token, &self.plex.player_token, &self.spotify.refresh_token]
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .cloned()
+            .collect()
+    }
+
     fn secrets(&self) -> Secrets {
         Secrets {
             plex_token: self.plex.token.clone(),

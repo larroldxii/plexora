@@ -310,7 +310,18 @@ function debounce(fn, ms) {
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
 // action: optional { label, run } shown as a button in the toast (e.g. Undo).
-function toast(msg, kind = 'info', ms = 4500, action = null) {
+/* ---------- the log (Settings → Diagnostics, core/src/log.rs) ----------
+   Errors in the page's own code, and errors it shows that didn't come from a command (the app logs
+   those itself). */
+function logPage(text) {
+  try { invoke('log_page', { text: String(text) }).catch(() => {}); } catch { /* no app to tell */ }
+}
+window.addEventListener('error', (e) => logPage(`${e.message} (${String(e.filename || '').split('/').pop()}:${e.lineno})`));
+window.addEventListener('unhandledrejection', (e) => logPage(`Unhandled: ${e.reason?.stack || e.reason?.message || e.reason}`));
+
+/* `logged`: the error is in the log already (a command's, logged by the app). */
+function toast(msg, kind = 'info', ms = 4500, action = null, logged = false) {
+  if (kind === 'error' && !logged) logPage(`Shown: ${msg}`);
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.textContent = msg;
@@ -329,7 +340,7 @@ async function call(cmd, args = {}, opts = {}) {
   try {
     return await invoke(cmd, args);
   } catch (e) {
-    if (!opts.quiet) toast(String(e), 'error', 9000);
+    if (!opts.quiet) toast(String(e), 'error', 9000, null, true);
     throw e;
   }
 }

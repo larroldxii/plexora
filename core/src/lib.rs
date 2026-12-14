@@ -13,6 +13,7 @@ pub mod ffmpeg;
 pub mod importer;
 pub mod library;
 pub mod listening;
+pub mod log;
 pub mod lyrics;
 pub mod musicbrainz;
 pub mod offline;
@@ -109,12 +110,14 @@ impl Drop for JobGuard<'_> {
 impl Core {
     pub fn open(data_dir: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&data_dir)?;
+        log::init(&data_dir);
         let settings_path = data_dir.join("settings.json");
         let mut s = Settings::load(&settings_path);
         if s.plex.client_id.is_empty() {
             s.plex.client_id = util::new_id();
         }
         s.save(&settings_path)?;
+        log::set_secrets(s.sign_ins());
         let lib = library::Library::load(&data_dir.join("library.json"));
         let http = reqwest::blocking::Client::builder()
             .user_agent(format!("Plexora/{VERSION}"))
@@ -175,7 +178,39 @@ impl Core {
         let mut g = util::lock(&self.settings);
         f(&mut g);
         g.save(&self.data_dir.join("settings.json"))?;
+        log::set_secrets(g.sign_ins());
         Ok(g.clone())
+    }
+
+    /// What Settings → Diagnostics copies: the version, how things are set up (yes/no answers,
+    /// no addresses or sign-ins), `extra` lines from the app, and the newest lines of the log.
+    pub fn diagnostics(&self, app_version: &str, extra: &[String]) -> String {
+        let s = self.settings();
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        let via = |v: &str| if v.is_empty() { "unknown".to_string() } else { v.to_string() };
+        let off = self.offline_state();
+        let mut t = vec![
+            format!("Plexora {app_version} on {} ({})", std::env::consts::OS, std::env::consts::ARCH),
+            format!("Copied {} UTC", log::stamp(util::now_secs())),
+            format!(
+                "Plex: signed in {}, server picked {}, reached via {}, connection {}, music library picked {}",
+                yes(!s.plex.token.is_empty()),
+                yes(!s.plex.server_url.is_empty()),
+                via(&s.plex.server_via),
+                if s.plex.connect == "remote" { "remote address" } else { "automatic" },
+                yes(!s.plex.section_key.is_empty()),
+            ),
+            format!("Remote control set up: {}", yes(!s.plex.player_token.is_empty())),
+            format!("Spotify connected: {}", yes(!s.spotify.refresh_token.is_empty())),
+            format!("Library folder set: {}", yes(!s.library_path.is_empty())),
+            format!("Offline: {} playlists, {} songs, {} MB", off.playlists.len(), off.files.len(), off.size / 1_048_576),
+        ];
+        t.extend(extra.iter().cloned());
+        t.push(String::new());
+        t.push("Recent log (newest last):".into());
+        let recent = log::recent(150);
+        t.push(if recent.is_empty() { "(nothing logged)".into() } else { recent });
+        log::scrub(&t.join("\n"), &s.sign_ins())
     }
 
     /// Replace user-editable settings while keeping things the UI doesn't manage.

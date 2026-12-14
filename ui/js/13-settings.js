@@ -95,6 +95,9 @@ async function viewSettings() {
       <div class="prow"><span class="k">This version</span><div><div class="ctl"><span>${esc(info.version || '')}</span><button class="btn sm" id="stUpd">Check for updates</button></div><div class="hint" id="stUpdHint"></div></div></div>
       <div class="prow"><span class="k">Automatically</span><div><label class="check"><input type="checkbox" id="stUpdAuto" ${UPD.auto ? 'checked' : ''}> Tell me when a new version is out</label>
         <div class="hint">Plexora asks GitHub once a day for the newest version. Nothing about you or your music is sent.</div></div></div>`)}
+    ${grp('Diagnostics', 'When something goes wrong.', `
+      <div class="prow"><span class="k">Diagnostics</span><div><div class="ctl"><button class="btn" id="stDiag">Copy diagnostics</button></div>
+        <div class="hint">Copies what's needed to look into a problem: this version, how Plexora is set up (yes or no answers, no addresses or sign-ins) and its recent errors. Paste it into a message.</div></div></div>`)}
     ${grp('Other', 'MusicBrainz lookups and stored data.', `
       <div class="prow"><label for="stMb">MusicBrainz contact</label><div><div class="ctl"><input type="text" id="stMb" value="${esc(s.mb_contact)}" placeholder="Optional email or website"></div><div class="hint">MusicBrainz asks apps to include a contact with their requests.</div></div></div>
       <div class="prow"><span class="k">Thumbnail cache</span><div><div class="ctl"><button class="btn" id="stCache">Clear thumbnail cache</button></div><div class="path" style="margin-top:6px">${esc(info.data_dir || '')}</div></div></div>`)}`;
@@ -153,7 +156,19 @@ async function viewSettings() {
   showLevel();
   $('#stLevel').onchange = () => { PLAYBACK.level = $('#stLevel').value; applyPlayback(true); showLevel(); };
   $('#stEq').onclick = () => go('eq');
-  $('#stUpdAuto').onchange = (e) => { UPD.auto = e.target.checked; updSave(); };
+  $('#stDiag').onclick = async () => {
+    let text;
+    try { text = await call('diagnostics'); } catch { return; }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Diagnostics copied. Paste them into a message.', 'ok');
+    } catch {
+      // No clipboard here: show them to select and copy by hand.
+      const m = modal('Diagnostics', `<p class="desc">Select all of it and copy.</p><textarea readonly style="width:100%;height:50vh;font:12px/1.4 ui-monospace,Consolas,monospace">${esc(text)}</textarea>`, '', true);
+      $('textarea', m).select();
+    }
+  };
+  $('#stUpdAuto').onchange =(e) => { UPD.auto = e.target.checked; updSave(); };
   $('#stUpd').onclick = async () => {
     const hint = $('#stUpdHint');
     hint.textContent = 'Checking…';

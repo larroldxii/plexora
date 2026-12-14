@@ -61,7 +61,17 @@ where
     tauri::async_runtime::spawn_blocking(move || f(core))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|e| {
+            let msg = format!("{e:#}");
+            mh::log::error(&format!("{}: {msg}", command_name::<F>()));
+            msg
+        })
+}
+
+/// The command a `work` closure belongs to, from its type's name ("music_hub_lib::plex_servers::{{closure}}").
+fn command_name<F>() -> &'static str {
+    let t = std::any::type_name::<F>();
+    t.split("::").take_while(|p| !p.starts_with("{{")).last().unwrap_or(t)
 }
 
 // ---------- audio engine (core/src/player) ----------
@@ -439,6 +449,25 @@ fn app_info(state: State<'_, AppState>) -> serde_json::Value {
 
 /// The app's own version (the one in tauri.conf.json and app/Cargo.toml).
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Something that went wrong in the page (an error in its code, or one it showed), for the log.
+#[tauri::command]
+fn log_page(text: String) {
+    mh::log::add("page", &text.chars().take(2000).collect::<String>());
+}
+
+/// The text Settings → Diagnostics copies (core/src/lib.rs `diagnostics`).
+#[tauri::command]
+async fn diagnostics(state: State<'_, AppState>) -> Res<String> {
+    let p = state.player.status();
+    let extra = vec![format!(
+        "Player: {}, output {}{}",
+        p.state,
+        if p.output.is_empty() { "default" } else { p.output.as_str() },
+        if p.error.is_empty() { String::new() } else { format!(", error: {}", p.error) }
+    )];
+    work(&state, move |c| Ok(c.diagnostics(APP_VERSION, &extra))).await
+}
 
 /// Is a newer Plexora published? (core/src/update.rs)
 #[tauri::command]
@@ -1105,6 +1134,13 @@ pub fn run() {
             #[cfg(target_os = "android")]
             android::init(app.handle());
             let core = Arc::new(Core::open(dir)?);
+            // A crash is written to the log (Settings → Diagnostics) before the usual report.
+            let default_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                mh::log::add("crash", &format!("{info}"));
+                default_hook(info);
+            }));
+            mh::log::add("note", &format!("Plexora {APP_VERSION} started"));
             let c2 = core.clone();
             let player = Arc::new(Player::start(
                 core.http.clone(),
@@ -1145,6 +1181,8 @@ pub fn run() {
             player_options,
             player_level,
             update_check,
+            log_page,
+            diagnostics,
             player_eq,
             player_status,
             player_outputs,
