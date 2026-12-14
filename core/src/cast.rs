@@ -1,8 +1,8 @@
-//! Casting: Plex Hub plays on another Plex player (Plexamp on a phone, tablet or PC, Plex Hub on a
+//! Casting: Plexora plays on another Plex player (Plexamp on a phone, tablet or PC, Plexora on a
 //! PC, a Plex app on a TV), the way Plexamp's cast button does. The other side of remote.rs.
 //!
 //! - The players: plex.tv lists the devices on the Plex account that provide "player", with the
-//!   addresses they answer on (players publish them there, as Plex Hub's own does).
+//!   addresses they answer on (players publish them there, as Plexora's own does).
 //! - The songs go over as a Plex play queue on the server, so the player plays through them by
 //!   itself (also with this phone asleep or the app closed), and this app follows along.
 //! - Plex's remote-control ("companion") protocol, from the controller's side: commands to
@@ -28,7 +28,7 @@ pub struct CastPlayer {
     /// Its clientIdentifier.
     pub id: String,
     pub name: String,
-    /// "Plexamp", "Plex Hub", "Plex for Android (TV)"...
+    /// "Plexamp", "Plexora", "Plex for Android (TV)"...
     pub product: String,
     pub platform: String,
     /// plex.tv has heard from it lately.
@@ -130,7 +130,7 @@ const PARAMS: &[&str] = &["offset", "key", "playQueueItemID", "volume", "shuffle
 const LOST_AFTER: Duration = Duration::from_secs(30);
 
 impl Core {
-    /// The Plex players on the account that Plex Hub could play on (not this app itself).
+    /// The Plex players on the account that Plexora could play on (not this app itself).
     pub fn cast_players(&self) -> Result<Vec<CastPlayer>> {
         let st = self.settings();
         if st.plex.token.is_empty() {
@@ -473,8 +473,8 @@ mod tests {
         });
         // plex.tv: the account's devices (this app, its own player, a server, and two players).
         let resources = format!(
-            r#"[{{"name":"Plex Hub","clientIdentifier":"me","provides":"client,controller","connections":[]}},
-               {{"name":"Plex Hub","clientIdentifier":"my-player","provides":"client,player,pubsub-player","connections":[{{"uri":"http://127.0.0.1:1","local":true}}]}},
+            r#"[{{"name":"Plexora","clientIdentifier":"me","provides":"client,controller","connections":[]}},
+               {{"name":"Plexora","clientIdentifier":"my-player","provides":"client,player,pubsub-player","connections":[{{"uri":"http://127.0.0.1:1","local":true}}]}},
                {{"name":"Home","clientIdentifier":"srv1","provides":"server","connections":[]}},
                {{"name":"Old TV","clientIdentifier":"tv","product":"Plex for Android (TV)","provides":"player","presence":false,"connections":[]}},
                {{"name":"Living Room","clientIdentifier":"amp","product":"Plexamp","platform":"Linux","provides":"client,player,pubsub-player","presence":true,

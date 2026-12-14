@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 13 of 15 (index.html loads them in order): Settings. */
+/* Plexora's page, part 13 of 15 (index.html loads them in order): Settings. */
 /* =====================================================================
    SETTINGS
    ===================================================================== */
@@ -12,6 +12,27 @@ function patternExample(pattern) {
   }) + '.flac';
 }
 
+/* ---------- updates (core/src/update.rs) ----------
+   Looked for once a day (unless turned off in Settings → Updates); a newer version shows a notice
+   with Download, which opens the installer (the APK on a phone) in the browser. */
+const UPD = { auto: true, last: 0 };
+try { Object.assign(UPD, JSON.parse(localStorage.getItem('mh-update') || '{}')); } catch { /* defaults */ }
+function updSave() {
+  try { localStorage.setItem('mh-update', JSON.stringify({ auto: UPD.auto, last: UPD.last })); } catch { /* this session */ }
+}
+function updGet(u) {
+  invoke('open_path', { path: u.download_url || u.page_url }).catch((e) => toast(String(e), 'error', 9000));
+  if (IS_ANDROID) toast('Once it has downloaded, open it to install the update. Your settings are kept.', 'info', 9000);
+}
+async function updTick() {
+  if (!UPD.auto || Date.now() - UPD.last < 20 * 3600e3) return;
+  let u;
+  try { u = await invoke('update_check'); } catch { return; } // offline, or nothing published yet
+  UPD.last = Date.now();
+  updSave();
+  if (u.newer) toast(`Plexora ${u.latest} is out.`, 'ok', 15000, { label: 'Download', run: () => updGet(u) });
+}
+
 async function viewSettings() {
   topbar({ icon: 'settings', title: 'Settings', actions: '<button class="btn primary" id="stSave">Save settings</button>' });
   S.settings = await call('get_settings');
@@ -20,7 +41,7 @@ async function viewSettings() {
   // cls 'desktop-only': settings for the files themselves, hidden on Android (still saved as they are).
   const grp = (title, desc, rows, cls = '') => `<div class="group ${cls}"><h3>${title}</h3><p class="desc">${desc}</p><div class="panel">${rows}</div></div>`;
   view().innerHTML = `
-    ${IS_ANDROID ? `<div class="group"><h3>On your phone</h3><p class="desc">Plex Hub for Android plays and manages the music on your Plex server: albums, artists, songs, playlists, ratings and Spotify copies. Library folders, imports, cleanup and syncing to players work on files, so they're in Plex Hub on Windows.</p></div>` : ''}
+    ${IS_ANDROID ? `<div class="group"><h3>On your phone</h3><p class="desc">Plexora for Android plays and manages the music on your Plex server: albums, artists, songs, playlists, ratings and Spotify copies. Library folders, imports, cleanup and syncing to players work on files, so they're in Plexora on Windows.</p></div>` : ''}
     ${grp('Look and layout', 'Colours, the full-screen player\'s buttons, Home, the menu, cover size and the start page.', `
       <div class="prow"><span class="k">Customize</span><div class="ctl"><button class="btn" data-route-btn="customize">${ic('palette')}Open Customize</button></div></div>`)}
     ${grp('Library', 'Where your music lives and how files are named.', `
@@ -58,9 +79,9 @@ async function viewSettings() {
           <option value="like" ${starsOn() ? '' : 'selected'}>Like button</option></select></div>
         <div class="hint">Stars show each song's Plex rating, half stars too, in the player, the full-screen view and its queue, playlists and the Tracks list (which can be sorted by it). Click a star to rate a song, the left half for half a star, or click its rating again to clear it. Ratings are kept in Plex, so Plexamp shows the same ones. Like sets 5 stars.</div></div></div>
       <div class="prow"><span class="k">Lyrics</span><div><label class="check"><input type="checkbox" id="stLyrOnline" ${s.lyrics_online !== false ? 'checked' : ''}> Look up lyrics online when Plex has none</label>
-        <div class="hint">The Lyrics button in the full-screen player shows the words of the song playing, lit line by line when they're synced. They come from Plex first: .lrc or .txt lyrics files beside your songs, or LyricFind with Plex Pass.${IS_ANDROID ? '' : ' Lyrics saved in a song\'s tags are used too.'} Otherwise Plex Hub looks on LRCLIB (lrclib.net), a free lyrics library, which is sent the song's title, artist, album and length.</div></div></div>
+        <div class="hint">The Lyrics button in the full-screen player shows the words of the song playing, lit line by line when they're synced. They come from Plex first: .lrc or .txt lyrics files beside your songs, or LyricFind with Plex Pass.${IS_ANDROID ? '' : ' Lyrics saved in a song\'s tags are used too.'} Otherwise Plexora looks on LRCLIB (lrclib.net), a free lyrics library, which is sent the song's title, artist, album and length.</div></div></div>
       <div class="prow"><span class="k">Remote control</span><div><div class="ctl" id="stRemote"><span class="muted">Checking…</span></div>
-        <div class="hint">${IS_ANDROID ? 'Shows this phone in the cast list of Plexamp (and the Plex apps) on your other devices, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plex Hub" as a player on your account. Both need to be on the same Wi-Fi.' : 'Shows Plex Hub in the cast list of Plexamp (and the Plex apps) on your phone, tablet or another computer, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plex Hub" as a player on your account. If Windows then asks whether Plex Hub may use the network, allow it on private networks, or your phone can\'t reach it.'}</div></div></div>
+        <div class="hint">${IS_ANDROID ? 'Shows this phone in the cast list of Plexamp (and the Plex apps) on your other devices, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plexora" as a player on your account. Both need to be on the same Wi-Fi.' : 'Shows Plexora in the cast list of Plexamp (and the Plex apps) on your phone, tablet or another computer, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plexora" as a player on your account. If Windows then asks whether Plexora may use the network, allow it on private networks, or your phone can\'t reach it.'}</div></div></div>
       <div class="prow desktop-only"><label for="stOut">Output</label><div><div class="ctl"><select id="stOut"><option value="">System default</option></select></div>
         <div class="hint">Pick a Voicemeeter input to give music its own fader without changing your Windows default: with Banana or Potato, "Voicemeeter AUX Input" keeps music on its own strip. For hi-res, set Voicemeeter's Preferred Main SampleRate (Menu > System Settings) to 96 or 192 kHz and give the input the same rate in Windows Sound settings; music is converted to the output's rate.<br>Surround music (5.1, 7.1) plays on its own speakers when the output is set up for them (Windows Sound settings > the output > Speaker setup); on a stereo output it's folded down to two speakers.</div></div></div>`)}
     ${grp('Spotify', 'Copy Plex playlists to your Spotify with the Export button on a playlist. Uses a free Spotify developer app of your own, which needs Spotify Premium.', `
@@ -70,6 +91,10 @@ async function viewSettings() {
       <div class="panel pad"><table><thead><tr><th>Profile</th><th>Plays</th><th>Converts to</th><th></th></tr></thead><tbody>${S.profiles.map((p, i) => `
         <tr><td><b>${esc(p.name)}</b>${p.builtin ? '' : ' <span class="pill blue">Custom</span>'}</td><td class="small muted">${esc(p.formats.join(', ').toUpperCase())}</td><td class="small">${esc(p.target.toUpperCase())} ${esc(p.quality)}</td>
         <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-dup="${i}">Duplicate</button>${p.builtin ? '' : ` <button class="btn sm" data-edit="${i}">Edit</button> <button class="btn sm ghost danger" data-del="${i}">Delete</button>`}</td></tr>`).join('')}</tbody></table></div></div>
+    ${grp('Updates', 'New versions of Plexora, from its releases page on GitHub.', `
+      <div class="prow"><span class="k">This version</span><div><div class="ctl"><span>${esc(info.version || '')}</span><button class="btn sm" id="stUpd">Check for updates</button></div><div class="hint" id="stUpdHint"></div></div></div>
+      <div class="prow"><span class="k">Automatically</span><div><label class="check"><input type="checkbox" id="stUpdAuto" ${UPD.auto ? 'checked' : ''}> Tell me when a new version is out</label>
+        <div class="hint">Plexora asks GitHub once a day for the newest version. Nothing about you or your music is sent.</div></div></div>`)}
     ${grp('Other', 'MusicBrainz lookups and stored data.', `
       <div class="prow"><label for="stMb">MusicBrainz contact</label><div><div class="ctl"><input type="text" id="stMb" value="${esc(s.mb_contact)}" placeholder="Optional email or website"></div><div class="hint">MusicBrainz asks apps to include a contact with their requests.</div></div></div>
       <div class="prow"><span class="k">Thumbnail cache</span><div><div class="ctl"><button class="btn" id="stCache">Clear thumbnail cache</button></div><div class="path" style="margin-top:6px">${esc(info.data_dir || '')}</div></div></div>`)}`;
@@ -108,10 +133,10 @@ async function viewSettings() {
       $('#stRemoteOn').onclick = () => remoteSetup(showRemote);
       return;
     }
-    const note = r.error ? r.error : `Shows up as "Plex Hub"${r.address ? ` · ${r.address}` : ''}`;
+    const note = r.error ? r.error : `Shows up as "Plexora"${r.address ? ` · ${r.address}` : ''}`;
     box.innerHTML = `<span class="pill ${r.error ? 'bad' : 'ok'}">${r.error ? 'Problem' : 'On'}</span><span class="muted small">${esc(note)}</span><button class="btn sm ghost" id="stRemoteOff">Turn off</button>`;
     $('#stRemoteOff').onclick = async () => {
-      try { await call('remote_unlink'); toast('Plex Hub no longer shows up in Plexamp.', 'ok'); } catch { /* shown */ }
+      try { await call('remote_unlink'); toast('Plexora no longer shows up in Plexamp.', 'ok'); } catch { /* shown */ }
       showRemote();
     };
   };
@@ -128,6 +153,18 @@ async function viewSettings() {
   showLevel();
   $('#stLevel').onchange = () => { PLAYBACK.level = $('#stLevel').value; applyPlayback(true); showLevel(); };
   $('#stEq').onclick = () => go('eq');
+  $('#stUpdAuto').onchange = (e) => { UPD.auto = e.target.checked; updSave(); };
+  $('#stUpd').onclick = async () => {
+    const hint = $('#stUpdHint');
+    hint.textContent = 'Checking…';
+    let u;
+    try { u = await invoke('update_check'); } catch (e) { hint.textContent = String(e); return; }
+    UPD.last = Date.now();
+    updSave();
+    if (!u.newer) { hint.textContent = 'This is the newest version.'; return; }
+    hint.innerHTML = `<b>${esc(u.latest)}</b> is out.${u.notes ? ` ${esc(u.notes)}` : ''} <button class="btn sm primary" id="stUpdGet">Download</button>`;
+    $('#stUpdGet').onclick = () => updGet(u);
+  };
   $('#stRatings').onchange = () => {
     PLAYBACK.ratings = $('#stRatings').value;
     try { localStorage.setItem('mh-playback', JSON.stringify(PLAYBACK)); } catch { /* ignore */ }

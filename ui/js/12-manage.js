@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 12 of 15 (index.html loads them in order): import, devices, the Plex page, cleanup and covers. */
+/* Plexora's page, part 12 of 15 (index.html loads them in order): import, devices, the Plex page, cleanup and covers. */
 /* =====================================================================
    IMPORT
    ===================================================================== */
@@ -11,7 +11,7 @@ async function viewImport() {
     <button class="btn" id="impRefresh">${ic('sync')}Check again</button>
     <button class="btn primary" id="impAll">Import all ready</button>` : '' });
   if (!s.import_path) {
-    emptyState('import', 'Set up an import folder', 'Drop new music here: Qobuz, Bandcamp or 7digital downloads, or CD rips. Plex Hub names the files, puts them in your library on the NAS, adds folder.jpg and tells Plex to scan.', 'Choose import folder', async () => {
+    emptyState('import', 'Set up an import folder', 'Drop new music here: Qobuz, Bandcamp or 7digital downloads, or CD rips. Plexora names the files, puts them in your library on the NAS, adds folder.jpg and tells Plex to scan.', 'Choose import folder', async () => {
       const p = await pickFolder('Choose an import folder on this PC');
       if (!p) return;
       await saveSettings((x) => (x.import_path = p));
@@ -145,7 +145,7 @@ async function viewDevice(key) {
       </div></div>
     <div class="group"><h3>Options</h3>
       <div class="panel pad stack">
-        <label class="check"><input type="checkbox" data-f="delete_removed" ${cfg.delete_removed ? 'checked' : ''}> Remove music I've unselected (only files Plex Hub put there)</label>
+        <label class="check"><input type="checkbox" data-f="delete_removed" ${cfg.delete_removed ? 'checked' : ''}> Remove music I've unselected (only files Plexora put there)</label>
         <label class="check"><input type="checkbox" data-f="write_playlists" ${cfg.write_playlists ? 'checked' : ''}> Write Plex playlists as playlist files</label>
       </div></div>`;
   const v = view();
@@ -338,7 +338,7 @@ async function viewPlex() {
     const lan = remoteMode ? 'na' : lanState();
     if (lan === 'ask' || lan === 'blocked') {
       html += `<div class="group"><h3>Home network access</h3><div class="panel pad">
-        <p style="margin-top:0">Android is keeping Plex Hub off your home network, so it can't reach your Plex server at its home address${st.via === 'relay' ? ' and goes through Plex\'s relay instead, where songs play as MP3s' : ''}. Allow local network access (Android may call it "Nearby devices").</p>
+        <p style="margin-top:0">Android is keeping Plexora off your home network, so it can't reach your Plex server at its home address${st.via === 'relay' ? ' and goes through Plex\'s relay instead, where songs play as MP3s' : ''}. Allow local network access (Android may call it "Nearby devices").</p>
         <button class="btn primary" id="pxLan">${lan === 'blocked' ? 'Open settings' : 'Allow'}</button>
         ${lan === 'blocked' ? '<p class="muted small">Android won\'t ask again. In the settings, open Permissions, then Nearby devices, and choose Allow.</p>' : ''}</div></div>`;
     }
@@ -351,8 +351,8 @@ async function viewPlex() {
     if (p.server_url) {
       const remoteNote = !st.connected ? ''
         : st.via === 'outside' ? 'Connected at the remote address.'
-        : `The remote address isn't answering from here, so Plex Hub is using ${st.via === 'relay' ? 'Plex\'s relay (songs play as MP3s)' : 'the home address'} for now.${triedText} ${remoteHow}`;
-      html += `<div class="group"><h3>Connection</h3><p class="desc">Which of the server's addresses Plex Hub uses when more than one answers.</p><div class="panel">
+        : `The remote address isn't answering from here, so Plexora is using ${st.via === 'relay' ? 'Plex\'s relay (songs play as MP3s)' : 'the home address'} for now.${triedText} ${remoteHow}`;
+      html += `<div class="group"><h3>Connection</h3><p class="desc">Which of the server's addresses Plexora uses when more than one answers.</p><div class="panel">
         <div class="prow"><label for="pxConnect">Connect using</label><div class="ctl"><select id="pxConnect" style="max-width:100%">
           <option value=""${remoteMode ? '' : ' selected'}>Automatic</option>
           <option value="remote"${remoteMode ? ' selected' : ''}>Remote address only</option>
@@ -361,9 +361,9 @@ async function viewPlex() {
     }
     if (st.connected && st.via === 'relay' && !remoteMode) {
       html += `<div class="group"><h3>Why songs play as MP3</h3><div class="panel pad" style="word-break:break-word">
-        <p style="margin-top:0">Plex Hub can't reach your server directly from this network, so it goes through Plex's relay. The relay is slower, and Plex won't send the original files through it, so songs play as Plex's MP3 conversion (320 kbps).</p>
-        <p><b>At home:</b> Plex Hub switches to the server's home address by itself once it answers.${lan === 'ask' || lan === 'blocked' ? ' Allow home network access above first.' : ''}${triedText} If the server has another address, type it under Change server, for example http://192.168.1.20:32400.</p>
-        <p><b>Away from home:</b> turn on Remote Access. ${remoteHow} Plex Hub can then reach the server directly and play the original files.</p>
+        <p style="margin-top:0">Plexora can't reach your server directly from this network, so it goes through Plex's relay. The relay is slower, and Plex won't send the original files through it, so songs play as Plex's MP3 conversion (320 kbps).</p>
+        <p><b>At home:</b> Plexora switches to the server's home address by itself once it answers.${lan === 'ask' || lan === 'blocked' ? ' Allow home network access above first.' : ''}${triedText} If the server has another address, type it under Change server, for example http://192.168.1.20:32400.</p>
+        <p><b>Away from home:</b> turn on Remote Access. ${remoteHow} Plexora can then reach the server directly and play the original files.</p>
         <button class="btn" id="pxHome">Try again</button></div></div>`;
     }
   }
@@ -470,7 +470,7 @@ async function plexSignIn() {
   let pin;
   try { pin = await call('plex_pin_start'); } catch { return; }
   let stop = false;
-  modal('Sign in with Plex', `<p>Your browser opened Plex's sign-in page. Approve Plex Hub there and come back; this closes by itself.</p>
+  modal('Sign in with Plex', `<p>Your browser opened Plex's sign-in page. Approve Plexora there and come back; this closes by itself.</p>
     <p class="muted small">If the browser didn't open, <a href="#" id="pxLink">open the sign-in page</a>. Code: ${esc(pin.code)}</p><div class="spinner"></div>`);
   S.onModalClose = () => { stop = true; };
   $('#pxLink').onclick = (e) => { e.preventDefault(); invoke('open_path', { path: pin.url }); };
@@ -520,7 +520,7 @@ function viewCleanup() {
   };
   if (needLibrary()) return;
   if (S.report) drawReport();
-  else emptyState('cleanup', 'Check your library', 'Finds missing tags and artwork, duplicates, and files that don\'t follow your naming pattern. It uses the last scan, so rescan first if you changed files outside Plex Hub.');
+  else emptyState('cleanup', 'Check your library', 'Finds missing tags and artwork, duplicates, and files that don\'t follow your naming pattern. It uses the last scan, so rescan first if you changed files outside Plexora.');
 }
 
 function drawReport() {
@@ -540,7 +540,7 @@ function drawReport() {
       ${cs?.candidates.length ? `<button class="btn primary" id="cvReview">Review ${plural(cs.candidates.length, 'cover')}</button>` : ''}</div>
       <div class="cv-hint">${cs ? esc(coverScanSummary(cs)) : 'Checking the whole library takes a while: MusicBrainz allows one search a second and Apple Music about 20 a minute, so roughly 15 to 30 minutes per 1,000 albums. It runs in the background, and if you stop it, what it found so far is kept.'}</div>
       ${S.settings.plex?.section_key ? `<div class="cv-find" style="margin-top:14px"><button class="btn" id="cvPlex">Send covers to Plex</button></div>
-      <div class="cv-hint">Plex keeps its own copy of each cover, and when an album folder has a folder.jpg, Plex uses that small copy, so the covers in Plex Hub on your phone and in Plexamp are only ${S.settings.folder_art_size} px. This gives Plex each album's sharpest cover instead (the art in its songs, or its cover.jpg), wherever that's clearly bigger than what Plex has. Run it again after adding albums.</div>` : ''}</div>`);
+      <div class="cv-hint">Plex keeps its own copy of each cover, and when an album folder has a folder.jpg, Plex uses that small copy, so the covers in Plexora on your phone and in Plexamp are only ${S.settings.folder_art_size} px. This gives Plex each album's sharpest cover instead (the art in its songs, or its cover.jpg), wherever that's clearly bigger than what Plex has. Run it again after adding albums.</div>` : ''}</div>`);
   if (r.missing_art.length) html += grp('Albums without artwork', 'Open one, then use MusicBrainz or Change cover.',
     `<div class="list" style="max-height:300px">${r.missing_art.map((a) => `<div class="li" data-album="${esc(a.id)}"><b>${esc(a.album)}</b><span class="muted">${esc(a.artist)}</span></div>`).join('')}</div>`);
   if (r.missing_tags.length) html += grp('Missing tags', `${r.missing_tags_total > r.missing_tags.length ? `Showing ${r.missing_tags.length} of ${r.missing_tags_total.toLocaleString()}. ` : ''}Click a file to edit its album.`,

@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 5 of 15 (index.html loads them in order): lyrics and the visualizers in the full-screen player. */
+/* Plexora's page, part 5 of 15 (index.html loads them in order): lyrics and the visualizers in the full-screen player. */
 /* ---------- lyrics (full-screen player) ----------
    The Lyrics button shows them over the cover, and they stay on for the songs that follow. Synced
    lyrics follow the song: the line being sung is lit and kept in view (unless you've just scrolled
@@ -461,7 +461,7 @@ function vizFrame(now) {
   if (cv.dataset.end !== end) { cv.dataset.end = end; cv.style.setProperty('--viz-end', end); }
   VIZ_DRAW[VIZ.mode]?.(g, w, h, dpr, now, box);
 }
-// The visualizers, after Plexamp's (whose code isn't public: these are Plex Hub's own, from what's
+// The visualizers, after Plexamp's (whose code isn't public: these are Plexora's own, from what's
 // known of Plexamp's and from their names). Each draws on the canvas in the cover's place (see
 // vizBox), in two colours taken from the cover (or one the user picked).
 const VIZ_DRAW = {

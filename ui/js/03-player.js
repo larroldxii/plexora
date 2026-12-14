@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 3 of 15 (index.html loads them in order): playback: the engine, the queue, casting, and fades between songs. */
+/* Plexora's page, part 3 of 15 (index.html loads them in order): playback: the engine, the queue, casting, and fades between songs. */
 /* ---------- player: streams from Plex ---------- */
 // What the engine can decode itself; anything else plays as Plex's MP3 conversion.
 const ENGINE_CODECS = ['flac', 'mp3', 'aac', 'alac', 'vorbis', 'pcm', 'wav', 'aiff'];
@@ -650,7 +650,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 /* ---------- the home network on Android 17 ----------
    Android 17 keeps apps off the home network until the user allows it ("local network" access,
    under Nearby devices in the app's permissions; MainActivity.kt, LocalNetwork). Without it the
-   Plex server's home address never answers, and Plex Hub can only reach it through Plex's relay,
+   Plex server's home address never answers, and Plexora can only reach it through Plex's relay,
    which won't send the original files: songs play as Plex's MP3 conversion. */
 function lanState() {
   try { return window.PlexHubLan ? window.PlexHubLan.state() : 'na'; } catch { return 'na'; }
@@ -660,10 +660,10 @@ function lanAsk() { try { window.PlexHubLan.ask(); } catch { /* ignore */ } }
 // player: the name of a player to cast to (it's on the home network too), else it's for the server.
 function lanIntro(player = '') {
   const blocked = lanState() === 'blocked';
-  const m = modal('Let Plex Hub reach your home network',
-    `<p>Android now asks before an app can reach devices on your home network${player ? `, and ${esc(player)} is one of them. Plex Hub needs to reach it to play music there.` : ', and your Plex server is one of them.'}</p>
-     ${player ? '<p>Once that\'s allowed, pick it again.</p>' : '<p>Without it, Plex Hub can only reach the server through Plex\'s relay, which is slower and won\'t send the original files: songs play as Plex\'s MP3 conversion.</p>'}
-     <p class="muted small">${blocked ? 'Android won\'t ask again, so this opens Plex Hub\'s settings: Permissions → Nearby devices → Allow.' : 'Android asks next. It may call it "Nearby devices".'}</p>`,
+  const m = modal('Let Plexora reach your home network',
+    `<p>Android now asks before an app can reach devices on your home network${player ? `, and ${esc(player)} is one of them. Plexora needs to reach it to play music there.` : ', and your Plex server is one of them.'}</p>
+     ${player ? '<p>Once that\'s allowed, pick it again.</p>' : '<p>Without it, Plexora can only reach the server through Plex\'s relay, which is slower and won\'t send the original files: songs play as Plex\'s MP3 conversion.</p>'}
+     <p class="muted small">${blocked ? 'Android won\'t ask again, so this opens Plexora\'s settings: Permissions → Nearby devices → Allow.' : 'Android asks next. It may call it "Nearby devices".'}</p>`,
     `<button class="btn ghost" data-close>Not now</button><button class="btn primary" id="lanGo">${blocked ? 'Open settings' : 'Continue'}</button>`);
   $$('[data-close]', m).forEach((b) => (b.onclick = closeModal));
   $('#lanGo', m).onclick = () => { closeModal(); lanAsk(); };
@@ -680,7 +680,7 @@ window.plexHubLan = async (state) => {
       if (!S.modal) go(S.route, false);
       return;
     }
-  } else if (state !== 'na') toast('Without local network access, Plex Hub reaches your server through Plex\'s relay and songs play as MP3s. You can allow it on the Plex page.', 'warn', 8000);
+  } else if (state !== 'na') toast('Without local network access, Plexora reaches your server through Plex\'s relay and songs play as MP3s. You can allow it on the Plex page.', 'warn', 8000);
   if (S.route === 'plex' && !S.modal) go('plex', false);
 };
 // A song saved with the Plex server's old address, with its links moved to the new one.
@@ -833,7 +833,7 @@ function convertedWhy(why, always = false) {
   if (S.settings?.plex?.server_via === 'relay' || /\.plex\.direct:8443$/.test(url)) {
     const remote = S.settings?.plex?.connect === 'remote';
     const lan = !remote && lanNeeded();
-    toast(`Playing Plex's MP3 conversion: Plex Hub is reaching your server through Plex's relay, which won't send the original files.${lan ? ' Android is keeping it off your home network: allow local network access.' : remote ? ' Your server\'s remote address isn\'t answering: check Remote Access in Plex.' : ' At home it switches back by itself; away from home, turn on Remote Access in Plex.'}`,
+    toast(`Playing Plex's MP3 conversion: Plexora is reaching your server through Plex's relay, which won't send the original files.${lan ? ' Android is keeping it off your home network: allow local network access.' : remote ? ' Your server\'s remote address isn\'t answering: check Remote Access in Plex.' : ' At home it switches back by itself; away from home, turn on Remote Access in Plex.'}`,
       'warn', 12000, lan ? { label: 'Allow', run: lanIntro } : { label: 'Details', run: () => go('plex') });
     return;
   }
@@ -847,7 +847,7 @@ onAudio('error', () => {
   toast(`Couldn't play "${t.title}".${why}`, 'error', 8000);
   setTimeout(() => nextTrack(false), 1000);
 });
-/* ---------- remote control: Plexamp and the Plex apps drive Plex Hub (core/src/remote.rs) ----------
+/* ---------- remote control: Plexamp and the Plex apps drive Plexora (core/src/remote.rs) ----------
    Their commands arrive as "remote" events; what they show (the song, where it is, shuffle and
    repeat, the Plex play queue) is reported back from the engine plus syncRemote() below. */
 let REMOTE_SENT = '';
@@ -935,28 +935,28 @@ listen('remote', (e) => {
   }
   syncRemote();
 });
-// Settings > Playback: show Plex Hub in Plexamp's cast list. Plex asks to approve "Plex Hub" as a
+// Settings > Playback: show Plexora in Plexamp's cast list. Plex asks to approve "Plexora" as a
 // player on the account (in the browser, as when signing in); then it's found on the home network.
 async function remoteSetup(onDone) {
   let pin;
   try { pin = await call('remote_link_start'); } catch { return; }
-  toast('Approve "Plex Hub" in the browser window that opened (sign in to Plex if it asks).', 'info', 12000);
+  toast('Approve "Plexora" in the browser window that opened (sign in to Plex if it asks).', 'info', 12000);
   const until = Date.now() + 5 * 60 * 1000;
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 2000));
     let ok = false;
     try { ok = await invoke('remote_link_check', { id: pin.id }); } catch { /* keep waiting */ }
     if (ok) {
-      toast('Done. Plex Hub now shows up in Plexamp\'s cast list on your phone and other devices. If Windows asks whether Plex Hub may use the network, allow it.', 'ok', 12000);
+      toast('Done. Plexora now shows up in Plexamp\'s cast list on your phone and other devices. If Windows asks whether Plexora may use the network, allow it.', 'ok', 12000);
       onDone?.();
       return;
     }
   }
-  toast('Plex Hub wasn\'t approved in time. Try Set up again.', 'warn', 8000);
+  toast('Plexora wasn\'t approved in time. Try Set up again.', 'warn', 8000);
 }
 
 /* ---------- casting: play on another Plex player (core/src/cast.rs) ----------
-   The cast button lists the Plex players on the account (Plexamp, Plex Hub on a computer, Plex apps
+   The cast button lists the Plex players on the account (Plexamp, Plexora on a computer, Plex apps
    on TVs) and hands the queue to the one picked as a Plex play queue, so it plays through it by
    itself, also with this phone asleep. This app then shows what it plays and drives it: P.audio
    is CastAudio, which sends play, pause, seeks and the volume there; Next, Previous, picking a
@@ -1154,7 +1154,7 @@ function castPanelRedraw() {
     ${players.map((p) => row(p.id, p.product === 'Plexamp' ? 'speaker' : 'cast', p.name || p.product || 'Plex player', hint(p), on(p), CAST.busy === p.id, !p.uris?.length)).join('')}
     ${CAST.finding ? '<p class="muted small cast-note"><span class="spinner sm"></span>Looking for your Plex players…</p>' : ''}
     ${CAST.findError ? `<p class="small cast-note bad">Couldn't ask Plex for your players. ${esc(CAST.findError)}</p>` : ''}
-    ${none ? '<p class="muted small cast-note">No other Plex players found. Plexamp, Plex Hub on a computer (Settings → Remote control) and Plex apps on TVs show up here while they\'re on and signed in to your Plex account.</p>' : ''}
+    ${none ? '<p class="muted small cast-note">No other Plex players found. Plexamp, Plexora on a computer (Settings → Remote control) and Plex apps on TVs show up here while they\'re on and signed in to your Plex account.</p>' : ''}
     ${CAST.on ? `<label class="cast-vol">${ic('volume')}<span class="sr">Volume on ${esc(CAST.player.name)}</span><input type="range" id="castVol" min="0" max="1" step="0.01" value="${CAST.audio.volume}"></label>` : ''}`;
 }
 

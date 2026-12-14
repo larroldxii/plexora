@@ -34,7 +34,7 @@ if (-not (Test-Path $props)) {
     $pw = -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
     & (Join-Path $env:JAVA_HOME 'bin\keytool.exe') -genkeypair -keystore (Join-Path $signing 'plexhub-release.jks') `
         -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias plexhub `
-        -storepass $pw -keypass $pw -dname 'CN=Plex Hub'
+        -storepass $pw -keypass $pw -dname 'CN=Plexora'
     if ($LASTEXITCODE -ne 0) { throw 'keytool failed' }
     Set-Content -Path $props -Encoding ascii -Value @(
         'storeFile=plexhub-release.jks'
@@ -55,7 +55,7 @@ $apk = Get-ChildItem (Join-Path $root 'app\gen\android\app\build\outputs\apk') -
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $apk) { throw 'No APK was produced.' }
 New-Item -ItemType Directory -Force (Join-Path $root 'dist') | Out-Null
-$out = Join-Path $root "dist\PlexHub-$version-android.apk"
+$out = Join-Path $root "dist\Plexora-$version-android.apk"
 Copy-Item $apk.FullName $out -Force
 Write-Host ''
 Write-Host "Android app: $out"

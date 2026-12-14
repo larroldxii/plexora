@@ -84,9 +84,9 @@ pub struct PlexSettings {
     pub server_name: String,
     pub server_token: String,
     /// The server's own id (its "machine identifier"), so it can be found again on plex.tv when
-    /// its address changes. Empty for servers picked before Plex Hub 0.3.5 (found by name then).
+    /// its address changes. Empty for servers picked before Plexora 0.3.5 (found by name then).
     pub server_id: String,
-    /// The address the server had before Plex Hub last found it at a new one, so songs saved with
+    /// The address the server had before Plexora last found it at a new one, so songs saved with
     /// the old address (the queue, history) can be moved over.
     pub server_url_before: String,
     /// Home-network addresses the server has answered at, newest first: tried before plex.tv's
@@ -107,7 +107,7 @@ pub struct PlexSettings {
     pub server_prefix: String,
     /// How this PC sees the same folder, e.g. `\\DS920\music`.
     pub local_prefix: String,
-    /// Plex Hub as a player that Plexamp and Plex apps can control (see remote.rs): its own
+    /// Plexora as a player that Plexamp and Plex apps can control (see remote.rs): its own
     /// device on the Plex account, and that device's sign-in. Empty until it's set up.
     pub player_client_id: String,
     pub player_token: String,
@@ -119,7 +119,7 @@ pub struct PlexSettings {
 pub struct SpotifySettings {
     /// Client ID of the developer app the user registered at developer.spotify.com.
     pub client_id: String,
-    /// Kept after signing in; renewed by Plex Hub, never edited on the settings page.
+    /// Kept after signing in; renewed by Plexora, never edited on the settings page.
     pub refresh_token: String,
     pub user_name: String,
 }

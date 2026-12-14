@@ -10,7 +10,7 @@
 //!   (the owner) keeps a playlist named "Listening with Sam" in each listener's account; its
 //!   description holds the session's state as JSON (the song, where it is and when that was, playing
 //!   or paused, the song after it), rewritten as the host's music changes and every few seconds. A
-//!   listener's Plex Hub (signed in to their own account, playing from this server) finds it among
+//!   listener's Plexora (signed in to their own account, playing from this server) finds it among
 //!   their playlists, reads it every couple of seconds and plays along; it checks in by writing when
 //!   it last did ("heard") into the same description, which the host reads back before each write.
 //!   The host taking the playlist away ends the session.

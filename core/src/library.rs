@@ -24,7 +24,7 @@ pub struct Track {
     pub mtime: u64,
     /// When the file was created where it is (0: the file system doesn't say).
     pub ctime: u64,
-    /// When Plex Hub first found it in the library (0: it was there at the first scan).
+    /// When Plexora first found it in the library (0: it was there at the first scan).
     pub seen: u64,
     pub codec: String,
     pub lossless: bool,
@@ -95,7 +95,7 @@ impl Track {
         Some(t)
     }
 
-    /// When it came into the library, for "Recently added": when Plex Hub found it there, else
+    /// When it came into the library, for "Recently added": when Plexora found it there, else
     /// (it was there from the start) when the file was created there, else its modified date. Not
     /// the modified date first: music copied or downloaded keeps the date it was made, so a new
     /// album would look years old; and a retag shouldn't make an album new.

@@ -1,5 +1,5 @@
 //! Shared helpers for tests of the code that moves, copies and deletes files: a throwaway folder
-//! with a Plex Hub inside it, and music files to work on.
+//! with a Plexora inside it, and music files to work on.
 
 use crate::library::Track;
 use crate::{util, Core};
@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// A folder of its own under the system's temp folder, removed when the test ends (pass or fail).
-/// Inside: `music` (the library), `data` (Plex Hub's settings and index), and anything else a test
+/// Inside: `music` (the library), `data` (Plexora's settings and index), and anything else a test
 /// makes.
 pub struct Sandbox {
     pub base: PathBuf,

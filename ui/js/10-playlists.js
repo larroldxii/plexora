@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 10 of 15 (index.html loads them in order): playlists, and copying them out (CSV, Spotify). */
+/* Plexora's page, part 10 of 15 (index.html loads them in order): playlists, and copying them out (CSV, Spotify). */
 /* =====================================================================
    PLAYLIST
    ===================================================================== */
@@ -511,7 +511,7 @@ function spotifyProblem(title, err, retry) {
   const again = $('#spRetry', m);
   if (again) again.onclick = () => { closeModal(); retry(); };
 }
-// Make sure Plex Hub is connected to Spotify (walking through the one-time setup if not), then go on.
+// Make sure Plexora is connected to Spotify (walking through the one-time setup if not), then go on.
 async function spotifySetup(onConnected) {
   const st = await call('spotify_status').catch(() => null);
   if (!st) return;
@@ -525,7 +525,7 @@ async function spotifySetup(onConnected) {
       <li>In the app's <b>Settings</b>, copy the <b>Client ID</b> and paste it here:</li>
     </ol>
     <input type="text" id="spId" placeholder="Client ID" value="${esc(st.client_id)}" spellcheck="false" style="width:100%">
-    <p class="muted small" style="margin-bottom:0">Then choose Connect. Your browser asks you to allow Plex Hub on your Spotify account: approve it with the same account that owns the developer app (or one added under the app's User Management), and come back here.</p>`,
+    <p class="muted small" style="margin-bottom:0">Then choose Connect. Your browser asks you to allow Plexora on your Spotify account: approve it with the same account that owns the developer app (or one added under the app's User Management), and come back here.</p>`,
   '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="spGo">Connect</button>');
   $('#spDash', m).onclick = (e) => { e.preventDefault(); invoke('open_path', { path: 'https://developer.spotify.com/dashboard' }); };
   $('#spCopy', m).onclick = async () => { if (await copyText(st.redirect_uri)) toast('Copied.', 'ok', 1500); };

@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 4 of 15 (index.html loads them in order): the full-screen player, Up next, History and its colours. */
+/* Plexora's page, part 4 of 15 (index.html loads them in order): the full-screen player, Up next, History and its colours. */
 /* ---------- full-screen now playing ----------
    Covers the whole app and makes the window full screen. The layout follows the screen's shape:
    artwork beside the controls on landscape screens, stacked above them on portrait screens. */

@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub UI — plain JS talking to the Rust backend through Tauri commands. */
+/* Plexora UI — plain JS talking to the Rust backend through Tauri commands. */
 
 const TAURI = window.__TAURI__;
 const invoke = (cmd, args = {}) => TAURI.core.invoke(cmd, args);

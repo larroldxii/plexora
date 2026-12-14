@@ -2,7 +2,7 @@
 name = "musichub-core"
 version = "0.1.0"
 edition = "2021"
-description = "Library, Plex and device-sync engine for Plex Hub"
+description = "Library, Plex and device-sync engine for Plexora"
 
 [dependencies]
 anyhow = "1"

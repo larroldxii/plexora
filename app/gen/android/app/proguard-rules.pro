@@ -20,7 +20,7 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
-# Plex Hub: the Rust side (app/src/android.rs) finds these by name through JNI.
+# Plexora: the Rust side (app/src/android.rs) finds these by name through JNI.
 -keep class com.musichub.app.PlaybackBridge { *; }
 -keep class com.musichub.app.PlaybackBridge$NowPlaying { *; }
 -keep class com.musichub.app.PlaybackService { *; }

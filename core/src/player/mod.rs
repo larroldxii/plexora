@@ -1,4 +1,4 @@
-//! Plex Hub's audio engine. Songs stream from Plex and are decoded here (not in the web view), so
+//! Plexora's audio engine. Songs stream from Plex and are decoded here (not in the web view), so
 //! they can join with no gap, crossfade ("sweet fades" shaped by Plex's loudness analysis), and
 //! play in 5.1/7.1 on a surround output.
 //!
@@ -523,7 +523,7 @@ fn open_track(client: &Client, req: &TrackReq, start: f64, rate: u32, ch: usize)
             Err(e) => err = format!("{e:#}"),
         }
     }
-    let why = if req.url.is_empty() { "Plex Hub doesn't play this format itself".to_string() } else { err.clone() };
+    let why = if req.url.is_empty() { "Plexora doesn't play this format itself".to_string() } else { err.clone() };
     if !req.fallback_url.is_empty() {
         // Plex's converter starts part-way through when asked, so no seeking is needed.
         let url = if start > 0.5 {

@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 8 of 15 (index.html loads them in order): the Library page, albums and artists. */
+/* Plexora's page, part 8 of 15 (index.html loads them in order): the Library page, albums and artists. */
 /* ---------- Library (the bottom bar's Library; "Browse" in the sidebar) ----------
    Every way into the music: artists, albums, tracks, genres, playlists, compilations, years, moods,
    styles and what's downloaded, as covers or as a list (the button at the top; CUSTOM.libView).

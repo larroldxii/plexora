@@ -1,7 +1,7 @@
 //! What's been listened to and what's playing now, from the Plex server:
 //!
 //! - Plex's play history (Your stats and the year's recap): every song played under the owner's
-//!   account, by Plex Hub, Plexamp or Plex's other apps.
+//!   account, by Plexora, Plexamp or Plex's other apps.
 //! - The songs friends are playing from this server right now (Friends listening now on Home):
 //!   the server's own list of who's streaming, which only its owner can read.
 //! - Songs that sound like a few others (Mixes for you), from Plex's sonic analysis.
@@ -53,7 +53,7 @@ pub struct Listening {
     pub duration: f64,
     /// "playing", "paused" or "buffering".
     pub state: String,
-    /// The app they're playing it in ("Plexamp", "Plex Hub"...).
+    /// The app they're playing it in ("Plexamp", "Plexora"...).
     pub player: String,
 }
 

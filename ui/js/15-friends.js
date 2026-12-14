@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 15 of 15 (index.html loads them in order): sharing and listening together. */
+/* Plexora's page, part 15 of 15 (index.html loads them in order): sharing and listening together. */
 /* =====================================================================
    FRIENDS: sharing and listening together (core/src/together.rs)
    =====================================================================
@@ -7,7 +7,7 @@
    or playlist shared with one shows up in their Plex apps as a playlist ("From Sam: …").
    Listening together: the owner hosts. A playlist "Listening with Sam" in each listener's account
    carries what's playing in its description (TG.host writes it as the music changes, and every few
-   seconds); a listener's Plex Hub, playing from the same server, reads it every two seconds and plays
+   seconds); a listener's Plexora, playing from the same server, reads it every two seconds and plays
    along (TG.follow), checking in now and then so the host sees who's there. */
 const TOGETHER_PREFIX = 'Listening with ';
 const FRIEND_HEARD = 45000; // a listener counts as there if they checked in this recently (ms)
@@ -107,7 +107,7 @@ async function tgStart(ids) {
   tgChip();
   const names = got.map(([id]) => FRIENDS.list?.find((f) => f.id === id)?.name).filter(Boolean);
   const missed = ids.length - got.length;
-  toast(`${names.length ? names.join(', ') : 'Your friends'} can listen along now: Plex Hub on their phone invites them.${missed ? ` ${plural(missed, 'friend')} couldn't be reached.` : ''}`, 'ok', 8000);
+  toast(`${names.length ? names.join(', ') : 'Your friends'} can listen along now: Plexora on their phone invites them.${missed ? ` ${plural(missed, 'friend')} couldn't be reached.` : ''}`, 'ok', 8000);
   if (S.route === 'friends') drawFriends();
   return true;
 }
@@ -136,7 +136,7 @@ function tgTidy() {
 // Who to invite: everyone, to start with.
 function tgPickStart() {
   const list = FRIENDS.list || [];
-  const m = modal('Listen together', `<p class="muted small" style="margin-top:0">They get an invite in Plex Hub on their phone, and hear what you play as you play it.</p>
+  const m = modal('Listen together', `<p class="muted small" style="margin-top:0">They get an invite in Plexora on their phone, and hear what you play as you play it.</p>
     <div class="fr-list">${list.map((x) => `<label class="fr-row fr-check"><input type="checkbox" value="${esc(x.id)}" checked>${friendAvatar(x)}<span class="fr-name"><b>${esc(x.name)}</b>${x.home ? '<small>Plex Home</small>' : ''}</span></label>`).join('')}</div>`,
   '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="tgGo">Start</button>');
   $('#tgGo', m).onclick = async (e) => {
@@ -298,7 +298,7 @@ function drawFriends() {
   } else if (TG.invites.length) {
     live = TG.invites.map((i) => card(`${esc(i.s.host || 'A friend')} is playing music`, song(i.s) || 'Now', `<button class="btn primary" data-join="${esc(i.playlist)}">Listen along</button>`)).join('');
   } else if (list?.length) {
-    live = card('Listen together', 'Your friends hear what you play, as you play it, in Plex Hub on their phone.', '<button class="btn primary" data-fr="start">Start</button>');
+    live = card('Listen together', 'Your friends hear what you play, as you play it, in Plexora on their phone.', '<button class="btn primary" data-fr="start">Start</button>');
   } else {
     live = '<p class="muted">When a friend starts listening together with you, it shows up here.</p>';
   }
@@ -309,7 +309,7 @@ function drawFriends() {
   view().innerHTML = `
     <section class="fr-sec">${live}</section>
     <section class="fr-sec"><h2 class="fr-h">Your friends</h2><div class="fr-list">${rows}</div></section>
-    <p class="muted small fr-foot">Friends are the people your Plex server is shared with. Share a song, album or playlist with one from its ⋮ or share button: it shows up in their Plex apps as a playlist "${esc(fromMe())}". To listen together they need Plex Hub on their phone, signed in to their own Plex account with your server picked.</p>`;
+    <p class="muted small fr-foot">Friends are the people your Plex server is shared with. Share a song, album or playlist with one from its ⋮ or share button: it shows up in their Plex apps as a playlist "${esc(fromMe())}". To listen together they need Plexora on their phone, signed in to their own Plex account with your server picked.</p>`;
   view().onclick = async (e) => {
     const b = e.target.closest('[data-fr], [data-join], [data-invite]');
     if (!b || b.disabled) return;
@@ -383,6 +383,8 @@ async function init() {
   if (S.source === 'plex') invoke('scan_library').catch(() => {});
   // Favourites kept downloaded: checked once things have settled.
   setTimeout(autoDlTick, 8000);
+  // A newer Plexora (at most one look a day; Settings → Updates).
+  setTimeout(updTick, 15000);
 
   listen('progress', (e) => {
     const p = e.payload;

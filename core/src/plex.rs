@@ -11,7 +11,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PRODUCT: &str = "Plex Hub";
+pub const PRODUCT: &str = "Plexora";
 
 #[derive(Serialize, Clone, Debug)]
 pub struct PlexPin {
@@ -189,7 +189,7 @@ pub struct TrackRating {
     pub rating: f64,
 }
 
-/// The identity Plex Hub's remote-control player presents (its own device on the account).
+/// The identity Plexora's remote-control player presents (its own device on the account).
 const PLAYER_PROVIDES: &str = "client,player,pubsub-player";
 
 /// How many songs of a play queue handed to another player are read back (casting sends up to a
@@ -256,7 +256,7 @@ fn rank(st: &Settings, via: &str) -> u8 {
 }
 
 /// The home addresses the server has answered at before (newest first), and the one it had
-/// before Plex Hub last moved (when that's a home one): worth trying before plex.tv's list.
+/// before Plexora last moved (when that's a home one): worth trying before plex.tv's list.
 fn known_home_urls(st: &Settings) -> Vec<String> {
     let mut v: Vec<String> = st.plex.home_urls.iter().filter(|u| is_home_url(u)).cloned().collect();
     let before = st.plex.server_url_before.trim().trim_end_matches('/').to_string();
@@ -347,7 +347,7 @@ impl Core {
         }
     }
 
-    /// A request to the Plex server. When the server can't be reached at its saved address, Plex Hub
+    /// A request to the Plex server. When the server can't be reached at its saved address, Plexora
     /// looks for it at its current one (plex_find_server) and asks again there.
     pub(crate) fn plex_call(&self, method: Method, path: &str, query: &[(&str, String)]) -> Result<Value> {
         match self.plex_call_once(method.clone(), path, query) {
@@ -1287,10 +1287,10 @@ impl Core {
         loudness_of(&v)
     }
 
-    // ---------- Plex Hub as a player that Plexamp can control (see remote.rs) ----------
+    // ---------- Plexora as a player that Plexamp can control (see remote.rs) ----------
     //
     // Plexamp lists the players registered on the Plex account (plex.tv) with an address on the
-    // home network. Plex Hub's player is a device of its own on the account ("Plex Hub",
+    // home network. Plexora's player is a device of its own on the account ("Plexora",
     // providing "player"), approved once by the user on Plex's page, like signing in.
 
     fn player_headers(&self, rb: RequestBuilder, token: &str, pcid: &str) -> RequestBuilder {
@@ -1322,7 +1322,7 @@ impl Core {
         Ok(id)
     }
 
-    /// Starts setting Plex Hub up as a player: opens Plex's page to approve it (as when signing
+    /// Starts setting Plexora up as a player: opens Plex's page to approve it (as when signing
     /// in). Then poll `remote_link_check`.
     pub fn remote_link_start(&self) -> Result<PlexPin> {
         if self.settings().plex.token.is_empty() {
@@ -1363,7 +1363,7 @@ impl Core {
         let rb = self.http.get("https://plex.tv/devices.xml");
         let resp = self.player_headers(rb, token, pcid).header("Accept", "application/xml").send().context("Couldn't reach plex.tv")?;
         if resp.status().as_u16() == 401 {
-            bail!("plex.tv no longer accepts Plex Hub's player. Set it up again in Settings.");
+            bail!("plex.tv no longer accepts Plexora's player. Set it up again in Settings.");
         }
         let xml = resp.error_for_status()?.text()?;
         for d in xml.split("<Device ").skip(1) {
@@ -1375,7 +1375,7 @@ impl Core {
                 }
             }
         }
-        bail!("Plex Hub's player isn't on your Plex account any more. Set it up again in Settings.")
+        bail!("Plexora's player isn't on your Plex account any more. Set it up again in Settings.")
     }
 
     /// Tells plex.tv where on the home network the player answers (Plexamp finds it there).
@@ -1383,18 +1383,18 @@ impl Core {
         let st = self.settings();
         let (pcid, token) = (st.plex.player_client_id, st.plex.player_token);
         if token.is_empty() {
-            bail!("Plex Hub isn't set up as a player yet.");
+            bail!("Plexora isn't set up as a player yet.");
         }
         let id = self.player_device_id(&token, &pcid)?;
         let url = format!("https://plex.tv/devices/{id}?Connection%5B%5D%5Buri%5D={}", pct(uri));
         let resp = self.player_headers(self.http.put(&url), &token, &pcid).send().context("Couldn't reach plex.tv")?;
         if !resp.status().is_success() {
-            bail!("plex.tv answered {} when given Plex Hub's address", resp.status());
+            bail!("plex.tv answered {} when given Plexora's address", resp.status());
         }
         Ok(())
     }
 
-    /// Takes Plex Hub's player off the Plex account (best effort) and forgets it.
+    /// Takes Plexora's player off the Plex account (best effort) and forgets it.
     pub fn remote_unlink(&self) -> Result<()> {
         let st = self.settings();
         let (pcid, token) = (st.plex.player_client_id, st.plex.player_token);
@@ -1431,7 +1431,7 @@ impl Core {
         Ok(PlexPlayQueue { id: s(&mc["playQueueID"]), version: mc["playQueueVersion"].as_u64().unwrap_or(1), shuffled, selected, tracks })
     }
 
-    /// A play queue on the server (`/playQueues/123`), taken over by Plex Hub.
+    /// A play queue on the server (`/playQueues/123`), taken over by Plexora.
     pub fn plex_play_queue(&self, id: &str) -> Result<PlexPlayQueue> {
         let v = self.plex_get(&format!("/playQueues/{id}"), &[("own", "1".into()), ("window", "200".into())])?;
         self.play_queue_from(&v)
@@ -1444,7 +1444,7 @@ impl Core {
         self.play_queue_from(&v)
     }
 
-    // ---------- play queues Plex Hub hands to another player (casting, see cast.rs) ----------
+    // ---------- play queues Plexora hands to another player (casting, see cast.rs) ----------
 
     /// The play queue with up to `window` songs around the one playing.
     pub fn plex_play_queue_window(&self, id: &str, window: u32) -> Result<PlexPlayQueue> {

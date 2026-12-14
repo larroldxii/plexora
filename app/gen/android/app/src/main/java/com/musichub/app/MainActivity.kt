@@ -114,7 +114,7 @@ class MainActivity : TauriActivity() {
 /**
  * Android 17 keeps apps off the home network (a Plex server at 192.168.x.x, say) until the user
  * allows "local network" access (it's under Nearby devices in the app's permissions). Without it
- * Plex Hub can only reach the server through Plex's relay, which won't send the original files.
+ * Plexora can only reach the server through Plex's relay, which won't send the original files.
  * The page reads [state] and calls [ask] (window.PlexHubLan); it hears back through
  * window.plexHubLan(state).
  */

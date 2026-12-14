@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 14 of 15 (index.html loads them in order): Customize. */
+/* Plexora's page, part 14 of 15 (index.html loads them in order): Customize. */
 /* =====================================================================
    CUSTOMIZE: the look and layout (CUSTOM, near the top), changed live
    ===================================================================== */

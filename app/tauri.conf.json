@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Plex Hub",
-  "mainBinaryName": "Plex Hub",
-  "version": "0.3.72",
+  "productName": "Plexora",
+  "mainBinaryName": "Plexora",
+  "version": "0.3.73",
   "identifier": "com.musichub.desktop",
   "build": {
     "frontendDist": "../ui"
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Plex Hub",
+        "title": "Plexora",
         "width": 1320,
         "height": 860,
         "minWidth": 1000,

@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 6 of 15 (index.html loads them in order): library data, album art, favourites and Home. */
+/* Plexora's page, part 6 of 15 (index.html loads them in order): library data, album art, favourites and Home. */
 /* ---------- data ---------- */
 async function loadAlbums() {
   S.source = await invoke('library_source').catch(() => 'none');
@@ -114,7 +114,7 @@ async function downloadPlaylist(p, quality, { quiet = false } = {}) {
   OFF.progress = { key: p.key, done: 0, total: p.count || 0 };
   paintDl();
   if (S.route === BAR_ROUTE.downloads) browseDownloaded();
-  if (IS_ANDROID && !quiet) toast(`Downloading "${p.title}". Keep Plex Hub open, or music playing, until it's done.`, 'info', 6000);
+  if (IS_ANDROID && !quiet) toast(`Downloading "${p.title}". Keep Plexora open, or music playing, until it's done.`, 'info', 6000);
   try {
     const r = await invoke('offline_download', { key: p.key, title: p.title, artUrl: p.art_url || '', quality });
     if (r.cancelled) toast(`Stopped downloading "${p.title}". The songs saved so far play offline.`);
@@ -164,7 +164,7 @@ function emptyState(icon, title, text, btnLabel, onClick) {
 function needLibrary() {
   if (S.source !== 'none') return false;
   if (IS_ANDROID) {
-    emptyState('plex', 'Connect to Plex', 'Plex Hub on your phone plays and manages the music on your Plex server. Sign in with Plex and pick your music library to get started.', 'Connect Plex', () => go('plex'));
+    emptyState('plex', 'Connect to Plex', 'Plexora on your phone plays and manages the music on your Plex server. Sign in with Plex and pick your music library to get started.', 'Connect Plex', () => go('plex'));
     return true;
   }
   return needLocalLibrary();
@@ -173,7 +173,7 @@ function needLibrary() {
 // are browsed in Plex.
 function needLocalLibrary() {
   if (S.source === 'local') return false;
-  emptyState('folder', 'Point Plex Hub at your library', 'Choose the music folder on your Synology: a mapped drive like M:\\ or a network path like \\\\DS920\\music.<br><span class="muted small">Away from home? Connect Plex instead, and the Albums, Artists and Tracks pages show your Plex library.</span>', 'Choose library folder', async () => {
+  emptyState('folder', 'Point Plexora at your library', 'Choose the music folder on your Synology: a mapped drive like M:\\ or a network path like \\\\DS920\\music.<br><span class="muted small">Away from home? Connect Plex instead, and the Albums, Artists and Tracks pages show your Plex library.</span>', 'Choose library folder', async () => {
     const p = await pickFolder('Choose your music library folder');
     if (!p) return;
     await saveSettings((s) => (s.library_path = p));
@@ -365,7 +365,7 @@ function pickFile(accept) {
     inp.click();
   });
 }
-const meName = () => ME.account?.name || S.settings?.plex?.server_name || 'Plex Hub';
+const meName = () => ME.account?.name || S.settings?.plex?.server_name || 'Plexora';
 function mePicHtml() {
   const src = ME.pic || ME.account?.thumb || '';
   const letter = esc((meName().trim()[0] || '?').toUpperCase());

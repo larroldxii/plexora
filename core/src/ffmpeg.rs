@@ -73,7 +73,7 @@ pub fn status(configured: &str) -> FfmpegStatus {
 pub fn require(configured: &str) -> Result<PathBuf> {
     find(configured).context(
         "ffmpeg wasn't found, so files that need converting can't be synced. Install it with \
-         `winget install Gyan.FFmpeg` (or put ffmpeg.exe next to Plex Hub, or set its path in Settings).",
+         `winget install Gyan.FFmpeg` (or put ffmpeg.exe next to Plexora, or set its path in Settings).",
     )
 }
 

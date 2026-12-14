@@ -1,4 +1,4 @@
-//! Plex Hub engine: NAS library management, import pipeline, MusicBrainz tagging,
+//! Plexora engine: NAS library management, import pipeline, MusicBrainz tagging,
 //! Plex control, and device sync with on-the-fly conversion.
 //! Everything here is plain blocking Rust; the Tauri app calls it from worker threads.
 
@@ -30,6 +30,7 @@ pub mod spotify;
 pub mod sync;
 pub mod tags;
 pub mod together;
+pub mod update;
 pub mod util;
 #[cfg(test)]
 mod testkit;
@@ -77,7 +78,7 @@ pub struct Core {
     pub(crate) plex_lib: Mutex<Option<plexlib::PlexLibrary>>,
     /// Lyrics found this session (None: the song has none), by song (see lyrics.rs).
     pub(crate) lyrics_cache: Mutex<HashMap<String, Option<lyrics::Lyrics>>>,
-    /// When Plex Hub last looked for the server at a new address (see plex_find_server).
+    /// When Plexora last looked for the server at a new address (see plex_find_server).
     pub(crate) plex_found_at: Mutex<Option<Instant>>,
     /// The better addresses tried last time that didn't answer (shown on the Plex page).
     pub(crate) plex_tried: Mutex<Vec<String>>,
@@ -116,7 +117,7 @@ impl Core {
         s.save(&settings_path)?;
         let lib = library::Library::load(&data_dir.join("library.json"));
         let http = reqwest::blocking::Client::builder()
-            .user_agent(format!("PlexHub/{VERSION}"))
+            .user_agent(format!("Plexora/{VERSION}"))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
             .build()?;
@@ -187,7 +188,7 @@ impl Core {
             let spotify = s.spotify.clone();
             // Likewise the remote-control player's sign-in, which is set up outside the page.
             let (player_id, player_token) = (s.plex.player_client_id.clone(), s.plex.player_token.clone());
-            // And the server's address, which Plex Hub moves by itself when the server turns up at
+            // And the server's address, which Plexora moves by itself when the server turns up at
             // a new one (plex_find_server): the page's copy may still have the old address.
             let server = (s.plex.server_url.clone(), s.plex.server_id.clone(), s.plex.server_url_before.clone(), s.plex.server_token.clone());
             let found = (s.plex.home_urls.clone(), s.plex.server_via.clone());

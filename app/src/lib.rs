@@ -1,4 +1,4 @@
-// Plex Hub — Tauri shell, shared by the Windows and Android apps. All real work lives in the
+// Plexora — Tauri shell, shared by the Windows and Android apps. All real work lives in the
 // `musichub-core` crate; this file exposes it to the UI as commands and forwards progress events.
 
 #[cfg(target_os = "android")]
@@ -150,14 +150,14 @@ async fn player_viz(state: State<'_, AppState>) -> Res<tauri::ipc::Response> {
     Ok(tauri::ipc::Response::new(state.player.viz()))
 }
 
-// ---------- remote control: Plexamp and Plex apps drive Plex Hub (core/src/remote.rs) ----------
+// ---------- remote control: Plexamp and Plex apps drive Plexora (core/src/remote.rs) ----------
 
 #[tauri::command]
 async fn remote_status(state: State<'_, AppState>) -> Res<RemoteStatus> {
     Ok(state.remote.status())
 }
 
-/// Opens Plex's page to approve Plex Hub as a player on the account.
+/// Opens Plex's page to approve Plexora as a player on the account.
 #[tauri::command]
 async fn remote_link_start(state: State<'_, AppState>) -> Res<PlexPin> {
     work(&state, |c| c.remote_link_start()).await
@@ -189,7 +189,7 @@ fn remote_context(state: State<'_, AppState>, ctx: RemoteCtx) -> Res<()> {
     Ok(())
 }
 
-// ---------- casting: Plex Hub plays on another Plex player (core/src/cast.rs) ----------
+// ---------- casting: Plexora plays on another Plex player (core/src/cast.rs) ----------
 
 #[tauri::command]
 async fn cast_players(state: State<'_, AppState>) -> Res<Vec<CastPlayer>> {
@@ -271,7 +271,7 @@ fn sleep_timer(app: AppHandle, state: State<'_, AppState>, secs: Option<f64>, fa
 fn start_media_controls(app: &AppHandle, window: &tauri::WebviewWindow, player: Arc<Player>) {
     use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig};
     let Ok(hwnd) = window.hwnd() else { return };
-    let config = PlatformConfig { dbus_name: "plexhub", display_name: "Plex Hub", hwnd: Some(hwnd.0 as *mut std::ffi::c_void) };
+    let config = PlatformConfig { dbus_name: "plexhub", display_name: "Plexora", hwnd: Some(hwnd.0 as *mut std::ffi::c_void) };
     let Ok(mut controls) = MediaControls::new(config) else { return };
     let a = app.clone();
     let attached = controls.attach(move |e: MediaControlEvent| {
@@ -334,7 +334,7 @@ async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Res<Se
 // File dialogs are desktop-only: on Android the pages that need them (library folder, import,
 // devices, covers from files) aren't shown.
 #[cfg(target_os = "android")]
-const NO_FILES_HERE: &str = "Choosing files isn't available in the Android app. Do this in Plex Hub on Windows.";
+const NO_FILES_HERE: &str = "Choosing files isn't available in the Android app. Do this in Plexora on Windows.";
 
 #[cfg(target_os = "android")]
 #[tauri::command]
@@ -431,10 +431,20 @@ async fn clear_cache(state: State<'_, AppState>) -> Res<u64> {
 #[tauri::command]
 fn app_info(state: State<'_, AppState>) -> serde_json::Value {
     serde_json::json!({
-        "version": mh::VERSION,
+        "version": APP_VERSION,
         "data_dir": state.core.data_dir.to_string_lossy(),
         "platform": std::env::consts::OS,
     })
+}
+
+/// The app's own version (the one in tauri.conf.json and app/Cargo.toml).
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Is a newer Plexora published? (core/src/update.rs)
+#[tauri::command]
+async fn update_check(state: State<'_, AppState>) -> Res<mh::update::UpdateInfo> {
+    let suffix = if cfg!(target_os = "android") { "-android.apk" } else { "-setup.exe" };
+    work(&state, move |c| c.update_check(APP_VERSION, suffix)).await
 }
 
 /// Where the Albums, Artists and Tracks pages come from: "local" (the scanned library folder),
@@ -1134,6 +1144,7 @@ pub fn run() {
             player_output,
             player_options,
             player_level,
+            update_check,
             player_eq,
             player_status,
             player_outputs,
@@ -1257,5 +1268,5 @@ pub fn run() {
             eject_device,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Plex Hub");
+        .expect("error while running Plexora");
 }

@@ -56,9 +56,9 @@ impl Core {
         }
         let contact = self.settings().mb_contact;
         let ua = if contact.trim().is_empty() {
-            format!("PlexHub/{VERSION}")
+            format!("Plexora/{VERSION}")
         } else {
-            format!("PlexHub/{VERSION} ( {} )", contact.trim())
+            format!("Plexora/{VERSION} ( {} )", contact.trim())
         };
         for attempt in 0..3 {
             let resp = self

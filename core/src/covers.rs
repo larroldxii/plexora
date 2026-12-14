@@ -638,7 +638,7 @@ impl Core {
 
     /// Give Plex each album's sharpest cover. Plex keeps its own copy of a cover, and when an album
     /// folder has a folder.jpg (the small copy made for Rockbox) it takes that one, so everything
-    /// that shows the album through Plex (Plex Hub on a phone, Plexamp, a TV) gets a 500 px cover.
+    /// that shows the album through Plex (Plexora on a phone, Plexamp, a TV) gets a 500 px cover.
     /// Every album whose own cover (the art in its songs, or a cover image in its folder other than
     /// folder.jpg) is clearly bigger than the copy Plex has now gets it as its Plex poster.
     pub fn cover_push_plex(&self, emit: &Emit) -> Result<CoverPushResult> {

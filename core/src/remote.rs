@@ -1,7 +1,7 @@
-//! Plex Hub as a Plex player: Plexamp (and the Plex apps) on your phone, tablet or another PC
+//! Plexora as a Plex player: Plexamp (and the Plex apps) on your phone, tablet or another PC
 //! list it in their cast menu and drive its playback.
 //!
-//! - plex.tv: Plex Hub has a player device of its own on the Plex account (set up once from
+//! - plex.tv: Plexora has a player device of its own on the Plex account (set up once from
 //!   Settings, see plex.rs), and its address on the home network is published there. That's
 //!   where Plexamp looks for players.
 //! - Plex's remote-control ("companion") protocol: a small web server on the home network that
@@ -273,7 +273,7 @@ impl Remote {
             }
             "/" => {
                 let pid = self.player_id();
-                let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer machineIdentifier=\"{pid}\" version=\"1.0\"><Player title=\"Plex Hub\" machineIdentifier=\"{pid}\"/></MediaContainer>");
+                let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer machineIdentifier=\"{pid}\" version=\"1.0\"><Player title=\"Plexora\" machineIdentifier=\"{pid}\"/></MediaContainer>");
                 self.respond(&mut stream, "200 OK", &body)
             }
             "/player/timeline/subscribe" => {
@@ -406,7 +406,7 @@ impl Remote {
             _ => "stopped",
         };
         format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer><Player title=\"Plex Hub\" protocol=\"plex\" protocolVersion=\"1\" protocolCapabilities=\"timeline,playback,playqueues\" machineIdentifier=\"{pid}\" product=\"Plex Hub\" platform=\"Windows\" platformVersion=\"\" deviceClass=\"pc\" state=\"{state}\" address=\"{ip}\" port=\"{port}\" version=\"{}\" provides=\"client,player,pubsub-player\"><Connection protocol=\"http\" address=\"{ip}\" port=\"{port}\" uri=\"http://{ip}:{port}\" local=\"1\"/></Player></MediaContainer>",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer><Player title=\"Plexora\" protocol=\"plex\" protocolVersion=\"1\" protocolCapabilities=\"timeline,playback,playqueues\" machineIdentifier=\"{pid}\" product=\"Plexora\" platform=\"Windows\" platformVersion=\"\" deviceClass=\"pc\" state=\"{state}\" address=\"{ip}\" port=\"{port}\" version=\"{}\" provides=\"client,player,pubsub-player\"><Connection protocol=\"http\" address=\"{ip}\" port=\"{port}\" uri=\"http://{ip}:{port}\" local=\"1\"/></Player></MediaContainer>",
             crate::VERSION
         )
     }
@@ -482,8 +482,8 @@ impl Remote {
             .http
             .post(format!("{url}/:/timeline"))
             .header("X-Plex-Client-Identifier", self.player_id())
-            .header("X-Plex-Device-Name", "Plex Hub")
-            .header("X-Plex-Product", "Plex Hub")
+            .header("X-Plex-Device-Name", "Plexora")
+            .header("X-Plex-Product", "Plexora")
             .header("Content-Type", "text/xml")
             .timeout(Duration::from_secs(4))
             .body(body)

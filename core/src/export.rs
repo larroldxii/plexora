@@ -1,4 +1,4 @@
-//! Playlists out of Plex Hub: a Plex playlist's songs with what other services need to find them
+//! Playlists out of Plexora: a Plex playlist's songs with what other services need to find them
 //! (title, artist, album, length, and the ISRC when the file has one), saved as a CSV file that
 //! playlist-transfer tools such as TuneMyMusic and Soundiiz can import into Spotify, Deezer,
 //! Apple Music and others. Also the starting point for copying straight to Spotify (spotify.rs).

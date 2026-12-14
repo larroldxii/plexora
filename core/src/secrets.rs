@@ -52,7 +52,8 @@ mod dpapi {
         CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
 
-    /// Ties the data to Plex Hub as well as to the Windows user.
+    /// Ties the data to Plexora as well as to the Windows user. Keeps the app's old name: changing
+    /// it would make sign-ins sealed by earlier versions unreadable.
     const ENTROPY: &[u8] = b"Plex Hub sign-ins";
 
     pub struct Dpapi;

@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 7 of 15 (index.html loads them in order): mixes, friends listening, pins, stats and recap, the equalizer, downloads, search. */
+/* Plexora's page, part 7 of 15 (index.html loads them in order): mixes, friends listening, pins, stats and recap, the equalizer, downloads, search. */
 /* =====================================================================
    MIXES, FRIENDS LISTENING NOW, PINNED (Home), STATS, RECAP, EQUALIZER
    ===================================================================== */
@@ -501,7 +501,7 @@ function pinCard(p, L) {
 }
 
 /* ---------- Your stats and the year's recap ----------
-   From Plex's play history: what was played under your account on this server, by Plex Hub,
+   From Plex's play history: what was played under your account on this server, by Plexora,
    Plexamp or any other Plex app. Listening time adds up the songs' lengths (the library's list
    has them; a song that's gone counts 3½ minutes). */
 const STATS = { plays: null, since: -1, at: 0, busy: null, err: '', period: 'year' };
@@ -674,7 +674,7 @@ async function viewRecap() {
       <div class="rc-top"><span class="rc-k">Top artist</span><b>${esc(r.artist.p.artist)}</b><span>${plural(r.artist.n, 'play')}</span></div>
       <div class="rc-tiles"><div><b>${fmtHours(r.secs)}</b><span>of music</span></div><div><b>${r.songsN.toLocaleString()}</b><span>different songs</span></div></div>
       <div class="rc-songs"><span class="rc-k">Top songs</span>${r.songs.map((p, i) => `<div class="rc-song"><b>${i + 1}</b>${p.art_url ? `<img src="${esc(p.art_url)}" alt="">` : '<span></span>'}<span class="ellipsis"><b>${esc(p.title)}</b> · ${esc(p.artist)}</span></div>`).join('')}</div>
-      <div class="rc-foot">${ic('tracks')}Plex Hub</div>
+      <div class="rc-foot">${ic('tracks')}Plexora</div>
     </article>
     <div class="rc-btns">
       <button class="btn primary" id="rcSend">${ic('users')}Send to friends</button>
@@ -771,7 +771,7 @@ async function recapImage(r) {
       if (withPics && pics[i]) { g.save(); rr(52, y + 3, 34, 34, 6); g.clip(); fit(pics[i], 52 * k, (y + 3) * k, 34 * k, 34 * k); g.restore(); }
       text(`${p.title} · ${p.artist}`, 96, y + 25, 14, 700, '#ffffff', 284);
     });
-    text('♪ Plex Hub', 24, 674, 12, 700, 'rgba(255,255,255,.75)');
+    text('♪ Plexora', 24, 674, 12, 700, 'rgba(255,255,255,.75)');
     return c.toDataURL('image/jpeg', 0.92);
   };
   try { return draw(true); } catch { return draw(false); } // (a cover that couldn't be read: none)
@@ -842,7 +842,7 @@ function viewEq() {
     <div class="eq-panel"><div class="eq-row"><span><b>Keep it from distorting</b><small>Turns everything down by as much as the biggest boost, so loud songs don't crackle</small></span>
       <label class="tgl"><input type="checkbox" role="switch" id="eqLimit" ${EQ.limit ? 'checked' : ''} aria-label="Keep it from distorting"><span></span></label></div></div>
     <div class="eq-acts"><button class="btn" id="eqMine">${ic('plus')}Save as a preset</button><button class="btn ghost" id="eqFlat">Back to flat</button></div>
-    <p class="muted small">It shapes everything Plex Hub plays on this ${IS_ANDROID ? 'phone' : 'computer'}. Music cast to another player isn't changed. Hold a preset of your own to delete it.</p>
+    <p class="muted small">It shapes everything Plexora plays on this ${IS_ANDROID ? 'phone' : 'computer'}. Music cast to another player isn't changed. Hold a preset of your own to delete it.</p>
   </div>`;
   const page = $('#eqPage');
   let sendT = 0;

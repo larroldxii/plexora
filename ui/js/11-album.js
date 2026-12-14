@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 11 of 15 (index.html loads them in order): the album page, the tag editor and MusicBrainz. */
+/* Plexora's page, part 11 of 15 (index.html loads them in order): the album page, the tag editor and MusicBrainz. */
 /* =====================================================================
    ALBUM EDITOR
    ===================================================================== */

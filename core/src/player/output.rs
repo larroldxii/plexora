@@ -185,7 +185,7 @@ impl Output {
             SampleFormat::I32 => build::<i32>(&device, &config, shared.clone()),
             SampleFormat::U16 => build::<u16>(&device, &config, shared.clone()),
             SampleFormat::F64 => build::<f64>(&device, &config, shared.clone()),
-            other => Err(anyhow!("{dev_name} uses a sample format ({other}) Plex Hub can't send")),
+            other => Err(anyhow!("{dev_name} uses a sample format ({other}) Plexora can't send")),
         }
         .with_context(|| format!("Can't open {dev_name}"))?;
         stream.play().with_context(|| format!("Can't start {dev_name}"))?;

@@ -30,7 +30,7 @@ import kotlin.concurrent.thread
 /**
  * The music's foreground service: a media notification and a MediaSession, so the lock screen,
  * the notification shade, Bluetooth headsets and Android Auto-style controls can see and steer
- * what Plex Hub plays, and so Android keeps the app running with the screen off.
+ * what Plexora plays, and so Android keeps the app running with the screen off.
  *
  * The music itself plays in the app's Rust engine; this only mirrors [PlaybackBridge.now].
  */
@@ -53,7 +53,7 @@ class PlaybackService : Service() {
   private var art: Bitmap? = null
   private var inForeground = false
 
-  // Audio focus: other apps pause for Plex Hub. Plex Hub pauses for calls and other apps' music
+  // Audio focus: other apps pause for Plexora. Plexora pauses for calls and other apps' music
   // (picking up again after a call), and only turns down for short sounds such as notifications
   // and navigation prompts, playing on under them.
   private lateinit var audio: AudioManager
@@ -104,7 +104,7 @@ class PlaybackService : Service() {
         setShowBadge(false)
       }
     )
-    session = MediaSession(this, "Plex Hub").apply {
+    session = MediaSession(this, "Plexora").apply {
       setCallback(object : MediaSession.Callback() {
         override fun onPlay() = PlaybackBridge.action("play")
         override fun onPause() = PlaybackBridge.action("pause")
@@ -216,7 +216,7 @@ class PlaybackService : Service() {
       Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), title, serviceIntent(action)).build()
     return Notification.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_stat_plexhub)
-      .setContentTitle(np.title.ifEmpty { "Plex Hub" })
+      .setContentTitle(np.title.ifEmpty { "Plexora" })
       .setContentText(listOf(np.artist, np.album).filter { it.isNotEmpty() }.joinToString(" • "))
       .setLargeIcon(art)
       .setContentIntent(openAppIntent())

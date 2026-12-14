@@ -10,7 +10,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Seals the sign-ins Plex Hub keeps in settings.json (core/src/secrets.rs, through
+ * Seals the sign-ins Plexora keeps in settings.json (core/src/secrets.rs, through
  * app/src/android.rs) with an AES key held by the Android Keystore. The key never leaves it, so
  * the file is no use off this phone, or in a backup. Both calls give null when they fail.
  */

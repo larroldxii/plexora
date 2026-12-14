@@ -1,4 +1,4 @@
-//! The library browsed straight from Plex, for when Plex Hub can't see the music files: always on
+//! The library browsed straight from Plex, for when Plexora can't see the music files: always on
 //! Android (a phone can't open the NAS share), and on Windows when no library folder is set.
 //! The Albums, Artists and Tracks pages then list Plex's albums and songs. Their album ids are
 //! "plex:<ratingKey>", so playing, queueing and making playlists go straight to Plex.
@@ -22,7 +22,7 @@ const CACHE_FILE: &str = "plex_library.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibrarySource {
-    /// The library folder Plex Hub scans itself.
+    /// The library folder Plexora scans itself.
     Local,
     /// Plex's music library.
     Plex,
@@ -388,7 +388,7 @@ impl Core {
     /// Every value an album has counts (the album list only carries each album's first genre).
     pub fn plex_browse_values(&self, field: &str) -> Result<Vec<BrowseValue>> {
         if !BROWSE_FIELDS.contains(&field) {
-            bail!("Plex Hub can't browse by {field}.");
+            bail!("Plexora can't browse by {field}.");
         }
         let section = self.section_key()?;
         let v = self.plex_get(&format!("/library/sections/{section}/{field}"), &[("type", "9".into())])?;
@@ -412,7 +412,7 @@ impl Core {
     /// The albums ("plex:<ratingKey>") with this value of a filter (see plex_browse_values).
     pub fn plex_browse_albums(&self, field: &str, value: &str) -> Result<Vec<String>> {
         if !BROWSE_FIELDS.contains(&field) {
-            bail!("Plex Hub can't browse by {field}.");
+            bail!("Plexora can't browse by {field}.");
         }
         let section = self.section_key()?;
         let items = self.plex_paged(&format!("/library/sections/{section}/all"), &[("type", "9".into()), (field, value.to_string())])?;

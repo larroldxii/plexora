@@ -1,5 +1,5 @@
 'use strict';
-/* Plex Hub's page, part 2 of 15 (index.html loads them in order): page routing, the top bar, the sidebar and the activity bar. */
+/* Plexora's page, part 2 of 15 (index.html loads them in order): page routing, the top bar, the sidebar and the activity bar. */
 /* ---------- router, top bar, sidebar ---------- */
 // pos: how far each page of the history was scrolled, so Back returns to the same spot (e.g. the
 // album opened from far down the Albums page); cur: the history entry showing.
@@ -282,7 +282,7 @@ async function runJob(job, fn, label = '') {
 }
 
 /* ---------- audio engine ----------
-   Music plays in Plex Hub's own audio engine (core/src/player), not in this page: songs follow
+   Music plays in Plexora's own audio engine (core/src/player), not in this page: songs follow
    each other with no gap or with sweet fades, and surround plays on its own speakers. This object
    stands in for an <audio> element so the player code below reads as before. It mirrors the
    engine's status ("player" events, a few times a second) and fills in the time between them. */

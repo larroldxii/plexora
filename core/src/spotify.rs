@@ -1,7 +1,7 @@
 //! Copying playlists to Spotify through its Web API, signed in as the user. Uses the sign-in flow
 //! for apps without a server (authorization code with PKCE): the user registers their own free
-//! Spotify developer app, pastes its Client ID into Plex Hub, and approves it once in the browser.
-//! No secret is needed or stored; Plex Hub keeps the refresh token and renews access itself.
+//! Spotify developer app, pastes its Client ID into Plexora, and approves it once in the browser.
+//! No secret is needed or stored; Plexora keeps the refresh token and renews access itself.
 
 use crate::covers::base_title;
 use crate::export::ExportTrack;
@@ -17,7 +17,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-/// Plex Hub listens here for Spotify's answer after sign-in. The Spotify developer app must have
+/// Plexora listens here for Spotify's answer after sign-in. The Spotify developer app must have
 /// exactly this Redirect URI (see `redirect_uri`).
 pub const REDIRECT_PORT: u16 = 43827;
 const SCOPES: &str = "playlist-modify-private playlist-modify-public";
@@ -95,7 +95,7 @@ fn pkce_challenge(verifier: &str) -> String {
 }
 
 /// Wait (up to five minutes) for the browser to come back to the redirect address after the user
-/// approves Plex Hub on Spotify; answers it with a short page and returns the address it asked for.
+/// approves Plexora on Spotify; answers it with a short page and returns the address it asked for.
 fn wait_for_redirect(listener: &TcpListener, cancelled: impl Fn() -> bool) -> Result<reqwest::Url> {
     let deadline = Instant::now() + Duration::from_secs(300);
     loop {
@@ -126,12 +126,12 @@ fn wait_for_redirect(listener: &TcpListener, cancelled: impl Fn() -> bool) -> Re
         }
         let ok = url.query_pairs().any(|(k, _)| k == "code");
         let text = if ok {
-            "Plex Hub is connected to Spotify. You can close this tab."
+            "Plexora is connected to Spotify. You can close this tab."
         } else {
-            "The Spotify sign-in didn't finish. Close this tab and try again in Plex Hub."
+            "The Spotify sign-in didn't finish. Close this tab and try again in Plexora."
         };
         let html = format!(
-            "<!doctype html><meta charset=utf-8><title>Plex Hub</title><body style=\"margin:0;height:100vh;display:grid;place-items:center;background:#0b0b0c;color:#f5f5f7;font:16px system-ui\"><p>{text}</p>"
+            "<!doctype html><meta charset=utf-8><title>Plexora</title><body style=\"margin:0;height:100vh;display:grid;place-items:center;background:#0b0b0c;color:#f5f5f7;font:16px system-ui\"><p>{text}</p>"
         );
         let _ = stream.write_all(
             format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len()).as_bytes(),
@@ -238,7 +238,7 @@ impl Core {
         }
         let _job = self.begin_job("Waiting for Spotify sign-in")?;
         let listener = TcpListener::bind(("127.0.0.1", REDIRECT_PORT)).with_context(|| {
-            format!("Port {REDIRECT_PORT} is in use by another program, so Spotify can't send the sign-in back to Plex Hub. Close that program and try again.")
+            format!("Port {REDIRECT_PORT} is in use by another program, so Spotify can't send the sign-in back to Plexora. Close that program and try again.")
         })?;
         listener.set_nonblocking(true)?;
         let verifier = random_string(64)?;
@@ -252,14 +252,14 @@ impl Core {
             .append_pair("code_challenge", &pkce_challenge(&verifier))
             .append_pair("scope", SCOPES)
             .append_pair("state", &state);
-        progress(emit, "spotifyauth", "Approve Plex Hub in your browser", 0, 0, "");
+        progress(emit, "spotifyauth", "Approve Plexora in your browser", 0, 0, "");
         util::open_url(auth.as_str())?;
         let back = wait_for_redirect(&listener, || self.cancelled())?;
         drop(listener);
         let q: HashMap<String, String> = back.query_pairs().into_owned().collect();
         if let Some(err) = q.get("error") {
             if err == "access_denied" {
-                bail!("Plex Hub wasn't allowed on Spotify.");
+                bail!("Plexora wasn't allowed on Spotify.");
             }
             bail!("The Spotify sign-in failed: {err}");
         }
@@ -328,7 +328,7 @@ impl Core {
         }
         let st = self.settings().spotify;
         if st.refresh_token.is_empty() || st.client_id.trim().is_empty() {
-            bail!("Connect Plex Hub to Spotify first (Settings or a playlist's Export menu).");
+            bail!("Connect Plexora to Spotify first (Settings or a playlist's Export menu).");
         }
         let tok = self
             .spotify_token_request(&[("grant_type", "refresh_token"), ("refresh_token", &st.refresh_token), ("client_id", st.client_id.trim())])
@@ -458,7 +458,7 @@ impl Core {
             Method::POST,
             "/me/playlists",
             &[],
-            Some(&json!({ "name": name, "description": "Copied from Plex with Plex Hub", "public": false })),
+            Some(&json!({ "name": name, "description": "Copied from Plex with Plexora", "public": false })),
         )?;
         let id = pl["id"].as_str().context("Spotify didn't return the new playlist")?.to_string();
         r.url = pl["external_urls"]["spotify"].as_str().unwrap_or("").to_string();
