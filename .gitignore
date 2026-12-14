@@ -5,3 +5,6 @@
 /dist
 # The release signing key and its password: never commit these.
 /signing
+
+# Build logs.
+/*.log
