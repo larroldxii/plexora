@@ -823,7 +823,11 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .pl-notes:empty { display: none; }
 .pl-hint { margin: 0 0 0 8px; color: #ffffff80; font-size: 13px; }
 .pl-notes .note { margin-top: 10px; }
-.pl-songs { margin-top: 22px; padding: 6px 2px 6px 4px; border-radius: 22px; background: var(--plg); border: 1px solid var(--plg-line); transition: background .3s, border-color .3s; }
+.pl-songs { margin-top: 22px; }
+/* The song list of an album's, artist's and playlist's page on a glass panel, in the glass colour
+   (--plg, --plg-line: plGlassVars; the page's own colour where they're not set). Customize › the
+   Album, artist and playlist pages › Glass behind the songs (CUSTOM.songsGlass). */
+.songs-glass .ar-songs { padding: 6px 2px 6px 4px; border-radius: 22px; background: var(--plg, hsl(var(--ar-h) var(--ar-s) 62% / .13)); border: 1px solid var(--plg-line, hsl(var(--ar-h) var(--ar-s) 82% / .17)); transition: background .3s, border-color .3s; }
 .pl-notes:not(:empty) + .pl-songs { margin-top: 14px; }
 .pl-songs:empty { display: none; }
 .ar-song.pl-song { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 0 0 0 6px; border-radius: 14px; }

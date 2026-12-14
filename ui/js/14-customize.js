@@ -132,11 +132,13 @@ function drawCustomize() {
     ${grp('Library page', 'The banner and the tiles on the Library page, top to bottom. On the page itself, hold a tile and drag it to move it, or hold it and let go to give it a picture of your own.', `
       <div class="prow"><span class="k">Banner</span><div><label class="check"><input type="checkbox" id="cuLibHero" ${c.libHero ? 'checked' : ''}> Show the banner (how many songs you have)</label></div></div>
       <div class="cu-list">${libRows}</div>`)}
-    ${grp('Playlist page', 'What\'s behind a playlist, and the colour of its glass buttons and song list. On a playlist, ⋮ › Background and glass changes them while you see it.', `
+    ${grp('Album, artist and playlist pages', 'What\'s behind a playlist, the glass panel behind the songs, and the colour of the glass. On a playlist, ⋮ › Background and glass changes them while you see it.', `
       <div class="prow"><span class="k">Background</span><div>${seg('plBg', PL_BGS, c.plBg)}
         <div class="hint">Blurred top: the playlist's cover, blurred, behind its name, fading into the page. Blurred page: behind the whole page, staying as you scroll. Colour fade: a colour from the cover, fading down. Plain: none.</div></div></div>
+      <div class="prow"><span class="k">Song list</span><div><label class="check"><input type="checkbox" id="cuSongsGlass" ${c.songsGlass ? 'checked' : ''}> Glass panel behind the songs</label>
+        <div class="hint">On an album's, an artist's and a playlist's page. Off: the songs sit straight on the page.</div></div></div>
       <div class="prow"><span class="k">Glass</span><div>${plGlassSwatches('linear-gradient(135deg, #5b7bd5, #b15bd5 50%, #d5a15b)')}
-        <div class="hint">Auto takes the colour of each playlist's cover. Clear and Dark are white and black glass.</div></div></div>`)}
+        <div class="hint">Auto takes the colour of each cover (or artist's photo). Clear and Dark are white and black glass.</div></div></div>`)}
     ${grp('Library', 'How albums show, and where the app opens.', `
       <div class="prow"><span class="k">Album covers</span><div>${seg('covers', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], c.covers)}</div></div>
       <div class="prow"><label for="cuStart">Start page</label><div class="ctl"><select id="cuStart">${[['home', 'Home'], ['library', 'Library'], ['albums', 'Albums'], ['artists', 'Artists'], ['tracks', 'Tracks'], ['plex', 'Plex']].map(([v, l]) => `<option value="${v}" ${c.start === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>`)}`;
@@ -200,6 +202,7 @@ function drawCustomize() {
     else if (t.id === 'cuBanner') setCustom((x) => { x.banner = t.checked; }, '#cuBanner');
     else if (t.id === 'cuBanH') setCustom((x) => { x.bannerH = +t.value; }, '#cuBanH');
     else if (t.id === 'cuLibHero') setCustom((x) => { x.libHero = t.checked; }, '#cuLibHero');
+    else if (t.id === 'cuSongsGlass') setCustom((x) => { x.songsGlass = t.checked; }, '#cuSongsGlass');
     else if (t.dataset.libItem) setCustom((x) => { x.lib.find((s) => s.id === t.dataset.libItem).on = t.checked; }, `[data-lib-item="${t.dataset.libItem}"]`);
     else if (t.id === 'cuBanImgIn' || t.id === 'cuBanVidIn') {
       const file = t.files?.[0];

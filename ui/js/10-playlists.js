@@ -44,7 +44,8 @@ function plLookPanel() {
     <div class="pl-look-row"><span class="k">Background</span>
       <div class="seg" role="group">${PL_BGS.map(([v, l]) => `<button class="${CUSTOM.plBg === v ? 'on' : ''}" data-plbg="${v}" aria-pressed="${CUSTOM.plBg === v}">${l}</button>`).join('')}</div></div>
     <div class="pl-look-row"><span class="k">Glass</span>${plGlassSwatches('hsl(var(--ar-h) var(--ar-s) 40%)')}</div>
-    <p class="hint">For every playlist. It's also in Customize › Playlist page.</p>`;
+    <div class="pl-look-row"><label class="check"><input type="checkbox" data-songs-glass ${CUSTOM.songsGlass ? 'checked' : ''}> Glass panel behind the songs</label></div>
+    <p class="hint">For every playlist (the song panel and its colour for albums and artists too). It's also in Customize › Album, artist and playlist pages.</p>`;
   const m = modal('Background and glass', draw(), '<button class="btn primary" data-close>Done</button>');
   m.classList.add('np-colpanel', 'pl-lookpanel');
   S.modal[0].classList.add('clear'); // no dark scrim: the page shows behind
@@ -58,7 +59,10 @@ function plLookPanel() {
   };
   // Any colour: shows while it's dragged, kept when let go.
   body.oninput = (e) => { if (e.target.matches('[data-plglass-any]') && $('#plPage')) $('#plPage').style.cssText = plGlassVars(e.target.value.toLowerCase()); };
-  body.onchange = (e) => { if (e.target.matches('[data-plglass-any]')) set((x) => { x.plGlass = e.target.value.toLowerCase(); }); };
+  body.onchange = (e) => {
+    if (e.target.matches('[data-plglass-any]')) set((x) => { x.plGlass = e.target.value.toLowerCase(); });
+    if (e.target.matches('[data-songs-glass]')) set((x) => { x.songsGlass = e.target.checked; });
+  };
 }
 // ⋮ › Edit description: kept in Plex (its "summary"), so Plex's own apps show it too.
 function describePlaylist(p) {

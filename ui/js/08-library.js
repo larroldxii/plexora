@@ -643,6 +643,7 @@ function viewArtist(name) {
     <h2 class="ar-h">Albums</h2>
     <div id="selbar"></div>
     <div class="albums" id="albumGrid"></div>`;
+  $('#arSongs').style.cssText = plGlassVars(); // its glass panel's colour (CUSTOM.songsGlass)
   // The top bar floats over the photo, and turns solid (with the artist's name) once the big name
   // has scrolled under it.
   S.onScroll = () => {

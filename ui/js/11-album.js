@@ -56,6 +56,7 @@ function viewAlbum(id) {
     <div class="ar-songs al-songs" id="alSongs">${'<div class="ar-song al-song wait"><span class="n"></span><span class="ar-st"><b></b></span></div>'.repeat(Math.max(1, Math.min(a.tracks || 6, 12)))}</div>
     <div class="al-foot" id="alFoot"></div>
     ${more.length ? `<h2 class="ar-h">More by ${esc(a.artist)}</h2><div id="selbar"></div><div class="albums" id="albumGrid"></div>` : ''}`;
+  $('#alSongs').style.cssText = plGlassVars(); // its glass panel's colour (CUSTOM.songsGlass)
   // As on an artist's page: the top bar floats over the backdrop, and turns solid (with the
   // album's title) once the big title has scrolled under it.
   S.onScroll = () => {

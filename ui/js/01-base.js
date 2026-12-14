@@ -85,6 +85,8 @@ const CUSTOM_DEFAULTS = {
   // 'clear', 'dark' or a #rrggbb colour.
   plBg: 'blur',
   plGlass: 'art',
+  // A glass panel (in the plGlass colour) behind the song list of an album's, artist's and playlist's page.
+  songsGlass: true,
 };
 const CUSTOM_CHOICES = { base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
@@ -120,6 +122,7 @@ function loadCustom() {
   for (const id of ['downloads', 'friends']) if (Array.isArray(saved.bar) && !saved.bar.some((x) => x?.id === id)) c.bar.find((x) => x.id === id).on = true;
   c.lib = merge(saved.lib, d.lib, (x) => typeof x.on === 'boolean');
   if (typeof saved.libHero === 'boolean') c.libHero = saved.libHero;
+  if (typeof saved.songsGlass === 'boolean') c.songsGlass = saved.songsGlass;
   if (['art', 'clear', 'dark'].includes(saved.plGlass) || /^#[0-9a-f]{6}$/i.test(saved.plGlass || '')) c.plGlass = saved.plGlass.toLowerCase();
   c.nav = Array.isArray(saved.nav) ? saved.nav.filter((x) => typeof x === 'string') : [];
   return c;
@@ -183,6 +186,7 @@ function applyCustom() {
   r.classList.remove('glass', 'glass-black', 'glass-clear');
   if (CUSTOM.glass !== 'off') r.classList.add('glass', `glass-${CUSTOM.glass}`);
   r.classList.toggle('nav-bar', CUSTOM.navStyle === 'bar');
+  r.classList.toggle('songs-glass', CUSTOM.songsGlass);
   r.classList.toggle('lib-list', CUSTOM.libView === 'list');
   r.classList.toggle('play-plain', CUSTOM.playBtn === 'plain');
   r.classList.toggle('bars-soft', CUSTOM.barShape === 'soft');
