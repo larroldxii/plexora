@@ -1,5 +1,5 @@
-//! Is there a newer Plexora? The finished installers are published, without the code, as
-//! releases of a public GitHub repository; this reads the newest one.
+//! Is there a newer Plexora? The finished installers are published as releases of Plexora's own
+//! (public) GitHub repository; this reads the newest one.
 
 use crate::Core;
 use anyhow::{anyhow, Result};
@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 /// Where releases are published (tag "v0.3.73", with the APK and the Windows installer).
-pub const RELEASES: &str = "larroldxii/plexora-releases";
+pub const RELEASES: &str = "larroldxii/plexora";
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct UpdateInfo {

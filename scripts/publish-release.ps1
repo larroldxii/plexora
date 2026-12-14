@@ -1,6 +1,6 @@
-# Publishes the version in app/tauri.conf.json as a release of the public downloads repository
-# (larroldxii/plexora-releases), which Plexora checks for updates (core/src/update.rs). Only the
-# finished APK and Windows installer go there, never the code.
+# Publishes the version in app/tauri.conf.json as a release of Plexora's (public) repository
+# (larroldxii/plexora), which Plexora checks for updates (core/src/update.rs). The release holds
+# the finished APK and Windows installer.
 #
 # Build both first (scripts\build-android.ps1 and cargo tauri build), then:
 #   powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1 -Notes "What's new"
@@ -8,7 +8,7 @@ param([string]$Notes = "")
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
-$repo = "larroldxii/plexora-releases"
+$repo = "larroldxii/plexora"
 $gh = "C:\Program Files\GitHub CLI\gh.exe"
 
 $ver = (Get-Content (Join-Path $root "app\tauri.conf.json") -Raw | ConvertFrom-Json).version

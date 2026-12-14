@@ -4,7 +4,7 @@
 #   3. runs the core tests and the page check (tests/ui), and stops if either fails
 #   4. builds the Android app and the Windows installer
 #   5. commits and pushes the version change
-#   6. publishes both to larroldxii/plexora-releases, where the apps look for updates
+#   6. publishes both as a release of larroldxii/plexora, where the apps look for updates
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.3.75 -Notes "What's new"
 #
