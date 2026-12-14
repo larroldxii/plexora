@@ -1576,13 +1576,12 @@ body.hb-on:not(.hb-solid) .topbar .hb-tool { color: #fff; filter: drop-shadow(0 
 .hb-sub { display: flex; align-items: center; gap: 7px; font-size: 13px; color: #ffffffd9; }
 .hb-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 3px rgb(61 220 132 / .25); }
 .hb-dot.slow { background: #f5b700; box-shadow: 0 0 0 3px rgb(245 183 0 / .25); }
-.hb-stats { display: flex; gap: 8px; margin: 0 calc(-1 * var(--hb-pad)); padding: 0 var(--hb-pad); overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
-.hb-stats::-webkit-scrollbar { display: none; }
-.hb-stat { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 999px; cursor: pointer; font-size: 13px; font-weight: 600; color: #fff;
-  background: rgb(0 0 0 / .42); border: 1px solid rgb(255 255 255 / .18); -webkit-tap-highlight-color: transparent; }
+/* The library's size on Home's banner: labels, not buttons. They wrap onto a second line rather
+   than sliding sideways, so none is ever cut off. */
+.hb-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.hb-stat { box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; white-space: nowrap;
+  background: rgb(0 0 0 / .42); border: 1px solid rgb(255 255 255 / .18); }
 .hb-stat svg.i { width: 16px; height: 16px; }
-@media (hover: hover) { .hb-stat:hover { background: rgb(0 0 0 / .58); } }
-.hb-stat:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 /* Search: songs as rows (cover, title, artist and album, length). */
 .sr-songs { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
 .sr-song { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 6px 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; }

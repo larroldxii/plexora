@@ -398,7 +398,7 @@ function homeMeHtml() {
       <div class="hb-who"><div class="hb-k">${greeting()}</div><h2 class="hb-name ellipsis">${esc(meName())}</h2>
         ${server ? `<div class="hb-sub ellipsis">${S.source === 'plex' ? `<i class="hb-dot ${plex.server_via === 'relay' ? 'slow' : ''}"></i>` : ''}${esc(server)}${via ? ` • ${via}` : ''}</div>` : ''}</div>
     </div>
-    <div class="hb-stats">${homeStats().map(([icon, label, route]) => `<button class="hb-stat" data-route="${esc(route)}">${ic(icon)}${esc(label)}</button>`).join('')}</div>`;
+    <div class="hb-stats">${homeStats().map(([icon, label]) => `<span class="hb-stat">${ic(icon)}${esc(label)}</span>`).join('')}</div>`;
 }
 // Redraws just you on the banner (the account or picture arrived or changed).
 function homeMe() {
