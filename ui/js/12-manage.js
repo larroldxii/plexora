@@ -551,7 +551,7 @@ function drawReport() {
   if (r.unreadable.length) html += grp('Unreadable files', "These couldn't be opened. They may be damaged or in a format without tag support.",
     `<div class="list">${r.unreadable.map((p) => `<div class="li small">${esc(relToLib(p))}</div>`).join('')}</div>`);
   view().innerHTML = html;
-  $$('[data-album]').forEach((li) => (li.onclick = () => openAlbum(li.dataset.album)));
+  $$('[data-album]').forEach((li) => (li.onclick = () => editAlbum(li.dataset.album)));
   $('#clFolder').onclick = async () => {
     const res = await runJob('folderart', () => call('write_folder_art', { ids: [], overwrite: false })).catch(() => null);
     if (res) toast(`folder.jpg written for ${plural(res.written, 'album')}${res.no_art ? `; ${res.no_art} have no cover` : ''}${res.failed.length ? `; ${res.failed.length} failed` : ''}.`, res.failed.length ? 'warn' : 'ok', 7000);

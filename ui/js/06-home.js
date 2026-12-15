@@ -5,6 +5,7 @@ async function loadAlbums() {
   S.source = await invoke('library_source').catch(() => 'none');
   S.albums = S.source === 'none' ? [] : await call('library_albums', {}, { quiet: true }).catch(() => []);
   S.albumById = new Map(S.albums.map((a) => [a.id, a]));
+  S.albumByDir = null; // (made again when it's needed: albumIdOf)
   for (const id of [...S.sel]) if (!S.albumById.has(id)) S.sel.delete(id);
   S.tracks = null;
 }
@@ -772,7 +773,7 @@ const HS_DATA = {
     const seen = new Set();
     const out = [];
     for (const { t } of histEntries()) {
-      const id = t.album_key ? `plex:${t.album_key}` : '';
+      const id = albumIdOf(t);
       const a = id && !seen.has(id) && S.albumById.get(id);
       if (!a) continue;
       seen.add(id);
@@ -1026,7 +1027,7 @@ async function hsSongMenu(id, i, anchor, x, y) {
     if (p) enqueue(p, next);
     else playAlbum(t.album_id, next ? 'next' : 'queue', { onlyPath: t.path });
   };
-  const album = t.album_id || (t.album_key ? `plex:${t.album_key}` : '');
+  const album = albumIdOf(t);
   const a = album && S.albumById.get(album);
   const items = [
     { icon: 'play', label: 'Play', run: () => hsPlaySongs(list, i) },

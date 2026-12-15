@@ -238,8 +238,8 @@ function trMenu(i, anchor, x, y, row) {
     ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
     '-',
     ...(isPlexId(t.album_id) ? [] : [
-      { icon: 'edit', label: 'Edit album tags', run: () => openAlbum(t.album_id) },
-      { icon: 'globe', label: 'Find album on MusicBrainz', run: () => openAlbum(t.album_id, { mb: true }) },
+      { icon: 'edit', label: 'Edit album tags', run: () => editAlbum(t.album_id) },
+      { icon: 'globe', label: 'Find album on MusicBrainz', run: () => editAlbum(t.album_id, { mb: true }) },
       '-',
       { icon: 'device', label: 'Put album on a device…', run: () => selAction('device', [t.album_id]) },
     ]),

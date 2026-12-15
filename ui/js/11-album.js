@@ -3,8 +3,10 @@
 /* =====================================================================
    ALBUM EDITOR
    ===================================================================== */
-async function openAlbum(id, opts = {}) {
-  if (isPlexId(id)) { go(`album:${id}`); return; }
+// An album's page: its songs, to play.
+const openAlbum = (id) => go(`album:${id}`);
+// Its files' tags and cover, for an album of the library folder (Edit tags; Cleanup's lists).
+async function editAlbum(id, opts = {}) {
   let d;
   try { d = await call('library_album', { id }); } catch { return; }
   const art = await invoke('album_art', { id, size: 400 }).catch(() => null);
@@ -15,21 +17,41 @@ async function openAlbum(id, opts = {}) {
     onSaved: async () => {
       S.art.delete(id);
       await loadAlbums();
+      if (S.route === `album:${id}`) { go(S.route, false); return; } // its page, with the new tags (and the editor closed)
       if (S.route === 'albums' || S.route.startsWith('artist:')) renderGrid();
-      if (S.albumById.has(id)) openAlbum(id); else closeDrawer();
+      if (S.albumById.has(id)) editAlbum(id); else closeDrawer();
     },
   };
   openEditor(ctx);
   if (opts.mb) openMB(ctx);
 }
 
-/* An album's page, laid out like an artist's (viewArtist): its cover on a backdrop in its colour
-   (or the colour picked for it in the full-screen player), the title and artist, Shuffle and Play,
-   Plex's review of it, then its songs (under a heading per disc when there are several), when it
-   came out and on what label, and the artist's other albums. Albums of the library browsed in
-   Plex; an album of the library folder (Windows) opens in the tag editor instead (openAlbum). */
+/* An album's page: its cover, title and artist, Shuffle and Play, Plex's review of it, then its songs
+   (under a heading per disc when there are several), when it came out and on what label, and the
+   artist's other albums. On Android it's laid out like an artist's (viewArtist), on a backdrop in its
+   colour (or the colour picked for it in the full-screen player); on Windows like a playlist's
+   (viewPlaylist), with each song's artist, stars and format.
+   An album of the library folder (Windows) shows its files straight away, and Plex's side of each
+   (what plays, and its stars) as soon as Plex has answered; its tags are edited from here. */
+// The folder album's songs: its files, as songs the player knows, with nothing to play yet.
+const localSongs = (d) => d.tracks.map((t) => ({
+  key: '', title: t.title || t.file.replace(/\.[^.]+$/, ''), artist: t.artist || t.album_artist || d.album.artist, album: t.album || d.album.album,
+  track: t.track, disc: t.disc, duration: t.duration, codec: t.codec, sample_rate: t.sample_rate, bit_depth: t.bit_depth, bitrate: t.bitrate,
+  local_path: t.path, in_library: true,
+}));
+// The same songs with Plex's side of each, matched by file (by its name alone where Plex's folder
+// isn't mapped to this one: `list` is this album's anyway).
+const fileName = (p) => pathKey(p).split('/').pop();
+function withPlex(songs, list) {
+  const by = new Map(list.flatMap((t) => [[fileName(t.local_path || t.server_path), t]]));
+  for (const t of list) by.set(pathKey(t.local_path), t);
+  return songs.map((t) => { const p = by.get(pathKey(t.local_path)) || by.get(fileName(t.local_path)); return p ? { ...p, sample_rate: p.sample_rate || t.sample_rate, bit_depth: p.bit_depth || t.bit_depth, bitrate: p.bitrate || t.bitrate, track: t.track || p.track, disc: t.disc || p.disc } : t; });
+}
+const playable = (t) => !!(t.stream_url || t.transcode_url);
 const ALBUM_INFO = new Map(); // album id -> what Plex said about it (plex_album_info), this session
 function viewAlbum(id) {
+  const local = !isPlexId(id);
+  const asPl = !IS_ANDROID; // laid out like a playlist's page
   const a = { ...(S.albumById.get(id) || { id, album: 'Album', artist: '', year: 0, genre: '', tracks: 0 }) };
   const small = S.art.get(id);
   topbar({ icon: 'album', art: small || '', parent: a.artist || 'Albums', title: a.album, actions: arTopActions() });
@@ -37,7 +59,36 @@ function viewAlbum(id) {
   const others = () => S.albums.filter((x) => x.artist === a.artist && x.id !== id)
     .sort((x, y) => (y.year || 0) - (x.year || 0) || x.album.localeCompare(y.album));
   const more = a.artist ? others() : [];
-  view().innerHTML = `
+  const moreHtml = more.length ? `<h2 class="ar-h">More by ${esc(a.artist)}</h2><div id="selbar"></div><div class="albums" id="albumGrid"></div>` : '';
+  const waiting = Math.max(1, Math.min(a.tracks || 6, 12));
+  if (asPl) {
+    view().innerHTML = `<div class="pl-page al-page" id="plPage" data-art="${a.has_art === false ? '' : '1'}">
+    <div class="pl-bg" aria-hidden="true">${small ? `<img class="pl-bg-img" src="${esc(small)}" alt="">` : ''}</div>
+    <section class="pl-head">
+      <div class="pl-art" id="alArt">${small ? `<img src="${esc(small)}" alt="">` : ic('album')}</div>
+      <div class="pl-info">
+        <div>
+          <p class="pl-kind">Album</p>
+          <h1 class="pl-name" id="alName">${esc(a.album)}</h1>
+          <button class="al-artist" id="alArtist" ${a.artist ? '' : 'hidden'}>${esc(a.artist)}</button>
+          <p class="pl-meta" id="alMeta"></p>
+        </div>
+        <div class="ar-bio" id="alBio" hidden><p></p><button class="ar-morebtn" id="alBioMore">More</button></div>
+      </div>
+    </section>
+    <div class="pl-btns">
+      <button class="pl-gbtn" id="alShuf" title="Shuffle" aria-label="Shuffle ${esc(a.album)}" disabled>${ic('shuffle')}</button>
+      <button class="ar-play pl-play" id="alPlay" aria-label="Play ${esc(a.album)}" disabled>${ic('play')}Play</button>
+      ${local ? `<button class="pl-gbtn" id="alEdit" title="Edit tags and cover" aria-label="Edit tags and cover">${ic('edit')}</button>` : ''}
+      <button class="pl-gbtn" id="alMore" title="More" aria-label="More" aria-haspopup="menu">${ic('moreV')}</button>
+    </div>
+    <div class="ar-songs pl-songs al-songs" id="alSongs">${'<div class="ar-song pl-song wait"><span class="n"></span><span class="ar-st"><b></b><small></small></span></div>'.repeat(waiting)}</div>
+    <div class="al-foot" id="alFoot"></div>
+    ${moreHtml}
+  </div>`;
+    plPlaceBtns();
+    plApplyLook();
+  } else view().innerHTML = `
     <div class="ar-bg" aria-hidden="true"></div>
     <section class="ar-hero al-hero">
       <div class="ar-art al-art" id="alArt">${small ? `<img src="${esc(small)}" alt="">` : ic('album')}</div>
@@ -53,14 +104,14 @@ function viewAlbum(id) {
         <div class="ar-bio" id="alBio" hidden><p></p><button class="ar-morebtn" id="alBioMore">More</button></div>
       </div>
     </section>
-    <div class="ar-songs al-songs" id="alSongs">${'<div class="ar-song al-song wait"><span class="n"></span><span class="ar-st"><b></b></span></div>'.repeat(Math.max(1, Math.min(a.tracks || 6, 12)))}</div>
+    <div class="ar-songs al-songs" id="alSongs">${'<div class="ar-song al-song wait"><span class="n"></span><span class="ar-st"><b></b></span></div>'.repeat(waiting)}</div>
     <div class="al-foot" id="alFoot"></div>
-    ${more.length ? `<h2 class="ar-h">More by ${esc(a.artist)}</h2><div id="selbar"></div><div class="albums" id="albumGrid"></div>` : ''}`;
-  $('#alSongs').style.cssText = plGlassVars(); // its glass panel's colour (CUSTOM.songsGlass)
+    ${moreHtml}`;
+  if (!asPl) $('#alSongs').style.cssText = plGlassVars(); // its glass panel's colour (CUSTOM.songsGlass)
   // As on an artist's page: the top bar floats over the backdrop, and turns solid (with the
   // album's title) once the big title has scrolled under it.
   S.onScroll = () => {
-    const n = $('.ar-name');
+    const n = $('#alName');
     if (n) document.body.classList.toggle('ar-solid', n.getBoundingClientRect().bottom < $('#topbar').getBoundingClientRect().bottom);
   };
   document.body.classList.add('ar-on');
@@ -74,7 +125,33 @@ function viewAlbum(id) {
 
   const here = () => S.route === `album:${id}` && $('#alSongs');
   let tracks = null;
-  bindArTop(() => shareWithFriend({ title: a.album, keys: async () => (tracks || await call('plex_album_tracks', { id })).map((t) => t.key) }));
+  // Plex's songs for this album: what plays. A folder album's page doesn't wait for them.
+  let plexErr = '';
+  const fromPlex = local ? (S.settings?.plex?.section_key ? invoke('plex_album_tracks', { id }).catch((e) => { plexErr = String(e); return []; }) : Promise.resolve([])) : call('plex_album_tracks', { id });
+  fromPlex.catch(() => {});
+  // The songs that play, once Plex has answered; null (and why) when there are none.
+  const ready = async () => {
+    const all = local ? withPlex(tracks || [], await fromPlex) : tracks;
+    const list = (all || []).filter(playable);
+    if (list.length) return list;
+    if (!needPlex()) toast(plexErr || `Plex doesn't have "${a.album}" yet. Try a Plex scan.`, 'warn', 8000);
+    return null;
+  };
+  const same = (x, y) => (x.key && x.key === y.key) || (!!x.local_path && fileName(x.local_path) === fileName(y.local_path));
+  const playFrom = async (i, shuffle = false) => {
+    const list = await ready();
+    if (!list) return;
+    const at = i < 0 ? 0 : list.findIndex((t) => same(t, tracks[i]));
+    if (at < 0) { toast(`Plex doesn't have "${tracks[i].title}" yet. Try a Plex scan.`, 'warn', 8000); return; }
+    playTracks(list, at, shuffle);
+  };
+  const addAll = async (next) => { const list = await ready(); if (list) enqueue(list.map((t) => ({ ...t })), next); };
+  const addOne = async (i, next) => {
+    const list = await ready();
+    const t = list?.find((x) => same(x, tracks[i]));
+    if (t) enqueue([{ ...t }], next); else if (list) toast(`Plex doesn't have "${tracks[i].title}" yet. Try a Plex scan.`, 'warn', 8000);
+  };
+  bindArTop(() => shareWithFriend({ title: a.album, keys: async () => (local ? await fromPlex : tracks || await fromPlex).map((t) => t.key) }));
   let info = ALBUM_INFO.get(id) || null;
   const meta = () => {
     const genre = info?.genres?.slice(0, 2).join(', ') || a.genre;
@@ -92,7 +169,7 @@ function viewAlbum(id) {
     document.documentElement.style.setProperty('--ar-s', `${Math.min(s, 55)}%`);
   };
   document.documentElement.style.setProperty('--ar-s', '0%');
-  const pick = NP_PICK.get(`k:${id.slice(5)}`);
+  let pick = local ? '' : NP_PICK.get(`k:${id.slice(5)}`);
   const colourFrom = (url) => {
     if (pick || !url) return;
     const f = npFound(url, (found) => { if (here() && found && !found.failed) tint(found.auto); });
@@ -105,7 +182,10 @@ function viewAlbum(id) {
     const img = new Image();
     img.onload = () => { const box = $('#alArt'); if (here() && box) box.innerHTML = `<img src="${esc(url)}" alt="">`; };
     img.src = url;
+    backdrop(url);
   };
+  // Like a playlist's page: the cover, blurred, behind the top.
+  const backdrop = (url) => { const bg = $('#plPage .pl-bg'); if (bg && url && !bg.firstElementChild) bg.innerHTML = `<img class="pl-bg-img" src="${esc(url)}" alt="">`; };
   // The small cover also goes in the top bar's tile (shown once it turns solid).
   const tile = (url) => {
     const el = $('#topbar .crumb .tile');
@@ -135,17 +215,18 @@ function viewAlbum(id) {
     const when = d && !Number.isNaN(+d) ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
     $('#alFoot').innerHTML = [when && `Released ${esc(when)}`, info?.studio && esc(info.studio)].filter(Boolean).join('<br>');
   };
+  const readInfo = (plexId) => invoke('plex_album_info', { id: plexId }).then((x) => { info = x; ALBUM_INFO.set(id, x); fillInfo(); }).catch(() => {});
   if (info) fillInfo();
-  else invoke('plex_album_info', { id }).then((x) => { info = x; ALBUM_INFO.set(id, x); fillInfo(); }).catch(() => {});
+  else if (!local) readInfo(id);
 
   const menuAt = (anchor, x, y, items) => (anchor ? npMenuAt(anchor, items) : contextMenu(x, y, items));
   const songMenu = (i, anchor, x, y) => {
     const t = tracks[i];
     menuAt(anchor, x, y, [
-      { icon: 'play', label: 'Play from here', run: () => playTracks(tracks, i, false) },
-      { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
-      { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
-      { icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.al-song[data-i="${i}"]`), t) },
+      { icon: 'play', label: 'Play from here', run: () => playFrom(i) },
+      { icon: 'next', label: 'Play next', run: () => addOne(i, true) },
+      { icon: 'queue', label: 'Add to queue', run: () => addOne(i, false) },
+      ...(t.key ? [{ icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.ar-song[data-i="${i}"]`, $('#alSongs')), t) }] : []),
       ...(canShare(t) ? [{ icon: 'share', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
     ]);
   };
@@ -153,21 +234,30 @@ function viewAlbum(id) {
     const b = e.currentTarget;
     npMenuAt(b, [
       ...(tracks?.length ? [
-        { icon: 'next', label: 'Play next', run: () => enqueue(tracks.map((t) => ({ ...t })), true) },
-        { icon: 'queue', label: 'Add to queue', run: () => enqueue(tracks.map((t) => ({ ...t }))) },
+        { icon: 'next', label: 'Play next', run: () => addAll(true) },
+        { icon: 'queue', label: 'Add to queue', run: () => addAll(false) },
         '-',
       ] : []),
       { icon: 'playlist', label: 'New Plex playlist…', run: () => selAction('playlist', [id]) },
       pinItem({ t: 'album', id, name: a.album, sub: a.artist }),
       ...(a.artist ? [{ icon: 'artist', label: 'Go to artist', run: () => go(`artist:${a.artist}`) }] : []),
+      ...(local ? ['-',
+        { icon: 'edit', label: 'Edit tags and cover', run: () => editAlbum(id) },
+        { icon: 'globe', label: 'Find on MusicBrainz', run: () => editAlbum(id, { mb: true }) },
+        { icon: 'image', label: 'Write folder.jpg', run: () => selAction('folderjpg', [id]) },
+        { icon: 'device', label: 'Put on a device…', run: () => selAction('device', [id]) },
+        ...(a.dir ? [{ icon: 'folder', label: 'Open folder', run: () => invoke('open_path', { path: a.dir }) }] : []),
+      ] : []),
+      ...(asPl ? ['-', { icon: 'palette', label: 'Background and glass…', hint: 'For every album and playlist', run: plLookPanel }] : []),
     ]);
   };
+  if ($('#alEdit')) $('#alEdit').onclick = () => editAlbum(id);
 
-  call('plex_album_tracks', { id }).then((list) => {
+  const draw = (list) => {
     if (!here()) return;
     tracks = list;
     // An album that isn't in the library list (opened from a song): its title and artist from Plex.
-    if (!S.albumById.has(id) && list[0]) {
+    if (!local && !S.albumById.has(id) && list[0]) {
       a.album = list[0].album || a.album;
       a.artist = a.artist || list[0].artist;
       $('#alName').textContent = a.album;
@@ -183,33 +273,54 @@ function viewAlbum(id) {
     let disc = null;
     $('#alSongs').innerHTML = list.map((t, i) => {
       const head = discs && (t.disc || 1) !== disc ? `<div class="al-disc">Disc ${(disc = t.disc || 1)}</div>` : '';
+      if (asPl) {
+        return `${head}<div class="ar-song pl-song" data-i="${i}" data-key="${esc(t.key)}" tabindex="0">
+        <span class="n">${t.track || i + 1}</span>
+        <span class="ar-st"><b>${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist || a.artist)}</span>${stars && t.key && ratingOf(t) ? starsHtml(t.key, ratingOf(t), true) : ''}</small></span>
+        <span class="ar-al">${esc(fmtFormat(t))}</span>
+        <span class="d">${fmtDur(t.duration)}</span>
+        <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
+      }
       return `${head}<div class="ar-song al-song" data-i="${i}" data-key="${esc(t.key)}" tabindex="0">
         <span class="n">${t.track || i + 1}</span>
         <span class="ar-st"><b>${esc(t.title)}</b>${t.artist && t.artist !== a.artist ? `<small>${esc(t.artist)}</small>` : ''}</span>
         ${stars && t.key ? `<span class="al-stars">${starsHtml(t.key, ratingOf(t), true)}</span>` : ''}
         <span class="d">${fmtDur(t.duration)}</span>
         <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
-    }).join('') || '<p class="muted">Plex has no songs on this album.</p>';
+    }).join('') || `<p class="muted">${local ? 'There are no songs in this folder.' : 'Plex has no songs on this album.'}</p>`;
     const play = $('#alPlay'), shuf = $('#alShuf');
     play.disabled = shuf.disabled = !list.length;
-    play.onclick = () => playTracks(list, 0, false);
-    shuf.onclick = () => playTracks(list, 0, true);
+    play.onclick = () => playFrom(-1);
+    shuf.onclick = () => playFrom(-1, true);
     const box = $('#alSongs');
     box.onclick = (e) => {
       if (e.target.closest('.stars')) return;
       const dots = e.target.closest('[data-more]');
       if (dots) { songMenu(+dots.dataset.more, dots); return; }
-      const row = e.target.closest('.al-song[data-i]');
-      if (row) playTracks(list, +row.dataset.i, false); // the album, from this song
+      const row = e.target.closest('.ar-song[data-i]');
+      if (row) playFrom(+row.dataset.i); // the album, from this song
     };
-    box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.i) playTracks(list, +e.target.dataset.i, false); };
+    box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.i) playFrom(+e.target.dataset.i); };
     box.oncontextmenu = (e) => {
-      const row = e.target.closest('.al-song[data-i]');
+      const row = e.target.closest('.ar-song[data-i]');
       if (!row) return;
       e.preventDefault();
       songMenu(+row.dataset.i, null, e.clientX, e.clientY);
     };
     markPlaying();
+  };
+  if (!local) { fromPlex.then(draw).catch(() => { if (here()) $('#alSongs').innerHTML = ''; }); return; }
+  call('library_album', { id }).then(async (d) => {
+    draw(localSongs(d));
+    const list = await fromPlex;
+    if (!here() || !list.length) return;
+    draw(withPlex(tracks, list));
+    // Plex's album: the colour picked for it in the full-screen player, its review and release date.
+    const own = tracks.find((t) => t.album_key);
+    if (!own) return;
+    pick = NP_PICK.get(npAlbumKey(own));
+    if (pick) tint(pick === 'black' ? [0, 0] : npFromHex(pick));
+    if (!info) readInfo(`plex:${own.album_key}`);
   }).catch(() => { if (here()) $('#alSongs').innerHTML = ''; });
 }
 

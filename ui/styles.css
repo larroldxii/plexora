@@ -760,6 +760,13 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .al-song .ar-st { flex: 1; }
 .al-song .d, .al-song .al-stars, .al-song .ar-dots { flex: none; }
 .al-song .stars[data-r="0"] { opacity: .45; }
+/* On Windows, laid out like a playlist's page: the track's number where a playlist has its cover. */
+.al-page .pl-song .n { flex: none; width: 44px; text-align: center; font-size: 15px; }
+.al-page .al-songs { margin-top: 26px; }
+.al-page .al-artist { display: inline-block; margin-top: 8px; }
+.al-page .al-artist[hidden] { display: none; }
+.al-page .pl-meta { margin-top: 4px; }
+.al-page .ar-bio { margin-top: 0; }
 .al-disc { margin: 20px 0 4px 8px; font-size: 12.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #ffffff8c; }
 .al-disc:first-child { margin-top: 0; }
 .al-foot { margin: 18px 0 0 8px; color: #ffffff80; font-size: 13px; line-height: 1.6; }

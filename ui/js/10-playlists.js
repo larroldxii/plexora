@@ -268,14 +268,14 @@ async function viewPlaylist(key) {
   const songMenu = (i, anchor, x, y) => {
     const t = tracks[i];
     if (!t) return;
-    const album = t.album_key ? `plex:${t.album_key}` : '';
+    const album = albumIdOf(t);
     const items = [
       { icon: 'play', label: 'Play from here', run: () => playTracks(tracks, i, false) },
       { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
       ...(offline ? [] : [{ icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.pl-song[data-i="${i}"]`, box), t) }]),
       ...(offline || !canShare(t) ? [] : [{ icon: 'share', label: 'Share with a friend…', run: () => shareSong(t) }]),
-      ...(album && S.albumById.has(album) ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
+      ...(album ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
       ...(editable ? ['-',
         { icon: 'up', label: 'Move to top', run: () => moveTo(i, 0) },
         { icon: 'down', label: 'Move to bottom', run: () => moveTo(i, tracks.length - 1) },

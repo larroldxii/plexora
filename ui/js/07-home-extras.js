@@ -313,14 +313,14 @@ async function viewMix(id) {
   $('#mxSave').onclick = () => mixSave(m, tracks);
   const songMenu = (k, anchor) => {
     const t = tracks[k];
-    const album = t.album_key ? `plex:${t.album_key}` : '';
+    const album = albumIdOf(t);
     npMenuAt(anchor, [
       { icon: 'play', label: 'Play', run: () => playTracks(tracks, k, false) },
       { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
       ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
       '-',
-      ...(album && S.albumById.has(album) ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
+      ...(album ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
       ...(t.artist ? [{ icon: 'artist', label: 'Go to artist', run: () => go(`artist:${t.artist}`) }] : []),
     ]);
   };
@@ -628,7 +628,7 @@ function viewStats() {
       const ar = e.target.closest('[data-artist]');
       if (ar) { go(`artist:${ar.dataset.artist}`); return; }
       const al = e.target.closest('[data-alkey]');
-      if (al) { const id = `plex:${al.dataset.alkey}`; if (S.albumById.has(id)) openAlbum(id); return; }
+      if (al) { if (al.dataset.alkey) openAlbum(`plex:${al.dataset.alkey}`); return; }
       const sg = e.target.closest('[data-song]');
       if (sg) statsPlay(songs.map((x) => x.p.key), +sg.dataset.song);
     };

@@ -112,7 +112,7 @@ function renderNow() {
   if (NW.tab === 'lyrics') lyrPaint();
 }
 // The song's album, if its page can be opened.
-const nwAlbum = (t) => [t.album_id, t.album_key && `plex:${t.album_key}`].find((id) => id && S.albumById.has(id)) || '';
+const nwAlbum = (t) => albumIdOf(t) || (t.album_key ? `plex:${t.album_key}` : '');
 function nwShow(tab) {
   NW.tab = tab;
   try { localStorage.setItem('mh-now-tab', tab); } catch { /* this session only */ }

@@ -1464,7 +1464,7 @@ function npMoreMenu(anchor) {
   const t = curTrack();
   if (!t) return;
   const sleep = !sleepOn() ? 'Off' : SLEEP.end ? 'At the end of this song' : `Pauses in ${fmtDur(sleepLeft())}`;
-  const album = t.album_key ? `plex:${t.album_key}` : '';
+  const album = albumIdOf(t) || (t.album_key ? `plex:${t.album_key}` : '');
   const placed = npPlaced('menu').map((id) => npMenuItem(id, t, anchor));
   npMenuAt(anchor, [
     ...(placed.length ? [...placed, '-'] : []),

@@ -440,6 +440,16 @@ const CHIPS = [['all', 'All'], ['lossless', 'Lossless'], ['hires', 'Hi-res'], ['
 // Plex's album list says nothing about formats or folder.jpg, so a Plex library only has these.
 const chips = () => (S.source === 'local' ? CHIPS : CHIPS.filter(([k]) => k === 'all' || k === 'noart'));
 const isPlexId = (id) => String(id).startsWith('plex:');
+// The album a song is on, in the library shown: Plex's album, or, with the library folder, the folder
+// its file is in. '' when the library doesn't have it.
+function albumIdOf(t) {
+  const has = (id) => (id && S.albumById.has(id) ? id : '');
+  const id = has(t.album_id) || has(t.album_key && `plex:${t.album_key}`);
+  if (id || S.source !== 'local' || !t.local_path) return id;
+  const rel = relToLib(t.local_path).replace(/\\/g, '/');
+  S.albumByDir ||= new Map(S.albums.map((a) => [pathKey(a.id), a.id]));
+  return S.albumByDir.get(pathKey(rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '/')) || '';
+}
 function filteredAlbums() {
   if (!chips().some(([k]) => k === S.chip)) S.chip = 'all';
   const q = S.q.trim().toLowerCase();
@@ -522,13 +532,15 @@ function albumMenu(x, y, id) {
     { icon: 'next', label: 'Play next', run: () => playAlbum(id, 'next') },
     { icon: 'queue', label: 'Add to queue', run: () => (many ? ids.forEach((i) => playAlbum(i, 'queue')) : playAlbum(id, 'queue')) },
     '-',
-    { icon: 'edit', label: many ? 'Edit first album' : 'Edit tags', run: () => openAlbum(id) },
-    { icon: 'globe', label: 'Find on MusicBrainz', run: () => openAlbum(id, { mb: true }) },
+    { icon: 'edit', label: many ? 'Edit first album' : 'Edit tags', run: () => editAlbum(id) },
+    { icon: 'globe', label: 'Find on MusicBrainz', run: () => editAlbum(id, { mb: true }) },
     { icon: 'image', label: many ? `Write folder.jpg for ${ids.length} albums` : 'Write folder.jpg', run: () => selAction('folderjpg', ids) },
     '-',
     { icon: 'device', label: many ? `Put ${ids.length} albums on a device…` : 'Put on a device…', run: () => selAction('device', ids) },
     { icon: 'playlist', label: 'New Plex playlist…', run: () => selAction('playlist', ids) },
+    ...(many ? [] : [pinItem({ t: 'album', id, name: a.album, sub: a.artist })]),
     '-',
+    { icon: 'album', label: 'Open album', run: () => openAlbum(id) },
     { icon: 'artist', label: 'Go to artist', run: () => go(`artist:${a.artist}`) },
     { icon: 'folder', label: 'Open folder', run: () => invoke('open_path', { path: a.dir }) },
   ]);
@@ -707,12 +719,12 @@ function viewArtist(name) {
       <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`).join('');
     const menu = (i, x, y) => {
       const t = a.top[i];
-      const album = t.album_key ? `plex:${t.album_key}` : '';
+      const album = albumIdOf(t);
       contextMenu(x, y, [
         { icon: 'play', label: 'Play', run: () => playTracks(a.top, i, false) },
         { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
         { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
-        ...(album && S.albumById.has(album) ? ['-', { icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
+        ...(album ? ['-', { icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
       ]);
     };
     box.onclick = (e) => {

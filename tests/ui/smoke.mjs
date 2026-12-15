@@ -36,6 +36,7 @@ const ANSWERS = {
   offline_state: { files: {}, playlists: [], size: 0, busy: '' }, plex_playlists: [], player_outputs: [],
   ffmpeg_status: { found: false }, plex_status: { signed_in: false }, remote_status: { linked: false }, spotify_status: { connected: false },
   plex_recent_albums: [], plex_history: [], plex_sessions: [], plex_friends: [], together_invites: [], cast_players: [],
+  library_album: { album: { id: 'Artist/Album', artist: 'Artist', album: 'Album' }, art_file: '', tracks: [1, 2].map((n) => ({ path: `C:\\Music\\Artist\\Album\\0${n}.flac`, file: `0${n}.flac`, title: `Song ${n}`, artist: 'Artist', album: 'Album', track: n, disc: 1, duration: 200, codec: 'flac', sample_rate: 44100, bit_depth: 16 })) },
   update_notes: 'Sample notes:\n- one\n- two',
   diagnostics:'Plexora 0.0.0-test\nRecent log (newest last):\n(nothing logged)',
   update_check: { current: '0.0.0-test', latest: '0.0.0-test', newer: false, notes: '', page_url: '', download_url: '' },
@@ -84,6 +85,24 @@ for (const name of ['desktop', 'wide', 'phone']) {
     const drawn = await page.evaluate(() => document.querySelector('#view')?.innerHTML.length || 0);
     if (!drawn) errs.push(`'${r}' drew nothing`);
     for (const e of errs.splice(before)) problems.push(`${name}, page '${r}': ${e}`);
+  }
+  // An album of the library folder opens on its page, with its songs, and Edit has the tag editor.
+  if (!phone) {
+    const before = errs.length;
+    await page.evaluate(() => {
+      const a = { id: 'Artist/Album', artist: 'Artist', album: 'Album', year: 2001, genre: '', tracks: 2, duration: 400, formats: ['FLAC'], has_art: false, dir: 'C:\\Music\\Artist\\Album', added: 1 };
+      S.source = 'local';
+      S.albums = [a];
+      S.albumById = new Map([[a.id, a]]);
+      openAlbum(a.id);
+    });
+    await page.waitForTimeout(300);
+    if (!(await page.evaluate(() => S.route === 'album:Artist/Album' && !S.drawer && document.querySelectorAll('#alSongs [data-i]').length === 2))) errs.push('its songs are not shown');
+    await page.click('#alEdit', { timeout: 5000 }).catch((e) => errs.push(e.message.split('\n')[0]));
+    await page.waitForTimeout(150);
+    if (!(await page.evaluate(() => !!document.querySelector('.drawer #edSave')))) errs.push('Edit does not open the tag editor');
+    await page.evaluate(() => { closeDrawer(); S.source = 'none'; S.albums = []; S.albumById = new Map(); });
+    for (const e of errs.splice(before)) problems.push(`${name}, a folder album: ${e}`);
   }
   // The wide layout: only in a wide window on Windows, and everything in Edit layout: the parts moved
   // and hidden, colours, undo, and a look saved, used, and there after a restart.
