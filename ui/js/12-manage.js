@@ -372,7 +372,7 @@ async function viewPlex() {
       <div class="panel">
         <div class="prow"><label for="pxSection">Plex library</label><div class="ctl"><select id="pxSection"><option>Loading…</option></select></div></div>
         <div class="prow desktop-only"><label for="pxSrv">Plex sees the folder as</label><div class="ctl"><input type="text" id="pxSrv" value="${esc(p.server_prefix)}" placeholder="/volume1/music"></div></div>
-        <div class="prow desktop-only"><label for="pxLoc">This PC sees it as</label><div class="ctl"><input type="text" id="pxLoc" value="${esc(p.local_prefix)}" placeholder="\\\\DS920\\music"><button class="btn" id="pxMapSave">Save</button></div></div>
+        <div class="prow desktop-only"><label for="pxLoc">This PC sees it as</label><div class="ctl"><input type="text" id="pxLoc" value="${esc(p.local_prefix)}" placeholder="${esc(S.settings?.library_path || '\\\\DS920\\music')}"><button class="btn" id="pxMapSave">Save</button></div></div>
         <div class="prow"><span class="k">Maintenance</span><div class="ctl"><button class="btn" id="pxScan">${ic('sync')}Scan library now</button><button class="btn" id="pxTrash">Empty trash</button></div></div>
       </div></div>
       <div class="group"><h3>Albums without artwork</h3><p class="desc">Albums Plex shows without a cover. Ask Plex to refresh them.</p>

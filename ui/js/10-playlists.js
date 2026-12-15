@@ -212,8 +212,9 @@ async function viewPlaylist(key) {
   // On a computer, songs are dragged to reorder them; on a phone, moved from their ⋮ menu (or a long-press).
   // (By touch, on the phone: hold a song, then drag it up or down; plTouchDrag.)
   const drag = editable && !NARROW() && !IS_ANDROID;
-  // Songs Plex has that the scanned library doesn't only matter for syncing to devices (Windows).
-  const local = S.source === 'local';
+  // Songs Plex has that the scanned library doesn't only matter for syncing to devices (Windows), so
+  // they're only pointed out when there is one.
+  const local = S.source === 'local' && (S.devices.length > 0 || Object.keys(S.settings?.devices || {}).length > 0);
   const box = $('#plSongs');
   const draw = () => {
     if (!stillHere()) return;

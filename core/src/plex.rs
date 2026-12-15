@@ -226,6 +226,13 @@ pub(crate) fn is_home_url(url: &str) -> bool {
             .is_some_and(home_ip)
 }
 
+/// This PC's side of the path mapping: the folder given on the Plex page, or, while that's empty
+/// (Plex was set up before a library folder was picked), the library folder.
+fn mapped_folder(st: &Settings) -> &str {
+    let given = st.plex.local_prefix.trim();
+    if given.is_empty() { st.library_path.trim() } else { given }
+}
+
 /// How an address reaches the server, judged from the address alone (for one picked by hand):
 /// "home", "relay" (Plex's relay listens on 8443 at a `plex.direct` name) or "outside".
 pub(crate) fn via_of(url: &str) -> &'static str {
@@ -862,13 +869,13 @@ impl Core {
 
     pub fn plex_to_local(&self, server_path: &str) -> String {
         let st = self.settings();
-        pathfmt::map_prefix(server_path, &st.plex.server_prefix, &st.plex.local_prefix)
+        pathfmt::map_prefix(server_path, &st.plex.server_prefix, mapped_folder(&st))
             .unwrap_or_else(|| server_path.to_string())
     }
 
     pub fn local_to_plex(&self, local_path: &str) -> Option<String> {
         let st = self.settings();
-        pathfmt::map_prefix(local_path, &st.plex.local_prefix, &st.plex.server_prefix)
+        pathfmt::map_prefix(local_path, mapped_folder(&st), &st.plex.server_prefix)
     }
 
     // ---------- library actions ----------
@@ -2030,6 +2037,27 @@ mod tests {
         remember_home(&mut s, "http://10.0.0.5:32400");
         remember_home(&mut s, "http://192.168.1.20:32400");
         assert_eq!(s.plex.home_urls, vec!["http://192.168.1.20:32400", "http://10.0.0.5:32400"]);
+    }
+
+    // Plex set up first and the library folder picked later: the mapping was filled in with only
+    // Plex's side of it.
+    #[test]
+    fn maps_plex_paths_to_a_library_folder_picked_after_plex() {
+        let dir = std::env::temp_dir().join(format!("plexhub-map-{}", std::process::id()));
+        let core = Core::open(dir.clone()).unwrap();
+        core.update_settings(|s| s.plex.server_prefix = "/data/Plex/Music/FLAC Library".into()).unwrap();
+        let song = "/data/Plex/Music/FLAC Library/Videoclub/Euphories/13 - SMS.flac";
+        // No folder yet: nothing to map to.
+        assert_eq!(core.plex_to_local(song), song);
+        core.update_settings(|s| s.library_path = r"P:\Music\FLAC Library".into()).unwrap();
+        let local = r"P:\Music\FLAC Library\Videoclub\Euphories\13 - SMS.flac";
+        assert_eq!(core.plex_to_local(song), local);
+        assert_eq!(core.local_to_plex(local).as_deref(), Some(song));
+        // A folder given on the Plex page comes first.
+        core.update_settings(|s| s.plex.local_prefix = r"\\NAS\Plex\Music\FLAC Library".into()).unwrap();
+        assert_eq!(core.plex_to_local(song), r"\\NAS\Plex\Music\FLAC Library\Videoclub\Euphories\13 - SMS.flac");
+        drop(core);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
