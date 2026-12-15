@@ -119,7 +119,9 @@ for (const name of ['desktop', 'wide', 'phone']) {
       await tap('[data-dkseg="side"] [data-v="right"]');
       await tap('[data-dkseg="player"] [data-v="top"]');
       await is('the parts did not move', () => ['dk-side-r', 'dk-panel-l', 'dk-top'].every((c) => document.documentElement.classList.contains(c)));
-      for (let i = 0; i < 3; i++) await tap('[data-dk="undo"]');
+      await tap('[data-dkseg="bar"] [data-v="black"]');
+      await is('the player bar is not black', () => getComputedStyle(document.querySelector('#dock')).backgroundColor === 'rgb(0, 0, 0)');
+      for (let i = 0; i < 4; i++) await tap('[data-dk="undo"]');
       await is('undo did not bring them back', () => !['dk-side-r', 'dk-panel-l', 'dk-top'].some((c) => document.documentElement.classList.contains(c)));
       await tap('[data-dktab="colours"]');
       await page.fill('[data-dkhex="bg"]', '#f0f0f0');

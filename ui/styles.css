@@ -2260,7 +2260,9 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 /* Colours of your own win over glass and the cover's colours; on glass the player stays see-through. */
 .own-side .side { background: var(--side) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .own-dock:not(.nav-bar) .dock { background: var(--dock) !important; }
-.own-dock.glass:not(.dk-top) .dock { background: color-mix(in srgb, var(--dock) 92%, transparent) !important; }
+.own-dock.glass:not(.dk-top):not(.dk-black) .dock { background: color-mix(in srgb, var(--dock) 92%, transparent) !important; }
+/* The wide layout's player bar set to Black: nothing of the page or the cover shows through. */
+.dk-black.desk .dock { background: #000 !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .own-dock .dock { color: var(--text); }
 .own-side .side { color: var(--text); }
 .own-bg.glass body:not(.ar-on) .topbar { background: color-mix(in srgb, var(--bg) 72%, transparent); }

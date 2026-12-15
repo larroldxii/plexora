@@ -308,8 +308,11 @@ const DK_SIDES = [['left', 'Left'], ['right', 'Right'], ['off', 'Hidden']];
 function dkLayoutRows() {
   const d = CUSTOM.desk;
   const row = (label, body) => `<div class="dk-row"><span>${label}</span>${body}</div>`;
+  // The player bar: the cover's colours (or plain, as Navigation has the bars), black, or a colour of your own.
+  const own = CUSTOM.colors.dock;
+  const bars = [['art', CUSTOM.glass === 'off' && CUSTOM.glassTint === 'off' ? 'Plain' : 'Album colours'], ['black', 'Black'], ...(own ? [['own', 'Yours']] : [])];
   return row('Menu', dkSeg('side', DK_SIDES, d.side)) + row('Playing panel', dkSeg('panel', DK_SIDES, d.panel))
-    + row('Player', dkSeg('player', [['bottom', 'Bottom'], ['top', 'Top']], d.player)) + row('Covers', dkSeg('covers', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], CUSTOM.covers));
+    + row('Player', dkSeg('player', [['bottom', 'Bottom'], ['top', 'Top']], d.player)) + row('Player bar', dkSeg('bar', bars, d.bar === 'black' ? 'black' : own ? 'own' : 'art')) + row('Covers', dkSeg('covers', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], CUSTOM.covers));
 }
 // What's been taken off Home and out of the menu, to put back.
 function dkAdds() {
@@ -335,9 +338,11 @@ function dkDraw() {
 
 /* ---------- colours ---------- */
 const DK_COLORS = [['bg', 'Background', '--bg'], ['side', 'Menu', '--side'], ['panel', 'Playing panel', '--side'], ['dock', 'Player bar', '--dock'], ['card', 'Cards and buttons', '--surface'], ['text', 'Text', '--text'], ['accent', 'Accent', '--blue']];
-const dkOwn = (part) => (part === 'accent' ? CUSTOM.accent !== CUSTOM_DEFAULTS.accent : !!CUSTOM.colors[part]);
+const dkBlack = (part) => part === 'dock' && CUSTOM.desk.bar === 'black';
+const dkOwn = (part) => (part === 'accent' ? CUSTOM.accent !== CUSTOM_DEFAULTS.accent : dkBlack(part) || !!CUSTOM.colors[part]);
 function dkColor(part) {
   if (part === 'accent') return CUSTOM.accent;
+  if (dkBlack(part)) return '#000000';
   return CUSTOM.colors[part] || cssHex(getComputedStyle(document.documentElement).getPropertyValue(DK_COLORS.find(([p]) => p === part)[2]).trim());
 }
 function dkColorsHtml() {
@@ -354,6 +359,7 @@ function dkColorsHtml() {
 function dkPaintColor(part, hex) {
   if (part === 'accent') CUSTOM.accent = hex || CUSTOM_DEFAULTS.accent;
   else if (hex) CUSTOM.colors[part] = hex; else delete CUSTOM.colors[part];
+  if (part === 'dock') CUSTOM.desk.bar = 'art'; // (a colour picked for it, or its usual one, over Black)
 }
 // A colour as it's picked: the window takes it straight away (and keeps it once the picker closes).
 function dkInput(e) {
@@ -399,7 +405,7 @@ function lookThumb(custom) {
   const bg = c.colors.bg || base;
   const text = c.colors.text && hexContrast(c.colors.text, bg) >= TEXT_MIN ? c.colors.text : readsOn(bg);
   const card = c.colors.card || mixHex(bg, text, 0.14);
-  const part = (p) => c.colors[p] || mixHex(bg, text, 0.05);
+  const part = (p) => (p === 'dock' && c.desk.bar === 'black' ? '#000000' : c.colors[p] || mixHex(bg, text, 0.05));
   const side = (p, w) => `<i style="flex:0 0 ${w}px;background:${part(p)}"></i>`;
   const row = `${c.desk.side === 'left' ? side('side', 13) : ''}${c.desk.panel === 'left' ? side('panel', 15) : ''}<i class="m"><s style="background:${text};width:40%"></s><s style="background:${card}"></s><s style="background:${card}"></s></i>${c.desk.panel === 'right' ? side('panel', 15) : ''}${c.desk.side === 'right' ? side('side', 13) : ''}`;
   const dock = `<i class="d" style="background:${part('dock')}"><s style="background:${c.accent}"></s></i>`;
@@ -474,6 +480,7 @@ function dkClick(e) {
   if (b) {
     const key = b.parentElement.dataset.dkseg;
     if (key === 'covers') dkSet((c) => { c.covers = b.dataset.v; });
+    else if (key === 'bar') setCustom((c) => { c.desk.bar = b.dataset.v === 'black' ? 'black' : 'art'; if (b.dataset.v === 'art') delete c.colors.dock; });
     else if (key === 'panel' && b.dataset.v === 'off') deskPanel('off');
     else setCustom((c) => { c.desk[key] = b.dataset.v; });
     if (key === 'panel' && b.dataset.v !== 'off' && deskOn() && !deskPanelFits()) toast('The window is too narrow for the panel just now. It shows when there\'s room.');
@@ -491,7 +498,7 @@ function dkClick(e) {
   if (act === 'save') dkSave();
   else if (act === 'edit') dkOpen();
   else if (act === 'reset-layout') dkSet((c) => { const on = c.desk.on; c.desk = structuredClone(CUSTOM_DEFAULTS.desk); c.desk.on = on; c.nav = []; c.home.forEach((s) => { delete s.span; }); });
-  else if (act === 'reset-colors') setCustom((c) => { c.colors = {}; c.accent = CUSTOM_DEFAULTS.accent; });
+  else if (act === 'reset-colors') setCustom((c) => { c.colors = {}; c.accent = CUSTOM_DEFAULTS.accent; c.desk.bar = 'art'; });
   else return false;
   return true;
 }

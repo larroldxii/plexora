@@ -89,10 +89,11 @@ const CUSTOM_DEFAULTS = {
   songsGlass: true,
   // The wide layout (Windows, in a wide window: deskOn): the menu and the panel of the song playing,
   // each on the 'left', the 'right' or hidden ('off'), and how wide they are; the player along the
-  // 'bottom' or the 'top'; and the menu's entries in order (DESK_NAV): the pages after the playlists
+  // 'bottom' or the 'top', and its bar: 'art' (as Navigation has the bars: glass, the cover's colours)
+  // or 'black'; and the menu's entries in order (DESK_NAV): the pages after the playlists
   // are small buttons at its foot.
   desk: {
-    on: true, side: 'left', panel: 'right', player: 'bottom', sideW: 264, panelW: 360,
+    on: true, side: 'left', panel: 'right', player: 'bottom', bar: 'art', sideW: 264, panelW: 360,
     nav: ['home', 'search', 'library', 'albums', 'artists', 'tracks', 'downloads', 'playlists', 'devices', 'import', 'cleanup', 'friends', 'stats', 'plex', 'customize', 'settings'],
   },
   // Colours of your own for parts of the window (Windows; DESK_PARTS): part -> #rrggbb. What isn't
@@ -149,6 +150,7 @@ function loadCustom(saved = savedCustom()) {
     if (Number.isFinite(k[`${p}W`])) c.desk[`${p}W`] = Math.round(Math.min(DESK_W[p][1], Math.max(DESK_W[p][0], k[`${p}W`])));
   }
   if (['bottom', 'top'].includes(k.player)) c.desk.player = k.player;
+  if (['art', 'black'].includes(k.bar)) c.desk.bar = k.bar;
   c.desk.nav = merge((Array.isArray(k.nav) ? k.nav : []).map((id) => ({ id })), d.desk.nav.map((id) => ({ id })), () => true).map((x) => x.id);
   c.colors = {};
   for (const p of DESK_PARTS) if (/^#[0-9a-f]{6}$/i.test(saved.colors?.[p] || '')) c.colors[p] = saved.colors[p].toLowerCase();
@@ -252,7 +254,9 @@ function deskFrame() {
 // The colours of your own on the window's parts, over the background's shades (`v`, from applyCustom).
 function applyColors(bgNow) {
   const r = document.documentElement;
-  const own = IS_ANDROID ? {} : CUSTOM.colors;
+  const black = deskOn() && CUSTOM.desk.bar === 'black'; // the wide layout's player bar
+  const own = IS_ANDROID ? {} : { ...CUSTOM.colors, ...(black ? { dock: '#000000' } : {}) };
+  r.classList.toggle('dk-black', black);
   const put = (el, vars) => { for (const k of SHADE_KEYS) { if (vars) el.style.setProperty(k, vars[k]); else el.style.removeProperty(k); } };
   const bg = own.bg || bgNow;
   if (own.bg || own.card || own.text) {
