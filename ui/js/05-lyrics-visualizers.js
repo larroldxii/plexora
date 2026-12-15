@@ -381,13 +381,8 @@ function vizBox(w, h, dpr) {
   // From just under the status bar (the page runs under it on Android; --sat is its height)...
   const sat = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0;
   const top = a.top + sat + 8;
-  // ...down to the cover's place's foot, or on tall screens on behind the song's title (unless it's
-  // tucked away for the lyrics). The artist below it stays clear.
-  let bottom = a.bottom;
-  if (matchMedia('(max-aspect-ratio: 4/5)').matches && !$('#np')?.classList.contains('tuck')) {
-    const title = $('#np .np-title')?.getBoundingClientRect();
-    if (title?.height) bottom = Math.max(bottom, title.bottom);
-  }
+  // ...down to the cover's place's foot: on tall screens that's just above the song's title.
+  const bottom = a.bottom;
   const l = (a.left - c.left) * dpr;
   const r = (a.right - c.left) * dpr;
   const t = (top - c.top) * dpr;
@@ -456,7 +451,7 @@ function vizFrame(now) {
   VIZ.prevAt = now;
   vizSample(now);
   const box = vizBox(w, h, dpr);
-  // Where it starts fading (tall screens: below the title and artist), for the canvas's mask.
+  // Where it starts fading (tall screens: just above the song's title), for the canvas's mask.
   const end = `${Math.round(box.end)}px`;
   if (cv.dataset.end !== end) { cv.dataset.end = end; cv.style.setProperty('--viz-end', end); }
   VIZ_DRAW[VIZ.mode]?.(g, w, h, dpr, now, box);

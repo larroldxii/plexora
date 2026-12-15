@@ -153,13 +153,13 @@ function topbar({ icon, art = '', parent = '', title, actions = '', search = fal
   // within one (a playlist, an album, a genre) keeps its name.
   tb.classList.toggle('top-level', !!BAR_ITEMS[S.route]);
   tb.classList.toggle('no-actions', !search && !actions);
-  tb.classList.remove('tb-big'); // (the Library page's big name; it adds it back)
+  tb.classList.remove('tb-big', 'tb-back'); // (the Library page's big name; it adds it back)
   return tb;
 }
 
 function renderNav() {
   const r = S.route || 'home';
-  const item = (route, icon, label, extra = '') => `<button class="nav-item ${r === route ? 'active' : ''}" data-route="${esc(route)}">${ic(icon)}<span class="lbl">${esc(label)}</span>${extra}</button>`;
+  const item = (route, icon, label, extra = '') => `<button class="nav-item ${r === route || (route === 'customize' && routeHead(r) === route) ? 'active' : ''}" data-route="${esc(route)}">${ic(icon)}<span class="lbl">${esc(label)}</span>${extra}</button>`;
   const ready = S.importGroups.filter((g) => g.ready).length;
   // Entries can be hidden on the Customize page; Home, Customize and Settings always show.
   const shown = (id) => !CUSTOM.nav.includes(id);
@@ -243,7 +243,7 @@ function renderBar() {
   // (the downloads Downloads', when it's on the bar).
   const dl = items.some((x) => x.id === 'downloads');
   const lit = (id) => (id === 'downloads' ? r === BAR_ROUTE.downloads
-    : r === id || r.startsWith(`${id.slice(0, -1)}:`) || (id === 'library' && r.startsWith('browse:') && !(dl && r === BAR_ROUTE.downloads)));
+    : r === id || r.startsWith(`${id}:`) || r.startsWith(`${id.slice(0, -1)}:`) || (id === 'library' && r.startsWith('browse:') && !(dl && r === BAR_ROUTE.downloads)));
   el.innerHTML = items.map(({ id }) => {
     const [icon, label] = BAR_ITEMS[id];
     const on = lit(id);

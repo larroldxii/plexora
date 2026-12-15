@@ -58,7 +58,7 @@ const CUSTOM_DEFAULTS = {
   start: 'home', // the page shown at start
   // The full-screen player's buttons in order, each beside the controls ('row'), a tab along the
   // bottom ('tab'), between the times under the progress bar ('bar', the format), in the top right
-  // corner ('top', Lyrics) or hidden ('off'). See NP_ITEMS.
+  // corner ('top'), in the ⋮ menu ('menu') or hidden ('off'). See NP_ITEMS.
   np: [
     { id: 'like', at: 'row' }, { id: 'format', at: 'row' }, { id: 'cast', at: 'row' }, { id: 'output', at: 'row' },
     { id: 'playlist', at: 'row' }, { id: 'dj', at: 'row' }, { id: 'volume', at: 'row' },
@@ -115,7 +115,7 @@ function loadCustom() {
     }
     return out.map((x) => ({ ...x }));
   };
-  c.np = merge(saved.np, d.np, (x) => ['row', 'tab', 'bar', 'top', 'off'].includes(x.at));
+  c.np = merge(saved.np, d.np, (x) => ['row', 'tab', 'bar', 'top', 'menu', 'off'].includes(x.at));
   c.home = merge(saved.home, d.home, (x) => typeof x.on === 'boolean').map(homeLookClean);
   c.bar = merge(saved.bar, d.bar, (x) => typeof x.on === 'boolean');
   // Downloads (new in 0.3.56) and Friends (0.3.58) start on the bar for a bar set up before them.
@@ -486,8 +486,9 @@ function contextMenu(x, y, items, onClose) {
   el.className = 'ctx-menu';
   el.setAttribute('role', 'menu');
   // Items: '-' a line, { head } a small heading, { icon, label, hint?, run } a choice (hint: a
-  // second, smaller line saying what it does).
-  el.innerHTML = items.map((it, i) => (it === '-' ? '<hr>' : it.head ? `<div class="ctx-head">${esc(it.head)}</div>`
+  // second, smaller line saying what it does), { own } a line of its own making, such as a slider
+  // (the menu stays open while it's used).
+  el.innerHTML = items.map((it, i) => (it === '-' ? '<hr>' : it.own ? `<div class="ctx-own">${it.own}</div>` : it.head ? `<div class="ctx-head">${esc(it.head)}</div>`
     : `<button role="menuitem" data-i="${i}">${ic(it.icon)}${it.hint ? `<span class="ctx-two"><span>${esc(it.label)}</span><small>${esc(it.hint)}</small></span>` : esc(it.label)}</button>`)).join('');
   document.body.append(el);
   const r = el.getBoundingClientRect();

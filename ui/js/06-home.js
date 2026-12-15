@@ -229,7 +229,7 @@ function observeArt(root) {
 /* =====================================================================
    HOME
    ===================================================================== */
-/* ---------- the banner across the top (Customize › Home) ----------
+/* ---------- the banner across the top (Customize › Home banner) ----------
    An image, an animated GIF or a video of your own, full width across the top of Home and fading
    into the page, the first section starting over its faded end. With glass it runs up under the top
    bar, which stays clear over it (a soft shade for the status bar) until it has scrolled away. A
@@ -473,8 +473,8 @@ function bannerMenu(anchor) {
     { icon: 'image', label: 'Your picture', hint: 'The round one beside your name', run: async () => { const f = await pickFile('image/*'); if (f && (await meSetPic(f))) homeMe(); } },
     { icon: 'expand', label: 'Height', hint: 'Drag a slider and watch it change', run: bannerAdjust },
     '-',
-    { icon: 'palette', label: 'More banner settings', hint: 'Customize › Home', run: () => go('customize') },
-    { icon: 'x', label: 'Hide the banner', run: () => { setCustom((x) => { x.banner = false; }); redo(); toast('The banner is off. Customize › Home brings it back.', 'ok', 6000, { label: 'Undo', run: () => { setCustom((x) => { x.banner = true; }); redo(); } }); } },
+    { icon: 'palette', label: 'More banner settings', hint: 'Customize › Home banner', run: () => go('customize:banner') },
+    { icon: 'x', label: 'Hide the banner', run: () => { setCustom((x) => { x.banner = false; }); redo(); toast('The banner is off. Customize › Home banner brings it back.', 'ok', 6000, { label: 'Undo', run: () => { setCustom((x) => { x.banner = true; }); redo(); } }); } },
   ]);
 }
 async function viewHome() {
@@ -650,7 +650,7 @@ function favPick(kind) {
   };
   const qi = $('#favQ', m);
   if (qi) qi.oninput = debounce((e) => { q = e.target.value; draw(); }, 120);
-  S.onModalClose = () => { if (S.route === 'customize') drawCustomize(); }; // (its counts)
+  S.onModalClose = () => { if (onCustomize()) drawCustomize(); }; // (its counts)
 }
 
 /* ---------- what each section shows ---------- */

@@ -1387,7 +1387,7 @@ function npColorPanel() {
     const c = here();
     if (c) npTint(c);
     redraw();
-    if (S.route === 'customize') drawCustomize();
+    if (onCustomize()) drawCustomize();
   };
   body.onclick = (e) => {
     const b = e.target.closest('[data-pick]');
@@ -1398,7 +1398,7 @@ function npColorPanel() {
       saveCustom();
       if (curTrack()) npTint(curTrack());
       redraw();
-      if (S.route === 'customize') drawCustomize();
+      if (onCustomize()) drawCustomize();
     }
   };
   bind();
@@ -1430,7 +1430,9 @@ function npMoreMenu(anchor) {
   if (!t) return;
   const sleep = !sleepOn() ? 'Off' : SLEEP.end ? 'At the end of this song' : `Pauses in ${fmtDur(sleepLeft())}`;
   const album = t.album_key ? `plex:${t.album_key}` : '';
+  const placed = npPlaced('menu').map((id) => npMenuItem(id, t, anchor));
   npMenuAt(anchor, [
+    ...(placed.length ? [...placed, '-'] : []),
     { icon: 'palette', label: 'Background colour', run: npColorPanel },
     { icon: 'moon', label: 'Sleep timer', hint: sleep, run: () => sleepMenu(anchor) },
     { icon: 'eq', label: 'Equalizer', hint: EQ.on ? eqName() : 'Off', run: () => { closeNowPlaying(); go('eq'); } },
@@ -1440,6 +1442,8 @@ function npMoreMenu(anchor) {
     ...(album ? [{ icon: 'album', label: 'Go to album', run: () => { closeNowPlaying(); openAlbum(album); } }] : []),
     ...(t.artist ? [{ icon: 'artist', label: 'Go to artist', run: () => { closeNowPlaying(); go(`artist:${t.artist}`); } }] : []),
   ].filter((x, i, a) => x !== '-' || i < a.length - 1));
+  const vol = $('#npVol', S.menu?.el);
+  if (vol) vol.oninput = (e) => setVolume(e.target.value);
 }
 // Share the song: its name, and its cover as a picture. Android's share sheet; on Windows, the
 // system's share window where the web view has one, else the name is copied.
@@ -1490,37 +1494,48 @@ function coverJpeg(url) {
 /* The full-screen player's buttons. The Customize page puts each one in the row beside the controls,
    as a tab along the bottom (those with a `tab` name), or hides it (CUSTOM.np). `run` is what a tap
    does (given the button, for menus that open from it); `on` lights the button; `desktop` ones
-   aren't in the Android app; `bar` ones can also go between the times under the progress bar, and
-   `top` ones in the top right corner (one fits, opposite the shrink button). Like, format and volume
-   have their own look (`html`). */
+   aren't in the Android app; `bar` ones can also go between the times under the progress bar. Any of
+   them can go in the top right corner (as many as you like, opposite the shrink button) or, but for
+   `noMenu` ones (Up next and History: pulling the player up shows them), in the ⋮ menu. Like, format
+   and volume have their own look (`html`), there too (`corner` and `menu`); `hint` is the second line
+   of the others in the ⋮ menu. */
 const NP_ITEMS = {
   like: {
     label: 'Like or rating', icon: 'heart',
     html: (t) => (starsOn() && t.key ? `<span class="np-pill np-stars">${starsHtml(t.key, ratingOf(t))}</span>`
       : `<button class="np-pill ${ratingOf(t) >= 9 ? 'on' : ''}" id="npLike" title="${ratingOf(t) >= 9 ? 'Unlike' : 'Like'}" aria-label="Like">${ic('heart')}<span>${ratingOf(t) >= 9 ? 'Liked' : 'Like'}</span></button>`),
+    corner: (t) => (starsOn() && t.key ? NP_ITEMS.like.html(t)
+      : `<button class="ctl ${ratingOf(t) >= 9 ? 'solid' : 'dim'}" id="npLike" title="${ratingOf(t) >= 9 ? 'Unlike' : 'Like'}" aria-label="Like" aria-pressed="${ratingOf(t) >= 9}">${ic('heart')}</button>`),
+    menu: (t) => (starsOn() && t.key ? { own: `${ic('heart')}<span>Rating</span>${starsHtml(t.key, ratingOf(t))}` }
+      : { icon: 'heart', label: ratingOf(t) >= 9 ? 'Unlike' : 'Like', run: toggleLike }),
   },
   format: { label: 'Format', icon: 'tracks', bar: true, html: (t) => (P.fallback
     ? `<button class="np-pill np-fmt" id="npFmtWhy" title="Why it's converted">MP3 320 (converted by Plex)</button>`
-    : `<span class="np-pill np-fmt ${isHires(t) ? 'hr' : ''}" title="Format">${esc(fmtFormat(t))}</span>`) },
+    : `<span class="np-pill np-fmt ${isHires(t) ? 'hr' : ''}" title="Format">${esc(fmtFormat(t))}</span>`),
+    corner: (t) => NP_ITEMS.format.html(t),
+    menu: (t) => (P.fallback ? { icon: 'tracks', label: 'Format', hint: 'MP3 320 (converted by Plex)', run: () => convertedWhy(P.audio.s.converted_why || '', true) }
+      : { own: `${ic('tracks')}<span>Format</span><b>${esc(fmtFormat(t))}</b>` }) },
   // Playing elsewhere: the player's name on the button.
   cast: {
-    label: 'Play on another player', icon: 'cast', on: () => CAST.on, title: () => (CAST.on ? `Playing on ${CAST.player.name}` : 'Play on another Plex player'), run: () => castPanel(),
+    label: 'Play on another player', icon: 'cast', on: () => CAST.on, title: () => (CAST.on ? `Playing on ${CAST.player.name}` : 'Play on another Plex player'), hint: () => (CAST.on ? `Playing on ${CAST.player.name}` : ''), run: () => castPanel(),
     html: () => (CAST.on ? `<button class="np-pill on" data-np="cast" title="Playing on ${esc(CAST.player.name)}" aria-label="Playing on ${esc(CAST.player.name)}">${ic('cast')}<span>${esc(CAST.player.name)}</span></button>` : ''),
   },
-  output: { label: 'Audio output', icon: 'output', desktop: true, on: () => !!OUT.id, title: () => `Output: ${OUT.label || 'System default'}`, id: 'npOut', run: (b) => outputMenu(b) },
-  volume: { label: 'Volume', icon: 'volume', desktop: true, html: () => `<span class="np-pill np-vol">${ic('volume')}<input type="range" id="npVol" min="0" max="1" step="0.01" value="${P.audio.volume}" aria-label="Volume"></span>` },
-  lyrics: { label: 'Lyrics', tab: 'Lyrics', top: true, icon: 'lyrics', on: () => LYR.on, title: () => `${LYR.on ? 'Hide lyrics' : 'Lyrics'} (L)`, run: () => setLyrics(!LYR.on) },
-  dj: { label: 'Guest DJ', tab: 'Guest DJ', icon: 'dj', id: 'npDj', on: () => DJ.mode !== 'off', title: () => `Guest DJ: ${djName()}`, run: (b) => djMenu(b) },
+  output: { label: 'Audio output', icon: 'output', desktop: true, on: () => !!OUT.id, title: () => `Output: ${OUT.label || 'System default'}`, hint: () => OUT.label || 'System default', id: 'npOut', run: (b) => outputMenu(b) },
+  volume: { label: 'Volume', icon: 'volume', desktop: true, html: () => `<span class="np-pill np-vol">${ic('volume')}<input type="range" id="npVol" min="0" max="1" step="0.01" value="${P.audio.volume}" aria-label="Volume"></span>`,
+    corner: () => NP_ITEMS.volume.html(),
+    menu: () => ({ own: `${ic('volume')}<span>Volume</span><input type="range" id="npVol" min="0" max="1" step="0.01" value="${P.audio.volume}" aria-label="Volume">` }) },
+  lyrics: { label: 'Lyrics', tab: 'Lyrics', icon: 'lyrics', hint: () => (LYR.on ? 'On' : 'Off'), on: () => LYR.on, title: () => `${LYR.on ? 'Hide lyrics' : 'Lyrics'} (L)`, run: () => setLyrics(!LYR.on) },
+  dj: { label: 'Guest DJ', tab: 'Guest DJ', icon: 'dj', id: 'npDj', on: () => DJ.mode !== 'off', title: () => `Guest DJ: ${djName()}`, hint: () => djName(), run: (b) => djMenu(b) },
   playlist: { label: 'Add to playlist', tab: 'Add to playlist', icon: 'playlistAdd', title: () => 'Add this song to a Plex playlist', run: (b) => npAddToPlaylist(b) },
-  history: { label: 'History', tab: 'History', icon: 'history', title: () => 'The songs played before this one', run: () => npShowTab('history') },
-  queue: { label: 'Up next', tab: 'Up next', icon: 'queue', title: () => `Up next: ${npHint()}`, run: () => npShowTab('queue') },
+  history: { label: 'History', tab: 'History', icon: 'history', noMenu: true, title: () => 'The songs played before this one', run: () => npShowTab('history') },
+  queue: { label: 'Up next', tab: 'Up next', icon: 'queue', noMenu: true, title: () => `Up next: ${npHint()}`, run: () => npShowTab('queue') },
   related: { label: 'Related songs', tab: 'Related', icon: 'related', title: () => 'Songs that sound like this one', run: () => npShowTab('related') },
 };
-// The buttons placed in the row ('row'), along the bottom ('tab'), under the progress bar ('bar') or
-// in the top right corner ('top'), in the chosen order.
+// The buttons placed in the row ('row'), along the bottom ('tab'), under the progress bar ('bar'), in
+// the top right corner ('top') or in the ⋮ menu ('menu'), in the chosen order.
 const npPlaced = (at) => CUSTOM.np.filter((x) => {
   const it = NP_ITEMS[x.id];
-  return x.at === at && it && !(IS_ANDROID && it.desktop) && (at === 'row' || it[at]);
+  return x.at === at && it && !(IS_ANDROID && it.desktop) && (at === 'menu' ? !it.noMenu : at === 'row' || at === 'top' || it[at]);
 }).map((x) => x.id);
 function npChipHtml(id, t) {
   const it = NP_ITEMS[id];
@@ -1530,10 +1545,16 @@ function npChipHtml(id, t) {
   return `<button class="np-chip ${on ? 'on' : ''}" data-np="${id}" ${it.id ? `id="${it.id}"` : ''} title="${esc(it.title())}" aria-label="${esc(it.label)}"${it.on ? ` aria-pressed="${!!on}"` : ''}>${ic(it.icon)}</button>`;
 }
 // In the top right corner: lit like shuffle and repeat (white, with a dot under it) while it's on.
-function npTopHtml(id) {
+function npTopHtml(id, t) {
   const it = NP_ITEMS[id];
+  if (it.corner) return it.corner(t);
   const on = it.on?.();
   return `<button class="ctl dim ${on ? 'on' : ''}" data-np="${id}" title="${esc(it.title())}" aria-label="${esc(it.label)}"${it.on ? ` aria-pressed="${!!on}"` : ''}>${ic(it.icon)}</button>`;
+}
+// In the ⋮ menu. What it opens (a menu, say) opens from the ⋮ button.
+function npMenuItem(id, t, anchor) {
+  const it = NP_ITEMS[id];
+  return it.menu?.(t) || { icon: it.icon, label: it.label, hint: it.hint?.(), run: () => it.run($('#npMore') || anchor) };
 }
 function npTabHtml(id) {
   const it = NP_ITEMS[id];
@@ -1549,7 +1570,7 @@ function renderNowPlaying() {
   // Tabs turned off on the Customize page: the player moves down into their room.
   const tabs = CUSTOM.npTabs ? npPlaced('tab') : [];
   const mid = npPlaced('bar').map((id) => npChipHtml(id, t)).join('');
-  const corner = npPlaced('top')[0];
+  const corner = npPlaced('top').map((id) => npTopHtml(id, t)).join('');
   el.classList.toggle('notabs', !tabs.length);
   npTint(t);
   const panel = S.modal?.[1];
@@ -1571,7 +1592,7 @@ function renderNowPlaying() {
     <div class="np-top">
       <button class="ctl" id="npClose" title="Exit full screen (Esc)" aria-label="Exit full screen">${ic('collapse')}</button>
       <div class="np-where"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>
-      ${corner ? npTopHtml(corner) : '<span class="ctl np-spacer" aria-hidden="true"></span>'}
+      ${corner ? `<div class="np-corner">${corner}</div>` : '<span class="ctl np-spacer" aria-hidden="true"></span>'}
     </div>
     <div class="np-main">
       <div class="np-info">

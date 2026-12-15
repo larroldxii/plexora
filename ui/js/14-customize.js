@@ -18,7 +18,7 @@ function setCustom(mutate, focus = '') {
   glassTint();
   renderNav();
   if (NP.open) renderNowPlaying();
-  if (S.route === 'customize') {
+  if (onCustomize()) {
     drawCustomize();
     if (focus) $(focus)?.focus();
   }
@@ -30,12 +30,47 @@ function moveEntry(list, id, dir, shown = () => true) {
   while (j >= 0 && j < list.length && !shown(list[j])) j += dir;
   if (i >= 0 && j >= 0 && j < list.length) [list[i], list[j]] = [list[j], list[i]];
 }
+/* The page's sections: a list of them, and each one on a page of its own (customize:<id>) that Back
+   leaves for the list. On a wide screen the list stays on the left, with the section beside it.
+   [id, icon, name, what's in it] */
+const CU_SECTIONS = [
+  ['colours', 'palette', 'Colours', 'Accent colour and background'],
+  ['player', 'expand', 'Full-screen player', 'Its colour, the tabs, and what lyrics tuck away'],
+  ['buttons', 'play', 'Player buttons', 'Where each one goes, and their order'],
+  ['navigation', 'menu', 'Navigation', 'Sidebar or bottom bar, glass, and the start page'],
+  ['bars', 'grid', 'Bottom bar and menu', 'The pages in each, and their order'],
+  ['banner', 'image', 'Home banner', 'Your own picture or video, and its height'],
+  ['home', 'home', 'Home sections', 'What shows on Home, its order and layout'],
+  ['library', 'library', 'Library', 'Cover size, and the Library page\'s tiles'],
+  ['pages', 'album', 'Album, artist and playlist pages', 'Background, and the glass behind the songs'],
+];
+const CU_WIDE = matchMedia('(min-width: 900px)');
+const onCustomize = () => routeHead(S.route) === 'customize';
+// The section showing: the route's; with none, the first on a wide screen and just the list on a phone.
+function cuSection() {
+  const id = (S.route || '').slice('customize:'.length);
+  return CU_SECTIONS.some(([x]) => x === id) ? id : CU_WIDE.matches ? CU_SECTIONS[0][0] : '';
+}
+// From one section to another (the list beside it): in place of the last, so Back goes to the list.
+function cuGo(id) {
+  const route = `customize:${id}`;
+  if (route === S.route) return;
+  if (S.route === 'customize') { go(route); return; }
+  R.hist[R.idx] = route;
+  R.pos[R.idx] = 0;
+  go(route, false);
+}
+CU_WIDE.addEventListener('change', () => { if (onCustomize()) viewCustomize(); });
 function viewCustomize() {
-  topbar({ icon: 'palette', title: 'Customize', actions: `<button class="btn" id="cuSee">${ic('expand')}See the player</button><button class="btn ghost" id="cuReset">Reset all</button>` });
+  const at = CU_SECTIONS.find(([id]) => S.route === `customize:${id}`);
+  topbar({ icon: at ? at[1] : 'palette', parent: at ? 'Customize' : '', title: at ? at[2] : 'Customize',
+    actions: `${['player', 'buttons'].includes(cuSection()) ? `<button class="btn tb-squeeze" id="cuSee" title="See the player" aria-label="See the player">${ic('expand')}<span>See the player</span></button>` : ''}${CU_WIDE.matches || !at ? '<button class="btn ghost" id="cuReset">Reset all</button>' : ''}` });
+  // Back to the list, up here on a phone too (where pages usually leave it to the phone's own Back).
+  $('#topbar').classList.toggle('tb-back', !!at);
   drawCustomize();
-  if (!BANNER.loaded) bannerLoad().then(() => { if (S.route === 'customize') drawCustomize(); }); // the banner of your own, for its preview
-  $('#cuSee').onclick = () => (curTrack() ? openNowPlaying() : toast('Play a song first; the full-screen player shows what it plays.'));
-  $('#cuReset').onclick = () => {
+  if (!BANNER.loaded) bannerLoad().then(() => { if (onCustomize()) drawCustomize(); }); // the banner of your own, for its preview
+  if ($('#cuSee')) $('#cuSee').onclick = () => (curTrack() ? openNowPlaying() : toast('Play a song first; the full-screen player shows what it plays.'));
+  if ($('#cuReset')) $('#cuReset').onclick = () => {
     const before = structuredClone(CUSTOM);
     setCustom(() => { CUSTOM = structuredClone(CUSTOM_DEFAULTS); });
     toast('Everything is back to how it came.', 'ok', 8000, { label: 'Undo', run: () => setCustom(() => { CUSTOM = before; }) });
@@ -53,7 +88,7 @@ function drawCustomize() {
   const np = c.np.filter(npShown);
   const npList = np.map((x, i) => {
     const it = NP_ITEMS[x.id];
-    const opts = [['row', 'Button'], ...(it.tab ? [['tab', 'Tab']] : []), ...(it.bar ? [['bar', 'Progress bar']] : []), ...(it.top ? [['top', 'Top right']] : []), ['off', 'Hidden']];
+    const opts = [['row', 'Button'], ...(it.tab ? [['tab', 'Tab']] : []), ...(it.bar ? [['bar', 'Progress bar']] : []), ['top', 'Top right'], ...(it.noMenu ? [] : [['menu', '⋮ Menu']]), ['off', 'Hidden']];
     return `<div class="cu-item ${x.at === 'off' ? 'off' : ''}">${ic(it.icon)}<span class="lbl">${esc(it.label)}</span>${seg(`np:${x.id}`, opts, x.at)}${arrows('np', x.id, i === 0, i === np.length - 1, it.label)}</div>`;
   }).join('');
   const names = (at) => npPlaced(at).map((id) => esc(NP_ITEMS[id][at === 'tab' ? 'tab' : 'label'])).join(' · ') || 'none';
@@ -78,23 +113,30 @@ function drawCustomize() {
   }).join('');
   const custom = !ACCENTS.some(([hex]) => hex === c.accent);
 
-  view().innerHTML = `
-    ${grp('Colours', 'The colour of buttons, selections and highlights, the background, and the full-screen player. Changes show straight away.', `
+  // Each section of the page (CU_SECTIONS), in groups.
+  const sections = {
+    colours: () => `
+    ${grp('Colours', 'The colour of buttons, selections and highlights, and the background. Changes show straight away.', `
       <div class="prow"><span class="k">Accent colour</span><div>
         <div class="vc-swatches" style="margin:0 0 12px">${ACCENTS.map(([hex, name]) => `<button class="vc-sw ${c.accent === hex ? 'on' : ''}" data-accent="${hex}" style="background:${hex}" title="${name}" aria-label="${name}" aria-pressed="${c.accent === hex}"></button>`).join('')}</div>
         <label class="vc-any">Any colour <input type="color" id="cuAny" value="${c.accent}">${custom ? '<span class="pill blue">In use</span>' : ''}</label></div></div>
       <div class="prow"><span class="k">Background</span><div>${seg('base', [['dark', 'Dark'], ['black', 'Black'], ['dim', 'Dim'], ['tint', 'Tinted']], c.base)}
-        <div class="hint">Black suits phones with OLED screens. Tinted takes a dark shade of your accent colour.</div></div></div>      <div class="prow"><span class="k">Full-screen player</span><div>${seg('npColor', [['cover', 'Cover'], ['accent', 'Accent'], ['plain', 'Plain'], ['black', 'Black']], c.npColor)}
-        <div class="hint">The colour the cover fades into, and the Up next list below it. Cover takes a colour from each song's album cover, Accent is your accent colour above. To give one album its own colour, play it, tap ⋮ at the end of the full-screen player's buttons and choose Background colour.</div>
-        ${NP_PICK.size ? `<div class="hint cu-own">${NP_PICK.size === 1 ? '1 album has its own colour.' : `${NP_PICK.size.toLocaleString()} albums have their own colour.`} <button class="btn sm" id="cuForgetCols">Give ${NP_PICK.size === 1 ? 'it' : 'them'} the usual colour</button></div>` : ''}</div></div>`)}
-    ${grp('Full-screen player buttons', 'Put each button beside the play controls (Button), along the bottom (Tab), or hide it. The format can also go under the progress bar, between the times (Progress bar), and Lyrics in the top right corner (Top right). The arrows change the order.', `
-      <div class="cu-list">${npList}</div>
-      <p class="cu-sum">Beside the controls: <b>${names('row')}</b><br>Along the bottom: <b>${c.npTabs ? names('tab') : 'none (tabs are off)'}</b>${npPlaced('bar').length ? `<br>Under the progress bar: <b>${names('bar')}</b>` : ''}${npPlaced('top').length ? `<br>Top right: <b>${names('top')}</b>` : ''}</p>
+        <div class="hint">Black suits phones with OLED screens. Tinted takes a dark shade of your accent colour.</div></div></div>`)}`,
+    player: () => `
+    ${grp('Look', 'The colour behind the full-screen player, and how it lays itself out.', `
+      <div class="prow"><span class="k">Colour</span><div>${seg('npColor', [['cover', 'Cover'], ['accent', 'Accent'], ['plain', 'Plain'], ['black', 'Black']], c.npColor)}
+        <div class="hint">The colour the cover fades into, and the Up next list below it. Cover takes a colour from each song's album cover, Accent is your accent colour (in Colours). To give one album its own colour, play it, tap ⋮ at the end of the full-screen player's buttons and choose Background colour.</div>
+        ${NP_PICK.size ? `<div class="hint cu-own">${NP_PICK.size === 1 ? '1 album has its own colour.' : `${NP_PICK.size.toLocaleString()} albums have their own colour.`} <button class="btn sm" id="cuForgetCols">Give ${NP_PICK.size === 1 ? 'it' : 'them'} the usual colour</button></div>` : ''}</div></div>
       <div class="prow"><span class="k">Tabs</span><div><label class="check"><input type="checkbox" id="cuTabs" ${c.npTabs ? 'checked' : ''}> Show the tabs along the bottom</label>
-        <div class="hint">Off, the player moves down into their room. Pull the player up (or tap the arrow at the bottom) for Up next, Lyrics, History and Related.${lost.length ? ` ${esc(lost.join(' and '))} ${lost.length > 1 ? 'are set to Tab, so they\'re out of reach: make them Buttons' : 'is set to Tab, so it\'s out of reach: make it a Button'}.` : ''}</div></div></div>
-      <div class="prow"><span class="k">With lyrics</span><div><label class="check"><input type="checkbox" id="cuTuck" ${c.lyrTuck ? 'checked' : ''}> Tuck the title, these buttons and the progress bar away while lyrics play</label>
-        <div class="hint">As soon as the lyrics show, when the screen is taller than it's wide, so the lyrics get more room. The song's name moves to the top, and a tap brings everything back for a few seconds.</div></div></div>`)}
-    ${grp('Navigation', 'How you get around: the sidebar (on a phone, the menu behind ☰), or a bar of buttons along the bottom with the player above it. With the bar, ☰ and the name of the page leave the top bar: put Menu on the bar for everything in the sidebar, such as your playlists.', `
+        <div class="hint">Off, the player moves down into their room. Pull the player up (or tap the arrow at the bottom) for Up next, Lyrics, History and Related.${lost.length ? ` ${esc(lost.join(' and '))} ${lost.length > 1 ? 'are set to Tab, so they\'re out of reach: put them somewhere else' : 'is set to Tab, so it\'s out of reach: put it somewhere else'}.` : ''}</div></div></div>
+      <div class="prow"><span class="k">With lyrics</span><div><label class="check"><input type="checkbox" id="cuTuck" ${c.lyrTuck ? 'checked' : ''}> Tuck the title, the buttons and the progress bar away while lyrics play</label>
+        <div class="hint">As soon as the lyrics show, when the screen is taller than it's wide, so the lyrics get more room. The song's name moves to the top, and a tap brings everything back for a few seconds.</div></div></div>`)}`,
+    buttons: () => `
+    ${grp('Player buttons', 'Put each button beside the play controls (Button), in the top right corner (Top right) or in the player\'s ⋮ menu, or hide it. Some can also be a tab along the bottom (Tab), and the format can go under the progress bar, between the times (Progress bar). The arrows change the order.', `
+      <div class="cu-list">${npList}</div>
+      <p class="cu-sum">Beside the controls: <b>${names('row')}</b><br>Along the bottom: <b>${c.npTabs ? names('tab') : 'none (tabs are off)'}</b>${npPlaced('bar').length ? `<br>Under the progress bar: <b>${names('bar')}</b>` : ''}${npPlaced('top').length ? `<br>Top right: <b>${names('top')}</b>` : ''}${npPlaced('menu').length ? `<br>In the ⋮ menu: <b>${names('menu')}</b>` : ''}</p>`)}`,
+    navigation: () => `
+    ${grp('Getting around', 'The sidebar (on a phone, the menu behind ☰), or a bar of buttons along the bottom with the player above it. With the bar, ☰ and the name of the page leave the top bar: put Menu on the bar for everything in the sidebar, such as your playlists.', `
       <div class="prow"><span class="k">Style</span><div>${seg('navStyle', [['side', 'Sidebar'], ['bar', 'Bottom bar']], c.navStyle)}</div></div>
       <div class="prow"><span class="k">Look</span><div>${seg('glass', [['off', 'Solid'], ['black', 'Black glass'], ['clear', 'Clear glass']], c.glass)}
         <div class="hint">The top bar, the menu, the player bar${c.navStyle === 'bar' ? ' and the bottom bar' : ''}. Glass lets the page show through, blurred, as it scrolls underneath: black glass darkens it, clear glass keeps its colours.</div></div></div>
@@ -106,10 +148,13 @@ function drawCustomize() {
       <div class="prow"><span class="k">Shape</span><div>${seg('barShape', [['round', 'Rounded'], ['soft', 'Rounded square']], c.barShape)}
         <div class="hint">The bottom bar and the player above it: round ends, or squares with softly rounded corners.</div></div></div>
       <div class="prow"><span class="k">Button size</span><div>${seg('barSize', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], c.barSize)}</div></div>
-      <div class="prow"><span class="k">Names</span><div><label class="check"><input type="checkbox" id="cuBarLabels" ${c.barLabels ? 'checked' : ''}> Show each button's name under its icon</label></div></div>
-      <div class="cu-list">${barRows}</div>
-      <p class="cu-sum">On the bar, left to right: <b>${barNames}</b></p>` : ''}`)}
-    ${grp('Home', `A banner across the top, and the sections of the Home page, top to bottom. ${ic('grid')} changes a section's layout: a row that scrolls sideways or a grid, covers or a list, how many rows and columns. On Home, ⋮ beside a section's name does the same.`, `
+      <div class="prow"><span class="k">Names</span><div><label class="check"><input type="checkbox" id="cuBarLabels" ${c.barLabels ? 'checked' : ''}> Show each button's name under its icon</label></div></div>` : ''}
+      <div class="prow"><label for="cuStart">Start page</label><div class="ctl"><select id="cuStart">${[['home', 'Home'], ['library', 'Library'], ['albums', 'Albums'], ['artists', 'Artists'], ['tracks', 'Tracks'], ['plex', 'Plex']].map(([v, l]) => `<option value="${v}" ${c.start === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>`)}`,
+    bars: () => `
+    ${c.navStyle === 'bar' ? grp('Bottom bar buttons', `The pages on the bar, left to right. Now: ${barNames}.`, `<div class="cu-list">${barRows}</div>`) : ''}
+    ${grp('Menu', 'The pages listed in the menu. Hidden ones are still there from Home and their buttons.', `<div class="cu-list">${nav}</div>`)}`,
+    banner: () => `
+    ${grp('Home banner', 'Across the top of Home, with your picture, your name and your server\'s highlights on it.', `
       <div class="prow"><span class="k">Banner</span><div>
         <label class="check"><input type="checkbox" id="cuBanner" ${c.banner ? 'checked' : ''}> Show a banner across the top of Home</label>
         <div class="cu-banner">
@@ -123,29 +168,37 @@ function drawCustomize() {
         <div class="cu-range"><input type="range" id="cuBanH" min="${BANNER_H.min}" max="${BANNER_H.max}" step="1" value="${c.bannerH}" aria-label="Banner height, as a share of the screen"><output id="cuBanHv">${c.bannerH}%</output></div>
         <div class="hint">How much of the screen's height it takes. Shorter, your picture, name and highlights move up, and it goes no shorter than they need. To see it as you go, use ⋮ › Height on Home.</div></div></div>
       <div class="prow"><span class="k">Banner shows</span><div>${seg('bannerPos', [['top', 'Top'], ['center', 'Middle'], ['bottom', 'Bottom']], c.bannerPos)}
-        <div class="hint">The part of the picture or video that shows when it doesn't fit the banner's shape.</div></div></div>` : ''}
+        <div class="hint">The part of the picture or video that shows when it doesn't fit the banner's shape.</div></div></div>` : ''}`)}`,
+    home: () => `
+    ${grp('Home sections', `The sections of the Home page, top to bottom. ${ic('grid')} changes a section's layout: a row that scrolls sideways or a grid, covers or a list, how many rows and columns. On Home, ⋮ beside a section's name does the same.`, `
       <div class="prow"><span class="k">Favourites</span><div>
         <div class="hs-favs"><button class="btn sm" data-fav-pick="pl">${ic('heart')}Playlists${FAVS.pl.length ? ` (${FAVS.pl.length})` : ''}</button><button class="btn sm" data-fav-pick="ar">${ic('heart')}Artists${FAVS.ar.length ? ` (${FAVS.ar.length})` : ''}</button></div>
         <div class="hint">For the Favourite playlists and Favourite artists sections. ♥ on a playlist's or an artist's page adds one too.</div></div></div>
-      <div class="cu-list">${homeRowsHtml()}</div>`)}
-    ${grp('Menu', 'The pages listed in the menu. Hidden ones are still there from Home and their buttons.', `<div class="cu-list">${nav}</div>`)}
+      <div class="cu-list">${homeRowsHtml()}</div>`)}`,
+    library: () => `
+    ${grp('Album covers', 'How big they are on the Albums page and wherever albums show.', `
+      <div class="prow"><span class="k">Size</span><div>${seg('covers', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], c.covers)}</div></div>`)}
     ${grp('Library page', 'The banner and the tiles on the Library page, top to bottom. On the page itself, hold a tile and drag it to move it, or hold it and let go to give it a picture of your own.', `
       <div class="prow"><span class="k">Banner</span><div><label class="check"><input type="checkbox" id="cuLibHero" ${c.libHero ? 'checked' : ''}> Show the banner (how many songs you have)</label></div></div>
-      <div class="cu-list">${libRows}</div>`)}
+      <div class="cu-list">${libRows}</div>`)}`,
+    pages: () => `
     ${grp('Album, artist and playlist pages', 'What\'s behind a playlist, the glass panel behind the songs, and the colour of the glass. On a playlist, ⋮ › Background and glass changes them while you see it.', `
       <div class="prow"><span class="k">Background</span><div>${seg('plBg', PL_BGS, c.plBg)}
         <div class="hint">Blurred top: the playlist's cover, blurred, behind its name, fading into the page. Blurred page: behind the whole page, staying as you scroll. Colour fade: a colour from the cover, fading down. Plain: none.</div></div></div>
       <div class="prow"><span class="k">Song list</span><div><label class="check"><input type="checkbox" id="cuSongsGlass" ${c.songsGlass ? 'checked' : ''}> Glass panel behind the songs</label>
         <div class="hint">On an album's, an artist's and a playlist's page. Off: the songs sit straight on the page.</div></div></div>
       <div class="prow"><span class="k">Glass</span><div>${plGlassSwatches('linear-gradient(135deg, #5b7bd5, #b15bd5 50%, #d5a15b)')}
-        <div class="hint">Auto takes the colour of each cover (or artist's photo). Clear and Dark are white and black glass.</div></div></div>`)}
-    ${grp('Library', 'How albums show, and where the app opens.', `
-      <div class="prow"><span class="k">Album covers</span><div>${seg('covers', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], c.covers)}</div></div>
-      <div class="prow"><label for="cuStart">Start page</label><div class="ctl"><select id="cuStart">${[['home', 'Home'], ['library', 'Library'], ['albums', 'Albums'], ['artists', 'Artists'], ['tracks', 'Tracks'], ['plex', 'Plex']].map(([v, l]) => `<option value="${v}" ${c.start === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>`)}`;
+        <div class="hint">Auto takes the colour of each cover (or artist's photo). Clear and Dark are white and black glass.</div></div></div>`)}`,
+  };
+  const sec = cuSection();
+  const list = `<nav class="cu-nav" aria-label="Customize">${CU_SECTIONS.map(([id, icon, label, sub]) => `<button class="cu-sec ${id === sec ? 'on' : ''}" data-cu="${id}"${id === sec ? ' aria-current="page"' : ''}>${ic(icon)}<span><b>${label}</b><small>${sub}</small></span>${ic('fwd')}</button>`).join('')}</nav>`;
+  view().innerHTML = `<div class="cu-wrap ${CU_WIDE.matches ? 'two' : ''}">${CU_WIDE.matches || !sec ? list : ''}${sec ? `<div class="cu-body">${sections[sec]()}</div>` : ''}</div>`;
   main.scrollTop = keep;
 
   const v = view();
   v.onclick = (e) => {
+    const to = e.target.closest('[data-cu]');
+    if (to) { cuGo(to.dataset.cu); return; }
     const sw = e.target.closest('[data-accent]');
     if (sw) { setCustom((x) => { x.accent = sw.dataset.accent; }, `[data-accent="${sw.dataset.accent}"]`); return; }
     const pg = e.target.closest('[data-plglass]');
@@ -217,7 +270,7 @@ function drawCustomize() {
     else if (t.matches('[data-plglass-any]')) setCustom((x) => { x.plGlass = t.value.toLowerCase(); });
   };
   // The colour picker shows its colour while it's being dragged (and saves it when let go).
-  $('#cuAny').oninput = (e) => { CUSTOM.accent = e.target.value.toLowerCase(); applyCustom(); };
+  if ($('#cuAny')) $('#cuAny').oninput = (e) => { CUSTOM.accent = e.target.value.toLowerCase(); applyCustom(); };
   // The banner's height: its number follows the slider (saved when it's let go).
   if ($('#cuBanH')) $('#cuBanH').oninput = (e) => { $('#cuBanHv').textContent = `${e.target.value}%`; };
 }

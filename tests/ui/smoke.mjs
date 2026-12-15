@@ -51,7 +51,8 @@ const stub = `
   };`;
 
 // Pages that open without an album, artist, playlist or device to show.
-const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings', 'customize', 'friends', 'stats', 'recap', 'eq'];
+const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings', 'customize',
+  ...['colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'stats', 'recap', 'eq'];
 const DESKTOP_ONLY = ['library', 'import', 'cleanup'];
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });

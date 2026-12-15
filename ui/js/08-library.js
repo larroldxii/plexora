@@ -160,7 +160,7 @@ async function viewLibrary() {
   view().innerHTML = `${hero}
     <div class="lib-cats" id="libCats">${cats.map(([id, icon, name], i) => `<button class="lib-cat" data-id="${id}" data-route="${libRoute(id)}" style="--h:${(i * 37 + 200) % 360}">
       <span class="lc-img" data-lib-img="${id}"></span>${ic(icon)}<span class="lc-t"><b>${name}</b>${count[id] ? `<span>${count[id]}</span>` : ''}</span></button>`).join('')}</div>
-    ${cats.length ? '' : `<div class="empty"><p>Every tile is hidden.</p><button class="btn primary" data-route="customize">Choose the tiles</button></div>`}`;
+    ${cats.length ? '' : `<div class="empty"><p>Every tile is hidden.</p><button class="btn primary" data-route="customize:library">Choose the tiles</button></div>`}`;
   const v = view();
   bindRoutes(v);
   // The pictures, as they come.
@@ -194,7 +194,7 @@ function libPicMenu(id, anchor) {
     ...(id === 'hero' ? [] : [{ icon: 'up', label: 'Move it', hint: 'Hold it, then drag it where you want it', run: () => toast('Hold a tile, then drag it where you want it.', 'info') }]),
     { icon: 'x', label: id === 'hero' ? 'Hide the banner' : 'Hide this tile', run: hide },
     '-',
-    { icon: 'palette', label: 'Show, hide and order them', hint: 'Customize › Library', run: () => go('customize') },
+    { icon: 'palette', label: 'Show, hide and order them', hint: 'Customize › Library', run: () => go('customize:library') },
   ]);
 }
 /* Holding a tile: it lifts. Let go without moving and its menu opens; drag it and the others step
