@@ -3,15 +3,24 @@
 /* ---------- router, top bar, sidebar ---------- */
 // pos: how far each page of the history was scrolled, so Back returns to the same spot (e.g. the
 // album opened from far down the Albums page); cur: the history entry showing.
-const R = { hist: [], idx: -1, pos: [], cur: -1 };
+// rail: for each page of the history, the list shown beside it (see railFor), or ''.
+const R = { hist: [], idx: -1, pos: [], cur: -1, rail: [] };
 function go(route, push = true) {
   if (R.cur >= 0 && R.hist[R.cur] === S.route) R.pos[R.cur] = $('#main').scrollTop;
-  if (push && R.hist[R.idx] !== route) {
+  const rail = push ? railFor(route) : R.rail[R.idx] || '';
+  // From one item of the list beside it to another: in place of the last, so Back goes to the list.
+  const swap = push && rail && R.rail[R.cur] === rail;
+  if (swap) {
+    R.hist[R.idx] = route;
+    R.pos[R.idx] = 0;
+  } else if (push && R.hist[R.idx] !== route) {
     R.hist = R.hist.slice(0, R.idx + 1);
     R.pos = R.pos.slice(0, R.idx + 1);
+    R.rail = R.rail.slice(0, R.idx + 1);
     R.hist.push(route);
     R.idx = R.hist.length - 1;
   }
+  if (push) R.rail[R.idx] = rail;
   R.cur = R.idx;
   const pos = push ? 0 : R.pos[R.idx] || 0;
   S.route = route;
@@ -30,6 +39,7 @@ function go(route, push = true) {
   const i = route.indexOf(':');
   const name = i < 0 ? route : route.slice(0, i);
   const arg = i < 0 ? '' : route.slice(i + 1);
+  railShow(rail);
   const out = (VIEWS[name] || VIEWS.home)(arg);
   if (pos) {
     // Back to where it was (again once a page that loads its content has it).
@@ -39,6 +49,87 @@ function go(route, push = true) {
   }
   return out;
 }
+/* ---------- the list beside a page (a Fold open in landscape) ----------
+   An album, artist or playlist opened from the Albums, Artists, Playlists or Search page opens with
+   that list (smaller) in a column on the left, kept where it was scrolled: a tap there opens the
+   next one beside it. Back goes to the full page. Only on Android, on a nearly square screen on its
+   side; elsewhere (and turned upright) pages are as they were. */
+const RAIL_MQ = matchMedia('(min-aspect-ratio: 4/5) and (max-aspect-ratio: 3/2) and (min-height: 521px)');
+// The lists, and the kinds of page each opens beside it.
+const RAIL_KIDS = { albums: ['album'], artists: ['artist'], playlists: ['playlist'], search: ['album', 'artist', 'playlist'] };
+const RAIL = { kind: '', sig: '', io: null };
+const routeHead = (r) => (r || '').split(':')[0];
+const railOn = () => IS_ANDROID && RAIL_MQ.matches;
+// The list to show beside `route`: the page it's opened from, or the list already beside this one.
+function railFor(route) {
+  if (!railOn()) return '';
+  const to = routeHead(route);
+  const from = routeHead(S.route);
+  if (RAIL_KIDS[from]?.includes(to)) return from;
+  const cur = R.rail[R.cur];
+  return cur && RAIL_KIDS[cur].includes(to) && RAIL_KIDS[cur].includes(from) ? cur : '';
+}
+function railShow(kind) {
+  const el = $('#rail');
+  if (!el) return;
+  const on = !!kind && railOn();
+  document.body.classList.toggle('rail-on', on);
+  if (!on) return;
+  // Drawn again when it's another list, or what it lists has changed (a new search, a filter).
+  const sig = `${kind}|${S.q}|${S.chip}|${S.albums.length}|${(S.plexPlaylists || OFF.playlists).length}`;
+  if (RAIL.sig !== sig || !el.firstChild) {
+    RAIL.kind = kind;
+    RAIL.sig = sig;
+    el.innerHTML = railHtml(kind);
+    el.scrollTop = 0;
+    el.onclick = (e) => { const it = e.target.closest('[data-rail]'); if (it) go(it.dataset.rail); };
+    el.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.rail) go(e.target.dataset.rail); };
+    if (RAIL.io) RAIL.io.disconnect();
+    RAIL.io = new IntersectionObserver((entries) => {
+      for (const en of entries) if (en.isIntersecting) { RAIL.io.unobserve(en.target); wantArt(en.target.dataset.art); }
+    }, { root: el, rootMargin: '300px' });
+    $$('[data-art]', el).forEach((x) => { if (!S.art.has(x.dataset.art)) RAIL.io.observe(x); });
+  }
+  // The one open beside it, lit (and brought into view, if it's out of sight).
+  let lit = null;
+  $$('[data-rail]', el).forEach((x) => { const is = x.dataset.rail === S.route; x.classList.toggle('on', is); if (is && !lit) lit = x; });
+  if (lit) requestAnimationFrame(() => lit.scrollIntoView({ block: 'nearest' }));
+}
+function railHtml(kind) {
+  const cover = (id, icon) => { const url = id && S.art.get(id); return `<div class="cover"${id ? ` data-art="${esc(id)}"` : ''}>${url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${ic(icon)}</div>`}</div>`; };
+  const albumItem = (a) => `<div class="rail-card" data-rail="album:${esc(a.id)}" tabindex="0">${cover(a.id, 'album')}<b class="ellipsis">${esc(a.album)}</b><span class="ellipsis">${esc(a.artist)}</span></div>`;
+  const artistItem = ([name, als]) => { const a = als.find((x) => x.has_art) || als[0]; return `<div class="rail-card round" data-rail="artist:${esc(name)}" tabindex="0">${cover(a.id, 'artist')}<b class="ellipsis">${esc(name)}</b><span>${plural(als.length, 'album')}</span></div>`; };
+  const plItem = (p) => `<div class="rail-row" data-rail="playlist:${esc(p.key)}" tabindex="0"><div class="tile"${bgArt(p.art_url)}>${p.art_url ? '' : ic('playlist')}</div><div><b class="ellipsis">${esc(p.title)}</b><span>${plural(p.count || 0, 'song')}</span></div></div>`;
+  const q = S.q.trim().toLowerCase();
+  const byArtist = (keep) => {
+    const by = new Map();
+    for (const a of S.albums) if (keep(a.artist)) { if (!by.has(a.artist)) by.set(a.artist, []); by.get(a.artist).push(a); }
+    return [...by.entries()].sort((x, y) => x[0].localeCompare(y[0]));
+  };
+  const pls = S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists;
+  const head = (title, n) => `<div class="rail-head"><b>${esc(title)}</b>${n ? `<span>${esc(n)}</span>` : ''}</div>`;
+  if (kind === 'albums') {
+    const list = filteredAlbums();
+    return `${head('Albums', plural(list.length, 'album'))}<div class="rail-grid">${list.map(albumItem).join('')}</div>`;
+  }
+  if (kind === 'artists') {
+    const list = byArtist((n) => !q || n.toLowerCase().includes(q));
+    return `${head('Artists', plural(list.length, 'artist'))}<div class="rail-grid">${list.map(artistItem).join('')}</div>`;
+  }
+  if (kind === 'playlists') return `${head('Playlists', plural(pls.length, 'playlist'))}<div class="rail-rows">${pls.map(plItem).join('')}</div>`;
+  // Search: what the Search page found (songs play from there, so they're left out here).
+  const has = (s) => !!q && (s || '').toLowerCase().includes(q);
+  const artists = byArtist(has).slice(0, 12);
+  const albums = S.albums.filter((a) => has(a.album) || has(a.artist)).slice(0, 24);
+  const found = (S.plexPlaylists || []).filter((p) => has(p.title)).slice(0, 8);
+  return `${head('Search', S.q.trim() ? `“${S.q.trim()}”` : '')}
+    ${artists.length ? `<h3 class="rail-sec">Artists</h3><div class="rail-grid">${artists.map(artistItem).join('')}</div>` : ''}
+    ${albums.length ? `<h3 class="rail-sec">Albums</h3><div class="rail-grid">${albums.map(albumItem).join('')}</div>` : ''}
+    ${found.length ? `<h3 class="rail-sec">Playlists</h3><div class="rail-rows">${found.map(plItem).join('')}</div>` : ''}`;
+}
+// Turned upright or back on its side: the list beside the page goes, or comes back.
+RAIL_MQ.addEventListener('change', () => railShow(R.rail[R.cur] || ''));
+
 function back() { if (R.idx > 0) { R.idx--; go(R.hist[R.idx], false); } }
 function fwd() { if (R.idx < R.hist.length - 1) { R.idx++; go(R.hist[R.idx], false); } }
 document.addEventListener('mouseup', (e) => { if (e.button === 3) back(); if (e.button === 4) fwd(); });

@@ -1,4 +1,4 @@
-﻿/* Plexora — dark, neutral, content-first (album art carries the color). */
+/* Plexora — dark, neutral, content-first (album art carries the color). */
 :root {
   --bg: #0b0b0c;
   --side: #0b0b0c;
@@ -2026,3 +2026,39 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 @media (max-width: 760px) {
   .mx-name { font-size: calc(14px * clamp(.8, var(--k, 1), 1.4)); }
 }
+/* ---------- the list beside a page (a Fold open in landscape: railShow) ----------
+   The list the page was opened from, smaller, in a column on the left that scrolls on its own; the
+   page (with its top bar) takes the rest. */
+.rail { display: none; }
+body.rail-on { --rail-w: 38vw; }
+body.rail-on .content { position: relative; }
+body.rail-on .rail { display: block; position: absolute; z-index: 9; left: 0; top: 0; bottom: 0; width: var(--rail-w); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: calc(14px + var(--sat)) 12px calc(190px + var(--sab)) calc(14px + var(--sal)); background: var(--bg); border-right: 1px solid var(--line); }
+body.rail-on .rail::-webkit-scrollbar { display: none; }
+body.rail-on .topbar, body.rail-on main, body.rail-on .activity { margin-left: var(--rail-w); }
+.glass body.rail-on .topbar { left: var(--rail-w); margin-left: 0; }
+/* The player bar and the bottom bar float over the page beside the list, not over the list. */
+.nav-bar body.rail-on .dock, .glass.nav-bar body.rail-on .dock, body.rail-on .navbar { left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2); max-width: calc(100vw - var(--rail-w) - 24px - var(--sar)); }
+body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
+.rail-head { display: flex; align-items: baseline; gap: 10px; padding: 8px 4px 14px; }
+.rail-head b { font: 700 20px var(--font-display); }
+.rail-head span { color: var(--text-3); font-size: 13px; }
+.rail-sec { margin: 14px 4px 10px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+.rail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
+.rail-card { min-width: 0; cursor: pointer; border-radius: 10px; padding: 4px; outline: none; }
+.rail-card .cover { aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
+.rail-card .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rail-card .cover .ph svg.i { width: 34%; height: 34%; }
+.rail-card.round { text-align: center; }
+.rail-card.round .cover { border-radius: 50%; }
+.rail-card b { display: block; margin-top: 6px; font-size: 12.5px; font-weight: 600; }
+.rail-card span { display: block; font-size: 11.5px; color: var(--text-3); }
+.rail-card.on { background: var(--surface-2); }
+.rail-card.on .cover { box-shadow: 0 0 0 2px var(--text); }
+.rail-rows { display: flex; flex-direction: column; gap: 2px; }
+.rail-row { display: flex; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 10px; cursor: pointer; outline: none; }
+.rail-row .tile { width: 48px; height: 48px; flex: none; border-radius: 8px; background: var(--surface-2) center / cover; display: grid; place-items: center; color: var(--text-3); }
+.rail-row > div:last-child { min-width: 0; }
+.rail-row b { display: block; font-size: 14px; font-weight: 600; }
+.rail-row span { font-size: 12.5px; color: var(--text-3); }
+.rail-row.on { background: var(--surface-2); }
+.rail [data-rail]:focus-visible { box-shadow: 0 0 0 2px var(--text); }
