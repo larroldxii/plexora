@@ -44,23 +44,35 @@ class NowPlayingWidget : AppWidgetProvider() {
     const val EXTRA_PLAYLIST = "playlist"
     const val PLAYLISTS = 4
 
-    /** The cover shown, made small enough for a widget (Android limits what a widget may carry). */
+    /** The cover shown, made small enough for a widget (Android limits what a widget may carry),
+     *  and the same cover blurred, behind the card ("cover glow"); [artKey]: the link they're for. */
     private var art: Bitmap? = null
+    private var glow: Bitmap? = null
     private var artFrom: Bitmap? = null
+    private var artKey = ""
+    private val main = Handler(Looper.getMainLooper())
 
-    private val TILES = listOf(
-      Triple(R.id.w_pl0, R.id.w_pl0_art, R.id.w_pl0_name),
-      Triple(R.id.w_pl1, R.id.w_pl1_art, R.id.w_pl1_name),
-      Triple(R.id.w_pl2, R.id.w_pl2_art, R.id.w_pl2_name),
-      Triple(R.id.w_pl3, R.id.w_pl3_art, R.id.w_pl3_name),
-    )
+    private val TILES = listOf(R.id.w_pl0, R.id.w_pl1, R.id.w_pl2, R.id.w_pl3)
 
-    /** Draws every placed Now playing widget again, with [cover] (the notification's) if any. */
-    fun refresh(ctx: Context, cover: Bitmap? = artFrom) {
+    /** Draws every placed Now playing widget again, with [cover] (the notification's) if there is
+     *  one; otherwise the widget fetches the song's cover itself (the notification may not be up,
+     *  say when the app has just started with the music paused). */
+    fun refresh(ctx: Context, cover: Bitmap? = null) {
       val app = ctx.applicationContext
-      if (cover !== artFrom) {
-        artFrom = cover
-        art = cover?.let { small(it) }
+      val url = PlaybackBridge.now.artUrl
+      if (cover != null) {
+        if (cover !== artFrom) {
+          artFrom = cover
+          art = small(cover)
+          glow = blur(art!!)
+        }
+        artKey = url
+      } else if (url != artKey) {
+        artFrom = null
+        art = null
+        glow = null
+        artKey = url
+        if (url.isNotEmpty()) load(app, url)
       }
       try {
         val mgr = AppWidgetManager.getInstance(app)
@@ -75,6 +87,27 @@ class NowPlayingWidget : AppWidgetProvider() {
       val h = mgr.getAppWidgetOptions(id)?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0) ?: 0
       val big = h == 0 || h >= BIG_MIN_HEIGHT
       mgr.updateAppWidget(id, views(ctx, big))
+    }
+
+    private fun load(app: Context, url: String) {
+      thread(name = "PlexHub-widget-art", isDaemon = true) {
+        val bmp = try {
+          val c = URL(url).openConnection() as HttpURLConnection
+          c.connectTimeout = 8000
+          c.readTimeout = 8000
+          c.inputStream.use { BitmapFactory.decodeStream(it) }
+        } catch (e: Exception) {
+          null
+        }
+        if (bmp != null) main.post { if (artKey == url && PlaybackBridge.now.artUrl == url) refresh(app, bmp) }
+      }
+    }
+
+    /** A soft blur, cheaply: the cover shrunk to a few pixels and grown back, smoothed each way. */
+    private fun blur(b: Bitmap): Bitmap {
+      val tiny = Bitmap.createScaledBitmap(b, 10, 10, true)
+      val mid = Bitmap.createScaledBitmap(tiny, 40, 40, true)
+      return Bitmap.createScaledBitmap(mid, 200, 200, true)
     }
 
     fun small(b: Bitmap): Bitmap {
@@ -100,6 +133,13 @@ class NowPlayingWidget : AppWidgetProvider() {
       v.setTextViewText(R.id.w_artist, if (active) np.artist.ifEmpty { np.album } else ctx.getString(R.string.app_name))
       val cover = if (active) art else null
       if (cover != null) v.setImageViewBitmap(R.id.w_art, cover) else v.setImageViewResource(R.id.w_art, R.drawable.widget_note)
+      val g = if (active) glow else null
+      if (g != null) {
+        v.setImageViewBitmap(R.id.w_glow, g)
+        v.setViewVisibility(R.id.w_glow, android.view.View.VISIBLE)
+      } else {
+        v.setViewVisibility(R.id.w_glow, android.view.View.GONE)
+      }
       v.setImageViewResource(R.id.w_play, if (playing) R.drawable.widget_pause else R.drawable.widget_play)
       v.setContentDescription(R.id.w_play, if (playing) "Pause" else "Play")
 
@@ -118,17 +158,16 @@ class NowPlayingWidget : AppWidgetProvider() {
       button(R.id.w_next, "next")
 
       if (big && pls.isNotEmpty()) {
-        TILES.forEachIndexed { i, (box, img, name) ->
+        TILES.forEachIndexed { i, box ->
           val p = pls.getOrNull(i)
           if (p == null) {
             // Fewer than four favourites: the empty places keep the others the same size.
-            v.setInt(box, "setVisibility", android.view.View.INVISIBLE)
+            v.setViewVisibility(box, android.view.View.INVISIBLE)
             return@forEachIndexed
           }
-          v.setInt(box, "setVisibility", android.view.View.VISIBLE)
-          v.setTextViewText(name, p.title)
+          v.setViewVisibility(box, android.view.View.VISIBLE)
           val bmp = WidgetBridge.cover(ctx, i)
-          if (bmp != null) v.setImageViewBitmap(img, bmp) else v.setImageViewResource(img, R.drawable.widget_note)
+          if (bmp != null) v.setImageViewBitmap(box, bmp) else v.setImageViewResource(box, R.drawable.widget_note)
           v.setContentDescription(box, "Play ${p.title}")
           v.setOnClickPendingIntent(box, PendingIntent.getActivity(
             ctx, 100 + i,
