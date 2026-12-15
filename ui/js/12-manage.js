@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 12 of 15 (index.html loads them in order): import, devices, the Plex page, cleanup and covers. */
+/* Plexora's page, part 12 of 16 (index.html loads them in order): import, devices, the Plex page, cleanup and covers. */
 /* =====================================================================
    IMPORT
    ===================================================================== */

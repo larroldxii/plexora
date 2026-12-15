@@ -69,8 +69,8 @@ const CUSTOM_DEFAULTS = {
   // if it's been changed (HOME_LOOK has the usual one): look 'row' (scrolls sideways) or 'grid';
   // card 'cover' (big pictures) or 'list' (a small picture beside the name); rows; cols (0: as many
   // as fit); and title, a name of your own ('' for the usual one).
-  home: ['heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'favArtists', 'again', 'most', 'rated', 'rediscover', 'downloaded', 'shortcuts']
-    .map((id) => ({ id, on: ['heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'shortcuts'].includes(id) })),
+  home: ['quick', 'heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'favArtists', 'again', 'most', 'rated', 'rediscover', 'downloaded', 'shortcuts']
+    .map((id) => ({ id, on: ['heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'shortcuts'].includes(id) || (id === 'quick' && !IS_ANDROID) })),
   // The bars in the colours of the cover of the song playing (glassTint): 'off', 'player' (the player
   // bar only) or 'all' (the top bar, menu and bottom bar too).
   glassTint: 'off',
@@ -87,12 +87,27 @@ const CUSTOM_DEFAULTS = {
   plGlass: 'art',
   // A glass panel (in the plGlass colour) behind the song list of an album's, artist's and playlist's page.
   songsGlass: true,
+  // The wide layout (Windows, in a wide window: deskOn): the menu and the panel of the song playing,
+  // each on the 'left', the 'right' or hidden ('off'), and how wide they are; the player along the
+  // 'bottom' or the 'top'; and the menu's entries in order (DESK_NAV): the pages after the playlists
+  // are small buttons at its foot.
+  desk: {
+    on: true, side: 'left', panel: 'right', player: 'bottom', sideW: 264, panelW: 360,
+    nav: ['home', 'search', 'library', 'albums', 'artists', 'tracks', 'downloads', 'playlists', 'devices', 'import', 'cleanup', 'friends', 'stats', 'plex', 'customize', 'settings'],
+  },
+  // Colours of your own for parts of the window (Windows; DESK_PARTS): part -> #rrggbb. What isn't
+  // here keeps the background's own shades.
+  colors: {},
 };
+const DESK_W = { side: [200, 420], panel: [280, 560] }; // how narrow and wide the menu and panel go
+const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'card', 'text'];
 const CUSTOM_CHOICES = { base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
-function loadCustom() {
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem('mh-custom') || '{}') || {}; } catch { /* defaults */ }
+function savedCustom() {
+  try { return JSON.parse(localStorage.getItem('mh-custom') || '{}') || {}; } catch { return {}; }
+}
+// Settings as saved (here, or in a saved look), with anything missing or odd as it comes.
+function loadCustom(saved = savedCustom()) {
   const d = structuredClone(CUSTOM_DEFAULTS);
   const c = { ...d };
   if (/^#[0-9a-f]{6}$/i.test(saved.accent || '')) c.accent = saved.accent.toLowerCase();
@@ -117,6 +132,8 @@ function loadCustom() {
   };
   c.np = merge(saved.np, d.np, (x) => ['row', 'tab', 'bar', 'top', 'menu', 'off'].includes(x.at));
   c.home = merge(saved.home, d.home, (x) => typeof x.on === 'boolean').map(homeLookClean);
+  // Quick picks (new with the wide layout) starts at the top of a Home set up before it.
+  if (Array.isArray(saved.home) && !saved.home.some((x) => x?.id === 'quick')) c.home.sort((a, b) => (b.id === 'quick') - (a.id === 'quick'));
   c.bar = merge(saved.bar, d.bar, (x) => typeof x.on === 'boolean');
   // Downloads (new in 0.3.56) and Friends (0.3.58) start on the bar for a bar set up before them.
   for (const id of ['downloads', 'friends']) if (Array.isArray(saved.bar) && !saved.bar.some((x) => x?.id === id)) c.bar.find((x) => x.id === id).on = true;
@@ -125,6 +142,16 @@ function loadCustom() {
   if (typeof saved.songsGlass === 'boolean') c.songsGlass = saved.songsGlass;
   if (['art', 'clear', 'dark'].includes(saved.plGlass) || /^#[0-9a-f]{6}$/i.test(saved.plGlass || '')) c.plGlass = saved.plGlass.toLowerCase();
   c.nav = Array.isArray(saved.nav) ? saved.nav.filter((x) => typeof x === 'string') : [];
+  const k = saved.desk && typeof saved.desk === 'object' ? saved.desk : {};
+  if (typeof k.on === 'boolean') c.desk.on = k.on;
+  for (const p of ['side', 'panel']) {
+    if (['left', 'right', 'off'].includes(k[p])) c.desk[p] = k[p];
+    if (Number.isFinite(k[`${p}W`])) c.desk[`${p}W`] = Math.round(Math.min(DESK_W[p][1], Math.max(DESK_W[p][0], k[`${p}W`])));
+  }
+  if (['bottom', 'top'].includes(k.player)) c.desk.player = k.player;
+  c.desk.nav = merge((Array.isArray(k.nav) ? k.nav : []).map((id) => ({ id })), d.desk.nav.map((id) => ({ id })), () => true).map((x) => x.id);
+  c.colors = {};
+  for (const p of DESK_PARTS) if (/^#[0-9a-f]{6}$/i.test(saved.colors?.[p] || '')) c.colors[p] = saved.colors[p].toLowerCase();
   return c;
 }
 // A Home section's saved layout, with anything that isn't a layout left out (so the usual one shows).
@@ -136,6 +163,7 @@ function homeLookClean(x) {
   if (Number.isInteger(x.cols) && x.cols >= 0 && x.cols <= 6) o.cols = x.cols;
   if (Number.isFinite(x.size) && x.size >= 0.5 && x.size <= 2 && Math.abs(x.size - 1) > 0.001) o.size = Math.round(x.size * 100) / 100;
   if (Number.isFinite(x.wide) && x.wide >= 0.5 && x.wide <= 2.5 && Math.abs(x.wide - 1) > 0.001) o.wide = Math.round(x.wide * 100) / 100;
+  if ([2, 3, 4].includes(x.span)) o.span = x.span; // (the wide layout: sixths of the page; 3 is half)
   if (typeof x.title === 'string' && x.title.trim()) o.title = x.title.trim().slice(0, 60);
   return o;
 }
@@ -162,6 +190,109 @@ function hexHsl(hex) {
   const [h, s, l] = rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255);
   return [Math.round(h), Math.round(s * 100), Math.round(l * 100)];
 }
+/* ---------- colours of your own ----------
+   Each picked colour brings its own shades: the cards, lines and words on it are steps from it
+   towards white or black, whichever reads on it. */
+const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+function mixHex(a, b, k) {
+  const x = hexRgb(a), y = hexRgb(b);
+  return `#${x.map((v, i) => Math.round(v + (y[i] - v) * k).toString(16).padStart(2, '0')).join('')}`;
+}
+// How well one colour reads on another (WCAG contrast, 1 to 21).
+function hexContrast(a, b) {
+  const lum = (hex) => { const [r, g, bl] = hexRgb(hex).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
+  const x = lum(a), y = lum(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+const readsOn = (hex) => (hexContrast('#f5f5f7', hex) >= hexContrast('#0b0b0c', hex) ? '#f5f5f7' : '#0b0b0c');
+const TEXT_MIN = 2.6; // words of your own colour that read worse than this on a colour take white or black there
+function shadesOn(bg, wantText, card) {
+  const text = wantText && hexContrast(wantText, bg) >= TEXT_MIN ? wantText : readsOn(bg);
+  const surface = card || mixHex(bg, text, 0.045);
+  return {
+    '--text': text, '--text-2': mixHex(text, bg, 0.34), '--text-3': mixHex(text, bg, 0.55), '--text-hi': text === '#f5f5f7' ? '#ffffff' : text, '--on-text': readsOn(text),
+    '--surface': surface, '--surface-2': mixHex(surface, text, 0.04), '--btn-hover': mixHex(surface, text, 0.12),
+    '--hover': mixHex(bg, text, 0.06), '--active': mixHex(bg, text, 0.11), '--line': mixHex(bg, text, 0.1), '--line-2': mixHex(bg, text, 0.17), '--track': mixHex(bg, text, 0.15),
+  };
+}
+// Any CSS colour as #rrggbb.
+function cssHex(c) {
+  if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
+  const g = document.createElement('canvas').getContext('2d');
+  g.fillStyle = c;
+  return /^#[0-9a-f]{6}$/i.test(g.fillStyle) ? g.fillStyle : '#0b0b0c';
+}
+const SHADE_KEYS = Object.keys(shadesOn('#000000'));
+// The wide layout: on Windows, in a wide enough window, unless it's turned off.
+const DESK_MQ = matchMedia('(min-width: 1200px)');
+const deskOn = () => !IS_ANDROID && CUSTOM.desk.on && DESK_MQ.matches;
+// The panel of the song playing gives way when it would leave the page too little room.
+const deskPanelFits = () => innerWidth - (CUSTOM.desk.side === 'off' ? 0 : CUSTOM.desk.sideW) - CUSTOM.desk.panelW >= 760;
+const deskPanelOn = () => deskOn() && CUSTOM.desk.panel !== 'off' && deskPanelFits();
+// Where everything goes in the wide layout, as classes and the columns for the CSS (.desk).
+function deskFrame() {
+  const r = document.documentElement;
+  const d = CUSTOM.desk;
+  const on = deskOn();
+  const panel = deskPanelOn();
+  const put = (c, v) => r.classList.toggle(c, v);
+  put('desk', on);
+  put('dk-side', on && d.side !== 'off');
+  put('dk-side-r', on && d.side === 'right');
+  put('dk-panel', panel);
+  put('dk-panel-l', panel && d.panel === 'left');
+  put('dk-top', on && d.player === 'top');
+  put('nav-bar', CUSTOM.navStyle === 'bar' && !on);
+  // Left to right; the menu outermost when the panel is on its side.
+  const cols = [d.side === 'left' && 'side', panel && d.panel === 'left' && 'panel', 'main', panel && d.panel === 'right' && 'panel', d.side === 'right' && 'side'].filter(Boolean);
+  const w = { side: `${d.sideW}px`, main: 'minmax(0, 1fr)', panel: `${d.panelW}px` };
+  r.style.setProperty('--dk-cols', cols.map((c) => w[c]).join(' '));
+  for (const c of ['side', 'main', 'panel']) r.style.setProperty(`--dk-c-${c}`, String(Math.max(1, cols.indexOf(c) + 1)));
+}
+// The colours of your own on the window's parts, over the background's shades (`v`, from applyCustom).
+function applyColors(bgNow) {
+  const r = document.documentElement;
+  const own = IS_ANDROID ? {} : CUSTOM.colors;
+  const put = (el, vars) => { for (const k of SHADE_KEYS) { if (vars) el.style.setProperty(k, vars[k]); else el.style.removeProperty(k); } };
+  const bg = own.bg || bgNow;
+  if (own.bg || own.card || own.text) {
+    const sh = shadesOn(bg, own.text, own.card);
+    put(r, sh);
+    if (own.bg) {
+      const set = (k, c) => r.style.setProperty(k, c);
+      set('--bg', bg);
+      set('--side', bg);
+      set('--dock', mixHex(bg, sh['--text'], 0.01));
+      set('--panel', mixHex(bg, sh['--text'], 0.025));
+    }
+    if (own.bg || own.card) {
+      const up = own.card || mixHex(bg, sh['--text'], 0.05);
+      r.style.setProperty('--modal', up);
+      r.style.setProperty('--menu', `${mixHex(up, sh['--text'], 0.03)}f7`);
+    }
+  } else for (const k of ['--text', '--text-2', '--text-3', '--text-hi', '--on-text', '--track']) r.style.removeProperty(k);
+  // The menu, the panel and the player bar, each with the words and buttons that suit its colour.
+  for (const [part, el, name] of [['side', '.side', '--side'], ['panel', '#now', '--now'], ['dock', '#dock', '--dock']].map(([p, sel, n]) => [p, document.querySelector(sel), n])) {
+    put(el, own[part] ? shadesOn(own[part], own.text, own.card) : null);
+    if (own[part]) el.style.setProperty(name, own[part]); else el.style.removeProperty(name);
+    r.classList.toggle(`own-${part}`, !!own[part]);
+  }
+  r.classList.toggle('own-bg', !!own.bg);
+  r.classList.toggle('light', readsOn(bg) !== '#f5f5f7');
+}
+// The background's shades, as set (`c.base`) and in the accent's colour when it's Tinted:
+function baseShades(c) {
+  const [h, s] = hexHsl(c.accent);
+  // bg, side, surface, surface-2, hover, active, line, line-2, dock, panel, modal, menu, btn-hover
+  const shades = {
+    dark: ['#0b0b0c', '#0b0b0c', '#141416', '#1c1c1f', '#18181a', '#242427', '#222225', '#323236', '#0d0d0e', '#111113', '#161618', '#1c1c1ef5', '#2a2a2e'],
+    black: ['#000000', '#000000', '#0f0f11', '#18181b', '#121214', '#1f1f22', '#1b1b1e', '#2b2b2f', '#040405', '#09090a', '#111113', '#151517f5', '#232327'],
+    dim: ['#1a1a1d', '#161619', '#242428', '#2d2d32', '#27272b', '#34343a', '#303035', '#404046', '#1d1d20', '#202024', '#26262a', '#2a2a2ff5', '#38383e'],
+  };
+  const ts = Math.min(s, 28);
+  const tint = (L, sat = ts, a = '') => `hsl(${h} ${sat}% ${L}%${a})`;
+  return shades[c.base] || [tint(6), tint(6), tint(10), tint(14, ts * 0.85), tint(9), tint(17, ts * 0.8), tint(15, ts * 0.7), tint(22, ts * 0.6), tint(7), tint(8), tint(10), tint(13, ts, ' / .96'), tint(19, ts * 0.8)];
+}
 // The accent and background colours as CSS variables (styles.css uses --blue for the accent).
 function applyCustom() {
   const r = document.documentElement;
@@ -171,21 +302,15 @@ function applyCustom() {
   set('--blue-hi', `hsl(${h} ${s}% ${Math.min(l + 9, 88)}%)`);
   set('--blue-soft', `hsl(${h} ${s}% ${l}% / .2)`);
   set('--blue-text', `hsl(${h} ${Math.min(s, 100)}% ${Math.max(l + 26, 80)}%)`);
-  // bg, side, surface, surface-2, hover, active, line, line-2, dock, panel, modal, menu, btn-hover
-  const shades = {
-    dark: ['#0b0b0c', '#0b0b0c', '#141416', '#1c1c1f', '#18181a', '#242427', '#222225', '#323236', '#0d0d0e', '#111113', '#161618', '#1c1c1ef5', '#2a2a2e'],
-    black: ['#000000', '#000000', '#0f0f11', '#18181b', '#121214', '#1f1f22', '#1b1b1e', '#2b2b2f', '#040405', '#09090a', '#111113', '#151517f5', '#232327'],
-    dim: ['#1a1a1d', '#161619', '#242428', '#2d2d32', '#27272b', '#34343a', '#303035', '#404046', '#1d1d20', '#202024', '#26262a', '#2a2a2ff5', '#38383e'],
-  };
-  const ts = Math.min(s, 28);
-  const tint = (L, sat = ts, a = '') => `hsl(${h} ${sat}% ${L}%${a})`;
-  const v = shades[CUSTOM.base] || [tint(6), tint(6), tint(10), tint(14, ts * 0.85), tint(9), tint(17, ts * 0.8), tint(15, ts * 0.7), tint(22, ts * 0.6), tint(7), tint(8), tint(10), tint(13, ts, ' / .96'), tint(19, ts * 0.8)];
+  set('--on-blue', hexContrast('#ffffff', CUSTOM.accent) >= TEXT_MIN ? '#ffffff' : '#0b0b0c'); // words on it
+  const v = baseShades(CUSTOM);
   ['--bg', '--side', '--surface', '--surface-2', '--hover', '--active', '--line', '--line-2', '--dock', '--panel', '--modal', '--menu', '--btn-hover'].forEach((k, i) => set(k, v[i]));
+  applyColors(cssHex(v[0]));
   r.classList.remove('cov-s', 'cov-l');
   if (CUSTOM.covers !== 'm') r.classList.add(`cov-${CUSTOM.covers}`);
   r.classList.remove('glass', 'glass-black', 'glass-clear');
   if (CUSTOM.glass !== 'off') r.classList.add('glass', `glass-${CUSTOM.glass}`);
-  r.classList.toggle('nav-bar', CUSTOM.navStyle === 'bar');
+  deskFrame();
   r.classList.toggle('songs-glass', CUSTOM.songsGlass);
   r.classList.toggle('lib-list', CUSTOM.libView === 'list');
   r.classList.toggle('play-plain', CUSTOM.playBtn === 'plain');
@@ -440,6 +565,8 @@ const ICONS = {
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-1.9 2-1.9h2a4 4 0 0 0 4-4C21 6.5 17 3 12 3z"/><circle cx="7.5" cy="11.5" r="1.2"/><circle cx="10" cy="7.5" r="1.2"/><circle cx="14.5" cy="7.5" r="1.2"/>',
   share: '<path d="M12 15V3m0 0L7 8m5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M15.5 4.7a3.5 3.5 0 0 1 0 6.6M17.5 14.2A6.5 6.5 0 0 1 21.5 20"/>',
+  layout: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M9 14h12"/>',
+  undo: '<path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H8"/><path d="M8 5 4 9l4 4"/>',
   grip: '<path d="M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01"/>',
 };
 const ic = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -515,6 +642,7 @@ document.addEventListener('keydown', (e) => {
   else if (S.modal) closeModal();
   else if (S.drawer) closeDrawer();
   else if (NP.open) { if ($('#npScroll')?.scrollTop > 40) npShowQueue(false); else closeNowPlaying(); }
+  else if (DK.on) dkClose();
 });
 window.addEventListener('blur', closeMenu);
 

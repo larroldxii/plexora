@@ -1,5 +1,5 @@
 // Page check: loads Plexora's real page (ui/) in Edge with a stand-in for the Rust side, as on
-// Windows and as on an Android phone, opens each page that needs no particular album or playlist,
+// Windows (in a small window and in a wide one) and as on an Android phone, opens each page that needs no particular album or playlist,
 // and fails on any error. Also checks that every command the page calls exists in the app.
 //
 //   cd tests/ui; npm install; node smoke.mjs        (or: npm test)
@@ -54,14 +54,15 @@ const stub = `
 const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings',
   ...['playback', 'songs', 'remote', 'spotify', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
   ...['colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'stats', 'recap', 'eq'];
-const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
+const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices', 'customize:layout'];
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
-for (const phone of [false, true]) {
-  const name = phone ? 'phone' : 'desktop';
+for (const name of ['desktop', 'wide', 'phone']) {
+  const phone = name === 'phone';
+  const wide = name === 'wide'; // (the wide layout: ui/js/15-desk.js)
   const ctx = await browser.newContext(phone
     ? { viewport: { width: 412, height: 915 }, userAgent: 'Mozilla/5.0 (Linux; Android 16; SM-F966U) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36', isMobile: true, hasTouch: true }
-    : { viewport: { width: 1320, height: 860 } });
+    : { viewport: wide ? { width: 2560, height: 1384 } : { width: 1120, height: 800 } });
   const page = await ctx.newPage();
   const errs = [];
   page.on('pageerror', (e) => errs.push(e.stack || e.message));
@@ -83,6 +84,41 @@ for (const phone of [false, true]) {
     const drawn = await page.evaluate(() => document.querySelector('#view')?.innerHTML.length || 0);
     if (!drawn) errs.push(`'${r}' drew nothing`);
     for (const e of errs.splice(before)) problems.push(`${name}, page '${r}': ${e}`);
+  }
+  // The wide layout: only in a wide window on Windows, and everything in Edit layout: the parts moved
+  // and hidden, colours, undo, and a look saved, used, and there after a restart.
+  {
+    const before = errs.length;
+    const desk = await page.evaluate(() => document.documentElement.classList.contains('desk'));
+    if (desk !== wide) errs.push(`the wide layout is ${desk ? 'on' : 'off'}`);
+    if (wide) {
+      const is = async (what, fn) => { if (!(await page.evaluate(fn))) errs.push(`Edit layout: ${what}`); };
+      const tap = async (sel) => { await page.click(sel, { timeout: 5000 }).catch((e) => errs.push(`Edit layout: ${sel}: ${e.message.split('\n')[0]}`)); await page.waitForTimeout(80); };
+      await page.evaluate(() => dkOpen());
+      await page.waitForTimeout(300);
+      await tap('[data-dkseg="panel"] [data-v="left"]');
+      await tap('[data-dkseg="side"] [data-v="right"]');
+      await tap('[data-dkseg="player"] [data-v="top"]');
+      await is('the parts did not move', () => ['dk-side-r', 'dk-panel-l', 'dk-top'].every((c) => document.documentElement.classList.contains(c)));
+      for (let i = 0; i < 3; i++) await tap('[data-dk="undo"]');
+      await is('undo did not bring them back', () => !['dk-side-r', 'dk-panel-l', 'dk-top'].some((c) => document.documentElement.classList.contains(c)));
+      await tap('[data-dktab="colours"]');
+      await page.fill('[data-dkhex="bg"]', '#f0f0f0');
+      await page.keyboard.press('Tab');
+      await page.waitForTimeout(80);
+      await is('the words do not read on the background picked', () => getComputedStyle(document.documentElement).getPropertyValue('--text').trim() === '#0b0b0c');
+      await tap('[data-dktab="looks"]');
+      await page.fill('.dk-name', 'Test');
+      await tap('[data-dk="save"]');
+      await page.evaluate(() => setCustom((c) => { c.colors = {}; }));
+      await tap('[data-lkuse="0"]');
+      await is('the saved look was not used', () => CUSTOM.colors.bg === '#f0f0f0');
+      await page.evaluate(() => dkClose());
+      await page.reload();
+      await page.waitForTimeout(800);
+      await is('the look was gone after a restart', () => LOOKS.length === 1 && CUSTOM.colors.bg === '#f0f0f0' && !document.querySelector('#dkEd'));
+    }
+    for (const e of errs.splice(before)) problems.push(`${name}, wide layout: ${e}`);
   }
   // Settings → Copy diagnostics (the clipboard may be refused here: it then shows them instead).
   {

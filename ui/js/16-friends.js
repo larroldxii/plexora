@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 15 of 15 (index.html loads them in order): sharing and listening together. */
+/* Plexora's page, part 16 of 16 (index.html loads them in order): sharing and listening together. */
 /* =====================================================================
    FRIENDS: sharing and listening together (core/src/together.rs)
    =====================================================================

@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 4 of 15 (index.html loads them in order): the full-screen player, Up next, History and its colours. */
+/* Plexora's page, part 4 of 16 (index.html loads them in order): the full-screen player, Up next, History and its colours. */
 /* ---------- full-screen now playing ----------
    Covers the whole app and makes the window full screen. The layout follows the screen's shape:
    artwork beside the controls on landscape screens, stacked above them on portrait screens. */
@@ -611,10 +611,9 @@ function npQueueMove(sec, tracks, slots, from, to) {
    others making room. Not the song playing, and no moving while casting (the player keeps its own
    order). Rows let the page scroll up and down (touch-action: pan-y), so a sideways swipe is ours. */
 const QG = { g: null, quiet: 0, touchAt: 0 };
-function npQueueGestures(box) {
+function npQueueGestures(box, sc = npQueueScroller) {
   if (!box) return;
-  const sc = npQueueScroller;
-  const start =(x, y, target) => {
+  const start = (x, y, target) => {
     const row = target.closest?.('.np-qsec > .np-qrow.q');
     if (!row || target.closest('.stars') || QG.g) return false;
     const g = { row, sec: row.parentElement, x0: x, y0: y, x, y, mode: 'wait', hist: [[performance.now(), x]] };
@@ -658,12 +657,12 @@ function npQueueGestures(box) {
     const s = sc();
     if (s) {
       const r = s.getBoundingClientRect();
-      const top = r.top + ($('.np-qhead')?.offsetHeight || 0) + 30;
+      const top = r.top + ($('.np-qhead', s)?.offsetHeight || 0) + 30;
       const bottom = r.bottom - 50;
       const v = g.y < top ? -Math.min(18, (top - g.y) / 3 + 2) : g.y > bottom ? Math.min(18, (g.y - bottom) / 3 + 2) : 0;
       if (v) {
         const before = s.scrollTop;
-        s.scrollTop = Math.max(s.id === 'npQ' ? 0 : $('#npQ')?.offsetTop || 0, s.scrollTop + v);
+        s.scrollTop = Math.max(s.id === 'npScroll' ? $('#npQ')?.offsetTop || 0 : 0, s.scrollTop + v);
         if (s.scrollTop !== before) dragTo(g);
       }
     }
@@ -771,8 +770,9 @@ function npQueueGestures(box) {
 // The section below the full-screen player (pull the player up): tabs for the songs played before,
 // the queue, the lyrics and related songs, in the Customize page's order (Up next always; the others
 // unless hidden there). The lyrics box is filled by lyrPaint().
+const npPageIds = (cur) => CUSTOM.np.filter((x) => NP_PAGES.includes(x.id) && (x.at !== 'off' || x.id === 'queue' || x.id === cur)).map((x) => x.id);
 function npLowerHtml() {
-  const ids = CUSTOM.np.filter((x) => NP_PAGES.includes(x.id) && (x.at !== 'off' || x.id === 'queue' || x.id === NP.tab)).map((x) => x.id);
+  const ids = npPageIds(NP.tab);
   const tab = (id) => `<button class="np-qtab ${NP.tab === id ? 'on' : ''}" data-tab="${id}">${NP_ITEMS[id].tab}</button>`;
   const body = NP.tab === 'related' ? npRelatedHtml() : NP.tab === 'history' ? npHistoryHtml()
     : NP.tab === 'lyrics' ? '<div class="lyr-page" id="npLyrPage"></div>' : npQueueHtml();
@@ -828,6 +828,7 @@ function histNote() {
   histSave();
   if (S.route === 'home' && !S.modal) { hsRedraw('played'); hsRedraw('again'); }
   if (NP.open && NP.tab === 'history') { const q = $('#npQ'); if (q) q.innerHTML = npLowerHtml(); }
+  if (NW.tab === 'history') renderNow();
 }
 function npHistoryHtml() {
   // The newest entry is the song playing now, once it's been noted.
@@ -879,6 +880,7 @@ async function npLoadRelated(t) {
   }
   const q = $('#npQ');
   if (q && NP.open && NP.tab === 'related' && curTrack() === t) q.innerHTML = npLowerHtml();
+  if (NW.tab === 'related') renderNow();
 }
 // "Add to playlist" at the bottom of the player (and an album page's songs): the Plex playlists to
 // add the song (the current one) to.
@@ -1049,10 +1051,43 @@ function npDrawBar(now) {
 function npSongText(q) {
   return `<span class="qt"><b>${q.dj ? `<em class="djtag" title="Picked by the Guest DJ (${esc(djName(q.dj))})">DJ</em>` : ''}${esc(q.title)}</b><span class="qs"><span class="qar">${esc(q.artist || '')}</span>${starsOn() ? starsHtml(q.key, ratingOf(q), true) : ''}</span></span>`;
 }
+// A tap on a song of the lists (Up next, History, Related), below the full-screen player or in the
+// wide layout's panel. `redraw`: the history was cleared.
+function npRowClick(e, redraw) {
+  const relNext = e.target.closest('[data-relnext]');
+  if (relNext) { const s = NP.related.items[+relNext.dataset.relnext]; if (s) enqueue([s], true); return; }
+  const rel = e.target.closest('[data-rel]');
+  if (rel) {
+    // Play it now: it goes in right after the current song.
+    const s = NP.related.items[+rel.dataset.rel];
+    if (s) { P.queue.splice(P.idx + 1, 0, { ...s }); pickTrack(P.idx + 1); }
+    return;
+  }
+  // History: the same, for a song played before.
+  const histNext = e.target.closest('[data-histnext]');
+  if (histNext) { const s = NP.hist[+histNext.dataset.histnext]; if (s) enqueue([{ ...s }], true); return; }
+  const hist = e.target.closest('[data-hist]');
+  if (hist) {
+    const s = NP.hist[+hist.dataset.hist];
+    if (s) { P.queue.splice(P.idx + 1, 0, { ...s }); pickTrack(P.idx + 1); }
+    return;
+  }
+  if (e.target.closest('[data-histclear]')) {
+    const before = { server: HIST.server, list: HIST.list.slice() };
+    HIST.list = [];
+    histSave();
+    redraw();
+    toast('History cleared.', 'ok', 8000, { label: 'Undo', run: () => { Object.assign(HIST, before); histSave(); redraw(); } });
+    return;
+  }
+  const row = e.target.closest('[data-qi]');
+  if (row && +row.dataset.qi !== P.idx) pickTrack(+row.dataset.qi);
+}
 // The queue below the full-screen player: the current track, then what plays after it. Each song:
 // its title, then the artist with its rating, and its length. Swiped sideways it comes out of the
 // queue; pressed and held it can be moved (npQueueGestures).
-function npQueueHtml() {
+// `beside`: for the wide layout's panel, which has the song playing above it already.
+function npQueueHtml(beside = false) {
   const row = (i) => {
     const q = P.queue[i];
     const cur = i === P.idx;
@@ -1084,10 +1119,10 @@ function npQueueHtml() {
   try { hint = total > 0 && !localStorage.getItem('mh-qhint'); } catch { /* no hint */ }
   return `
       <p class="np-qnote">${total ? `${plural(total, 'track')} after this one • ${fmtLong(secs)}` : 'Nothing queued after this track'}</p>
-      ${hint ? `<p class="np-qnote">${CAST.on ? 'Swipe a song sideways to take it out.' : 'Swipe a song sideways to take it out, or press and hold one to move it.'}</p>` : ''}
-      <div class="np-qlabel">Now playing</div>${row(P.idx)}
+      ${hint ? `<p class="np-qnote">${CAST.on ? 'Swipe a song sideways to take it out.' : beside ? 'Drag a song sideways to take it out, or hold it and drag up or down to move it.' : 'Swipe a song sideways to take it out, or press and hold one to move it.'}</p>` : ''}
+      ${beside ? '' : `<div class="np-qlabel">Now playing</div>${row(P.idx)}`}
       ${note ? `<p class="np-qnote">${note}</p>` : ''}
-      ${shownNext.length ? `<div class="np-qlabel">Next</div><div class="np-qsec" data-sec="next">${shownNext.map(row).join('')}</div>` : ''}
+      ${shownNext.length ? `${beside ? '' : '<div class="np-qlabel">Next</div>'}<div class="np-qsec" data-sec="next">${shownNext.map(row).join('')}</div>` : ''}
       ${shownWrap.length ? `<div class="np-qlabel">Then from the start</div><div class="np-qsec" data-sec="wrap">${shownWrap.map(row).join('')}</div>` : ''}
       ${total > LIMIT ? `<div class="np-qmore">and ${plural(total - LIMIT, 'more track')}</div>` : ''}`;
 }
@@ -1181,8 +1216,8 @@ function npPaintArt(artEl, t) {
       if (!u) return;
       NP_ART.set(t.local_path, u);
       if (NP_ART.size > 40) NP_ART.delete(NP_ART.keys().next().value); // keep memory in check
-      const a = $('#np .np-art'); // the view may have been redrawn while this loaded
-      if (a && curTrack() === t) paint(a, u);
+      // (the view may have been redrawn while this loaded)
+      if (curTrack() === t) $$('#np .np-art, #now .nw-art').forEach((a) => paint(a, u));
     })
     .catch(() => {});
 }
@@ -1643,34 +1678,7 @@ function renderNowPlaying() {
     const tabBtn = e.target.closest('[data-tab]');
     if (tabBtn) { npShowTab(tabBtn.dataset.tab); return; }
     if (e.target.closest('[data-act="up"]')) { npShowQueue(false); return; }
-    const relNext = e.target.closest('[data-relnext]');
-    if (relNext) { const s = NP.related.items[+relNext.dataset.relnext]; if (s) enqueue([s], true); return; }
-    const rel = e.target.closest('[data-rel]');
-    if (rel) {
-      // Play it now: it goes in right after the current song.
-      const s = NP.related.items[+rel.dataset.rel];
-      if (s) { P.queue.splice(P.idx + 1, 0, { ...s }); pickTrack(P.idx + 1); }
-      return;
-    }
-    // History: the same, for a song played before.
-    const histNext = e.target.closest('[data-histnext]');
-    if (histNext) { const s = NP.hist[+histNext.dataset.histnext]; if (s) enqueue([{ ...s }], true); return; }
-    const hist = e.target.closest('[data-hist]');
-    if (hist) {
-      const s = NP.hist[+hist.dataset.hist];
-      if (s) { P.queue.splice(P.idx + 1, 0, { ...s }); pickTrack(P.idx + 1); }
-      return;
-    }
-    if (e.target.closest('[data-histclear]')) {
-      const before = { server: HIST.server, list: HIST.list.slice() };
-      HIST.list = [];
-      histSave();
-      npShowTab('history');
-      toast('History cleared.', 'ok', 8000, { label: 'Undo', run: () => { Object.assign(HIST, before); histSave(); if (NP.open && NP.tab === 'history') npShowTab('history'); } });
-      return;
-    }
-    const row = e.target.closest('[data-qi]');
-    if (row && +row.dataset.qi !== P.idx) pickTrack(+row.dataset.qi);
+    npRowClick(e, () => { if (NP.open && NP.tab === 'history') npShowTab('history'); });
   };
   npQueueGestures($('#npQ', el));
   $('#npPlay', el).onclick = togglePlay;

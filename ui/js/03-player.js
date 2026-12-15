@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 3 of 15 (index.html loads them in order): playback: the engine, the queue, casting, and fades between songs. */
+/* Plexora's page, part 3 of 16 (index.html loads them in order): playback: the engine, the queue, casting, and fades between songs. */
 /* ---------- player: streams from Plex ---------- */
 // What the engine can decode itself; anything else plays as Plex's MP3 conversion.
 const ENGINE_CODECS = ['flac', 'mp3', 'aac', 'alac', 'vorbis', 'pcm', 'wav', 'aiff'];

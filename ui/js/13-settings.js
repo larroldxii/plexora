@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 13 of 15 (index.html loads them in order): Settings. */
+/* Plexora's page, part 13 of 16 (index.html loads them in order): Settings. */
 /* =====================================================================
    SETTINGS
    ===================================================================== */

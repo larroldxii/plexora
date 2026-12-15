@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 5 of 15 (index.html loads them in order): lyrics and the visualizers in the full-screen player. */
+/* Plexora's page, part 5 of 16 (index.html loads them in order): lyrics and the visualizers in the full-screen player. */
 /* ---------- lyrics (full-screen player) ----------
    The Lyrics button shows them over the cover, and they stay on for the songs that follow. Synced
    lyrics follow the song: the line being sung is lit and kept in view (unless you've just scrolled
@@ -28,7 +28,7 @@ async function lyrLoad(t) {
   LYR.errors.delete(k);
   const q = { key: t.key || '', title: t.title || '', artist: t.artist || '', album: t.album || '', duration: t.duration || 0, local_path: t.local_path || '', in_library: !!t.in_library };
   const ask = (online) => invoke('track_lyrics', { q, online }).then((l) => l || null);
-  const show = () => { if (NP.open && (LYR.on || NP.tab === 'lyrics') && curTrack() && lyrKey(curTrack()) === k) lyrPaint(); };
+  const show = () => { if (((NP.open && (LYR.on || NP.tab === 'lyrics')) || $('#nwLyr')) && curTrack() && lyrKey(curTrack()) === k) lyrPaint(); };
   let l = null, err = '', shown;
   try { l = await ask(false); } catch (e) { err = String(e); }
   // Nothing synced in Plex or the song's file: LRCLIB may have some. What was found shows meanwhile.
@@ -60,9 +60,10 @@ function lyrHtml(t) {
   return `<div class="lyr-sync">${l.lines.map((x, i) => `<p class="lyr-l${x.text ? '' : ' brk'}" data-li="${i}">${x.text ? esc(x.text) : '♪'}</p>`).join('')}</div>${src}`;
 }
 // Fill the lyrics boxes for the current song (after the view is drawn, and when lyrics arrive): over
-// the cover (#npLyr, Lyrics on) and the Lyrics page below the player (#npLyrPage), when shown.
+// the cover (#npLyr, Lyrics on) and the Lyrics page below the player (#npLyrPage), when shown, and in
+// the wide layout's panel (#nwLyr).
 function lyrPaint() {
-  const boxes = $$('#npLyr, #npLyrPage');
+  const boxes = $$('#npLyr, #npLyrPage, #nwLyr');
   const t = curTrack();
   LYR.boxes = [];
   if (!boxes.length || !t) { npTuck(); return; }
@@ -161,7 +162,7 @@ function lyrTick(jump = false) {
     if (!follow) continue;
     const row = rows[Math.max(0, i)];
     // Over the cover in portrait the box is shorter and the top bar covers more of it: the line sits lower.
-    const at = box.id === 'npLyrPage' ? 0.4 : matchMedia('(max-aspect-ratio: 4/5)').matches ? 0.5 : 0.42;
+    const at = box.id !== 'npLyr' ? 0.4 : matchMedia('(max-aspect-ratio: 4/5)').matches ? 0.5 : 0.42;
     box.scrollTo({ top: row.offsetTop - box.clientHeight * at + row.offsetHeight / 2, behavior: jump ? 'auto' : 'smooth' });
   }
 }

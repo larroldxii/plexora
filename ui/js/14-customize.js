@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 14 of 15 (index.html loads them in order): Customize. */
+/* Plexora's page, part 14 of 16 (index.html loads them in order): Customize. */
 /* =====================================================================
    CUSTOMIZE: the look and layout (CUSTOM, near the top), changed live
    ===================================================================== */
@@ -12,11 +12,14 @@ const npShown = (x) => NP_ITEMS[x.id] && !(IS_ANDROID && NP_ITEMS[x.id].desktop)
 // Change the customizations, save them and show the result everywhere. `focus`: a button to focus
 // once the page is redrawn (so the arrow keys' place isn't lost).
 function setCustom(mutate, focus = '') {
+  dkNote(); // (Undo, while the layout's being edited)
   mutate(CUSTOM);
   saveCustom();
   applyCustom();
   glassTint();
   renderNav();
+  renderNow();
+  dkRefresh();
   if (NP.open) renderNowPlaying();
   if (onCustomize()) {
     drawCustomize();
@@ -32,6 +35,7 @@ function moveEntry(list, id, dir, shown = () => true) {
 }
 // The page's sections (secHtml): [id, icon, name, what's in it].
 const CU_SECTIONS = [
+  ['layout', 'layout', 'Layout and saved looks', 'Where the menu, panel and player go, and looks you keep', true],
   ['colours', 'palette', 'Colours', 'Accent colour and background'],
   ['player', 'expand', 'Full-screen player', 'Its colour, the tabs, and what lyrics tuck away'],
   ['buttons', 'play', 'Player buttons', 'Where each one goes, and their order'],
@@ -98,13 +102,15 @@ function drawCustomize() {
 
   // Each section of the page (CU_SECTIONS), in groups.
   const sections = {
+    layout: () => dkCustomizeHtml(grp, seg),
     colours: () => `
     ${grp('Colours', 'The colour of buttons, selections and highlights, and the background. Changes show straight away.', `
       <div class="prow"><span class="k">Accent colour</span><div>
         <div class="vc-swatches" style="margin:0 0 12px">${ACCENTS.map(([hex, name]) => `<button class="vc-sw ${c.accent === hex ? 'on' : ''}" data-accent="${hex}" style="background:${hex}" title="${name}" aria-label="${name}" aria-pressed="${c.accent === hex}"></button>`).join('')}</div>
         <label class="vc-any">Any colour <input type="color" id="cuAny" value="${c.accent}">${custom ? '<span class="pill blue">In use</span>' : ''}</label></div></div>
       <div class="prow"><span class="k">Background</span><div>${seg('base', [['dark', 'Dark'], ['black', 'Black'], ['dim', 'Dim'], ['tint', 'Tinted']], c.base)}
-        <div class="hint">Black suits phones with OLED screens. Tinted takes a dark shade of your accent colour.</div></div></div>`)}`,
+        <div class="hint">Black suits phones with OLED screens. Tinted takes a dark shade of your accent colour.</div></div></div>`)}
+    ${IS_ANDROID ? '' : grp('Colours of your own', 'Any colour for each part of the window. The words, lines and buttons on it follow, so they stay readable. ↺ gives a part its usual colour back.', dkColorsHtml())}`,
     player: () => `
     ${grp('Look', 'The colour behind the full-screen player, and how it lays itself out.', `
       <div class="prow"><span class="k">Colour</span><div>${seg('npColor', [['cover', 'Cover'], ['accent', 'Accent'], ['plain', 'Plain'], ['black', 'Black']], c.npColor)}
@@ -120,7 +126,7 @@ function drawCustomize() {
       <p class="cu-sum">Beside the controls: <b>${names('row')}</b><br>Along the bottom: <b>${c.npTabs ? names('tab') : 'none (tabs are off)'}</b>${npPlaced('bar').length ? `<br>Under the progress bar: <b>${names('bar')}</b>` : ''}${npPlaced('top').length ? `<br>Top right: <b>${names('top')}</b>` : ''}${npPlaced('menu').length ? `<br>In the ⋮ menu: <b>${names('menu')}</b>` : ''}</p>`)}`,
     navigation: () => `
     ${grp('Getting around', 'The sidebar (on a phone, the menu behind ☰), or a bar of buttons along the bottom with the player above it. With the bar, ☰ and the name of the page leave the top bar: put Menu on the bar for everything in the sidebar, such as your playlists.', `
-      <div class="prow"><span class="k">Style</span><div>${seg('navStyle', [['side', 'Sidebar'], ['bar', 'Bottom bar']], c.navStyle)}</div></div>
+      <div class="prow"><span class="k">Style</span><div>${seg('navStyle', [['side', 'Sidebar'], ['bar', 'Bottom bar']], c.navStyle)}${IS_ANDROID || !c.desk.on ? '' : '<div class="hint">In a wide window the wide layout has the menu down the side instead (Layout and saved looks). This is for smaller windows.</div>'}</div></div>
       <div class="prow"><span class="k">Look</span><div>${seg('glass', [['off', 'Solid'], ['black', 'Black glass'], ['clear', 'Clear glass']], c.glass)}
         <div class="hint">The top bar, the menu, the player bar${c.navStyle === 'bar' ? ' and the bottom bar' : ''}. Glass lets the page show through, blurred, as it scrolls underneath: black glass darkens it, clear glass keeps its colours.</div></div></div>
       <div class="prow"><span class="k">Bar colour</span><div>${seg('glassTint', [['off', 'Plain'], ['player', 'Player bar'], ['all', 'All bars']], c.glassTint)}
@@ -179,8 +185,9 @@ function drawCustomize() {
 
   const v = view();
   v.onclick = (e) => {
-    const to = e.target.closest('[data-sec]');
+    const to = e.target.closest('.sec-nav [data-sec]');
     if (to) { secOpen('customize', to.dataset.sec); return; }
+    if (dkClick(e)) return;
     const sw = e.target.closest('[data-accent]');
     if (sw) { setCustom((x) => { x.accent = sw.dataset.accent; }, `[data-accent="${sw.dataset.accent}"]`); return; }
     const pg = e.target.closest('[data-plglass]');
@@ -189,7 +196,7 @@ function drawCustomize() {
     if (b) {
       const key = b.parentElement.dataset.seg;
       const val = b.dataset.v;
-      setCustom((x) => { if (key.startsWith('np:')) x.np.find((y) => y.id === key.slice(3)).at = val; else x[key] = val; }, `[data-seg="${key}"] [data-v="${val}"]`);
+      setCustom((x) => { if (key.startsWith('np:')) x.np.find((y) => y.id === key.slice(3)).at = val; else x[key] = val; if (key === 'base') delete x.colors.bg; }, `[data-seg="${key}"] [data-v="${val}"]`);
       return;
     }
     if (e.target.closest('#cuForgetCols')) {
@@ -227,6 +234,7 @@ function drawCustomize() {
   };
   v.onchange = (e) => {
     const t = e.target;
+    if (dkChange(e)) return;
     if (t.dataset.nav) setCustom((x) => { x.nav = x.nav.filter((n) => n !== t.dataset.nav); if (!t.checked) x.nav.push(t.dataset.nav); }, `[data-nav="${t.dataset.nav}"]`);
     else if (t.dataset.home) setCustom((x) => { x.home.find((s) => s.id === t.dataset.home).on = t.checked; }, `[data-home="${t.dataset.home}"]`);
     else if (t.id === 'cuStart') setCustom((x) => { x.start = t.value; }, '#cuStart');
@@ -251,6 +259,7 @@ function drawCustomize() {
     else if (t.id === 'cuAny') setCustom((x) => { x.accent = t.value.toLowerCase(); });
     else if (t.matches('[data-plglass-any]')) setCustom((x) => { x.plGlass = t.value.toLowerCase(); });
   };
+  v.oninput = dkInput;
   // The colour picker shows its colour while it's being dragged (and saves it when let go).
   if ($('#cuAny')) $('#cuAny').oninput = (e) => { CUSTOM.accent = e.target.value.toLowerCase(); applyCustom(); };
   // The banner's height: its number follows the slider (saved when it's let go).

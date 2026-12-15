@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 6 of 15 (index.html loads them in order): library data, album art, favourites and Home. */
+/* Plexora's page, part 6 of 16 (index.html loads them in order): library data, album art, favourites and Home. */
 /* ---------- data ---------- */
 async function loadAlbums() {
   S.source = await invoke('library_source').catch(() => 'none');
@@ -480,11 +480,12 @@ function bannerMenu(anchor) {
 async function viewHome() {
   bannerAdjustDone(); // (Home redrawn with the height slider out: its height kept)
   // With the banner: search and its ⋮ in the top right, over it.
-  topbar({ icon: 'home', title: 'Home', actions: CUSTOM.banner ? `<button class="iconbtn hb-tool" id="hbSearch" title="Search" aria-label="Search">${ic('search')}</button><button class="iconbtn hb-tool" id="hbMore" title="Banner" aria-label="Banner options" aria-haspopup="menu">${ic('moreV')}</button>` : '' });
-  if (CUSTOM.banner) {
-    $('#hbSearch').onclick = () => { S.q = ''; go('search'); };
-    $('#hbMore').onclick = (e) => bannerMenu(e.currentTarget);
-  }
+  // (In the wide layout a search box, and Edit layout.)
+  const desk = deskOn();
+  topbar({ icon: 'home', title: 'Home', actions: `${desk ? `<button class="search hb-tool dk-find" id="hbSearch">${ic('search')}<span>Artists, albums, songs, playlists</span></button><button class="iconbtn hb-tool" id="hbEdit" title="Edit layout: move things, change colours, save looks" aria-label="Edit layout">${ic('layout')}</button>` : CUSTOM.banner ? `<button class="iconbtn hb-tool" id="hbSearch" title="Search" aria-label="Search">${ic('search')}</button>` : ''}${CUSTOM.banner ? `<button class="iconbtn hb-tool" id="hbMore" title="Banner" aria-label="Banner options" aria-haspopup="menu">${ic('moreV')}</button>` : ''}` });
+  if ($('#hbSearch')) $('#hbSearch').onclick = () => { S.q = ''; go('search'); };
+  if ($('#hbEdit')) $('#hbEdit').onclick = () => dkToggle();
+  if ($('#hbMore')) $('#hbMore').onclick = (e) => bannerMenu(e.currentTarget);
   if (needLibrary()) return;
   const route = S.route;
   await Promise.all([bannerLoad(), CUSTOM.banner ? meLoad() : null]);
@@ -503,9 +504,10 @@ async function viewHome() {
   // at the bottom, or the Customize page).
   HS.lists = {};
   HS.w = hsWidth();
-  const secs = CUSTOM.home.filter((s) => s.on && HOME_SECTIONS[s.id]).map(hsHtml).join('');
+  let secs = CUSTOM.home.filter((s) => s.on && HOME_SECTIONS[s.id]).map(hsHtml).join('');
+  if (secs && desk) secs = `<div class="hs-wrap">${secs}</div>`; // (sections side by side: a section's span)
   view().innerHTML = banner + (secs || (banner ? '' : `<div class="empty"><div class="art">${ic('home')}</div><h2>Home is empty</h2><p>Every section of Home is turned off.</p><button class="btn primary" id="hsEmptyEdit">Choose what Home shows</button></div>`))
-    + (secs || banner ? `<div class="hs-foot"><button class="btn ghost" id="hsEdit">${ic('grid')}Edit Home</button></div>` : '');
+    + (secs || banner ? `<div class="hs-foot"><button class="btn ghost" id="hsEdit">${ic(desk ? 'layout' : 'grid')}${desk ? 'Edit layout' : 'Edit Home'}</button></div>` : '');
   const v = view();
   const hb = $('.hbanner', v);
   if (hb) {
@@ -523,9 +525,10 @@ async function viewHome() {
     solid();
   }
   $$('.hs', v).forEach(hsBind);
-  for (const id of ['hsEdit', 'hsEmptyEdit']) { const b = $(`#${id}`, v); if (b) b.onclick = () => hsSections(); }
+  for (const id of ['hsEdit', 'hsEmptyEdit']) { const b = $(`#${id}`, v); if (b) b.onclick = () => (deskOn() ? dkOpen() : hsSections()); }
   observeArt(v);
   $$('.hs', v).forEach(hsAfter);
+  dkHome();
 }
 
 /* ---------- Home's sections ----------
@@ -537,6 +540,7 @@ async function viewHome() {
    on this device (FAVS). */
 // kind: what it shows (its layout choices go with it); all: the page "See all" opens.
 const HOME_SECTIONS = {
+  quick: { icon: 'grid', name: 'Quick picks', long: 'Quick picks (what you played lately, and what\'s new)', kind: 'quick' },
   heroes: { icon: 'image', name: 'Highlights', long: 'Highlights (the big cards)', kind: 'hero' },
   mixes: { icon: 'stack', name: 'Mixes for you', long: 'Mixes for you (new every day)', kind: 'mix' },
   favorites: { icon: 'heart', name: 'Favourite playlists', kind: 'playlist' },
@@ -554,6 +558,7 @@ const HOME_SECTIONS = {
   shortcuts: { icon: 'shuffle', name: 'Jump back in', kind: 'short' },
 };
 const HOME_LOOK = {
+  quick: { look: 'grid', card: 'list', rows: 2, cols: 0 },
   hero: { look: 'grid', card: 'cover', rows: 1, cols: 0 },
   album: { look: 'row', card: 'cover', rows: 1, cols: 0 },
   artist: { look: 'row', card: 'cover', rows: 1, cols: 0 },
@@ -565,7 +570,7 @@ const HOME_LOOK = {
   pin: { look: 'grid', card: 'cover', rows: 2, cols: 0 },
 };
 // What can be changed for each kind of section.
-const hsCan = (kind) => (kind === 'hero' ? ['look', 'cols'] : kind === 'short' || kind === 'friend' ? ['look', 'rows', 'cols'] : ['look', 'card', 'rows', 'cols']);
+const hsCan = (kind) => (kind === 'hero' ? ['look', 'cols'] : kind === 'short' || kind === 'friend' || kind === 'quick' ? ['look', 'rows', 'cols'] : ['look', 'card', 'rows', 'cols']);
 const hsLook = (s) => ({ ...HOME_LOOK[HOME_SECTIONS[s.id].kind], ...s });
 // lists: what each section shows now (for its taps); reroll: Rediscover's "Pick other albums";
 // loading / failed: the library's songs (Most played, Top rated); w: the width laid out for.
@@ -655,24 +660,27 @@ function favPick(kind) {
 
 /* ---------- what each section shows ---------- */
 // The width the sections have (the page's, less its sides).
-function hsWidth() {
+const HS_GAP = 32; // between sections side by side (.hs-wrap)
+// With `span` (the wide layout), a section's share of it: so many sixths.
+function hsWidth(span) {
   const v = view();
   const cs = getComputedStyle(v);
-  return Math.max(200, v.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0));
+  const w = Math.max(200, v.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0));
+  return span && deskOn() ? ((w + HS_GAP) * span) / 6 - HS_GAP : w;
 }
 // A grid's columns: as set, or as many as fit at the usual size.
 function hsCols(L) {
   if (L.cols) return L.cols;
   const narrow = NARROW();
   const k = ({ s: 0.8, m: 1, l: 1.35 }[CUSTOM.covers] || 1) * (L.size || 1) * (L.wide || 1);
-  const min = (L.card === 'list' ? (narrow ? 280 : 320) * (L.size || 1) * (L.wide || 1) : (narrow ? 130 : 170) * k);
+  const min = (L.card === 'list' ? (narrow ? 280 : L.id === 'quick' ? 300 : 320) * (L.size || 1) * (L.wide || 1) : (narrow ? 130 : 170) * k);
   const gap = L.card === 'list' ? 12 : narrow ? 14 : 22;
-  return Math.max(1, Math.floor((hsWidth() + gap) / (min + gap)));
+  return Math.max(1, Math.floor((hsWidth(L.span) + gap) / (min + gap)));
 }
 // How many things a section shows: a grid what fills it, a row enough to scroll through.
 function hsCount(L) {
   if (L.look === 'grid') return L.rows * hsCols(L);
-  return Math.min(60, L.rows * (L.card === 'list' ? 5 : 16));
+  return Math.min(60, L.rows * (L.card === 'list' ? Math.max(5, Math.ceil(hsWidth(L.span) / 300) + 1) : 16));
 }
 function hsBodyAttrs(L, extra = '') {
   const cls = ['hs-body', `hs-${L.look}`, `hs-${L.card}`];
@@ -740,6 +748,19 @@ function hsPlayed(n) {
   }
   return out;
 }
+// Quick picks: the albums played lately on this device and the newest ones, a playlist after every
+// two (not the ones in Favourite playlists when that's on Home too).
+function hsQuick(n) {
+  const albums = [...new Set([...HS_DATA.again(n), ...recentAlbums(n)])];
+  const favs = CUSTOM.home.some((s) => s.id === 'favorites' && s.on) ? FAVS.pl : [];
+  const pls = (S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists).filter((p) => !favs.includes(p.key));
+  const out = [];
+  while (out.length < n && (albums.length || pls.length)) {
+    const p = (out.length % 3 === 2 || !albums.length) && pls.shift();
+    if (p) out.push({ p }); else if (albums.length) out.push({ a: albums.shift() }); else break;
+  }
+  return out;
+}
 // What each section shows (n at most). null: still loading.
 const HS_DATA = {
   favorites: () => { const all = S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists; return FAVS.pl.map((k) => all.find((p) => p.key === k)).filter(Boolean); },
@@ -764,6 +785,7 @@ const HS_DATA = {
   rated: (n) => (S.tracks ? S.tracks.map((t) => [t, trRated(t).r]).filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1] || (b[0].plays || 0) - (a[0].plays || 0)).slice(0, n).map(([t]) => t) : HS.failed ? [] : null),
   rediscover: (n) => hsRediscover(n),
   downloaded: (n) => OFF.playlists.slice(0, n),
+  quick: (n) => hsQuick(n),
   mixes: () => mixesNow(),
   pinned: () => pinsNow(),
   live: () => { liveLoad(); return LIVE.list || []; },
@@ -812,6 +834,9 @@ function hsItems(id, kind, L, list) {
     case 'mix': return list.map((m, i) => (L.card === 'cover' ? mixCard(m)
       : `<div class="hcard" data-route="mix:${esc(m.id)}" tabindex="0">${m.photo ? `<div class="tile"><img src="${esc(m.photo)}" alt="" loading="lazy"></div>` : mixCollage(m, i, 'tile')}<div style="min-width:0"><b class="ellipsis">${esc(m.title)}</b><span class="ellipsis">${esc(m.sub)}</span></div></div>`));
     case 'pin': return list.map((p) => pinCard(p, L));
+    case 'quick': return list.map(({ a, p }) => (a
+      ? `<div class="hcard" data-al="${esc(a.id)}" title="${esc(`${a.album} • ${a.artist}`)}" tabindex="0">${hsPic('tile', a.id, '', 'album')}<div style="min-width:0"><b class="ellipsis">${esc(a.album)}</b></div></div>`
+      : `<div class="hcard" data-route="playlist:${esc(p.key)}" title="${esc(`${p.title} • ${plural(p.count || 0, 'song')}`)}" tabindex="0">${hsPic('tile', '', p.art_url, 'playlist')}<div style="min-width:0"><b class="ellipsis">${esc(p.title)}</b></div></div>`));
     case 'friend': return list.map((l) => {
       const along = LIVE.follow?.user_id === l.user_id;
       const playing = l.state === 'playing';
@@ -877,7 +902,7 @@ function hsHtml(s) {
   }
   const head = def.kind === 'hero' && !s.title ? ''
     : `<div class="hs-head"><h2 class="sec-title">${esc(title)}</h2>${def.all ? `<button class="hs-all" data-route="${def.all}">See all</button>` : ''}<button class="iconbtn hs-more" data-hs-more title="Layout and more" aria-label="${esc(title)}: layout and more" aria-haspopup="menu">${ic('moreV')}</button></div>`;
-  return `<section class="hs" data-sec="${s.id}">${head}${body}</section>`;
+  return `<section class="hs${def.kind === 'quick' ? ' hs-quick' : ''}" data-sec="${s.id}"${L.span ? ` style="--span:${L.span}"` : ''}>${head}${body}</section>`;
 }
 // Taps in a section.
 function hsBind(sec) {
@@ -966,12 +991,14 @@ function hsRedraw(id) {
   hsBind(sec);
   observeArt(v);
   hsAfter(sec);
+  dkHome();
 }
-// Unfolding the phone (or a wider window): grids fit their columns again.
-window.addEventListener('resize', debounce(() => {
+// Unfolding the phone (or a wider window, or other columns beside the page): grids fit their columns again.
+const hsRefit = debounce(() => {
   if (S.route !== 'home' || S.modal || !$('.hs', view())) return;
   if (Math.abs(hsWidth() - HS.w) > 40) VIEWS.home();
-}, 250));
+}, 250);
+window.addEventListener('resize', hsRefit);
 
 /* ---------- playing a section's songs ---------- */
 // From this one on; songs from the library's list are fetched from Plex first (the first 200).
@@ -1035,11 +1062,12 @@ function hsMenu(id, anchor) {
     ...(id === 'rediscover' ? [{ icon: 'shuffle', label: 'Pick other albums', run: () => { HS.reroll++; hsRedraw(id); } }] : []),
     ...(id === 'mixes' ? [{ icon: 'sync', label: 'Make new mixes', hint: 'Other songs, around the same artists', run: () => { MIXES.reroll++; MIXES.day = 0; MIXES.tried = 0; MIXES.list = null; hsRedraw(id); } }] : []),
     { icon: 'grid', label: 'Size and layout…', hint: 'Bigger or smaller, row or grid, rows, columns', run: () => hsEdit(id) },
+    ...(deskOn() ? [{ icon: 'layout', label: 'Width on the page…', hint: 'The full width, or beside other sections', run: () => { const r = anchor.getBoundingClientRect(); contextMenu(r.right - 200, r.bottom + 4, dkSpanItems(id)); } }] : []),
     ...(at > 0 ? [{ icon: 'up', label: 'Move up', run: () => hsMove(id, -1) }] : []),
     ...(at >= 0 && at < shown.length - 1 ? [{ icon: 'down', label: 'Move down', run: () => hsMove(id, 1) }] : []),
     { icon: 'x', label: 'Hide this section', run: () => hsHide(id) },
     '-',
-    { icon: 'plus', label: 'Add or change sections…', run: () => hsSections() },
+    { icon: 'plus', label: 'Add or change sections…', run: () => (deskOn() ? dkOpen() : hsSections()) },
   ]);
 }
 function hsMove(id, dir) {

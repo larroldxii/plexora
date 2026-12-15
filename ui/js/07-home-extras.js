@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 7 of 15 (index.html loads them in order): mixes, friends listening, pins, stats and recap, the equalizer, downloads, search. */
+/* Plexora's page, part 7 of 16 (index.html loads them in order): mixes, friends listening, pins, stats and recap, the equalizer, downloads, search. */
 /* =====================================================================
    MIXES, FRIENDS LISTENING NOW, PINNED (Home), STATS, RECAP, EQUALIZER
    ===================================================================== */
@@ -303,6 +303,7 @@ async function viewMix(id) {
   box.innerHTML = tracks.map((t, k) => `<div class="ar-song pl-song" data-i="${k}" data-key="${esc(t.key)}" tabindex="0">
       <span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy" decoding="async">` : ic('tracks')}</span>
       <span class="ar-st"><b>${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist)}</span>${fresh.has(t.key) ? '<em class="mx-new">New to you</em>' : ''}</small></span>
+      <span class="ar-al">${esc(t.album || '')}</span>
       <span class="d">${fmtDur(t.duration)}</span>
       <button class="iconbtn ar-dots" data-more="${k}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`).join('') || '<p class="muted">This mix has no songs.</p>';
   markPlaying();

@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 10 of 15 (index.html loads them in order): playlists, and copying them out (CSV, Spotify). */
+/* Plexora's page, part 10 of 16 (index.html loads them in order): playlists, and copying them out (CSV, Spotify). */
 /* =====================================================================
    PLAYLIST
    ===================================================================== */
@@ -230,6 +230,7 @@ async function viewPlaylist(key) {
       return `<div class="ar-song pl-song${gone ? ' missing' : ''}" data-i="${i}" data-key="${esc(t.key)}" tabindex="0"${drag ? ' draggable="true"' : ''}${gone ? ' title="Not in your scanned library, so it won\'t sync. It can still play."' : ''}>
         <span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy" decoding="async" draggable="false">` : ic('tracks')}</span>
         <span class="ar-st"><b>${OFF.files.has(t.key) ? `<span class="dl-mark" title="On this device">${ic('download')}</span>` : ''}${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist)}</span>${stars && t.key && ratingOf(t) ? starsHtml(t.key, ratingOf(t), true) : ''}</small></span>
+        <span class="ar-al">${esc(t.album || '')}</span>
         <span class="d">${fmtDur(t.duration)}</span>
         <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
     }).join('') || '<p class="muted">This playlist has no songs.</p>';

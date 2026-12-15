@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 2 of 15 (index.html loads them in order): page routing, the top bar, the sidebar and the activity bar. */
+/* Plexora's page, part 2 of 16 (index.html loads them in order): page routing, the top bar, the sidebar and the activity bar. */
 /* ---------- router, top bar, sidebar ---------- */
 // pos: how far each page of the history was scrolled, so Back returns to the same spot (e.g. the
 // album opened from far down the Albums page); cur: the history entry showing.
@@ -232,6 +232,7 @@ function topbar({ icon, art = '', parent = '', title, actions = '', search = fal
 }
 
 function renderNav() {
+  if (deskOn()) { deskNav(); renderBar(); return; }
   const r = S.route || 'home';
   const item = (route, icon, label, extra = '') => `<button class="nav-item ${r === route || (SEC_PAGES.includes(route) && routeHead(r) === route) ? 'active' : ''}" data-route="${esc(route)}">${ic(icon)}<span class="lbl">${esc(label)}</span>${extra}</button>`;
   const ready = S.importGroups.filter((g) => g.ready).length;
@@ -303,7 +304,7 @@ const barShown = (x) => BAR_ITEMS[x.id] && !(IS_ANDROID && BAR_ITEMS[x.id][2]);
 const BAR_ROUTE = { downloads: 'browse:downloaded' };
 function renderBar() {
   const el = $('#navbar');
-  const items = CUSTOM.navStyle === 'bar' ? CUSTOM.bar.filter((x) => x.on && barShown(x)) : [];
+  const items = CUSTOM.navStyle === 'bar' && !deskOn() ? CUSTOM.bar.filter((x) => x.on && barShown(x)) : [];
   // The top bar's ☰ gives way to the bar: Menu stays on it unless Settings or Customize is, so the
   // rest (and the way back to these settings) is never out of reach.
   if (items.length && !items.some((x) => ['menu', 'settings', 'customize'].includes(x.id))) items.push({ id: 'menu', on: true });
@@ -355,6 +356,7 @@ function renderActivity() {
 }
 
 function renderDock() {
+  renderNow(); // (the wide layout's panel: the song, and what's next)
   const d = $('#dock');
   const t = curTrack();
   if (t) {
@@ -381,7 +383,7 @@ function renderDock() {
         <button class="ctl ${CAST.on ? 'on' : ''}" id="pCast" title="${CAST.on ? `Playing on ${esc(CAST.player.name)}` : 'Play on another Plex player'}" aria-label="Play on another player">${ic('cast')}</button>
         <button class="ctl desktop-only ${OUT.id ? 'on' : ''}" id="pOut" title="Output: ${esc(OUT.label || 'System default')}" aria-label="Choose audio output">${ic('output')}</button>
         <span class="vol">${ic('volume')}<input type="range" id="pVol" min="0" max="1" step="0.01" value="${P.audio.volume}" aria-label="Volume"></span>
-        <button class="ctl" id="pLyr" title="Lyrics (full screen)" aria-label="Lyrics">${ic('lyrics')}</button>
+        <button class="ctl" id="pLyr" title="Lyrics" aria-label="Lyrics">${ic('lyrics')}</button>
         <button class="ctl" id="pFull" title="Full screen" aria-label="Full screen">${ic('expand')}</button>
       </div>`;
     $('#pPlay').onclick = togglePlay;
@@ -389,18 +391,19 @@ function renderDock() {
     $('#pNext').onclick = () => nextTrack(false);
     $('#pShuf').onclick = toggleShuffle;
     $('#pRep').onclick = cycleRepeat;
-    $('#pQueue').onclick = openQueue;
+    $('#pQueue').onclick = () => { if (!deskTab('queue')) openQueue(); };
     $('#pDj').onclick = (e) => djMenu(e.currentTarget);
     $('#pOut').onclick = (e) => outputMenu(e.currentTarget);
     $('#pCast').onclick = castPanel;
     $('#pVol').oninput = (e) => setVolume(e.target.value);
     if ($('#pLike')) $('#pLike').onclick = toggleLike;
     $('#pFull').onclick = openNowPlaying;
-    $('#pLyr').onclick = openLyrics;
+    $('#pLyr').onclick = () => { if (!deskTab('lyrics')) openLyrics(); };
     $('#pArt').onclick = openNowPlaying;
     // Mini player (phones, and above the bottom bar): a tap anywhere on the song opens the full-screen player.
-    $('.now', d).onclick = (e) => { if ((NARROW() || CUSTOM.navStyle === 'bar') && !e.target.closest('button, .stars')) openNowPlaying(); };
+    $('.now', d).onclick = (e) => { if ((NARROW() || (CUSTOM.navStyle === 'bar' && !deskOn())) && !e.target.closest('button, .stars')) openNowPlaying(); };
     bindSeek($('#pSeek'));
+    nwLit();
     updateProgress();
     glassTint();
     if (NP.open) renderNowPlaying();
