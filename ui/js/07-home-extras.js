@@ -1002,6 +1002,34 @@ function favDlState(p) {
   return 'ok';
 }
 const favPlaylists = () => FAVS.pl.map((k) => (S.plexPlaylists || []).find((p) => p.key === k)).filter(Boolean);
+
+/* ---------- the Android widget's playlists ----------
+   The Now playing widget (NowPlayingWidget.kt) shows the first four favourite playlists; a tap on
+   one opens Plexora and plays it. The widget keeps their names and covers itself (not their links). */
+const WIDGET_PLAYLISTS = 4;
+let widgetSent = '';
+function widgetPush() {
+  if (!window.PlexHubWidget || !S.plexPlaylists) return;
+  const list = favPlaylists().slice(0, WIDGET_PLAYLISTS).map((p) => ({ key: p.key, title: p.title, art: plexBigger(p.art_url, 300) || p.art_url || '' }));
+  const json = JSON.stringify(list);
+  if (json === widgetSent) return;
+  widgetSent = json;
+  try { window.PlexHubWidget.setPlaylists(json); } catch { /* tried again next time */ widgetSent = ''; }
+}
+// A playlist tapped on the widget (it opened the app, or brought it forward): play it, on its page.
+async function widgetLaunch() {
+  let key = '';
+  try { key = window.PlexHubWidget?.takePending() || ''; } catch { /* none */ }
+  if (!key) return;
+  const kept = offlineOf(key);
+  let tracks = null;
+  try { tracks = await call('plex_playlist_tracks', { key }, { quiet: !!kept }); } catch {
+    tracks = kept ? await invoke('offline_tracks', { key }).catch(() => null) : null;
+  }
+  if (!tracks?.length) return;
+  playTracks(tracks, 0, false);
+  if (S.route !== `playlist:${key}`) go(`playlist:${key}`);
+}
 async function autoDlTick() {
   if (!AUTODL.on || AUTODL.running || OFF.busy || !S.plexPlaylists?.length) return;
   AUTODL.running = true;

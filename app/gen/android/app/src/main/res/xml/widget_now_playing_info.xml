@@ -1,16 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Now playing widget: four cells wide and one high, wider or taller if pulled. "keyguard"
+<!-- The Now playing widget: four cells wide and two high (the player, and four favourite
+     playlists under it); it can be made one high (the player alone), wider or taller. "keyguard"
      lets lock screen hosts (Good Lock's LockStar) offer it too. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_description"
     android:initialLayout="@layout/widget_now_playing"
-    android:previewLayout="@layout/widget_now_playing"
+    android:previewLayout="@layout/widget_now_playing_big"
     android:minWidth="250dp"
-    android:minHeight="70dp"
+    android:minHeight="150dp"
     android:minResizeWidth="200dp"
     android:minResizeHeight="60dp"
     android:targetCellWidth="4"
-    android:targetCellHeight="1"
+    android:targetCellHeight="2"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen|keyguard" />
