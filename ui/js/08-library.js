@@ -330,6 +330,34 @@ function libDrag(grid) {
   grid.addEventListener('click', (e) => { if (Date.now() < G.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
 }
 
+// A list's values: [value, name, how many albums (when known)], or null while Plex hasn't sent them.
+function browseVals(what) {
+  if (what === 'years') {
+    const by = new Map();
+    S.albums.forEach((a) => { if (a.year) by.set(a.year, (by.get(a.year) || 0) + 1); });
+    return [...by.entries()].sort((a, b) => b[0] - a[0]).map(([y, n]) => [String(y), String(y), n]);
+  }
+  if (S.source !== 'plex') {
+    // A library folder: each album's genre from its tags (no moods or styles).
+    const by = new Map();
+    S.albums.forEach((a) => { if (a.genre) by.set(a.genre, (by.get(a.genre) || 0) + 1); });
+    return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([g, n]) => [g, g, n]);
+  }
+  return BROWSE.values[BROWSE_FIELD[what]]?.map((v) => [v.key, v.title, 0]) || null;
+}
+const browseRoute = (what, [v, n]) => `browse:${what === 'years' ? 'year' : BROWSE_FIELD[what] || 'genre'}:${encodeURIComponent(v)}:${encodeURIComponent(n)}`;
+// The albums (ids) on one value's page, or on Compilations; null while Plex hasn't sent them.
+function browseIds(route) {
+  const [, field, value] = route.split(':').map((x) => decodeURIComponent(x));
+  if (field === 'compilations') {
+    if (S.source === 'plex' && !BROWSE.albums.compilations) return null;
+    return [...new Set([...S.albums.filter(isVarious).map((a) => a.id), ...(S.source === 'plex' ? BROWSE.albums.compilations : [])])];
+  }
+  if (field === 'year') return S.albums.filter((a) => String(a.year) === value).map((a) => a.id);
+  if (S.source !== 'plex') return S.albums.filter((a) => a.genre === value).map((a) => a.id);
+  return BROWSE.albums[`${field}:${value}`] || null;
+}
+
 // browse:<list> (genres, moods, styles, years, compilations, downloaded), or browse:<field>:<value>:<name>
 // for the albums with that genre, mood, style or year.
 async function viewBrowse(arg) {
@@ -341,33 +369,20 @@ async function viewBrowse(arg) {
   bindLibView();
   if (needLibrary()) return;
   if (what === 'compilations') { await browseCompilations(); return; }
-  // [value, name, how many albums (when known)]
-  let vals;
-  if (what === 'years') {
-    const by = new Map();
-    S.albums.forEach((a) => { if (a.year) by.set(a.year, (by.get(a.year) || 0) + 1); });
-    vals = [...by.entries()].sort((a, b) => b[0] - a[0]).map(([y, n]) => [String(y), String(y), n]);
-  } else if (S.source !== 'plex') {
-    // A library folder: each album's genre from its tags (no moods or styles).
-    const by = new Map();
-    S.albums.forEach((a) => { if (a.genre) by.set(a.genre, (by.get(a.genre) || 0) + 1); });
-    vals = [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([g, n]) => [g, g, n]);
-  } else {
-    if (!BROWSE.values[field]) {
-      view().innerHTML = '<div class="spinner"></div>';
-      try { BROWSE.values[field] = await invoke('plex_browse_values', { field }); } catch (e) {
-        if (S.route === `browse:${arg}`) emptyState(LIB_CATS.find((c) => c[0] === what)[1], `No ${what} from Plex`, `Plex didn't list them. ${esc(String(e))}`, 'Try again', () => go(S.route, false));
-        return;
-      }
-      if (S.route !== `browse:${arg}`) return;
+  if (!browseVals(what)) {
+    view().innerHTML = '<div class="spinner"></div>';
+    try { BROWSE.values[field] = await invoke('plex_browse_values', { field }); } catch (e) {
+      if (S.route === `browse:${arg}`) emptyState(LIB_CATS.find((c) => c[0] === what)[1], `No ${what} from Plex`, `Plex didn't list them. ${esc(String(e))}`, 'Try again', () => go(S.route, false));
+      return;
     }
-    vals = BROWSE.values[field].map((v) => [v.key, v.title, 0]);
+    if (S.route !== `browse:${arg}`) return;
   }
+  const vals = browseVals(what);
   if (!vals.length) {
     emptyState(LIB_CATS.find((c) => c[0] === what)[1], `No ${what} yet`, what === 'moods' || what === 'styles' ? `Plex adds ${what} to albums it has matched online. Refresh the library's metadata in Plex to get them.` : 'Your albums don\'t say.', '', null);
     return;
   }
-  view().innerHTML = `<div class="lib-vals">${vals.map(([v, n, c]) => `<button class="lib-val" data-route="browse:${what === 'years' ? 'year' : field || 'genre'}:${encodeURIComponent(v)}:${encodeURIComponent(n)}" style="--h:${hueOf(n)}"><span>${esc(n)}</span>${c ? `<small>${plural(c, 'album')}</small>` : ''}</button>`).join('')}</div>`;
+  view().innerHTML = `<div class="lib-vals">${vals.map(([v, n, c]) => `<button class="lib-val" data-route="${browseRoute(what, [v, n])}" style="--h:${hueOf(n)}"><span>${esc(n)}</span>${c ? `<small>${plural(c, 'album')}</small>` : ''}</button>`).join('')}</div>`;
   bindRoutes(view());
 }
 
@@ -379,23 +394,16 @@ async function browseAlbums(field, value, name) {
   bindLibView();
   pinButton($('#tbPin'), { t: 'browse', id: S.route, name, sub: { genre: 'Genre', mood: 'Mood', style: 'Style', year: 'Year' }[field] || '', icon });
   if (needLibrary()) return;
-  let ids;
-  if (field === 'year') ids = S.albums.filter((a) => String(a.year) === value).map((a) => a.id);
-  else if (S.source !== 'plex') ids = S.albums.filter((a) => a.genre === value).map((a) => a.id);
-  else {
-    const k = `${field}:${value}`;
-    if (!BROWSE.albums[k]) {
-      view().innerHTML = '<div class="spinner"></div>';
-      const route = S.route;
-      try { BROWSE.albums[k] = await invoke('plex_browse_albums', { field, value }); } catch (e) {
-        if (S.route === route) emptyState('album', 'Couldn\'t load them', esc(String(e)), 'Try again', () => go(route, false));
-        return;
-      }
-      if (S.route !== route) return;
+  const route = S.route;
+  if (!browseIds(route)) {
+    view().innerHTML = '<div class="spinner"></div>';
+    try { BROWSE.albums[`${field}:${value}`] = await invoke('plex_browse_albums', { field, value }); } catch (e) {
+      if (S.route === route) emptyState('album', 'Couldn\'t load them', esc(String(e)), 'Try again', () => go(route, false));
+      return;
     }
-    ids = BROWSE.albums[k];
+    if (S.route !== route) return;
   }
-  showAlbums(ids, `No albums with ${name} yet.`);
+  showAlbums(browseIds(route), `No albums with ${name} yet.`);
 }
 // A grid of these albums (by id), in the library's order (artist, then year).
 function showAlbums(ids, none) {
@@ -411,22 +419,18 @@ function showAlbums(ids, none) {
 }
 // Compilations: albums Plex calls compilations (their release type), and any by Various Artists.
 async function browseCompilations() {
-  const ids = new Set(S.albums.filter(isVarious).map((a) => a.id));
-  if (S.source === 'plex') {
-    if (!BROWSE.albums.compilations) {
-      view().innerHTML = '<div class="spinner"></div>';
-      const found = [];
-      for (const field of ['subformat', 'format']) {
-        const vals = await invoke('plex_browse_values', { field }).catch(() => []);
-        const c = vals.find((v) => /compilation/i.test(v.title));
-        if (c) { found.push(...await invoke('plex_browse_albums', { field, value: c.key }).catch(() => [])); break; }
-      }
-      BROWSE.albums.compilations = found;
-      if (S.route !== 'browse:compilations') return;
+  if (!browseIds('browse:compilations')) {
+    view().innerHTML = '<div class="spinner"></div>';
+    const found = [];
+    for (const field of ['subformat', 'format']) {
+      const vals = await invoke('plex_browse_values', { field }).catch(() => []);
+      const c = vals.find((v) => /compilation/i.test(v.title));
+      if (c) { found.push(...await invoke('plex_browse_albums', { field, value: c.key }).catch(() => [])); break; }
     }
-    BROWSE.albums.compilations.forEach((id) => ids.add(id));
+    BROWSE.albums.compilations = found;
+    if (S.route !== 'browse:compilations') return;
   }
-  showAlbums([...ids], 'No compilations: albums by Various Artists, or ones Plex calls compilations, show here.');
+  showAlbums(browseIds('browse:compilations'), 'No compilations: albums by Various Artists, or ones Plex calls compilations, show here.');
 }
 
 /* =====================================================================

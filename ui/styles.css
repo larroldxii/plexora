@@ -2084,6 +2084,7 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
    page (with its top bar) takes the rest. */
 .rail { display: none; }
 body.rail-on { --rail-w: 38vw; }
+body.rail-slim { --rail-w: 27vw; }
 body.rail-on .content { position: relative; }
 body.rail-on .rail { display: block; position: absolute; z-index: 9; left: 0; top: 0; bottom: 0; width: var(--rail-w); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: calc(14px + var(--sat)) 12px calc(190px + var(--sab)) calc(14px + var(--sal)); background: var(--bg); border-right: 1px solid var(--line); }
 body.rail-on .rail::-webkit-scrollbar { display: none; }
@@ -2114,4 +2115,11 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .rail-row b { display: block; font-size: 14px; font-weight: 600; }
 .rail-row span { font-size: 12.5px; color: var(--text-3); }
 .rail-row.on { background: var(--surface-2); }
+/* Names alone: the Library page's lists (an icon each), and genres, moods, styles and years (a dash in
+   the colour of its tile). */
+.rail-row.txt { min-height: 46px; box-sizing: border-box; padding: 7px 10px; }
+.rail-row.txt > svg.i { flex: none; width: 20px; height: 20px; color: var(--text-2); }
+.rail-row.txt > i { flex: none; width: 4px; height: 20px; border-radius: 2px; background: hsl(var(--h) 55% 55%); }
+.rail-row.txt > b { flex: 1; min-width: 0; font-size: 14.5px; }
+.rail-row.txt.on > svg.i { color: var(--text); }
 .rail [data-rail]:focus-visible { box-shadow: 0 0 0 2px var(--text); }

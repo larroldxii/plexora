@@ -5,6 +5,12 @@
 // album opened from far down the Albums page); cur: the history entry showing.
 // rail: for each page of the history, the list shown beside it (see railFor), or ''.
 const R = { hist: [], idx: -1, pos: [], cur: -1, rail: [] };
+// Another page in place of the one showing: nothing is left ahead of it for Forward.
+function histSwap(route) {
+  for (const k of ['hist', 'pos', 'rail']) R[k] = R[k].slice(0, R.idx + 1);
+  R.hist[R.idx] = route;
+  R.pos[R.idx] = 0;
+}
 function go(route, push = true) {
   if (routeHead(S.route) === 'settings' && routeHead(route) !== 'settings') stLeave();
   if (R.cur >= 0 && R.hist[R.cur] === S.route) R.pos[R.cur] = $('#main').scrollTop;
@@ -12,8 +18,7 @@ function go(route, push = true) {
   // From one item of the list beside it to another: in place of the last, so Back goes to the list.
   const swap = push && rail && R.rail[R.cur] === rail;
   if (swap) {
-    R.hist[R.idx] = route;
-    R.pos[R.idx] = 0;
+    histSwap(route);
   } else if (push && R.hist[R.idx] !== route) {
     R.hist = R.hist.slice(0, R.idx + 1);
     R.pos = R.pos.slice(0, R.idx + 1);
@@ -53,35 +58,53 @@ function go(route, push = true) {
 /* ---------- the list beside a page (a Fold open in landscape) ----------
    An album, artist or playlist opened from the Albums, Artists, Playlists or Search page opens with
    that list (smaller) in a column on the left, kept where it was scrolled: a tap there opens the
-   next one beside it. Back goes to the full page. Only on Android, on a nearly square screen on its
-   side; elsewhere (and turned upright) pages are as they were. */
+   next one beside it. Back goes to the full page. The Library page's lists are the same, a step at a
+   time: its tiles beside Genres (or Moods, Years, Downloads...), the genres beside the albums with
+   one, and those beside an album. Only on Android, on a nearly square screen on its side; elsewhere
+   (and turned upright) pages are as they were. */
 const RAIL_MQ = matchMedia('(min-aspect-ratio: 4/5) and (max-aspect-ratio: 3/2) and (min-height: 521px)');
-// The lists, and the kinds of page each opens beside it.
+// The lists (by their page's route), and the kinds of page each opens beside it.
 const RAIL_KIDS = { albums: ['album'], artists: ['artist'], playlists: ['playlist'], search: ['album', 'artist', 'playlist'] };
 const RAIL = { kind: '', sig: '', io: null };
 const routeHead = (r) => (r || '').split(':')[0];
 const railOn = () => IS_ANDROID && RAIL_MQ.matches;
+const RAIL_LISTS = ['genres', 'moods', 'styles', 'years']; // the Library page's lists of names
+// Whether a list opens this page beside it.
+function railOpens(list, route) {
+  const to = routeHead(route);
+  if (RAIL_KIDS[list]) return RAIL_KIDS[list].includes(to);
+  const [, what] = (route || '').split(':');
+  // The Library page: its own lists. (Albums, Artists, Tracks and Playlists are pages with lists of
+  // their own, so they open whole.)
+  if (list === 'library') return to === 'browse' && !!BROWSE_NAME[what];
+  if (routeHead(list) !== 'browse') return false;
+  const kind = list.split(':')[1];
+  if (RAIL_LISTS.includes(kind)) return to === 'browse' && what === (kind === 'years' ? 'year' : BROWSE_FIELD[kind]);
+  return to === (kind === 'downloaded' ? 'playlist' : 'album');
+}
 // The list to show beside `route`: the page it's opened from, or the list already beside this one.
 function railFor(route) {
   if (!railOn()) return '';
-  const to = routeHead(route);
-  const from = routeHead(S.route);
-  if (RAIL_KIDS[from]?.includes(to)) return from;
+  if (S.route && railOpens(S.route, route)) return S.route;
   const cur = R.rail[R.cur];
-  return cur && RAIL_KIDS[cur].includes(to) && RAIL_KIDS[cur].includes(from) ? cur : '';
+  return cur && railOpens(cur, route) && railOpens(cur, S.route) ? cur : '';
 }
 function railShow(kind) {
   const el = $('#rail');
   if (!el) return;
-  const on = !!kind && railOn();
-  document.body.classList.toggle('rail-on', on);
-  if (!on) return;
+  let on = !!kind && railOn();
   // Drawn again when it's another list, or what it lists has changed (a new search, a filter).
-  const sig = `${kind}|${S.q}|${S.chip}|${S.albums.length}|${(S.plexPlaylists || OFF.playlists).length}`;
-  if (RAIL.sig !== sig || !el.firstChild) {
+  const sig = [kind, S.q, S.chip, S.albums.length, (S.plexPlaylists || []).length, OFF.playlists.length, FAVS.pl.length, CUSTOM.lib.map((x) => x.id + x.on)].join('|');
+  const html = on && (RAIL.sig !== sig || !el.firstChild) ? railHtml(kind) : null;
+  if (html === '') on = false; // (what it lists isn't known any more)
+  document.body.classList.toggle('rail-on', on);
+  // Names alone need less room than covers.
+  document.body.classList.toggle('rail-slim', on && (kind === 'library' || RAIL_LISTS.some((x) => kind === `browse:${x}`)));
+  if (!on) return;
+  if (html) {
     RAIL.kind = kind;
     RAIL.sig = sig;
-    el.innerHTML = railHtml(kind);
+    el.innerHTML = html;
     el.scrollTop = 0;
     el.onclick = (e) => { const it = e.target.closest('[data-rail]'); if (it) go(it.dataset.rail); };
     el.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.rail) go(e.target.dataset.rail); };
@@ -116,6 +139,26 @@ function railHtml(kind) {
   if (kind === 'artists') {
     const list = byArtist((n) => !q || n.toLowerCase().includes(q));
     return `${head('Artists', plural(list.length, 'artist'))}<div class="rail-grid">${list.map(artistItem).join('')}</div>`;
+  }
+  if (kind === 'library') {
+    return `${head('Library')}<div class="rail-rows">${CUSTOM.lib.filter((x) => x.on && libShown(x)).map((x) => LIB_CATS.find((c) => c[0] === x.id)).map(([id, icon, name]) => `<div class="rail-row txt" data-rail="${libRoute(id)}" tabindex="0">${ic(icon)}<b class="ellipsis">${esc(name)}</b></div>`).join('')}</div>`;
+  }
+  if (routeHead(kind) === 'browse') {
+    const [, what, , name] = kind.split(':');
+    if (RAIL_LISTS.includes(what)) {
+      const vals = browseVals(what);
+      return vals ? `${head(BROWSE_NAME[what], vals.length.toLocaleString())}<div class="rail-rows">${vals.map(([v, n, c]) => `<div class="rail-row txt" data-rail="${esc(browseRoute(what, [v, n]))}" tabindex="0"><i style="--h:${hueOf(n)}"></i><b class="ellipsis">${esc(n)}</b>${c ? `<span>${c.toLocaleString()}</span>` : ''}</div>`).join('')}</div>` : '';
+    }
+    if (what === 'downloaded') {
+      const favs = favPlaylists();
+      const list = [...favs, ...OFF.playlists.filter((p) => !favs.some((f) => f.key === p.key))];
+      return `${head('Downloads', plural(list.length, 'playlist'))}<div class="rail-rows">${list.map(plItem).join('')}</div>`;
+    }
+    const ids = browseIds(kind);
+    if (!ids) return '';
+    const want = new Set(ids);
+    const list = S.albums.filter((a) => want.has(a.id));
+    return `${head(what === 'compilations' ? BROWSE_NAME[what] : decodeURIComponent(name || ''), plural(list.length, 'album'))}<div class="rail-grid">${list.map(albumItem).join('')}</div>`;
   }
   if (kind === 'playlists') return `${head('Playlists', plural(pls.length, 'playlist'))}<div class="rail-rows">${pls.map(plItem).join('')}</div>`;
   // Search: what the Search page found (songs play from there, so they're left out here).
@@ -156,8 +199,7 @@ function secOpen(base, id) {
   const route = `${base}:${id}`;
   if (route === S.route) return;
   if (S.route === base) { go(route); return; }
-  R.hist[R.idx] = route;
-  R.pos[R.idx] = 0;
+  histSwap(route);
   go(route, false);
 }
 SEC_WIDE.addEventListener('change', () => { if (SEC_PAGES.includes(routeHead(S.route))) go(S.route, false); });
