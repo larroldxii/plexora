@@ -47,7 +47,6 @@ function recentAlbums(n) {
 async function loadPlaylists() {
   if (!S.settings?.plex?.server_url) { S.plexPlaylists = null; return; }
   S.plexPlaylists = await invoke('plex_playlists').catch(() => null);
-  widgetPush(); // names and covers may have changed
 }
 
 /* ---------- downloaded playlists (offline) ----------
@@ -580,7 +579,6 @@ try {
 } catch { /* none yet */ }
 function favSave() {
   try { localStorage.setItem('mh-favs', JSON.stringify(FAVS)); } catch { /* kept for this session */ }
-  widgetPush();
 }
 const isFav = (kind, id) => FAVS[kind].includes(id);
 // Add (or take away) a favourite; its section on Home comes on if it was off. Returns whether it's one now.

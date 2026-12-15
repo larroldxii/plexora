@@ -384,10 +384,6 @@ async function init() {
   setTimeout(updTick, 15000);
   // Just updated: what's new in this version (once).
   setTimeout(whatsNew, 2500);
-  // The Android widget: the favourite playlists it shows, and one tapped there that opened the app.
-  widgetPush();
-  window.plexHubWidgetLaunch = widgetLaunch;
-  widgetLaunch();
 
   listen('progress', (e) => {
     const p = e.payload;

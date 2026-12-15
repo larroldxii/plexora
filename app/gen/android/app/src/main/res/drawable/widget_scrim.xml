@@ -1,5 +1,0 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<!-- Over the blurred cover: darker towards the bottom, so the text and buttons stay easy to read. -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient android:angle="270" android:startColor="#59000000" android:endColor="#B3000000" />
-</shape>

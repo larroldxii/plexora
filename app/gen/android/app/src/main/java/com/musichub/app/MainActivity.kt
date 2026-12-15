@@ -43,14 +43,6 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     window.decorView.setBackgroundColor(BG)
     if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-    // Opened by a playlist tapped on the widget: the page plays it once it has started.
-    if (savedInstanceState == null) WidgetBridge.fromIntent(intent)
-  }
-
-  // Brought back by a playlist tapped on the widget: the page plays it now.
-  override fun onNewIntent(intent: Intent) {
-    super.onNewIntent(intent)
-    if (WidgetBridge.fromIntent(intent)) web?.evaluateJavascript("window.plexHubWidgetLaunch && window.plexHubWidgetLaunch()", null)
   }
 
   override fun onResume() {
@@ -85,8 +77,6 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(LocalNetwork(this), "PlexHubLan")
     webView.addJavascriptInterface(Share(this), "PlexHubShare")
     webView.addJavascriptInterface(Net(this), "PlexHubNet")
-    webView.addJavascriptInterface(WidgetBridge(this), "PlexHubWidget")
-
     // The page keeps its controls clear of the status and navigation bars and a camera cutout
     // itself, from their sizes (SystemBars), and draws its own colours under them. The view is
     // padded only for the keyboard, which covers the bottom bar.
