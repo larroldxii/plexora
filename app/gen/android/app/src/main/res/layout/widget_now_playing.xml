@@ -1,10 +1,14 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <!-- The Now playing widget (NowPlayingWidget): the cover, the song and artist, and previous,
      play / pause and next, in one row. Tapping the cover or the song opens Plexora. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+<LinearLayout
     android:id="@+id/w_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_gravity="center_vertical"
     android:background="@drawable/widget_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
@@ -84,3 +88,4 @@
         android:scaleType="fitCenter"
         android:src="@drawable/widget_next" />
 </LinearLayout>
+</FrameLayout>
