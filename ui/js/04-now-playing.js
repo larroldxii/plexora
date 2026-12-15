@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 /* Plexora's page, part 4 of 15 (index.html loads them in order): the full-screen player, Up next, History and its colours. */
 /* ---------- full-screen now playing ----------
    Covers the whole app and makes the window full screen. The layout follows the screen's shape:
@@ -124,7 +124,7 @@ function sheetFly(el, g) {
   faded.style.maskImage = faded.style.webkitMaskImage = cs.maskImage || cs.webkitMaskImage || 'none';
   full.style.opacity = '0';
   el.insertBefore(f, el.querySelector('.np-scroll')); // under the player, as the cover is: its top bar stays over it
-  el._fly = { f, s, full, a };
+  el._fly = { f, s, full, a, r0: parseFloat(cs.borderTopLeftRadius) || 0 };
   return el._fly;
 }
 // The player's parts and their twins in the bar (a twin the bar doesn't show: the part fades with
@@ -241,13 +241,13 @@ function sheetPaint(el, g, p) {
   // halfway, then fills in to the thumbnail.
   const fly = sheetFly(el, g);
   if (fly) {
-    const { f, s, full, a } = fly;
+    const { f, s, full, a, r0 } = fly;
     const T = g.thumb;
     const w = lerp(a.width, T.w, q);
     f.style.transform = `translate(${lerp(a.left, T.x, q).toFixed(1)}px, ${lerp(a.top, T.y, q).toFixed(1)}px)`;
     f.style.width = `${w.toFixed(1)}px`;
     f.style.height = `${lerp(a.height, T.h, q).toFixed(1)}px`;
-    f.style.borderRadius = `${lerp(lerp(0, 16, Math.min(1, q / 0.3)), T.rad, q).toFixed(1)}px`;
+    f.style.borderRadius = `${lerp(lerp(r0, Math.max(r0, 16), Math.min(1, q / 0.3)), T.rad, q).toFixed(1)}px`;
     s.style.transform = `scale(${(w / a.width).toFixed(4)})`;
     full.style.opacity = smooth(clamp01((q - 0.55) / 0.4)).toFixed(3);
     const art = el.querySelector('.np-art'); // (a fresh one if the player was redrawn meanwhile)
@@ -540,7 +540,15 @@ function closeNowPlaying(from) {
   (dragged ? sheetSettle(el, g, p, 1) : sheetTo(el, g, p, 1, Math.max(120, 300 * (1 - p)), EASE_CLOSE)).then(finish);
 }
 // Scroll the full-screen view down to the queue, or back up to the player.
+// A nearly square screen on its side (a Fold open in landscape), with the cover showing (no lyrics
+// over it, no visualizer): Up next sits in a panel beside the player instead of below it.
+const NP_SIDE_MQ = matchMedia('(min-aspect-ratio: 4/5) and (max-aspect-ratio: 3/2) and (min-height: 521px)');
+const npSide = () => NP_SIDE_MQ.matches && !LYR.on && VIZ.mode === 'off';
+NP_SIDE_MQ.addEventListener('change', () => { if (NP.open && $('#np')) renderNowPlaying(); });
+// What scrolls the queue: its own panel beside the player, or the page it's at the foot of.
+const npQueueScroller = () => ($('#np.np-side') ? $('#npQ') : $('#npScroll'));
 function npShowQueue(show) {
+  if ($('#np.np-side')) return; // always in view
   const sc = $('#npScroll');
   const q = $('#npQ');
   if (sc && q) sc.scrollTo({ top: show ? q.offsetTop : 0, behavior: 'smooth' });
@@ -605,8 +613,8 @@ function npQueueMove(sec, tracks, slots, from, to) {
 const QG = { g: null, quiet: 0, touchAt: 0 };
 function npQueueGestures(box) {
   if (!box) return;
-  const sc = () => $('#npScroll');
-  const start = (x, y, target) => {
+  const sc = npQueueScroller;
+  const start =(x, y, target) => {
     const row = target.closest?.('.np-qsec > .np-qrow.q');
     if (!row || target.closest('.stars') || QG.g) return false;
     const g = { row, sec: row.parentElement, x0: x, y0: y, x, y, mode: 'wait', hist: [[performance.now(), x]] };
@@ -655,7 +663,7 @@ function npQueueGestures(box) {
       const v = g.y < top ? -Math.min(18, (top - g.y) / 3 + 2) : g.y > bottom ? Math.min(18, (g.y - bottom) / 3 + 2) : 0;
       if (v) {
         const before = s.scrollTop;
-        s.scrollTop = Math.max($('#npQ')?.offsetTop || 0, s.scrollTop + v);
+        s.scrollTop = Math.max(s.id === 'npQ' ? 0 : $('#npQ')?.offsetTop || 0, s.scrollTop + v);
         if (s.scrollTop !== before) dragTo(g);
       }
     }
@@ -1549,8 +1557,10 @@ function renderNowPlaying() {
   el.classList.toggle('lyr', LYR.on);
   const viz = VIZ.mode !== 'off';
   el.classList.toggle('viz', viz);
+  el.classList.toggle('np-side', npSide());
   const sc = $('#npScroll', el);
   const top = sc.scrollTop;
+  const qTop = $('#npQ', el)?.scrollTop || 0; // the queue's own panel beside the player (.np-side)
   // The cover runs edge to edge and fades into a colour taken from it; title and controls sit
   // below it (portrait) or beside it (landscape). A visualizer, when on, takes the cover's place;
   // lyrics, when on, are shown over either.
@@ -1598,6 +1608,7 @@ function renderNowPlaying() {
     </section>
     <section class="np-queue" id="npQ">${npLowerHtml()}</section>`;
   sc.scrollTop = top;
+  $('#npQ', el).scrollTop = qTop;
   NP.barKey = ''; // new progress-bar canvas: draw it again
   npPaintArt($('.np-art', el), t);
   $('#npClose', el).onclick = () => closeNowPlaying();
