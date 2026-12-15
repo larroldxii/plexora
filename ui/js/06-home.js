@@ -144,7 +144,7 @@ async function loadImportBadge() {
 }
 // Reads the library again: the folder (a scan), or Plex's albums (a refresh).
 async function scanLibrary() {
-  if (S.source === 'none') { go(IS_ANDROID ? 'plex' : 'settings'); return; }
+  if (S.source === 'none') { go(IS_ANDROID ? 'plex' : 'settings:library'); return; }
   try {
     const r = await runJob('scan', () => call('scan_library'));
     if (S.source === 'plex') toast(`Library refreshed: ${plural(r.albums, 'album')}${r.added ? `, ${r.added} new` : ''}${r.removed ? `, ${r.removed} gone` : ''}.`, 'ok', 5000);

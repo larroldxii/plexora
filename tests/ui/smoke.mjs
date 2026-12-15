@@ -51,9 +51,10 @@ const stub = `
   };`;
 
 // Pages that open without an album, artist, playlist or device to show.
-const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings', 'customize',
+const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings',
+  ...['playback', 'songs', 'remote', 'spotify', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
   ...['colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'stats', 'recap', 'eq'];
-const DESKTOP_ONLY = ['library', 'import', 'cleanup'];
+const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 for (const phone of [false, true]) {
@@ -86,11 +87,13 @@ for (const phone of [false, true]) {
   // Settings → Copy diagnostics (the clipboard may be refused here: it then shows them instead).
   {
     const before = errs.length;
-    await page.evaluate(() => go('settings'));
+    await page.evaluate(() => go('settings:diagnostics'));
     await page.waitForSelector('#stDiag');
     await page.click('#stDiag');
     await page.waitForTimeout(300);
     await page.evaluate(() => closeModal());
+    await page.evaluate(() => go('settings:updates'));
+    await page.waitForSelector('#stNotes');
     await page.click('#stNotes');
     await page.waitForSelector('.modal');
     await page.evaluate(() => closeModal());

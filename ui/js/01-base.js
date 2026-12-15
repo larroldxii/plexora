@@ -323,9 +323,15 @@ function logPage(text) {
 window.addEventListener('error', (e) => logPage(`${e.message} (${String(e.filename || '').split('/').pop()}:${e.lineno})`));
 window.addEventListener('unhandledrejection', (e) => logPage(`Unhandled: ${e.reason?.stack || e.reason?.message || e.reason}`));
 
-/* `logged`: the error is in the log already (a command's, logged by the app). */
+/* `logged`: the error is in the log already (a command's, logged by the app). An error with nothing
+   else to offer has Copy diagnostics, as in Settings (this error is in them: they have the log). */
 function toast(msg, kind = 'info', ms = 4500, action = null, logged = false) {
-  if (kind === 'error' && !logged) logPage(`Shown: ${msg}`);
+  if (kind === 'error') {
+    if (!logged) logPage(`Shown: ${msg}`);
+    if (!action) { action = { label: 'Copy diagnostics', run: copyDiagnostics }; ms = Math.max(ms, 9000); }
+    const others = $$('.toast.error', $('#toasts')); // (a run of them, say songs that won't play: the last three)
+    if (others.length >= 3) others[0].remove();
+  }
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.textContent = msg;
@@ -386,6 +392,7 @@ const ICONS = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
   video: '<rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="m15.5 10.5 6-3.5v10l-6-3.5z"/>',
+  pulse: '<path d="M3 12h4l2.5-7 5 14 2.5-7h4"/>',
   trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
   eject: '<path d="M5 15h14L12 6z"/><path d="M5 19h14"/>',
   sync: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/>',

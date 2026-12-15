@@ -55,33 +55,98 @@ async function updTick() {
   if (u.newer) toast(`Plexora ${u.latest} is out.`, 'ok', 15000, { label: 'Download', run: () => updGet(u) });
 }
 
+// The page's sections (secHtml): [id, icon, name, what's in it, Windows only].
+const ST_SECTIONS = [
+  ['@customize', 'palette', 'Customize', 'Colours, the player\'s buttons, Home, the menu and more'],
+  ['playback', 'speaker', 'Playback', IS_ANDROID ? 'Fades, volume levelling and the equalizer' : 'Fades, volume levelling, the equalizer and the output'],
+  ['songs', 'heart', 'Ratings and lyrics', 'Stars or Like, and looking up lyrics online'],
+  ['remote', 'cast', 'Remote control', 'Let Plexamp on your other devices control this one'],
+  ['spotify', 'share', 'Spotify', 'For copying Plex playlists to your Spotify'],
+  ['library', 'folder', 'Library folder and imports', 'Where your music lives, file names and new albums', true],
+  ['devices', 'device', 'Devices and conversion', 'What each kind of player can play, and ffmpeg', true],
+  ['updates', 'download', 'Updates', 'This version, what\'s new, and new versions'],
+  ['diagnostics', 'pulse', 'Diagnostics and storage', 'For when something goes wrong, and stored pictures'],
+];
+/* Most settings apply as they're changed. These (text, mostly) wait for Save settings: what's been
+   changed is kept in ST.draft (id -> value) while you go from section to section, and one Save does
+   them all. */
+const ST = { draft: {} };
+const ST_FIELDS = {
+  stLib: (x, v) => { x.library_path = v.trim(); },
+  stPattern: (x, v) => { x.organize_pattern = v.trim() || x.organize_pattern; },
+  stImport: (x, v) => { x.import_path = v.trim(); },
+  stMode: (x, v) => { x.import_mode = v; },
+  stAuto: (x, v) => { x.auto_import = v; },
+  stPlexScan: (x, v) => { x.scan_plex_after_import = v; },
+  stFolderArt: (x, v) => { x.folder_art_on_import = v; },
+  stArtSize: (x, v) => { x.folder_art_size = Math.max(100, Math.min(1500, parseInt(v, 10) || 500)); },
+  stFf: (x, v) => { x.ffmpeg_path = v.trim(); },
+  stThreads: (x, v) => { x.convert_threads = Math.max(0, parseInt(v, 10) || 0); },
+  stMb: (x, v) => { x.mb_contact = v.trim(); },
+  stSpId: (x, v) => { x.spotify = { ...(x.spotify || {}), client_id: v.trim() }; },
+};
+const ST_SAVED = ['spotify', 'library', 'devices']; // the sections with any of them
+const stDirty = () => Object.keys(ST.draft).length > 0;
+// A field changed (or put back as it was: the page's own markup has the saved value).
+function stNote(el) {
+  if (!ST_FIELDS[el?.id]) return;
+  const tick = el.type === 'checkbox';
+  const was = tick ? el.defaultChecked : el.tagName === 'SELECT' ? [...el.options].find((o) => o.defaultSelected)?.value : el.defaultValue;
+  const now = tick ? el.checked : el.value;
+  if (now === was) delete ST.draft[el.id]; else ST.draft[el.id] = now;
+  const b = $('#stSave');
+  if (b) b.disabled = !stDirty();
+}
+async function stSave() {
+  const draft = ST.draft;
+  if (!Object.keys(draft).length) return;
+  try { await saveSettings((x) => { for (const [id, v] of Object.entries(draft)) ST_FIELDS[id](x, v); }); } catch { ST.draft = draft; return; }
+  ST.draft = {};
+  toast('Settings saved.', 'ok');
+  // A library folder set or cleared switches the Library pages between it and Plex.
+  const before = S.source;
+  await loadAlbums();
+  if (S.source !== before) renderNav();
+  if (!curTrack()) renderDock();
+  if (routeHead(S.route) === 'settings') go(S.route, false);
+}
+// Leaving Settings (go) with changes that weren't saved: they're dropped, with a way to keep them.
+function stLeave() {
+  if (!stDirty()) return;
+  const draft = ST.draft;
+  ST.draft = {};
+  toast('Your changes in Settings weren\'t saved.', 'warn', 10000, { label: 'Save them', run: () => { ST.draft = draft; stSave(); } });
+}
+// What's needed to look into a problem, to the clipboard (from here, or from an error: toast).
+async function copyDiagnostics() {
+  let text;
+  try { text = await invoke('diagnostics'); } catch (e) { toast(`Couldn't read the diagnostics. ${e}`, 'warn', 9000); return; }
+  if (await copyText(text)) { toast('Diagnostics copied. Paste them into a message.', 'ok'); return; }
+  // No clipboard here: show them to select and copy by hand.
+  const m = modal('Diagnostics', `<p class="desc">Select all of it and copy.</p><textarea readonly style="width:100%;height:50vh;font:12px/1.4 ui-monospace,Consolas,monospace">${esc(text)}</textarea>`, '', true);
+  $('textarea', m).select();
+}
+
 async function viewSettings() {
-  topbar({ icon: 'settings', title: 'Settings', actions: '<button class="btn primary" id="stSave">Save settings</button>' });
+  const route = S.route;
+  const at = ST_SECTIONS.find(([id]) => route === `settings:${id}`);
+  const cur = secNow('settings', ST_SECTIONS);
+  // Save shows in the sections it's for, and in the others while something waits for it.
+  const save = ST_SAVED.includes(cur) || stDirty();
+  topbar({ icon: at ? at[1] : 'settings', parent: at ? 'Settings' : '', title: at ? at[2] : 'Settings',
+    actions: save ? `<button class="btn primary" id="stSave" ${stDirty() ? '' : 'disabled'}>Save settings</button>` : '' });
+  $('#topbar').classList.toggle('tb-back', !!at);
+  if (save) $('#stSave').onclick = stSave;
   S.settings = await call('get_settings');
   const s = S.settings;
-  const [ff, info] = await Promise.all([invoke('ffmpeg_status').catch(() => ({ found: false })), invoke('app_info').catch(() => ({}))]);
+  const ff = cur === 'devices' ? await invoke('ffmpeg_status').catch(() => ({ found: false })) : {};
+  const info = ['updates', 'diagnostics'].includes(cur) ? await invoke('app_info').catch(() => ({})) : {};
+  if (S.route !== route) return; // gone on to another page meanwhile
   // cls 'desktop-only': settings for the files themselves, hidden on Android (still saved as they are).
   const grp = (title, desc, rows, cls = '') => `<div class="group ${cls}"><h3>${title}</h3><p class="desc">${desc}</p><div class="panel">${rows}</div></div>`;
-  view().innerHTML = `
-    ${IS_ANDROID ? `<div class="group"><h3>On your phone</h3><p class="desc">Plexora for Android plays and manages the music on your Plex server: albums, artists, songs, playlists, ratings and Spotify copies. Library folders, imports, cleanup and syncing to players work on files, so they're in Plexora on Windows.</p></div>` : ''}
-    ${grp('Look and layout', 'Colours, the full-screen player\'s buttons, Home, the menu, cover size and the start page.', `
-      <div class="prow"><span class="k">Customize</span><div class="ctl"><button class="btn" data-route-btn="customize">${ic('palette')}Open Customize</button></div></div>`)}
-    ${grp('Library', 'Where your music lives and how files are named.', `
-      <div class="prow"><label for="stLib">Music library folder</label><div><div class="ctl"><input type="text" id="stLib" value="${esc(s.library_path)}" placeholder="\\\\DS920\\music or M:\\"><button class="btn" data-browse="stLib">Browse</button></div><div class="hint">Your Synology music share. A mapped drive or a \\\\NAS\\share path both work.</div></div></div>
-      <div class="prow"><label for="stPattern">File naming</label><div><div class="ctl"><input type="text" id="stPattern" value="${esc(s.organize_pattern)}"></div><div class="hint">Example: <span style="color:var(--text)" id="stPatternEx"></span><br>Use {albumartist} {artist} {album} {title} {year} {genre} {track:02} {disc}, and {disc-} for a "2-" prefix on multi-disc albums only.</div></div></div>`, 'desktop-only')}
-    ${grp('Import', 'New music dropped into a folder on this PC.', `
-      <div class="prow"><label for="stImport">Import folder</label><div class="ctl"><input type="text" id="stImport" value="${esc(s.import_path)}"><button class="btn" data-browse="stImport">Browse</button></div></div>
-      <div class="prow"><label for="stMode">When importing</label><div class="ctl"><select id="stMode"><option value="move" ${s.import_mode !== 'copy' ? 'selected' : ''}>Move files into the library</option><option value="copy" ${s.import_mode === 'copy' ? 'selected' : ''}>Copy files and keep the originals</option></select></div></div>
-      <div class="prow"><span class="k">Automatically</span><div class="stack" style="gap:9px">
-        <label class="check"><input type="checkbox" id="stAuto" ${s.auto_import ? 'checked' : ''}> Import finished, fully tagged albums</label>
-        <label class="check"><input type="checkbox" id="stPlexScan" ${s.scan_plex_after_import ? 'checked' : ''}> Ask Plex to scan new albums</label>
-        <label class="check"><input type="checkbox" id="stFolderArt" ${s.folder_art_on_import ? 'checked' : ''}> Write folder.jpg into new albums</label></div></div>
-      <div class="prow"><label for="stArtSize">folder.jpg size</label><div class="ctl"><input type="number" class="narrow" id="stArtSize" value="${s.folder_art_size}" min="100" max="1500" style="width:110px"><span class="muted">pixels square. 500 suits Rockbox on an iPod Classic.</span></div></div>`, 'desktop-only')}
-    ${grp('Conversion', 'Used when a player can\'t play a file, such as FLAC on an MP3-only player.', `
-      <div class="prow"><span class="k">ffmpeg</span><div>${ff.found ? `<span class="pill ok">Found</span> <span class="muted small">${esc(ff.version)}</span><div class="path">${esc(ff.path)}</div>` : '<span class="pill bad">Not found</span><div class="hint">Install it with winget install Gyan.FFmpeg, then reopen this page.</div>'}</div></div>
-      <div class="prow"><label for="stFf">ffmpeg location</label><div class="ctl"><input type="text" id="stFf" value="${esc(s.ffmpeg_path)}" placeholder="Found automatically"><button class="btn" id="stFfBrowse">Browse</button></div></div>
-      <div class="prow"><label for="stThreads">Conversions at once</label><div class="ctl"><input type="number" class="narrow" id="stThreads" value="${s.convert_threads}" min="0" max="32" style="width:90px"><span class="muted">0 picks automatically (CPU cores minus one)</span></div></div>`, 'desktop-only')}
-    ${grp('Playback', 'How songs follow each other, how they\'re rated, and where music from Plex plays. Changes apply straight away.', `
+  const sections = {
+    playback: () => `
+    ${grp('Playback', 'How songs follow each other and how loud they play. Changes apply straight away.', `
       <div class="prow"><label for="stTrans">Between songs</label><div><div class="ctl"><select id="stTrans">
           <option value="sweet" ${PLAYBACK.transition === 'sweet' ? 'selected' : ''}>Sweet fades</option>
           <option value="crossfade" ${PLAYBACK.transition === 'crossfade' ? 'selected' : ''}>Crossfade</option>
@@ -96,190 +161,206 @@ async function viewSettings() {
         <div class="hint" id="stLevelHint"></div></div></div>
       <div class="prow"><span class="k">Equalizer</span><div><div class="ctl"><button class="btn" id="stEq">${ic('eq')}${EQ.on ? esc(eqName()) : 'Off'}</button></div>
         <div class="hint">Ten bands from deep bass to the highest treble, with presets and presets of your own.</div></div></div>
+      <div class="prow desktop-only"><label for="stOut">Output</label><div><div class="ctl"><select id="stOut"><option value="">System default</option></select></div>
+        <div class="hint">Pick a Voicemeeter input to give music its own fader without changing your Windows default: with Banana or Potato, "Voicemeeter AUX Input" keeps music on its own strip. For hi-res, set Voicemeeter's Preferred Main SampleRate (Menu > System Settings) to 96 or 192 kHz and give the input the same rate in Windows Sound settings; music is converted to the output's rate.<br>Surround music (5.1, 7.1) plays on its own speakers when the output is set up for them (Windows Sound settings > the output > Speaker setup); on a stereo output it's folded down to two speakers.</div></div></div>`)}`,
+    songs: () => `
+    ${grp('Ratings and lyrics', 'Changes apply straight away.', `
       <div class="prow"><label for="stRatings">Song ratings</label><div><div class="ctl"><select id="stRatings">
           <option value="stars" ${starsOn() ? 'selected' : ''}>Stars</option>
           <option value="like" ${starsOn() ? '' : 'selected'}>Like button</option></select></div>
         <div class="hint">Stars show each song's Plex rating, half stars too, in the player, the full-screen view and its queue, playlists and the Tracks list (which can be sorted by it). Click a star to rate a song, the left half for half a star, or click its rating again to clear it. Ratings are kept in Plex, so Plexamp shows the same ones. Like sets 5 stars.</div></div></div>
       <div class="prow"><span class="k">Lyrics</span><div><label class="check"><input type="checkbox" id="stLyrOnline" ${s.lyrics_online !== false ? 'checked' : ''}> Look up lyrics online when Plex has none</label>
-        <div class="hint">The Lyrics button in the full-screen player shows the words of the song playing, lit line by line when they're synced. They come from Plex first: .lrc or .txt lyrics files beside your songs, or LyricFind with Plex Pass.${IS_ANDROID ? '' : ' Lyrics saved in a song\'s tags are used too.'} Otherwise Plexora looks on LRCLIB (lrclib.net), a free lyrics library, which is sent the song's title, artist, album and length.</div></div></div>
+        <div class="hint">The Lyrics button in the full-screen player shows the words of the song playing, lit line by line when they're synced. They come from Plex first: .lrc or .txt lyrics files beside your songs, or LyricFind with Plex Pass.${IS_ANDROID ? '' : ' Lyrics saved in a song\'s tags are used too.'} Otherwise Plexora looks on LRCLIB (lrclib.net), a free lyrics library, which is sent the song's title, artist, album and length.</div></div></div>`)}`,
+    remote: () => `
+    ${grp('Remote control', 'Music on this device, chosen and controlled from another one.', `
       <div class="prow"><span class="k">Remote control</span><div><div class="ctl" id="stRemote"><span class="muted">Checking…</span></div>
-        <div class="hint">${IS_ANDROID ? 'Shows this phone in the cast list of Plexamp (and the Plex apps) on your other devices, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plexora" as a player on your account. Both need to be on the same Wi-Fi.' : 'Shows Plexora in the cast list of Plexamp (and the Plex apps) on your phone, tablet or another computer, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plexora" as a player on your account. If Windows then asks whether Plexora may use the network, allow it on private networks, or your phone can\'t reach it.'}</div></div></div>
-      <div class="prow desktop-only"><label for="stOut">Output</label><div><div class="ctl"><select id="stOut"><option value="">System default</option></select></div>
-        <div class="hint">Pick a Voicemeeter input to give music its own fader without changing your Windows default: with Banana or Potato, "Voicemeeter AUX Input" keeps music on its own strip. For hi-res, set Voicemeeter's Preferred Main SampleRate (Menu > System Settings) to 96 or 192 kHz and give the input the same rate in Windows Sound settings; music is converted to the output's rate.<br>Surround music (5.1, 7.1) plays on its own speakers when the output is set up for them (Windows Sound settings > the output > Speaker setup); on a stereo output it's folded down to two speakers.</div></div></div>`)}
+        <div class="hint">${IS_ANDROID ? 'Shows this phone in the cast list of Plexamp (and the Plex apps) on your other devices, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plexora" as a player on your account. Both need to be on the same Wi-Fi.' : 'Shows Plexora in the cast list of Plexamp (and the Plex apps) on your phone, tablet or another computer, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plexora" as a player on your account. If Windows then asks whether Plexora may use the network, allow it on private networks, or your phone can\'t reach it.'}</div></div></div>`)}`,
+    spotify: () => `
     ${grp('Spotify', 'Copy Plex playlists to your Spotify with the Export button on a playlist. Uses a free Spotify developer app of your own, which needs Spotify Premium.', `
       <div class="prow"><span class="k">Account</span><div><div class="ctl" id="stSpStatus"><span class="muted">Checking…</span></div></div></div>
-      <div class="prow"><label for="stSpId">App Client ID</label><div><div class="ctl"><input type="text" id="stSpId" value="${esc(s.spotify?.client_id || '')}" spellcheck="false"></div><div class="hint" id="stSpHint">From your app at developer.spotify.com.</div></div></div>`)}
+      <div class="prow"><label for="stSpId">App Client ID</label><div><div class="ctl"><input type="text" id="stSpId" value="${esc(s.spotify?.client_id || '')}" spellcheck="false"></div><div class="hint" id="stSpHint">From your app at developer.spotify.com.</div></div></div>`)}`,
+    library: () => `
+    ${grp('Library', 'Where your music lives and how files are named.', `
+      <div class="prow"><label for="stLib">Music library folder</label><div><div class="ctl"><input type="text" id="stLib" value="${esc(s.library_path)}" placeholder="\\\\DS920\\music or M:\\"><button class="btn" data-browse="stLib">Browse</button></div><div class="hint">Your Synology music share. A mapped drive or a \\\\NAS\\share path both work.</div></div></div>
+      <div class="prow"><label for="stPattern">File naming</label><div><div class="ctl"><input type="text" id="stPattern" value="${esc(s.organize_pattern)}"></div><div class="hint">Example: <span style="color:var(--text)" id="stPatternEx"></span><br>Use {albumartist} {artist} {album} {title} {year} {genre} {track:02} {disc}, and {disc-} for a "2-" prefix on multi-disc albums only.</div></div></div>`, 'desktop-only')}
+    ${grp('Import', 'New music dropped into a folder on this PC.', `
+      <div class="prow"><label for="stImport">Import folder</label><div class="ctl"><input type="text" id="stImport" value="${esc(s.import_path)}"><button class="btn" data-browse="stImport">Browse</button></div></div>
+      <div class="prow"><label for="stMode">When importing</label><div class="ctl"><select id="stMode"><option value="move" ${s.import_mode !== 'copy' ? 'selected' : ''}>Move files into the library</option><option value="copy" ${s.import_mode === 'copy' ? 'selected' : ''}>Copy files and keep the originals</option></select></div></div>
+      <div class="prow"><span class="k">Automatically</span><div class="stack" style="gap:9px">
+        <label class="check"><input type="checkbox" id="stAuto" ${s.auto_import ? 'checked' : ''}> Import finished, fully tagged albums</label>
+        <label class="check"><input type="checkbox" id="stPlexScan" ${s.scan_plex_after_import ? 'checked' : ''}> Ask Plex to scan new albums</label>
+        <label class="check"><input type="checkbox" id="stFolderArt" ${s.folder_art_on_import ? 'checked' : ''}> Write folder.jpg into new albums</label></div></div>
+      <div class="prow"><label for="stArtSize">folder.jpg size</label><div class="ctl"><input type="number" class="narrow" id="stArtSize" value="${s.folder_art_size}" min="100" max="1500" style="width:110px"><span class="muted">pixels square. 500 suits Rockbox on an iPod Classic.</span></div></div>`, 'desktop-only')}
+    ${grp('MusicBrainz', 'Where tags and covers are looked up.', `
+      <div class="prow"><label for="stMb">MusicBrainz contact</label><div><div class="ctl"><input type="text" id="stMb" value="${esc(s.mb_contact)}" placeholder="Optional email or website"></div><div class="hint">MusicBrainz asks apps to include a contact with their requests.</div></div></div>`)}`,
+    devices: () => `
+    ${grp('Conversion', 'Used when a player can\'t play a file, such as FLAC on an MP3-only player.', `
+      <div class="prow"><span class="k">ffmpeg</span><div>${ff.found ? `<span class="pill ok">Found</span> <span class="muted small">${esc(ff.version)}</span><div class="path">${esc(ff.path)}</div>` : '<span class="pill bad">Not found</span><div class="hint">Install it with winget install Gyan.FFmpeg, then reopen this page.</div>'}</div></div>
+      <div class="prow"><label for="stFf">ffmpeg location</label><div class="ctl"><input type="text" id="stFf" value="${esc(s.ffmpeg_path)}" placeholder="Found automatically"><button class="btn" id="stFfBrowse">Browse</button></div></div>
+      <div class="prow"><label for="stThreads">Conversions at once</label><div class="ctl"><input type="number" class="narrow" id="stThreads" value="${s.convert_threads}" min="0" max="32" style="width:90px"><span class="muted">0 picks automatically (CPU cores minus one)</span></div></div>`, 'desktop-only')}
     <div class="group desktop-only"><h3>Device profiles</h3><p class="desc">What each kind of player can play and how files are laid out on it. Duplicate one to make your own.</p>
       <div class="panel pad"><table><thead><tr><th>Profile</th><th>Plays</th><th>Converts to</th><th></th></tr></thead><tbody>${S.profiles.map((p, i) => `
         <tr><td><b>${esc(p.name)}</b>${p.builtin ? '' : ' <span class="pill blue">Custom</span>'}</td><td class="small muted">${esc(p.formats.join(', ').toUpperCase())}</td><td class="small">${esc(p.target.toUpperCase())} ${esc(p.quality)}</td>
-        <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-dup="${i}">Duplicate</button>${p.builtin ? '' : ` <button class="btn sm" data-edit="${i}">Edit</button> <button class="btn sm ghost danger" data-del="${i}">Delete</button>`}</td></tr>`).join('')}</tbody></table></div></div>
+        <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-dup="${i}">Duplicate</button>${p.builtin ? '' : ` <button class="btn sm" data-edit="${i}">Edit</button> <button class="btn sm ghost danger" data-del="${i}">Delete</button>`}</td></tr>`).join('')}</tbody></table></div></div>`,
+    updates: () => `
     ${grp('Updates', 'New versions of Plexora, from its releases page on GitHub.', `
       <div class="prow"><span class="k">This version</span><div><div class="ctl"><span>${esc(info.version || '')}</span><button class="btn sm" id="stUpd">Check for updates</button><button class="btn sm ghost" id="stNotes">What's new</button></div><div class="hint" id="stUpdHint"></div></div></div>
       <div class="prow"><span class="k">Automatically</span><div><label class="check"><input type="checkbox" id="stUpdAuto" ${UPD.auto ? 'checked' : ''}> Tell me when a new version is out</label>
-        <div class="hint">Plexora asks GitHub once a day for the newest version. Nothing about you or your music is sent.</div></div></div>`)}
+        <div class="hint">Plexora asks GitHub once a day for the newest version. Nothing about you or your music is sent.</div></div></div>`)}`,
+    diagnostics: () => `
     ${grp('Diagnostics', 'When something goes wrong.', `
       <div class="prow"><span class="k">Diagnostics</span><div><div class="ctl"><button class="btn" id="stDiag">Copy diagnostics</button></div>
         <div class="hint">Copies what's needed to look into a problem: this version, how Plexora is set up (yes or no answers, no addresses or sign-ins) and its recent errors. Paste it into a message.</div></div></div>`)}
-    ${grp('Other', 'MusicBrainz lookups and stored data.', `
-      <div class="prow"><label for="stMb">MusicBrainz contact</label><div><div class="ctl"><input type="text" id="stMb" value="${esc(s.mb_contact)}" placeholder="Optional email or website"></div><div class="hint">MusicBrainz asks apps to include a contact with their requests.</div></div></div>
-      <div class="prow"><span class="k">Thumbnail cache</span><div><div class="ctl"><button class="btn" id="stCache">Clear thumbnail cache</button></div><div class="path" style="margin-top:6px">${esc(info.data_dir || '')}</div></div></div>`)}`;
-  const fillOutputs = () => {
-    const sel = $('#stOut');
-    if (!sel) return;
-    // A saved output that isn't connected right now stays listed (music goes to the default meanwhile).
-    const missing = OUT.id && !OUT.devices.some((d) => d.name === OUT.id) ? `<option value="${esc(OUT.id)}" selected>${esc(OUT.id)} (not connected)</option>` : '';
-    sel.innerHTML = `<option value="">System default</option>${missing}` + OUT.devices.map((d) => `<option value="${esc(d.name)}" ${d.name === OUT.id ? 'selected' : ''}>${esc(outLabel(d))}</option>`).join('');
+    ${grp('Storage', 'Small copies of covers, kept so pages open quickly. They\'re made again as they\'re needed.', `
+      <div class="prow"><span class="k">Thumbnail cache</span><div><div class="ctl"><button class="btn" id="stCache">Clear thumbnail cache</button></div><div class="path" style="margin-top:6px">${esc(info.data_dir || '')}</div></div></div>`)}
+    ${IS_ANDROID ? '<div class="group"><h3>On your phone</h3><p class="desc">Plexora for Android plays and manages the music on your Plex server: albums, artists, songs, playlists, ratings and Spotify copies. Library folders, imports, cleanup and syncing to players work on files, so they\'re in Plexora on Windows.</p></div>' : ''}`,
   };
-  listOutputs().then(fillOutputs);
-  $('#stOut').onchange = async (e) => {
-    if (!(await setOutput(e.target.value))) fillOutputs();
-  };
-  // Between songs: what each choice does, and the slider that goes with it.
-  const showTrans = () => {
-    const t = $('#stTrans').value;
-    $('#stTransHint').textContent = {
-      sweet: "A song that fades out overlaps the next one as it fades, using Plex's loudness analysis of each song. Songs that end abruptly, and songs from the same album, follow on with no gap. Songs Plex hasn't analysed yet play gaplessly.",
-      crossfade: 'Every song overlaps the next by the length below, one fading out as the other fades in. Songs from the same album still follow on with no gap.',
-      gapless: 'Each song starts the instant the one before ends, with no gap and no fade.',
-    }[t];
-    $('#stFadeK').textContent = t === 'crossfade' ? 'Crossfade length' : 'Longest fade';
-    $('#stFade').disabled = t === 'gapless';
-    $('#stFadeV').textContent = `${$('#stFade').value} seconds`;
-  };
-  showTrans();
-  // Remote control: set up, or on (with where it answers), or a problem to show.
-  const showRemote = async () => {
-    const box = $('#stRemote');
-    if (!box) return;
-    const r = await invoke('remote_status').catch(() => null);
-    if (!r || !$('#stRemote')) return;
-    if (!r.linked) {
-      box.innerHTML = '<span class="pill">Off</span><button class="btn sm" id="stRemoteOn">Set up…</button>';
-      $('#stRemoteOn').onclick = () => remoteSetup(showRemote);
-      return;
-    }
-    const note = r.error ? r.error : `Shows up as "Plexora"${r.address ? ` · ${r.address}` : ''}`;
-    box.innerHTML = `<span class="pill ${r.error ? 'bad' : 'ok'}">${r.error ? 'Problem' : 'On'}</span><span class="muted small">${esc(note)}</span><button class="btn sm ghost" id="stRemoteOff">Turn off</button>`;
-    $('#stRemoteOff').onclick = async () => {
-      try { await call('remote_unlink'); toast('Plexora no longer shows up in Plexamp.', 'ok'); } catch { /* shown */ }
+  // What works each section's controls.
+  const wire = {
+    playback: () => {
+      const fillOutputs = () => {
+        const sel = $('#stOut');
+        if (!sel) return;
+        // A saved output that isn't connected right now stays listed (music goes to the default meanwhile).
+        const missing = OUT.id && !OUT.devices.some((d) => d.name === OUT.id) ? `<option value="${esc(OUT.id)}" selected>${esc(OUT.id)} (not connected)</option>` : '';
+        sel.innerHTML = `<option value="">System default</option>${missing}` + OUT.devices.map((d) => `<option value="${esc(d.name)}" ${d.name === OUT.id ? 'selected' : ''}>${esc(outLabel(d))}</option>`).join('');
+      };
+      listOutputs().then(fillOutputs);
+      $('#stOut').onchange = async (e) => {
+        if (!(await setOutput(e.target.value))) fillOutputs();
+      };
+      // Between songs: what each choice does, and the slider that goes with it.
+      const showTrans = () => {
+        const t = $('#stTrans').value;
+        $('#stTransHint').textContent = {
+          sweet: "A song that fades out overlaps the next one as it fades, using Plex's loudness analysis of each song. Songs that end abruptly, and songs from the same album, follow on with no gap. Songs Plex hasn't analysed yet play gaplessly.",
+          crossfade: 'Every song overlaps the next by the length below, one fading out as the other fades in. Songs from the same album still follow on with no gap.',
+          gapless: 'Each song starts the instant the one before ends, with no gap and no fade.',
+        }[t];
+        $('#stFadeK').textContent = t === 'crossfade' ? 'Crossfade length' : 'Longest fade';
+        $('#stFade').disabled = t === 'gapless';
+        $('#stFadeV').textContent = `${$('#stFade').value} seconds`;
+      };
+      showTrans();
+      $('#stTrans').onchange = () => { PLAYBACK.transition = $('#stTrans').value; applyPlayback(true); showTrans(); };
+      const showLevel = () => {
+        $('#stLevelHint').textContent = {
+          auto: 'Plays songs at about the same loudness, from Plex\'s analysis of them. An album played in order keeps its own quiet and loud songs; shuffles and playlists are evened out song by song.',
+          song: 'Every song at about the same loudness, from Plex\'s analysis of them, even within an album.',
+          album: 'Every album at about the same loudness, from Plex\'s analysis, with its quiet and loud songs as the artist made them.',
+          off: 'Songs play as loud as they were made.',
+        }[PLAYBACK.level] + (PLAYBACK.level === 'off' ? '' : ' Songs Plex hasn\'t analysed yet play as they are.');
+      };
+      showLevel();
+      $('#stLevel').onchange = () => { PLAYBACK.level = $('#stLevel').value; applyPlayback(true); showLevel(); };
+      $('#stEq').onclick = () => go('eq');
+      $('#stFade').oninput = showTrans;
+      $('#stFade').onchange = () => { PLAYBACK.secs = +$('#stFade').value; applyPlayback(true); };
+    },
+    songs: () => {
+      $('#stRatings').onchange = () => {
+        PLAYBACK.ratings = $('#stRatings').value;
+        try { localStorage.setItem('mh-playback', JSON.stringify(PLAYBACK)); } catch { /* ignore */ }
+        applyRatings();
+      };
+      $('#stLyrOnline').onchange = async (e) => {
+        try {
+          await saveSettings((x) => { x.lyrics_online = e.target.checked; });
+          // Songs found to have none may have some now (or the reverse): look again.
+          LYR.cache.clear();
+          LYR.errors.clear();
+        } catch { e.target.checked = !e.target.checked; }
+      };
+    },
+    remote: () => {
+      // Remote control: set up, or on (with where it answers), or a problem to show.
+      const showRemote = async () => {
+        const box = $('#stRemote');
+        if (!box) return;
+        const r = await invoke('remote_status').catch(() => null);
+        if (!r || !$('#stRemote')) return;
+        if (!r.linked) {
+          box.innerHTML = '<span class="pill">Off</span><button class="btn sm" id="stRemoteOn">Set up…</button>';
+          $('#stRemoteOn').onclick = () => remoteSetup(showRemote);
+          return;
+        }
+        const note = r.error ? r.error : `Shows up as "Plexora"${r.address ? ` · ${r.address}` : ''}`;
+        box.innerHTML = `<span class="pill ${r.error ? 'bad' : 'ok'}">${r.error ? 'Problem' : 'On'}</span><span class="muted small">${esc(note)}</span><button class="btn sm ghost" id="stRemoteOff">Turn off</button>`;
+        $('#stRemoteOff').onclick = async () => {
+          try { await call('remote_unlink'); toast('Plexora no longer shows up in Plexamp.', 'ok'); } catch { /* shown */ }
+          showRemote();
+        };
+      };
       showRemote();
-    };
+    },
+    spotify: () => {
+      invoke('spotify_status').then((sp) => {
+        const box = $('#stSpStatus');
+        if (!box) return;
+        $('#stSpHint').textContent = `From your app at developer.spotify.com. The app's Redirect URI must be ${sp.redirect_uri}`;
+        box.innerHTML = sp.connected
+          ? `<span class="pill ok">Connected</span>${sp.user ? ` <span class="muted">as ${esc(sp.user)}</span>` : ''}<button class="btn sm ghost" id="stSpOut">Disconnect</button>`
+          : `<span class="pill">Not connected</span><button class="btn sm" id="stSpIn">Connect…</button>`;
+        const out = $('#stSpOut');
+        if (out) out.onclick = async () => { try { await call('spotify_disconnect'); go(S.route, false); } catch { /* shown */ } };
+        const conn = $('#stSpIn');
+        if (conn) conn.onclick = () => spotifySetup(() => go(S.route, false));
+      }).catch(() => {});
+    },
+    library: () => {
+      const ex = () => ($('#stPatternEx').textContent = patternExample($('#stPattern').value));
+      ex();
+      $('#stPattern').oninput = ex;
+      $$('[data-browse]').forEach((b) => (b.onclick = async () => { const p = await pickFolder('Choose a folder'); const el = $(`#${b.dataset.browse}`); if (p && el) { el.value = p; stNote(el); } }));
+    },
+    devices: () => {
+      $('#stFfBrowse').onclick = async () => { const p = await call('pick_file', { title: 'Find ffmpeg.exe', kind: 'exe' }); const el = $('#stFf'); if (p && el) { el.value = p; stNote(el); } };
+      $$('[data-dup]').forEach((b) => (b.onclick = () => {
+        const p = structuredClone(S.profiles[+b.dataset.dup]);
+        p.id = `custom-${Date.now().toString(36)}`;
+        p.name = `${p.name} (copy)`;
+        p.builtin = false;
+        editProfile(p);
+      }));
+      $$('[data-edit]').forEach((b) => (b.onclick = () => editProfile(structuredClone(S.profiles[+b.dataset.edit]))));
+      $$('[data-del]').forEach((b) => (b.onclick = async () => {
+        const p = S.profiles[+b.dataset.del];
+        await saveSettings((x) => { x.custom_profiles = x.custom_profiles.filter((c) => c.id !== p.id); });
+        S.profiles = await call('profiles');
+        go(S.route, false);
+      }));
+    },
+    updates: () => {
+      $('#stNotes').onclick = async () => {
+        let notes;
+        try { notes = await call('update_notes', {}); } catch { return; }
+        showNotes(info.version || '', notes);
+      };
+      $('#stUpdAuto').onchange = (e) => { UPD.auto = e.target.checked; updSave(); };
+      $('#stUpd').onclick = async () => {
+        const hint = $('#stUpdHint');
+        hint.textContent = 'Checking…';
+        let u;
+        try { u = await invoke('update_check'); } catch (e) { hint.textContent = String(e); return; }
+        UPD.last = Date.now();
+        updSave();
+        if (!u.newer) { hint.textContent = 'This is the newest version.'; return; }
+        hint.innerHTML = `<b>${esc(u.latest)}</b> is out.${u.notes ? ` ${esc(u.notes)}` : ''} <button class="btn sm primary" id="stUpdGet">Download</button>`;
+        $('#stUpdGet').onclick = () => updGet(u);
+      };
+    },
+    diagnostics: () => {
+      $('#stDiag').onclick = copyDiagnostics;
+      $('#stCache').onclick = async () => { const n = await call('clear_cache'); S.art.clear(); toast(`Cleared ${fmtBytes(n)}.`, 'ok'); };
+    },
   };
-  showRemote();
-  $('#stTrans').onchange = () => { PLAYBACK.transition = $('#stTrans').value; applyPlayback(true); showTrans(); };
-  const showLevel = () => {
-    $('#stLevelHint').textContent = {
-      auto: 'Plays songs at about the same loudness, from Plex\'s analysis of them. An album played in order keeps its own quiet and loud songs; shuffles and playlists are evened out song by song.',
-      song: 'Every song at about the same loudness, from Plex\'s analysis of them, even within an album.',
-      album: 'Every album at about the same loudness, from Plex\'s analysis, with its quiet and loud songs as the artist made them.',
-      off: 'Songs play as loud as they were made.',
-    }[PLAYBACK.level] + (PLAYBACK.level === 'off' ? '' : ' Songs Plex hasn\'t analysed yet play as they are.');
-  };
-  showLevel();
-  $('#stLevel').onchange = () => { PLAYBACK.level = $('#stLevel').value; applyPlayback(true); showLevel(); };
-  $('#stEq').onclick = () => go('eq');
-  $('#stDiag').onclick = async () => {
-    let text;
-    try { text = await call('diagnostics'); } catch { return; }
-    try {
-      await navigator.clipboard.writeText(text);
-      toast('Diagnostics copied. Paste them into a message.', 'ok');
-    } catch {
-      // No clipboard here: show them to select and copy by hand.
-      const m = modal('Diagnostics', `<p class="desc">Select all of it and copy.</p><textarea readonly style="width:100%;height:50vh;font:12px/1.4 ui-monospace,Consolas,monospace">${esc(text)}</textarea>`, '', true);
-      $('textarea', m).select();
-    }
-  };
-  $('#stNotes').onclick = async () => {
-    let notes;
-    try { notes = await call('update_notes', {}); } catch { return; }
-    showNotes(info.version || '', notes);
-  };
-  $('#stUpdAuto').onchange = (e) => { UPD.auto = e.target.checked; updSave(); };
-  $('#stUpd').onclick = async () => {
-    const hint = $('#stUpdHint');
-    hint.textContent = 'Checking…';
-    let u;
-    try { u = await invoke('update_check'); } catch (e) { hint.textContent = String(e); return; }
-    UPD.last = Date.now();
-    updSave();
-    if (!u.newer) { hint.textContent = 'This is the newest version.'; return; }
-    hint.innerHTML = `<b>${esc(u.latest)}</b> is out.${u.notes ? ` ${esc(u.notes)}` : ''} <button class="btn sm primary" id="stUpdGet">Download</button>`;
-    $('#stUpdGet').onclick = () => updGet(u);
-  };
-  $('#stRatings').onchange = () => {
-    PLAYBACK.ratings = $('#stRatings').value;
-    try { localStorage.setItem('mh-playback', JSON.stringify(PLAYBACK)); } catch { /* ignore */ }
-    applyRatings();
-  };
-  $$('[data-route-btn]').forEach((b) => (b.onclick = () => go(b.dataset.routeBtn)));
-  $('#stLyrOnline').onchange = async (e) => {
-    try {
-      await saveSettings((x) => { x.lyrics_online = e.target.checked; });
-      // Songs found to have none may have some now (or the reverse): look again.
-      LYR.cache.clear();
-      LYR.errors.clear();
-    } catch { e.target.checked = !e.target.checked; }
-  };
-  $('#stFade').oninput = showTrans;
-  $('#stFade').onchange = () => { PLAYBACK.secs = +$('#stFade').value; applyPlayback(true); };
-  const ex = () => ($('#stPatternEx').textContent = patternExample($('#stPattern').value));
-  ex();
-  $('#stPattern').oninput = ex;
-  $$('[data-browse]').forEach((b) => (b.onclick = async () => { const p = await pickFolder('Choose a folder'); if (p) $(`#${b.dataset.browse}`).value = p; }));
-  $('#stFfBrowse').onclick = async () => { const p = await call('pick_file', { title: 'Find ffmpeg.exe', kind: 'exe' }); if (p) $('#stFf').value = p; };
-  $('#stCache').onclick = async () => { const n = await call('clear_cache'); S.art.clear(); toast(`Cleared ${fmtBytes(n)}.`, 'ok'); };
-  invoke('spotify_status').then((sp) => {
-    const box = $('#stSpStatus');
-    if (!box) return;
-    $('#stSpHint').textContent = `From your app at developer.spotify.com. The app's Redirect URI must be ${sp.redirect_uri}`;
-    box.innerHTML = sp.connected
-      ? `<span class="pill ok">Connected</span>${sp.user ? ` <span class="muted">as ${esc(sp.user)}</span>` : ''}<button class="btn sm ghost" id="stSpOut">Disconnect</button>`
-      : `<span class="pill">Not connected</span><button class="btn sm" id="stSpIn">Connect…</button>`;
-    const out = $('#stSpOut');
-    if (out) out.onclick = async () => { try { await call('spotify_disconnect'); go('settings', false); } catch { /* shown */ } };
-    const conn = $('#stSpIn');
-    if (conn) conn.onclick = () => spotifySetup(() => go('settings', false));
-  }).catch(() => {});
-  $('#stSave').onclick = async () => {
-    try {
-      await saveSettings((x) => {
-        x.library_path = $('#stLib').value.trim();
-        x.organize_pattern = $('#stPattern').value.trim() || x.organize_pattern;
-        x.import_path = $('#stImport').value.trim();
-        x.import_mode = $('#stMode').value;
-        x.auto_import = $('#stAuto').checked;
-        x.scan_plex_after_import = $('#stPlexScan').checked;
-        x.folder_art_on_import = $('#stFolderArt').checked;
-        x.folder_art_size = Math.max(100, Math.min(1500, parseInt($('#stArtSize').value, 10) || 500));
-        x.ffmpeg_path = $('#stFf').value.trim();
-        x.convert_threads = Math.max(0, parseInt($('#stThreads').value, 10) || 0);
-        x.mb_contact = $('#stMb').value.trim();
-        x.spotify = { ...(x.spotify || {}), client_id: $('#stSpId').value.trim() };
-      });
-      toast('Settings saved.', 'ok');
-      // A library folder set or cleared switches the Library pages between it and Plex.
-      const before = S.source;
-      await loadAlbums();
-      if (S.source !== before && S.route === 'settings') renderNav();
-      if (!curTrack()) renderDock();
-      go('settings', false);
-    } catch { /* shown */ }
-  };
-  $$('[data-dup]').forEach((b) => (b.onclick = () => {
-    const p = structuredClone(S.profiles[+b.dataset.dup]);
-    p.id = `custom-${Date.now().toString(36)}`;
-    p.name = `${p.name} (copy)`;
-    p.builtin = false;
-    editProfile(p);
-  }));
-  $$('[data-edit]').forEach((b) => (b.onclick = () => editProfile(structuredClone(S.profiles[+b.dataset.edit]))));
-  $$('[data-del]').forEach((b) => (b.onclick = async () => {
-    const p = S.profiles[+b.dataset.del];
-    await saveSettings((x) => { x.custom_profiles = x.custom_profiles.filter((c) => c.id !== p.id); });
-    S.profiles = await call('profiles');
-    go('settings', false);
-  }));
+  const v = view();
+  v.innerHTML = secHtml('Settings', ST_SECTIONS, cur, cur ? sections[cur]() : '');
+  v.onclick = (e) => { const to = e.target.closest('[data-sec]'); if (to) secOpen('settings', to.dataset.sec); };
+  // Changes that wait for Save: back in their fields, and noted as they're made.
+  for (const [id, val] of Object.entries(ST.draft)) { const el = $(`#${id}`); if (el) { if (el.type === 'checkbox') el.checked = val; else el.value = val; } }
+  v.oninput = v.onchange = (e) => stNote(e.target);
+  wire[cur]?.();
 }
 
 const ALL_FORMATS = ['mp3', 'aac', 'alac', 'flac', 'vorbis', 'opus', 'wav', 'aiff', 'wma'];
@@ -333,7 +414,7 @@ function editProfile(p) {
     S.profiles = await call('profiles');
     closeModal();
     toast('Profile saved.', 'ok');
-    go('settings', false);
+    go(S.route, false);
   };
 }
 

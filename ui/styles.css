@@ -1383,26 +1383,26 @@ button.fr-row:disabled { cursor: default; }
 }
 
 /* ---------- Customize page ---------- */
-/* The Customize page: a list of its sections, each opening on its own; on a wide screen (.two) the
-   list stays on the left, beside the section. */
-.cu-wrap.two { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; align-items: start; max-width: 1240px; }
-.cu-nav { display: flex; flex-direction: column; border-radius: var(--r-lg, 14px); background: var(--surface); overflow: hidden; }
-.cu-sec { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 22px minmax(0, 1fr) 16px; align-items: center; gap: 16px; padding: 15px 16px; cursor: pointer; border-bottom: 1px solid var(--line); }
-.cu-sec:last-child { border-bottom: 0; }
-.cu-sec > svg.i { color: var(--text-2); }
-.cu-sec > svg.i:last-child { width: 16px; height: 16px; color: var(--text-3); }
-.cu-sec b { display: block; font-size: 15.5px; font-weight: 600; }
-.cu-sec small { display: block; margin-top: 2px; color: var(--text-3); font-size: 13px; line-height: 1.35; }
-.cu-sec:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-.cu-sec:active { background: var(--hover); }
-@media (hover: hover) { .cu-sec:hover { background: var(--hover); } }
-.two > .cu-nav { position: sticky; top: 6px; gap: 2px; background: none; border-radius: 0; overflow: visible; }
-.two .cu-sec { grid-template-columns: 20px minmax(0, 1fr); gap: 12px; padding: 10px 12px; border: 0; border-radius: 10px; }
-.two .cu-sec > svg.i:last-child, .two .cu-sec small { display: none; }
-.two .cu-sec b { font-size: 14.5px; font-weight: 500; line-height: 1.3; }
-.two .cu-sec.on { background: var(--surface-2); }
-.two .cu-sec.on > svg.i { color: var(--text); }
-.cu-body { min-width: 0; container-type: inline-size; }
+/* A page in sections (Settings and Customize; secHtml): a list of them, each opening on its own; on a
+   wide screen (.two) the list stays on the left, beside the section. */
+.sec-wrap.two { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; align-items: start; max-width: 1240px; }
+.sec-nav { display: flex; flex-direction: column; border-radius: var(--r-lg, 14px); background: var(--surface); overflow: hidden; }
+.sec-item { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 22px minmax(0, 1fr) 16px; align-items: center; gap: 16px; padding: 15px 16px; cursor: pointer; border-bottom: 1px solid var(--line); }
+.sec-item:last-child { border-bottom: 0; }
+.sec-item > svg.i { color: var(--text-2); }
+.sec-item > svg.i:last-child { width: 16px; height: 16px; color: var(--text-3); }
+.sec-item b { display: block; font-size: 15.5px; font-weight: 600; }
+.sec-item small { display: block; margin-top: 2px; color: var(--text-3); font-size: 13px; line-height: 1.35; }
+.sec-item:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.sec-item:active { background: var(--hover); }
+@media (hover: hover) { .sec-item:hover { background: var(--hover); } }
+.two > .sec-nav { position: sticky; top: 6px; gap: 2px; background: none; border-radius: 0; overflow: visible; }
+.two .sec-item { grid-template-columns: 20px minmax(0, 1fr); gap: 12px; padding: 10px 12px; border: 0; border-radius: 10px; }
+.two .sec-item > svg.i:last-child, .two .sec-item small { display: none; }
+.two .sec-item b { font-size: 14.5px; font-weight: 500; line-height: 1.3; }
+.two .sec-item.on { background: var(--surface-2); }
+.two .sec-item.on > svg.i { color: var(--text); }
+.sec-body { min-width: 0; container-type: inline-size; }
 .cu-list { display: flex; flex-direction: column; }
 .cu-item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .cu-item:last-child { border-bottom: 0; }
@@ -1426,13 +1426,13 @@ button.fr-row:disabled { cursor: default; }
 }
 /* The same where the section has little room beside the list. */
 @container (max-width: 660px) {
-  .cu-body .prow { grid-template-columns: 1fr; gap: 6px; }
-  .cu-body .cu-item { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto auto; column-gap: 8px; row-gap: 8px; }
-  .cu-body .cu-item > .check { grid-column: 3; grid-row: 1; }
-  .cu-body .cu-item > .cu-look { grid-column: 4; grid-row: 1; }
-  .cu-body .cu-item > .cu-move { grid-column: 5; grid-row: 1; }
-  .cu-body .cu-item > .seg { grid-column: 2 / -1; grid-row: 2; justify-self: start; flex-wrap: wrap; }
-  .cu-body .cu-item > .seg button { padding: 6px 11px; }
+  .sec-body .prow { grid-template-columns: 1fr; gap: 6px; }
+  .sec-body .cu-item { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto auto; column-gap: 8px; row-gap: 8px; }
+  .sec-body .cu-item > .check { grid-column: 3; grid-row: 1; }
+  .sec-body .cu-item > .cu-look { grid-column: 4; grid-row: 1; }
+  .sec-body .cu-item > .cu-move { grid-column: 5; grid-row: 1; }
+  .sec-body .cu-item > .seg { grid-column: 2 / -1; grid-row: 2; justify-self: start; flex-wrap: wrap; }
+  .sec-body .cu-item > .seg button { padding: 6px 11px; }
 }
 
 /* A phone on its side: the full-screen player has little height, so it's more compact and keeps

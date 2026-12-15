@@ -559,7 +559,7 @@ async function spotifySetup(onConnected) {
     }
     S.settings = await call('get_settings', {}, { quiet: true }).catch(() => S.settings);
     toast(`Connected to Spotify${res.user ? ` as ${res.user}` : ''}.`, 'ok');
-    if (S.route === 'settings') go('settings', false);
+    if (routeHead(S.route) === 'settings') go(S.route, false);
     onConnected?.(res);
   };
 }

@@ -6,6 +6,7 @@
 // rail: for each page of the history, the list shown beside it (see railFor), or ''.
 const R = { hist: [], idx: -1, pos: [], cur: -1, rail: [] };
 function go(route, push = true) {
+  if (routeHead(S.route) === 'settings' && routeHead(route) !== 'settings') stLeave();
   if (R.cur >= 0 && R.hist[R.cur] === S.route) R.pos[R.cur] = $('#main').scrollTop;
   const rail = push ? railFor(route) : R.rail[R.idx] || '';
   // From one item of the list beside it to another: in place of the last, so Back goes to the list.
@@ -130,6 +131,37 @@ function railHtml(kind) {
 // Turned upright or back on its side: the list beside the page goes, or comes back.
 RAIL_MQ.addEventListener('change', () => railShow(R.rail[R.cur] || ''));
 
+/* ---------- a page in sections (Settings, Customize) ----------
+   A list of them, and each on a page of its own (settings:<id>, customize:<id>) that Back leaves for
+   the list. On a wide screen the list stays on the left, with the section beside it. A list is
+   [id, icon, name, what's in it, Windows only]; an id starting with @ is another page. */
+const SEC_WIDE = matchMedia('(min-width: 900px)');
+const SEC_PAGES = ['settings', 'customize'];
+const secShown = (list) => list.filter((x) => !(IS_ANDROID && x[4]));
+// The section showing: the route's; with none, the first on a wide screen and just the list on a phone.
+function secNow(base, list) {
+  const ids = secShown(list).map(([id]) => id).filter((id) => id[0] !== '@');
+  const id = (S.route || '').slice(base.length + 1);
+  return ids.includes(id) ? id : SEC_WIDE.matches ? ids[0] : '';
+}
+// The page: the list, the section (`body`), or both.
+function secHtml(label, list, cur, body) {
+  const nav = () => `<nav class="sec-nav" aria-label="${esc(label)}">${secShown(list).map(([id, icon, name, sub]) => `<button class="sec-item ${id === cur ? 'on' : ''}" data-sec="${id}"${id === cur ? ' aria-current="page"' : ''}>${ic(icon)}<span><b>${name}</b><small>${sub}</small></span>${ic('fwd')}</button>`).join('')}</nav>`;
+  return `<div class="sec-wrap ${SEC_WIDE.matches ? 'two' : ''}">${SEC_WIDE.matches || !cur ? nav() : ''}${cur ? `<div class="sec-body">${body}</div>` : ''}</div>`;
+}
+// Open one. From one section to another (the list beside it): in place of the last, so Back goes to
+// the list.
+function secOpen(base, id) {
+  if (id[0] === '@') { go(id.slice(1)); return; }
+  const route = `${base}:${id}`;
+  if (route === S.route) return;
+  if (S.route === base) { go(route); return; }
+  R.hist[R.idx] = route;
+  R.pos[R.idx] = 0;
+  go(route, false);
+}
+SEC_WIDE.addEventListener('change', () => { if (SEC_PAGES.includes(routeHead(S.route))) go(S.route, false); });
+
 function back() { if (R.idx > 0) { R.idx--; go(R.hist[R.idx], false); } }
 function fwd() { if (R.idx < R.hist.length - 1) { R.idx++; go(R.hist[R.idx], false); } }
 document.addEventListener('mouseup', (e) => { if (e.button === 3) back(); if (e.button === 4) fwd(); });
@@ -159,7 +191,7 @@ function topbar({ icon, art = '', parent = '', title, actions = '', search = fal
 
 function renderNav() {
   const r = S.route || 'home';
-  const item = (route, icon, label, extra = '') => `<button class="nav-item ${r === route || (route === 'customize' && routeHead(r) === route) ? 'active' : ''}" data-route="${esc(route)}">${ic(icon)}<span class="lbl">${esc(label)}</span>${extra}</button>`;
+  const item = (route, icon, label, extra = '') => `<button class="nav-item ${r === route || (SEC_PAGES.includes(route) && routeHead(r) === route) ? 'active' : ''}" data-route="${esc(route)}">${ic(icon)}<span class="lbl">${esc(label)}</span>${extra}</button>`;
   const ready = S.importGroups.filter((g) => g.ready).length;
   // Entries can be hidden on the Customize page; Home, Customize and Settings always show.
   const shown = (id) => !CUSTOM.nav.includes(id);

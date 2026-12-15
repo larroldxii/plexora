@@ -30,9 +30,7 @@ function moveEntry(list, id, dir, shown = () => true) {
   while (j >= 0 && j < list.length && !shown(list[j])) j += dir;
   if (i >= 0 && j >= 0 && j < list.length) [list[i], list[j]] = [list[j], list[i]];
 }
-/* The page's sections: a list of them, and each one on a page of its own (customize:<id>) that Back
-   leaves for the list. On a wide screen the list stays on the left, with the section beside it.
-   [id, icon, name, what's in it] */
+// The page's sections (secHtml): [id, icon, name, what's in it].
 const CU_SECTIONS = [
   ['colours', 'palette', 'Colours', 'Accent colour and background'],
   ['player', 'expand', 'Full-screen player', 'Its colour, the tabs, and what lyrics tuck away'],
@@ -44,27 +42,12 @@ const CU_SECTIONS = [
   ['library', 'library', 'Library', 'Cover size, and the Library page\'s tiles'],
   ['pages', 'album', 'Album, artist and playlist pages', 'Background, and the glass behind the songs'],
 ];
-const CU_WIDE = matchMedia('(min-width: 900px)');
 const onCustomize = () => routeHead(S.route) === 'customize';
-// The section showing: the route's; with none, the first on a wide screen and just the list on a phone.
-function cuSection() {
-  const id = (S.route || '').slice('customize:'.length);
-  return CU_SECTIONS.some(([x]) => x === id) ? id : CU_WIDE.matches ? CU_SECTIONS[0][0] : '';
-}
-// From one section to another (the list beside it): in place of the last, so Back goes to the list.
-function cuGo(id) {
-  const route = `customize:${id}`;
-  if (route === S.route) return;
-  if (S.route === 'customize') { go(route); return; }
-  R.hist[R.idx] = route;
-  R.pos[R.idx] = 0;
-  go(route, false);
-}
-CU_WIDE.addEventListener('change', () => { if (onCustomize()) viewCustomize(); });
+const cuSection = () => secNow('customize', CU_SECTIONS);
 function viewCustomize() {
   const at = CU_SECTIONS.find(([id]) => S.route === `customize:${id}`);
   topbar({ icon: at ? at[1] : 'palette', parent: at ? 'Customize' : '', title: at ? at[2] : 'Customize',
-    actions: `${['player', 'buttons'].includes(cuSection()) ? `<button class="btn tb-squeeze" id="cuSee" title="See the player" aria-label="See the player">${ic('expand')}<span>See the player</span></button>` : ''}${CU_WIDE.matches || !at ? '<button class="btn ghost" id="cuReset">Reset all</button>' : ''}` });
+    actions: `${['player', 'buttons'].includes(cuSection()) ? `<button class="btn tb-squeeze" id="cuSee" title="See the player" aria-label="See the player">${ic('expand')}<span>See the player</span></button>` : ''}${SEC_WIDE.matches || !at ? '<button class="btn ghost" id="cuReset">Reset all</button>' : ''}` });
   // Back to the list, up here on a phone too (where pages usually leave it to the phone's own Back).
   $('#topbar').classList.toggle('tb-back', !!at);
   drawCustomize();
@@ -191,14 +174,13 @@ function drawCustomize() {
         <div class="hint">Auto takes the colour of each cover (or artist's photo). Clear and Dark are white and black glass.</div></div></div>`)}`,
   };
   const sec = cuSection();
-  const list = `<nav class="cu-nav" aria-label="Customize">${CU_SECTIONS.map(([id, icon, label, sub]) => `<button class="cu-sec ${id === sec ? 'on' : ''}" data-cu="${id}"${id === sec ? ' aria-current="page"' : ''}>${ic(icon)}<span><b>${label}</b><small>${sub}</small></span>${ic('fwd')}</button>`).join('')}</nav>`;
-  view().innerHTML = `<div class="cu-wrap ${CU_WIDE.matches ? 'two' : ''}">${CU_WIDE.matches || !sec ? list : ''}${sec ? `<div class="cu-body">${sections[sec]()}</div>` : ''}</div>`;
+  view().innerHTML = secHtml('Customize', CU_SECTIONS, sec, sec ? sections[sec]() : '');
   main.scrollTop = keep;
 
   const v = view();
   v.onclick = (e) => {
-    const to = e.target.closest('[data-cu]');
-    if (to) { cuGo(to.dataset.cu); return; }
+    const to = e.target.closest('[data-sec]');
+    if (to) { secOpen('customize', to.dataset.sec); return; }
     const sw = e.target.closest('[data-accent]');
     if (sw) { setCustom((x) => { x.accent = sw.dataset.accent; }, `[data-accent="${sw.dataset.accent}"]`); return; }
     const pg = e.target.closest('[data-plglass]');
