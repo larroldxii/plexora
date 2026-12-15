@@ -1835,6 +1835,12 @@ mod tests {
         assert_eq!(PlexAccount::from_user(&Value::Null), PlexAccount::default());
     }
 
+    /// An address where nothing answers. (Port 1, which the system never hands out: a port that was
+    /// just free can go to another test's server, running at the same time.)
+    fn nobody() -> String {
+        "http://127.0.0.1:1".into()
+    }
+
     /// A tiny HTTP server answering each request with `body(path)` (404 when that's None).
     fn serve(body: impl Fn(&str) -> Option<String> + Send + 'static) -> String {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1917,10 +1923,7 @@ mod tests {
             "/identity" => Some(r#"{"MediaContainer":{"machineIdentifier":"abc123"}}"#.into()),
             _ => None,
         });
-        let dead = {
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            format!("http://{}", l.local_addr().unwrap())
-        };
+        let dead = nobody();
         // plex.tv gives a home address the phone can't reach (a server in Docker, say), and the relay.
         let resources = format!(
             r#"[{{"name":"Home","clientIdentifier":"abc123","provides":"server","owned":true,"accessToken":"",
@@ -1968,10 +1971,7 @@ mod tests {
         let ident = |p: &str| (p == "/identity").then(|| r#"{"MediaContainer":{"machineIdentifier":"abc123"}}"#.to_string());
         let home = serve(ident);
         let remote = serve(ident);
-        let dead = {
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            format!("http://{}", l.local_addr().unwrap())
-        };
+        let dead = nobody();
         // plex.tv lists the server at home, at its public address (Remote Access), and the relay.
         let list = |outside: &str| {
             format!(
@@ -2068,10 +2068,7 @@ mod tests {
             _ => None,
         });
         // The address the server used to have: nothing answers there now.
-        let dead = {
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            format!("http://{}", l.local_addr().unwrap())
-        };
+        let dead = nobody();
         let resources = format!(
             r#"[{{"name":"Home","clientIdentifier":"abc123","provides":"server","owned":true,"accessToken":"","connections":[{{"uri":"{dead}","local":true,"relay":false}},{{"uri":"{server}","local":true,"relay":false}}]}}]"#
         );
