@@ -1610,9 +1610,10 @@ button.fr-row:disabled { cursor: default; }
    after it starting over its faded end. With glass it runs up under the top bar, which stays clear
    over it (a soft shade keeps the status bar's icons readable) until it has scrolled away (.hb-solid). */
 /* Its height: --hb-v % of the screen's (the slider, CUSTOM.bannerH), but never shorter than what's on
-   it needs (--hb-min: you and the highlights, --hb-me-h tall). As it gets shorter they move up, and
+   it needs (--hb-min: you and the highlights, about --hb-me-h tall: the picture, or the greeting, name
+   and server beside it, then the highlights under them). As it gets shorter they move up, and
    the page's first section starts over its faded end by less, down to not at all at its shortest. */
-.hbanner { --hb-me-h: 114px; --hb-min: calc(var(--hb-me-h) + 20px); --hb-h: max(var(--hb-min), calc(var(--hb-v, 40) * 1vh));
+.hbanner { --hb-me-h: calc(46px + max(68px, 46px + 1.1 * clamp(22px, 5.6vw, 36px))); --hb-min: calc(var(--hb-me-h) + 20px); --hb-h: max(var(--hb-min), calc(var(--hb-v, 40) * 1vh));
   --hb-over: min(64px, max(0px, calc((var(--hb-h) - var(--hb-min)) * .5))); --hb-pad: 32px;
   position: relative; z-index: 0; height: var(--hb-h); margin: -6px -32px calc(-1 * var(--hb-over)); overflow: hidden; }
 /* Setting its height on Home (bannerAdjust): a slider floating under the top bar. */
@@ -1647,7 +1648,7 @@ body.hb-on:not(.hb-solid) .topbar .hb-tool { color: #fff; filter: drop-shadow(0 
 /* You, at the bottom of it (above where the page's first section starts): your picture, a greeting,
    your name, the server and how it's reached; under that the server's highlights, each a way in. */
 .hb-zone { position: absolute; left: 0; right: 0; bottom: 0; height: var(--hb-h); pointer-events: none; }
-.hb-over { position: absolute; left: 0; right: 0; bottom: calc(var(--hb-over) + 10px); display: flex; flex-direction: column; gap: 14px; height: var(--hb-me-h); box-sizing: border-box; justify-content: flex-end; padding: 0 var(--hb-pad); color: #fff; pointer-events: auto; }
+.hb-over { position: absolute; left: 0; right: 0; bottom: calc(var(--hb-over) + 10px); display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 0 var(--hb-pad); color: #fff; pointer-events: auto; }
 .hb-me { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .hb-pfp { all: unset; box-sizing: border-box; flex: none; width: 68px; height: 68px; border-radius: 50%; overflow: hidden; cursor: pointer; display: grid; place-items: center; background: var(--blue); color: #fff; font: 700 28px/1 var(--font-display);
   box-shadow: 0 0 0 2px rgb(255 255 255 / .85), 0 10px 26px -8px rgb(0 0 0 / .8); -webkit-tap-highlight-color: transparent; }
@@ -1662,7 +1663,7 @@ body.hb-on:not(.hb-solid) .topbar .hb-tool { color: #fff; filter: drop-shadow(0 
 /* The library's size on Home's banner: labels, not buttons, on one line. Those that don't fit
    whole are left out (they wrap onto a second line, which is hidden) rather than cut off or slid
    sideways; the least telling ones come last (homeStats). */
-.hb-stats { display: flex; flex-wrap: wrap; gap: 8px; height: 32px; overflow: hidden; }
+.hb-stats { flex: none; display: flex; flex-wrap: wrap; gap: 8px; height: 32px; overflow: hidden; }
 .hb-stat { box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; white-space: nowrap;
   background: rgb(0 0 0 / .42); border: 1px solid rgb(255 255 255 / .18); }
 .hb-stat svg.i { width: 16px; height: 16px; }
