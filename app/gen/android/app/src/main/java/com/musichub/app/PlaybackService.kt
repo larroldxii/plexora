@@ -183,6 +183,7 @@ class PlaybackService : Service() {
         .build()
     )
 
+    NowPlayingWidget.refresh(this, art)
     val n = notification(np, playing)
     if (!inForeground) {
       try {
@@ -281,6 +282,7 @@ class PlaybackService : Service() {
   fun shutdown() {
     // Updates from now on start a new service (when music plays again) rather than this one.
     if (current === this) current = null
+    NowPlayingWidget.refresh(this)
     if (wake?.isHeld == true) wake?.release()
     if (wifi?.isHeld == true) wifi?.release()
     if (inForeground) {

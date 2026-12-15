@@ -51,6 +51,9 @@ object PlaybackBridge {
           Log.w(TAG, "Couldn't start the playback service: $e")
         }
       }
+      // With no service to draw it (paused before it started, or Android refused it), the widget
+      // still follows.
+      if (PlaybackService.current == null) NowPlayingWidget.refresh(app)
     }
   }
 

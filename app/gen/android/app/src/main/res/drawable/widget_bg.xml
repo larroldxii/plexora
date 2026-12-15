@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget's card: dark and see-through, so it sits well on a wallpaper or the lock screen. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#B3121214" />
+    <corners android:radius="24dp" />
+</shape>
