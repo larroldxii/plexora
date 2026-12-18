@@ -182,7 +182,8 @@ function homeLookClean(x) {
   if ([2, 3, 4].includes(x.span)) o.span = x.span;
   if (['pl', 'ar', 'al'].includes(x.src)) o.src = x.src; // (Cover Flow: what it shows)
   if (['fav', 'all'].includes(x.pick)) o.pick = x.pick; // (… favourites or all of them)
-  if (['on', 'off'].includes(x.cap)) o.cap = x.cap; // (… and whether the name shows under it) // (the wide layout: sixths of the page; 3 is half)
+  if (['on', 'off'].includes(x.head)) o.head = x.head; // (… its heading row: shown, or hidden and its menu opened by holding it)
+  if (['on', 'top', 'off'].includes(x.cap)) o.cap = x.cap; // (… and where the name shows: under it, as the section's title, or not at all) // (the wide layout: sixths of the page; 3 is half)
   if (typeof x.title === 'string' && x.title.trim()) o.title = x.title.trim().slice(0, 60);
   return o;
 }

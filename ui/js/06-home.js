@@ -561,7 +561,7 @@ const HOME_SECTIONS = {
 };
 const HOME_LOOK = {
   quick: { look: 'grid', card: 'list', rows: 2, cols: 0 },
-  flow: { look: 'row', card: 'cover', rows: 1, cols: 0, src: 'pl', pick: 'fav', cap: 'on' },
+  flow: { look: 'row', card: 'cover', rows: 1, cols: 0, src: 'pl', pick: 'fav', cap: 'on', head: 'on' },
   hero: { look: 'grid', card: 'cover', rows: 1, cols: 0 },
   album: { look: 'row', card: 'cover', rows: 1, cols: 0 },
   artist: { look: 'row', card: 'cover', rows: 1, cols: 0 },
@@ -914,7 +914,7 @@ function hsHtml(s) {
       body = `<div ${hsBodyAttrs(L, def.kind === 'mix' ? ' hs-mixes' : '')}>${hsItems(s.id, def.kind, L, HS.lists[s.id]).join('')}</div>`;
     }
   }
-  const head = def.kind === 'hero' && !s.title ? ''
+  const head = (def.kind === 'hero' && !s.title) || (def.kind === 'flow' && L.head === 'off') ? ''
     : `<div class="hs-head"><h2 class="sec-title">${esc(title)}</h2>${def.all ? `<button class="hs-all" data-route="${def.all}">See all</button>` : ''}<button class="iconbtn hs-more" data-hs-more title="Layout and more" aria-label="${esc(title)}: layout and more" aria-haspopup="menu">${ic('moreV')}</button></div>`;
   return `<section class="hs${def.kind === 'quick' ? ' hs-quick' : ''}" data-sec="${s.id}"${L.span ? ` style="--span:${L.span}"` : ''}>${head}${body}</section>`;
 }
@@ -1076,7 +1076,7 @@ function hsMenu(id, anchor) {
     ...(id === 'favArtists' ? [{ icon: 'heart', label: 'Choose artists…', run: () => favPick('ar') }] : []),
     ...(id === 'rediscover' ? [{ icon: 'shuffle', label: 'Pick other albums', run: () => { HS.reroll++; hsRedraw(id); } }] : []),
     ...(id === 'mixes' ? [{ icon: 'sync', label: 'Make new mixes', hint: 'Other songs, around the same artists', run: () => { MIXES.reroll++; MIXES.day = 0; MIXES.tried = 0; MIXES.list = null; hsRedraw(id); } }] : []),
-    { icon: 'grid', label: 'Size and layout…', hint: 'Bigger or smaller, row or grid, rows, columns', run: () => hsEdit(id) },
+    { icon: 'grid', label: 'Size and layout…', hint: def.kind === 'flow' ? 'Size, what it shows, heading and names' : 'Bigger or smaller, row or grid, rows, columns', run: () => hsEdit(id) },
     ...(deskOn() ? [{ icon: 'layout', label: 'Width on the page…', hint: 'The full width, or beside other sections', run: () => { const r = anchor.getBoundingClientRect(); contextMenu(r.right - 200, r.bottom + 4, dkSpanItems(id)); } }] : []),
     ...(at > 0 ? [{ icon: 'up', label: 'Move up', run: () => hsMove(id, -1) }] : []),
     ...(at >= 0 && at < shown.length - 1 ? [{ icon: 'down', label: 'Move down', run: () => hsMove(id, 1) }] : []),
@@ -1122,7 +1122,7 @@ function hsEdit(id, back) {
     const s = entry();
     const L = hsLook(s);
     const row = (label, body) => `<div class="pl-look-row"><span class="k">${label}</span>${body}</div>`;
-    const hint = def.kind === 'flow' ? (L.src === 'al' && L.pick === 'fav' ? 'Favourite albums: the ones with ♥ on their page. ' : '') + 'Size makes the covers bigger or smaller. Shows and Which: what it flips through (All: A to Z). Names: the name and details under the middle cover. Swipe to flip, tap a side cover to bring it to the middle, tap the middle one to open it.' : def.kind === 'hero' ? (L.look === 'row' ? 'The cards scroll sideways. Across the screen: how many show at once (Auto: one, peeking at the next).' : 'Columns: how many cards side by side (Auto: as many as suit the screen).')
+    const hint = def.kind === 'flow' ? (L.src === 'al' && L.pick === 'fav' ? 'Favourite albums: the ones with ♥ on their page. ' : '') + 'Size makes the covers bigger or smaller. Shows and Which: what it flips through (All: A to Z). Heading: the row with its name and ⋮ (hidden: hold the covers for its menu). Names: the middle cover’s name under it, in place of the section’s title, or not at all. Swipe to flip, tap a side cover to bring it to the middle, tap the middle one to open it.' : def.kind === 'hero' ? (L.look === 'row' ? 'The cards scroll sideways. Across the screen: how many show at once (Auto: one, peeking at the next).' : 'Columns: how many cards side by side (Auto: as many as suit the screen).')
       : L.look === 'row' ? 'A row scrolls sideways. Rows: how many rows it has. Across the screen: how many show before the rest scrolls on (Auto: the usual size).'
         : `A grid: ${plural(L.rows, 'row')}, ${L.cols ? `${plural(L.cols, 'column')}` : 'as many columns as fit'}, with nothing to scroll sideways.`;
     // A slider (with − and +) for Size or Width.
@@ -1136,7 +1136,7 @@ function hsEdit(id, back) {
     return `
       ${row('Name', `<input type="text" id="hsName" maxlength="60" value="${esc(s.title || '')}" placeholder="${esc(def.name)}" autocomplete="off">`)}
       ${slide('size', 'Size', 'Smaller', 'Bigger')}
-      ${def.kind === 'flow' ? row('Shows', seg('src', [['pl', 'Playlists'], ['ar', 'Artists'], ['al', 'Albums']], L.src)) + row('Which', seg('pick', [['fav', 'Favourites'], ['all', 'All']], L.pick)) + row('Names', seg('cap', [['on', 'Show'], ['off', 'Hide']], L.cap)) : slide('wide', 'Width', 'Narrower', 'Wider')}
+      ${def.kind === 'flow' ? row('Shows', seg('src', [['pl', 'Playlists'], ['ar', 'Artists'], ['al', 'Albums']], L.src)) + row('Which', seg('pick', [['fav', 'Favourites'], ['all', 'All']], L.pick)) + row('Heading', seg('head', [['on', 'Show'], ['off', 'Hide']], L.head)) + row('Names', seg('cap', [['on', 'Under'], ...(L.head === 'off' ? [] : [['top', 'In the title']]), ['off', 'Hide']], L.cap === 'top' && L.head === 'off' ? 'on' : L.cap)) : slide('wide', 'Width', 'Narrower', 'Wider')}
       ${can.includes('look') ? row('Style', seg('look', [['row', 'Row'], ['grid', 'Grid']], L.look)) : ''}
       ${can.includes('card') ? row('Show as', seg('card', [['cover', 'Covers'], ['list', 'List']], L.card)) : ''}
       ${can.includes('rows') ? row('Rows', seg('rows', HS_ROWS.map((n) => [n, String(n)]), L.rows)) : ''}
@@ -1185,7 +1185,7 @@ function hsEdit(id, back) {
     if (box && !box.classList.contains('hs-fix') && !box.classList.contains('hs-grid')) box.style.setProperty(key === 'size' ? '--k' : '--w', String(v));
   };
   body.onchange = (e) => { const key = e.target.dataset.dim; if (key) setDim(key, +e.target.value); };
-  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide', 'src', 'pick', 'cap']) delete x[k]; });
+  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide', 'src', 'pick', 'cap', 'head']) delete x[k]; });
   $('#hsDone', m).onclick = () => { closeModal(); back?.(); };
 }
 // The sections and their layouts (Customize › Home, and Edit Home at the bottom of Home).

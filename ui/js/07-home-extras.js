@@ -1280,9 +1280,10 @@ function flowItems(src, pick) {
 }
 function flowHtml(L) {
   const items = flowItems(L.src, L.pick);
+  const cap = L.cap === 'top' && L.head === 'off' ? 'on' : L.cap; // (no heading to put the name in: under the covers)
   if (!items.length) return '';
   HS.lists.flow = items;
-  return `<div class="flow${L.cap === 'off' ? ' nocap' : ''}" style="--k:${L.size || 1}" tabindex="0" role="listbox" aria-label="Cover Flow"><div class="flow-stage">${items.map((x, i) => `<div class="flow-item${x.round ? ' round' : ''}" data-fi="${i}" role="option"><div class="flow-cover"${x.artId && !S.art.get(x.artId) ? ` data-art="${esc(x.artId)}"` : ''}>${x.art || S.art.get(x.artId) ? `<img src="${esc(x.art || S.art.get(x.artId))}" alt="" draggable="false">` : `<div class="ph">${ic(x.round ? 'artist' : 'album')}</div>`}</div></div>`).join('')}</div>
+  return `<div class="flow${cap === 'off' || cap === 'top' ? ' nocap' : ''}${cap === 'top' ? ' captop' : ''}" style="--k:${L.size || 1}" tabindex="0" role="listbox" aria-label="Cover Flow"><div class="flow-stage">${items.map((x, i) => `<div class="flow-item${x.round ? ' round' : ''}" data-fi="${i}" role="option"><div class="flow-cover"${x.artId && !S.art.get(x.artId) ? ` data-art="${esc(x.artId)}"` : ''}>${x.art || S.art.get(x.artId) ? `<img src="${esc(x.art || S.art.get(x.artId))}" alt="" draggable="false">` : `<div class="ph">${ic(x.round ? 'artist' : 'album')}</div>`}</div></div>`).join('')}</div>
     <div class="flow-cap"><b class="ellipsis"></b><span class="ellipsis"></span></div></div>`;
 }
 function flowInit(sec) {
@@ -1307,7 +1308,11 @@ function flowInit(sec) {
       if (!far) { const c = el.firstElementChild; if (c.dataset.art && !c.dataset.asked) { c.dataset.asked = '1'; wantArt(c.dataset.art).then((u) => { if (u && c.isConnected) { c.innerHTML = `<img src="${esc(u)}" alt="" draggable="false">`; c.removeAttribute('data-art'); } }); } }
     });
     const cur = items[Math.round(F.pos)];
-    if (cur) { $('.flow-cap b', box).textContent = cur.name; $('.flow-cap span', box).textContent = cur.sub || ''; }
+    if (cur) {
+      $('.flow-cap b', box).textContent = cur.name; $('.flow-cap span', box).textContent = cur.sub || '';
+      const h = box.classList.contains('captop') && $('.sec-title', sec); // (Names: In the title)
+      if (h && h.textContent !== cur.name) { h.textContent = cur.name; h.title = cur.sub ? `${cur.name} · ${cur.sub}` : cur.name; }
+    }
   };
   const go2 = (to) => {
     to = Math.max(0, Math.min(items.length - 1, to));
@@ -1327,12 +1332,20 @@ function flowInit(sec) {
     if (e.button > 0) return;
     cancelAnimationFrame(F.anim);
     g = { x0: e.clientX, y0: e.clientY, p0: F.pos, moved: false, track: [[e.timeStamp, e.clientX]], id: e.pointerId };
+    clearTimeout(F.hold);
+    F.hold = setTimeout(() => {
+      if (!g || g.moved) return;
+      g = null;
+      navigator.vibrate?.(12);
+      hsMenu('flow', els[Math.round(F.pos)] || box);
+    }, 520);
   };
   box.onpointermove = (e) => {
     if (!g) return;
     const dx = e.clientX - g.x0;
     if (!g.moved) {
       if (Math.abs(dx) < 8 && Math.abs(e.clientY - g.y0) < 8) return;
+      clearTimeout(F.hold);
       if (Math.abs(e.clientY - g.y0) > Math.abs(dx)) { g = null; return; } // (scrolling the page)
       g.moved = true;
       box.setPointerCapture?.(g.id);
@@ -1343,6 +1356,7 @@ function flowInit(sec) {
     layout();
   };
   const up = (e) => {
+    clearTimeout(F.hold);
     const x = g;
     g = null;
     if (!x) return;
@@ -1359,7 +1373,8 @@ function flowInit(sec) {
     go2(Math.round(F.pos - v * 2.2));
   };
   box.onpointerup = up;
-  box.onpointercancel = () => { if (g?.moved) go2(Math.round(F.pos)); g = null; };
+  box.onpointercancel = () => { clearTimeout(F.hold); if (g?.moved) go2(Math.round(F.pos)); g = null; };
+  box.oncontextmenu = (e) => e.preventDefault(); // (a hold is the menu above, not the page's)
   box.onkeydown = (e) => {
     if (e.key === 'ArrowRight') { e.preventDefault(); go2(Math.round(F.pos) + 1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); go2(Math.round(F.pos) - 1); }
