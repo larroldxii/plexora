@@ -1194,7 +1194,12 @@ function npSwipe(el) {
     if (g.side) {
       // The cover and the next song's (or the one before's) beside it follow the finger together.
       if (e.cancelable) e.preventDefault();
-      if (g.viz) return; // (a visualizer showing: the swipe steps through them, when it's let go)
+      if (g.viz) {
+        // A visualizer showing: it follows the finger a little, fading, and steps on when it's let go.
+        const cv = $('#npViz', el);
+        if (cv) { cv.style.transition = 'none'; cv.style.transform = `translateX(${dx * 0.45}px)`; cv.style.opacity = String(Math.max(0.3, 1 - Math.abs(dx) / 420)); }
+        return;
+      }
       g.track.push([e.timeStamp, p.clientX]);
       if (g.track.length > 5) g.track.shift();
       carouselMove(el, g, dx);
@@ -1222,7 +1227,10 @@ function npSwipe(el) {
     g = null;
     // The album cover showing: a swipe skips songs. A visualizer showing: it goes to the next one
     // (to the left) or the one before.
-    if (d?.side) { if (d.viz) { if (Math.abs(d.dx) > 50) vizStep(d.dx < 0 ? 1 : -1); } else carouselEnd(el, d); return; }
+    if (d?.side) { if (d.viz) {
+      if (Math.abs(d.dx) > 50) vizStep(d.dx < 0 ? 1 : -1);
+      else { const cv = $('#npViz', el); if (cv) { cv.style.transition = 'transform .24s ease, opacity .24s ease'; cv.style.transform = ''; cv.style.opacity = ''; } }
+    } else carouselEnd(el, d); return; }
     if (!d?.on) return;
     const [t1, y1] = d.track[0] || [0, 0];
     const [t2, y2] = d.track[d.track.length - 1] || [0, 0];
@@ -1240,6 +1248,22 @@ function npSwipe(el) {
    showing, with the title and artist sliding and fading along. Let go far enough (or with a flick)
    and both carry on to the new song; otherwise they spring back. Where there's no song that way,
    the cover only gives a little. */
+// The covers of the songs either side, fetched ahead (and kept decoded), so a swipe shows them at once.
+const NP_AHEAD = new Map(); // url -> Image
+function carouselPreload() {
+  if (!curTrack()) return;
+  for (const t of [carouselSong(1), carouselSong(-1)]) {
+    for (const u of [t?.art_url, t?.art_hd_url]) {
+      if (!u || NP_AHEAD.has(u)) continue;
+      const im = new Image();
+      im.decoding = 'async';
+      im.src = u;
+      im.decode?.().catch(() => {});
+      NP_AHEAD.set(u, im);
+      if (NP_AHEAD.size > 12) NP_AHEAD.delete(NP_AHEAD.keys().next().value);
+    }
+  }
+}
 // The song a swipe heads for: dir 1 the next, -1 the one before (as prevTrack(true) picks it).
 function carouselSong(dir) {
   if (dir > 0) return upNext();
@@ -1263,10 +1287,10 @@ function carouselMove(el, g, dx) {
       g.w = r.width + g.gap;
       const gh = document.createElement('div');
       gh.className = 'np-ghost';
-      const url = g.song.art_hd_url || g.song.art_url;
+      const urls = [g.song.art_hd_url, g.song.art_url].filter(Boolean); // (the big one over the small one until it's in)
       Object.assign(gh.style, {
         left: `${r.left + dir * g.w}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`,
-        borderRadius: cs.borderTopLeftRadius, backgroundImage: url ? `url(${JSON.stringify(url)})` : 'none', backgroundPosition: cs.backgroundPosition,
+        borderRadius: cs.borderTopLeftRadius, backgroundImage: urls.length ? urls.map((u) => `url(${JSON.stringify(u)})`).join(', ') : 'none', backgroundPosition: cs.backgroundPosition,
         webkitMaskImage: cs.webkitMaskImage, maskImage: cs.maskImage, boxShadow: cs.boxShadow,
       });
       el.append(gh);
@@ -1751,6 +1775,7 @@ function renderNowPlaying() {
   if (!el) return;
   const t = curTrack();
   if (!t) { closeNowPlaying(); return; }
+  carouselPreload(); // (the covers a swipe would bring in)
   const row = npPlaced('row');
   // Tabs turned off on the Customize page: the player moves down into their room.
   const tabs = CUSTOM.npTabs ? npPlaced('tab') : [];

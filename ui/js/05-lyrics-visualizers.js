@@ -228,7 +228,7 @@ const vizCol = (i, a) => { const [h, s, l] = VIZ.colors[i]; return `hsla(${h}, $
 // Every visualizer by name, and their colour (a long-press or right-click on the cover).
 function vizMenu(x, y) {
   contextMenu(x, y, [
-    ...VIZ_MODES.flatMap(([k, label, head]) => [...(head ? [{ head }] : []), { icon: k === VIZ.mode ? 'check' : k === 'off' ? 'image' : 'viz', label: k === 'off' ? 'Cover' : label, run: () => setVizMode(k) }]),
+    ...VIZ_MODES.flatMap(([k, label, head]) => [...(head ? [{ head }] : []), { icon: k === VIZ.mode ? 'check' : k === 'off' ? 'image' : 'viz', label: k === 'off' ? 'Cover' : label, run: () => vizSwap(k, 0) }]),
     '-',
     { icon: VIZ.color === 'cover' ? 'check' : 'image', label: 'Colour from the cover', run: () => setVizColor('cover') },
     { icon: VIZ.color !== 'cover' ? 'check' : 'edit', label: VIZ.color !== 'cover' ? 'Your colour (change…)' : 'Choose a colour…', run: vizColorPicker },
@@ -250,11 +250,50 @@ try { const s = localStorage.getItem('mh-viz-last'); if (VIZ_MODES.some(([k]) =>
 function vizToggle() {
   setVizMode(VIZ.mode === 'off' ? VIZ.last : 'off');
 }
-// V and Shift+V: the next visualizer (dir 1) or the one before (-1).
+// V and Shift+V, and a swipe: the next visualizer (dir 1) or the one before (-1).
 function vizStep(dir) {
   const list = VIZ_MODES.filter(([k]) => k !== 'off').map(([k]) => k);
   const i = list.indexOf(VIZ.mode);
-  setVizMode(list[i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length]);
+  vizSwap(list[i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length], dir);
+}
+/* From one visualizer to another, not in a blink: a still of the one showing slides off and fades
+   (to the left for the next, dir 1; to the right for the one before, -1; in place, 0, picked from
+   the list) while the new one, already moving, comes in from the other side. Without animations,
+   or with the cover on either side, it just changes. */
+function vizSwap(mode, dir = 0) {
+  const old = $('#npViz');
+  const el = $('#np');
+  const still = !matchMedia('(prefers-reduced-motion: reduce)').matches && old && el && VIZ.mode !== 'off' && mode !== 'off';
+  let snap = null;
+  if (still) {
+    const r = old.getBoundingClientRect();
+    snap = document.createElement('canvas');
+    snap.className = 'np-vizsnap';
+    snap.width = old.width;
+    snap.height = old.height;
+    try { snap.getContext('2d').drawImage(old, 0, 0); } catch { snap = null; }
+    if (snap) {
+      Object.assign(snap.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, opacity: old.style.opacity || '1' });
+      el.append(snap);
+    }
+  }
+  setVizMode(mode);
+  if (!snap) return;
+  const cv = $('#npViz');
+  const ease = 'transform .32s cubic-bezier(.2, .8, .2, 1), opacity .32s ease';
+  if (cv) {
+    cv.style.transition = 'none';
+    cv.style.transform = `translateX(${dir * 30}%)${dir ? '' : ' scale(.96)'}`;
+    cv.style.opacity = '0';
+  }
+  void snap.offsetWidth;
+  requestAnimationFrame(() => {
+    snap.style.transition = ease;
+    snap.style.transform = `translateX(${-dir * 30}%)${dir ? '' : ' scale(1.04)'}`;
+    snap.style.opacity = '0';
+    if (cv) { cv.style.transition = ease; cv.style.transform = ''; cv.style.opacity = ''; }
+  });
+  setTimeout(() => { snap.remove(); if (cv) cv.style.transition = ''; }, 360);
 }
 // The visualizer's name, shown briefly over the cover's place when it changes.
 function vizAnnounce(label) {
