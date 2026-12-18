@@ -2306,6 +2306,25 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .hs-quick .hs-body { --g: 14px; }
 .hs.hs-quick .hs-body.hs-list .hcard, .hs-quick .hs-body .hcard { padding: 0 16px 0 0; gap: 16px; border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--surface-2) 86%, transparent); }
 .hs-quick .hs-body .hcard:hover { background: var(--active); }
+/* Typing on a phone: no player or bottom bar over the keyboard (02-shell.js). */
+.android body.typing .dock, .android body.typing .navbar { display: none !important; }
+/* Search before anything is typed: recent searches, then genres and moods. */
+.sr-start .sr-head { margin: 22px 0 10px; }
+.sr-start .sr-head:first-child { margin-top: 8px; }
+.sr-recent { display: flex; flex-direction: column; }
+.sr-r { display: grid; grid-template-columns: 48px minmax(0, 1fr) 36px; align-items: center; gap: 12px; padding: 5px 0 5px 4px; border-radius: 8px; cursor: pointer; }
+.sr-r:hover { background: var(--hover); }
+.sr-r:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.sr-r .cover { width: 48px; height: 48px; border-radius: 6px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
+.sr-r .cover.round { border-radius: 50%; }
+.sr-r .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sr-r .cover .ph { display: grid; place-items: center; }
+.sr-ri { width: 48px; height: 48px; display: grid; place-items: center; color: var(--text-2); }
+.sr-r .sr-t { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sr-r .sr-t b { font-weight: 600; font-size: 15px; }
+.sr-r .sr-t small { color: var(--text-2); font-size: 13px; }
+.sr-r .iconbtn { width: 34px; height: 34px; color: var(--text-3); }
+.sr-r .iconbtn svg.i { width: 16px; height: 16px; }
 /* On a phone: two columns, the name on up to two lines. */
 @media (max-width: 760px) {
   .hs-quick .hs-body { --g: 8px; }

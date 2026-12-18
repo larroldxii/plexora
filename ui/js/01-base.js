@@ -15,7 +15,14 @@ document.documentElement.classList.toggle('android', IS_ANDROID);
    they reach in, read here at start and sent again when that changes (turning the phone, the
    keyboard). The page keeps its controls clear of them with --sat, --sab, --sal and --sar (top,
    bottom, left, right), which are 0 on Windows. */
+const KEYBOARD = { up: false };
 function setSystemBars(b) {
+  // The keyboard closed (Back, or its own button) with a text box still focused: let go of it, so
+  // what stepped aside while typing (the player, the bottom bar) comes back.
+  if (b && typeof b.keyboard === 'boolean') {
+    if (KEYBOARD.up && !b.keyboard && document.activeElement?.matches?.('input, textarea')) document.activeElement.blur();
+    KEYBOARD.up = b.keyboard;
+  }
   const r = document.documentElement.style;
   for (const [v, side] of [['--sat', 'top'], ['--sab', 'bottom'], ['--sal', 'left'], ['--sar', 'right']]) {
     r.setProperty(v, `${Math.max(0, Number(b?.[side]) || 0)}px`);

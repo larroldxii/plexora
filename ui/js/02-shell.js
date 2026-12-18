@@ -204,6 +204,14 @@ function secOpen(base, id) {
 }
 SEC_WIDE.addEventListener('change', () => { if (SEC_PAGES.includes(routeHead(S.route))) go(S.route, false); });
 
+/* On a phone, while the keyboard is up (a text box has the focus), the player and the bottom bar
+   step aside, so what's typed into and its results have the room. */
+if (IS_ANDROID) {
+  const typing = () => document.body.classList.toggle('typing', !!document.activeElement?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), textarea'));
+  document.addEventListener('focusin', typing);
+  document.addEventListener('focusout', () => setTimeout(typing, 0));
+}
+
 function back() { if (R.idx > 0) { R.idx--; go(R.hist[R.idx], false); } }
 function fwd() { if (R.idx < R.hist.length - 1) { R.idx++; go(R.hist[R.idx], false); } }
 document.addEventListener('mouseup', (e) => { if (e.button === 3) back(); if (e.button === 4) fwd(); });

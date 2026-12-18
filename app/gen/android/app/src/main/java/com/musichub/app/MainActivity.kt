@@ -89,7 +89,7 @@ class MainActivity : TauriActivity() {
       val typing = ime.bottom > bars.bottom
       v.setPadding(0, 0, 0, if (typing) ime.bottom else 0)
       val d = resources.displayMetrics.density
-      SystemBars.update(webView, bars.top / d, if (typing) 0f else bars.bottom / d, bars.left / d, bars.right / d)
+      SystemBars.update(webView, bars.top / d, if (typing) 0f else bars.bottom / d, bars.left / d, bars.right / d, typing)
       WindowInsetsCompat.CONSUMED
     }
     ViewCompat.requestApplyInsets(content)
@@ -229,8 +229,9 @@ object SystemBars {
   @JavascriptInterface
   fun insets(): String = json
 
-  fun update(webView: WebView, top: Float, bottom: Float, left: Float, right: Float) {
-    val next = "{\"top\":$top,\"bottom\":$bottom,\"left\":$left,\"right\":$right}"
+  /** `keyboard`: whether the on-screen keyboard is up (the page's text box keeps the focus when it's closed). */
+  fun update(webView: WebView, top: Float, bottom: Float, left: Float, right: Float, keyboard: Boolean) {
+    val next = "{\"top\":$top,\"bottom\":$bottom,\"left\":$left,\"right\":$right,\"keyboard\":$keyboard}"
     if (next == json) return
     json = next
     webView.evaluateJavascript("window.plexHubInsets && window.plexHubInsets($next)", null)

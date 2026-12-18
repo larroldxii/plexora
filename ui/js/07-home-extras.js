@@ -1105,6 +1105,30 @@ function browseDownloaded() {
    The whole library at once, as you type: artists, albums, playlists and songs, the ones whose name
    starts with what's typed first. The songs come from the library's full list, read once (as the
    Tracks page does). */
+/* ---------- recent searches ----------
+   What was searched for (Enter, or a result opened) and the results opened, newest first, kept on
+   this device: the Search page lists them before anything is typed. */
+const RECENT = { list: [] }; // { k: 'q' | 'artist' | 'album' | 'playlist' | 'song', id, name, sub, art?, path? }
+try { RECENT.list = (JSON.parse(localStorage.getItem('mh-searches') || '[]') || []).filter((x) => x && x.k && x.id); } catch { /* none yet */ }
+function recentSave() {
+  try { localStorage.setItem('mh-searches', JSON.stringify(RECENT.list)); } catch { /* this session only */ }
+}
+function recentAdd(item) {
+  RECENT.list = [item, ...RECENT.list.filter((x) => !(x.k === item.k && x.id === item.id))].slice(0, 12);
+  recentSave();
+}
+// A search's result opened: kept in the recent ones, and the search with it.
+const SR = { pls: [], songs: [], asked: new Set() }; // what the results are now
+document.addEventListener('click', (e) => {
+  if (S.route !== 'search' || !S.q.trim() || !view().contains(e.target)) return;
+  const it = e.target.closest('[data-artist], .album[data-id], [data-pl], [data-si]');
+  if (!it) return;
+  recentAdd({ k: 'q', id: S.q.trim().toLowerCase(), name: S.q.trim() });
+  if (it.dataset.artist) recentAdd({ k: 'artist', id: it.dataset.artist, name: it.dataset.artist, sub: 'Artist', art: (S.albums.find((a) => a.artist === it.dataset.artist && a.has_art) || {}).id || '' });
+  else if (it.dataset.pl) { const p = SR.pls.find((x) => x.key === it.dataset.pl); if (p) recentAdd({ k: 'playlist', id: p.key, name: p.title, sub: 'Playlist', art: p.art_url || '' }); }
+  else if (it.dataset.si) { const t = SR.songs[+it.dataset.si]; if (t) recentAdd({ k: 'song', id: t.path || t.key, name: t.title, sub: `Song · ${t.artist}`, art: t.album_id, album: t.album_id, path: t.path || '' }); }
+  else { const a = S.albumById.get(it.dataset.id); if (a && !e.target.closest('[data-pick]')) recentAdd({ k: 'album', id: a.id, name: a.album, sub: `Album · ${a.artist}`, art: a.id }); }
+}, true);
 async function viewSearch() {
   topbar({ icon: 'search', title: 'Search', search: true });
   if (needLibrary()) return;
@@ -1112,10 +1136,7 @@ async function viewSearch() {
   input.placeholder = 'Artists, albums, songs, playlists';
   const draw = () => {
     const q = S.q.trim().toLowerCase();
-    if (!q) {
-      view().innerHTML = `<div class="empty"><div class="art">${ic('search')}</div><h2>Search your music</h2><p>Artists, albums, songs and playlists${S.source === 'plex' ? ' in your Plex library' : ''}.</p></div>`;
-      return;
-    }
+    if (!q) { searchStart(input, draw); return; }
     const has = (s) => (s || '').toLowerCase().includes(q);
     const first = (s) => ((s || '').toLowerCase().startsWith(q) ? 0 : 1);
     const byName = (f) => (x, y) => first(f(x)) - first(f(y)) || String(f(x)).localeCompare(String(f(y)));
@@ -1139,6 +1160,8 @@ async function viewSearch() {
         : '<p class="muted">No songs match.</p>'}`;
     const v = view();
     const ar = $('#srArtists', v);
+    SR.pls = pls;
+    SR.songs = songs || [];
     if (ar) {
       ar.onclick = (e) => { const c = e.target.closest('[data-artist]'); if (c) go(`artist:${c.dataset.artist}`); };
       ar.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.artist) go(`artist:${e.target.dataset.artist}`); };
@@ -1154,10 +1177,71 @@ async function viewSearch() {
     observeArt(v);
   };
   input.oninput = debounce((e) => { S.q = e.target.value; draw(); }, 150);
+  input.onkeydown = (e) => { if (e.key === 'Enter' && input.value.trim()) { recentAdd({ k: 'q', id: input.value.trim().toLowerCase(), name: input.value.trim() }); input.blur(); } };
   draw();
   input.focus();
   if (!S.tracks) {
     call('library_tracks').then((list) => { S.tracks = list; }).catch(() => { S.tracks = []; }).then(() => { if (S.route === 'search') draw(); });
+  }
+}
+
+// Search with nothing typed: the recent searches and what was opened from them, then the genres
+// and moods to browse.
+function searchStart(input, draw) {
+  const v = view();
+  const cover = (x) => {
+    const round = x.k === 'artist';
+    if (x.k === 'q') return `<span class="sr-ri">${ic('search')}</span>`;
+    const url = x.k === 'playlist' ? x.art : x.art && S.art.get(x.art);
+    return `<span class="cover${round ? ' round' : ''}"${!url && x.art && x.k !== 'playlist' ? ` data-art="${esc(x.art)}"` : ''}>${url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${ic({ artist: 'artist', album: 'album', playlist: 'playlist', song: 'tracks' }[x.k])}</div>`}</span>`;
+  };
+  const recent = RECENT.list.length ? `<div class="hs-head sr-head"><h2 class="sec-title">Recent searches</h2><button class="hs-all" data-rclear>Clear</button></div>
+    <div class="sr-recent">${RECENT.list.map((x, i) => `<div class="sr-r" data-ri="${i}" tabindex="0">${cover(x)}<span class="sr-t"><b class="ellipsis">${esc(x.name)}</b>${x.sub ? `<small class="ellipsis">${esc(x.sub)}</small>` : ''}</span><button class="iconbtn" data-rx="${i}" title="Remove" aria-label="Remove ${esc(x.name)}">${ic('x')}</button></div>`).join('')}</div>` : '';
+  const tiles = (what, title) => {
+    const vals = browseVals(what);
+    if (!vals?.length) return '';
+    const top = what === 'genres' && S.source !== 'plex' ? [...vals].sort((a, b) => b[2] - a[2]).slice(0, 12) : vals.slice(0, 12);
+    return `<div class="hs-head sr-head"><h2 class="sec-title">${title}</h2>${vals.length > top.length ? `<button class="hs-all" data-route="browse:${what}">See all</button>` : ''}</div>
+      <div class="lib-vals sr-vals">${top.map(([val, n]) => `<button class="lib-val" data-route="${browseRoute(what, [val, n])}" style="--h:${hueOf(n)}"><span>${esc(n)}</span></button>`).join('')}</div>`;
+  };
+  const browse = tiles('genres', 'Browse genres') + (S.source === 'plex' ? tiles('moods', 'Moods') : '');
+  v.innerHTML = recent || browse ? `<div class="sr-start">${recent}${browse}</div>`
+    : `<div class="empty"><div class="art">${ic('search')}</div><h2>Search your music</h2><p>Artists, albums, songs and playlists${S.source === 'plex' ? ' in your Plex library' : ''}.</p></div>`;
+  bindRoutes(v);
+  observeArt(v);
+  const open = (x) => {
+    if (x.k === 'q') { S.q = x.name; input.value = x.name; draw(); return; }
+    recentAdd(x);
+    if (x.k === 'artist') go(`artist:${x.id}`);
+    else if (x.k === 'album') openAlbum(x.id);
+    else if (x.k === 'playlist') go(`playlist:${x.id}`);
+    else if (x.k === 'song') playAlbum(x.album, 'play', { startPath: x.path });
+  };
+  const box = $('.sr-recent', v);
+  if (box) {
+    box.onclick = (e) => {
+      const rx = e.target.closest('[data-rx]');
+      if (rx) { RECENT.list.splice(+rx.dataset.rx, 1); recentSave(); searchStart(input, draw); return; }
+      const r = e.target.closest('[data-ri]');
+      if (r) open(RECENT.list[+r.dataset.ri]);
+    };
+    box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.ri) open(RECENT.list[+e.target.dataset.ri]); };
+  }
+  const clear = $('[data-rclear]', v);
+  if (clear) clear.onclick = () => {
+    const before = RECENT.list;
+    RECENT.list = [];
+    recentSave();
+    searchStart(input, draw);
+    toast('Recent searches cleared.', 'ok', 6000, { label: 'Undo', run: () => { RECENT.list = before; recentSave(); if (S.route === 'search' && !S.q.trim()) searchStart(input, draw); } });
+  };
+  // Plex's genres and moods, the first time.
+  if (S.source === 'plex') {
+    for (const field of ['genre', 'mood']) {
+      if (BROWSE.values[field] || SR.asked.has(field)) continue;
+      SR.asked.add(field); // (once a session, whatever Plex answers)
+      invoke('plex_browse_values', { field }).then((x) => { if (!Array.isArray(x) || !x.length) return; BROWSE.values[field] = x; if (S.route === 'search' && !S.q.trim()) searchStart(input, draw); }).catch(() => {});
+    }
   }
 }
 
