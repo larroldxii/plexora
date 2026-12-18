@@ -2351,6 +2351,11 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .flow-cover .ph svg.i { width: 30%; height: 30%; }
 .flow-cap { position: relative; z-index: 1001; text-align: center; margin-top: calc(var(--cf) * -0.38 + 10px); min-height: 42px; text-shadow: 0 1px 6px rgb(0 0 0 / .85); pointer-events: none; } /* (over the reflections, just under the covers) */
 .flow.nocap .flow-cap { display: none; }
+.flow.nosub .flow-cap span { display: none; }
+.flow.nosub .flow-cap { min-height: 24px; }
+/* No heading row: the space it gave from the section above, kept. */
+.hs:not(:first-child) > .flow.nohead { margin-top: 34px; }
+@media (max-width: 760px) { .hs:not(:first-child) > .flow.nohead { margin-top: 26px; } }
 .flow.nocap .flow-stage { height: calc(var(--cf) * 1.14); }
 .flow-cap b { display: block; font-weight: 700; font-size: 16px; }
 .flow-cap span { display: block; color: var(--text-2); font-size: 13.5px; margin-top: 1px; }
