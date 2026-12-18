@@ -36,7 +36,7 @@ Both apps share the same engine, pages and player. A phone can't open the NAS sh
 | Plex playlists: play, reorder, rename, new from albums | ✓ (and change covers) | ✓ |
 | Copy playlists to Spotify | ✓ (and save as CSV) | ✓ |
 | Plex: sign in, scans, empty trash, albums without artwork | ✓ | ✓ |
-| Plexamp can cast to it (Settings → Remote control) | ✓ | ✓ |
+| Plexamp can cast to it (Settings → Remote control), under a name you give each device | ✓ | ✓ |
 | Cast to Plexamp, Plexora on a PC or a Plex app on a TV, and control it from here | ✓ | ✓ |
 | Tag editing, MusicBrainz, covers, folder.jpg | ✓ | — |
 | Import, Cleanup, Devices (sync to players), audio output choice | ✓ | — |

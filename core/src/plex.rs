@@ -338,7 +338,26 @@ pub fn track_file(v: &Value) -> String {
     v["Media"][0]["Part"][0]["file"].as_str().unwrap_or("").to_string()
 }
 
+/// A device name as it's sent: trimmed, no control characters, at most 40 characters; "Plexora"
+/// when that leaves nothing.
+pub fn clean_device_name(name: &str) -> String {
+    let n: String = name.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(40).collect();
+    let n = n.trim().to_string();
+    if n.is_empty() { PRODUCT.to_string() } else { n }
+}
+
+/// A name for an HTTP header: as it is (UTF-8 bytes are allowed there), or "Plexora".
+pub(crate) fn name_header(name: &str) -> reqwest::header::HeaderValue {
+    reqwest::header::HeaderValue::from_bytes(name.as_bytes()).unwrap_or(reqwest::header::HeaderValue::from_static(PRODUCT))
+}
+
 impl Core {
+    /// What this device is called in Plex: in Plexamp's cast list (remote control), as the player
+    /// in Plex's Now Playing, and in other Plexoras' cast lists. Set in Settings › Remote control.
+    pub fn device_name(&self) -> String {
+        clean_device_name(&self.settings().plex.device_name)
+    }
+
     pub(crate) fn plex_headers(&self, rb: RequestBuilder, token: &str, client_id: &str) -> RequestBuilder {
         let rb = rb
             .header("Accept", "application/json")
@@ -346,7 +365,7 @@ impl Core {
             .header("X-Plex-Product", PRODUCT)
             .header("X-Plex-Version", VERSION)
             .header("X-Plex-Platform", std::env::consts::OS)
-            .header("X-Plex-Device-Name", PRODUCT);
+            .header("X-Plex-Device-Name", name_header(&self.device_name()));
         if token.is_empty() {
             rb
         } else {
@@ -1310,7 +1329,7 @@ impl Core {
             .header("X-Plex-Version", VERSION)
             .header("X-Plex-Platform", "Windows")
             .header("X-Plex-Device", "Windows")
-            .header("X-Plex-Device-Name", PRODUCT)
+            .header("X-Plex-Device-Name", name_header(&self.device_name()))
             .header("X-Plex-Model", "standalone")
             .header("X-Plex-Provides", PLAYER_PROVIDES);
         if token.is_empty() {
@@ -1348,8 +1367,9 @@ impl Core {
         let id = v["id"].as_u64().context("plex.tv didn't return a PIN")?;
         let code = s(&v["code"]);
         let url = format!(
-            "https://app.plex.tv/auth#?clientID={pcid}&code={code}&context%5Bdevice%5D%5Bproduct%5D={p}&context%5Bdevice%5D%5BdeviceName%5D={p}&context%5Bdevice%5D%5Bplatform%5D=Windows",
-            p = pct(PRODUCT)
+            "https://app.plex.tv/auth#?clientID={pcid}&code={code}&context%5Bdevice%5D%5Bproduct%5D={p}&context%5Bdevice%5D%5BdeviceName%5D={n}&context%5Bdevice%5D%5Bplatform%5D=Windows",
+            p = pct(PRODUCT),
+            n = pct(&self.device_name())
         );
         let _ = util::open_url(&url);
         Ok(PlexPin { id, code, url })
@@ -1388,7 +1408,8 @@ impl Core {
         bail!("Plexora's player isn't on your Plex account any more. Set it up again in Settings.")
     }
 
-    /// Tells plex.tv where on the home network the player answers (Plexamp finds it there).
+    /// Tells plex.tv where on the home network the player answers (Plexamp finds it there), and
+    /// what it's called now.
     pub fn remote_publish(&self, uri: &str) -> Result<()> {
         let st = self.settings();
         let (pcid, token) = (st.plex.player_client_id, st.plex.player_token);
@@ -1396,7 +1417,7 @@ impl Core {
             bail!("Plexora isn't set up as a player yet.");
         }
         let id = self.player_device_id(&token, &pcid)?;
-        let url = format!("https://plex.tv/devices/{id}?Connection%5B%5D%5Buri%5D={}", pct(uri));
+        let url = format!("https://plex.tv/devices/{id}?Connection%5B%5D%5Buri%5D={}&name={}", pct(uri), pct(&self.device_name()));
         let resp = self.player_headers(self.http.put(&url), &token, &pcid).send().context("Couldn't reach plex.tv")?;
         if !resp.status().is_success() {
             bail!("plex.tv answered {} when given Plexora's address", resp.status());
@@ -2094,5 +2115,17 @@ mod tests {
         assert!(core.plex_get("/library/sections", &[]).unwrap_err().to_string().contains("Can't reach Plex"));
         drop(core);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_device_name_is_tidied_and_can_be_sent() {
+        assert_eq!(clean_device_name("  Sam's Fold \n"), "Sam's Fold");
+        assert_eq!(clean_device_name(""), "Plexora");
+        assert_eq!(clean_device_name(" \t "), "Plexora");
+        assert_eq!(clean_device_name(&"x".repeat(60)).len(), 40);
+        // Letters beyond ASCII (a curly apostrophe, an accent) still make a header, not an error.
+        for n in ["Sam’s Fold", "Salón", "PC 🎧"] {
+            assert_eq!(name_header(&clean_device_name(n)).as_bytes(), clean_device_name(n).as_bytes());
+        }
     }
 }

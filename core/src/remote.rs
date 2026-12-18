@@ -273,7 +273,7 @@ impl Remote {
             }
             "/" => {
                 let pid = self.player_id();
-                let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer machineIdentifier=\"{pid}\" version=\"1.0\"><Player title=\"Plexora\" machineIdentifier=\"{pid}\"/></MediaContainer>");
+                let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer machineIdentifier=\"{pid}\" version=\"1.0\"><Player title=\"{}\" machineIdentifier=\"{pid}\"/></MediaContainer>", xml_esc(&self.core.device_name()));
                 self.respond(&mut stream, "200 OK", &body)
             }
             "/player/timeline/subscribe" => {
@@ -406,8 +406,9 @@ impl Remote {
             _ => "stopped",
         };
         format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer><Player title=\"Plexora\" protocol=\"plex\" protocolVersion=\"1\" protocolCapabilities=\"timeline,playback,playqueues\" machineIdentifier=\"{pid}\" product=\"Plexora\" platform=\"Windows\" platformVersion=\"\" deviceClass=\"pc\" state=\"{state}\" address=\"{ip}\" port=\"{port}\" version=\"{}\" provides=\"client,player,pubsub-player\"><Connection protocol=\"http\" address=\"{ip}\" port=\"{port}\" uri=\"http://{ip}:{port}\" local=\"1\"/></Player></MediaContainer>",
-            crate::VERSION
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer><Player title=\"{name}\" protocol=\"plex\" protocolVersion=\"1\" protocolCapabilities=\"timeline,playback,playqueues\" machineIdentifier=\"{pid}\" product=\"Plexora\" platform=\"Windows\" platformVersion=\"\" deviceClass=\"pc\" state=\"{state}\" address=\"{ip}\" port=\"{port}\" version=\"{}\" provides=\"client,player,pubsub-player\"><Connection protocol=\"http\" address=\"{ip}\" port=\"{port}\" uri=\"http://{ip}:{port}\" local=\"1\"/></Player></MediaContainer>",
+            crate::VERSION,
+            name = xml_esc(&self.core.device_name())
         )
     }
 
@@ -482,7 +483,7 @@ impl Remote {
             .http
             .post(format!("{url}/:/timeline"))
             .header("X-Plex-Client-Identifier", self.player_id())
-            .header("X-Plex-Device-Name", "Plexora")
+            .header("X-Plex-Device-Name", crate::plex::name_header(&self.core.device_name()))
             .header("X-Plex-Product", "Plexora")
             .header("Content-Type", "text/xml")
             .timeout(Duration::from_secs(4))
@@ -543,10 +544,12 @@ impl Remote {
             if port != 0 && !settings.plex.player_token.is_empty() {
                 if let Some(ip) = lan_ip(&settings.plex.server_url) {
                     let uri = format!("http://{ip}:{port}");
+                    // (Again as soon as the name changes, so plex.tv has the new one.)
+                    let sig = format!("{uri}|{}", self.core.device_name());
                     let due = {
                         let st = self.lock();
                         match &st.published {
-                            Some((u, at)) => *u != uri || at.elapsed() > Duration::from_secs(30 * 60),
+                            Some((u, at)) => *u != sig || at.elapsed() > Duration::from_secs(30 * 60),
                             None => true,
                         }
                     };
@@ -556,7 +559,7 @@ impl Remote {
                         st.address = uri.clone();
                         match res {
                             Ok(()) => {
-                                st.published = Some((uri, Instant::now()));
+                                st.published = Some((sig, Instant::now()));
                                 st.error.clear();
                             }
                             Err(e) => st.error = format!("{e:#}"),
@@ -564,9 +567,13 @@ impl Remote {
                     }
                 }
             }
+            let name = self.core.device_name();
             for _ in 0..60 {
                 if self.stop.load(Ordering::SeqCst) {
                     return;
+                }
+                if self.core.device_name() != name {
+                    break; // renamed in Settings: tell plex.tv now
                 }
                 std::thread::sleep(Duration::from_secs(1));
             }

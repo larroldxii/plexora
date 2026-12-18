@@ -221,7 +221,7 @@ impl Cast {
             .header("X-Plex-Token", &st.plex.token)
             .header("X-Plex-Product", PRODUCT)
             .header("X-Plex-Version", VERSION)
-            .header("X-Plex-Device-Name", PRODUCT)
+            .header("X-Plex-Device-Name", crate::plex::name_header(&self.core.device_name()))
             .header("X-Plex-Platform", std::env::consts::OS)
             .header("Accept", "application/xml")
             .send()

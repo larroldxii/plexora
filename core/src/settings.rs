@@ -111,6 +111,9 @@ pub struct PlexSettings {
     /// device on the Plex account, and that device's sign-in. Empty until it's set up.
     pub player_client_id: String,
     pub player_token: String,
+    /// What this device is called in Plex (Plexamp's cast list, Plex's Now Playing, other
+    /// Plexoras' cast lists). Empty: "Plexora". See Core::device_name.
+    pub device_name: String,
 }
 
 /// Copying playlists to Spotify, through the user's own Spotify developer app.

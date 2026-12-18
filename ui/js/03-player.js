@@ -940,19 +940,20 @@ listen('remote', (e) => {
 async function remoteSetup(onDone) {
   let pin;
   try { pin = await call('remote_link_start'); } catch { return; }
-  toast('Approve "Plexora" in the browser window that opened (sign in to Plex if it asks).', 'info', 12000);
+  const name = (S.settings?.plex?.device_name || '').trim() || 'Plexora';
+  toast(`Approve "${name}" in the browser window that opened (sign in to Plex if it asks).`, 'info', 12000);
   const until = Date.now() + 5 * 60 * 1000;
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 2000));
     let ok = false;
     try { ok = await invoke('remote_link_check', { id: pin.id }); } catch { /* keep waiting */ }
     if (ok) {
-      toast('Done. Plexora now shows up in Plexamp\'s cast list on your phone and other devices. If Windows asks whether Plexora may use the network, allow it.', 'ok', 12000);
+      toast(IS_ANDROID ? `Done. "${name}" now shows up in Plexamp's cast list on your other devices.` : `Done. "${name}" now shows up in Plexamp's cast list on your phone and other devices. If Windows asks whether Plexora may use the network, allow it.`, 'ok', 12000);
       onDone?.();
       return;
     }
   }
-  toast('Plexora wasn\'t approved in time. Try Set up again.', 'warn', 8000);
+  toast(`"${name}" wasn't approved in time. Try Set up again.`, 'warn', 8000);
 }
 
 /* ---------- casting: play on another Plex player (core/src/cast.rs) ----------

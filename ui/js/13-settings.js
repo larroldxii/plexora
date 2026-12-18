@@ -84,8 +84,9 @@ const ST_FIELDS = {
   stThreads: (x, v) => { x.convert_threads = Math.max(0, parseInt(v, 10) || 0); },
   stMb: (x, v) => { x.mb_contact = v.trim(); },
   stSpId: (x, v) => { x.spotify = { ...(x.spotify || {}), client_id: v.trim() }; },
+  stDevName: (x, v) => { x.plex = { ...(x.plex || {}), device_name: v.trim().slice(0, 40) }; },
 };
-const ST_SAVED = ['spotify', 'library', 'devices']; // the sections with any of them
+const ST_SAVED = ['spotify', 'library', 'devices', 'remote']; // the sections with any of them
 const stDirty = () => Object.keys(ST.draft).length > 0;
 // A field changed (or put back as it was: the page's own markup has the saved value).
 function stNote(el) {
@@ -173,8 +174,10 @@ async function viewSettings() {
         <div class="hint">The Lyrics button in the full-screen player shows the words of the song playing, lit line by line when they're synced. They come from Plex first: .lrc or .txt lyrics files beside your songs, or LyricFind with Plex Pass.${IS_ANDROID ? '' : ' Lyrics saved in a song\'s tags are used too.'} Otherwise Plexora looks on LRCLIB (lrclib.net), a free lyrics library, which is sent the song's title, artist, album and length.</div></div></div>`)}`,
     remote: () => `
     ${grp('Remote control', 'Music on this device, chosen and controlled from another one.', `
+      <div class="prow"><label for="stDevName">Name</label><div><div class="ctl"><input type="text" id="stDevName" maxlength="40" value="${esc(s.plex?.device_name || '')}" placeholder="Plexora" spellcheck="false" autocomplete="off"></div>
+        <div class="hint">What this ${IS_ANDROID ? 'phone' : 'computer'} is called in Plexamp's cast list, in Plex's Now Playing, and in the cast list of Plexora on your other devices. Give each device its own, such as "Fold" and "Desktop". Plexamp has the new name within a minute: close its cast list and open it again.</div></div></div>
       <div class="prow"><span class="k">Remote control</span><div><div class="ctl" id="stRemote"><span class="muted">Checking…</span></div>
-        <div class="hint">${IS_ANDROID ? 'Shows this phone in the cast list of Plexamp (and the Plex apps) on your other devices, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plexora" as a player on your account. Both need to be on the same Wi-Fi.' : 'Shows Plexora in the cast list of Plexamp (and the Plex apps) on your phone, tablet or another computer, so they can choose what it plays and control it. Set it up once: Plex asks you to approve "Plexora" as a player on your account. If Windows then asks whether Plexora may use the network, allow it on private networks, or your phone can\'t reach it.'}</div></div></div>`)}`,
+        <div class="hint">${IS_ANDROID ? 'Shows this phone in the cast list of Plexamp (and the Plex apps) on your other devices, so they can choose what it plays and control it. Set it up once: Plex asks you to approve this phone as a player on your account. Both need to be on the same Wi-Fi.' : 'Shows Plexora in the cast list of Plexamp (and the Plex apps) on your phone, tablet or another computer, so they can choose what it plays and control it. Set it up once: Plex asks you to approve this computer as a player on your account. If Windows then asks whether Plexora may use the network, allow it on private networks, or your phone can\'t reach it.'}</div></div></div>`)}`,
     spotify: () => `
     ${grp('Spotify', 'Copy Plex playlists to your Spotify with the Export button on a playlist. Uses a free Spotify developer app of your own, which needs Spotify Premium.', `
       <div class="prow"><span class="k">Account</span><div><div class="ctl" id="stSpStatus"><span class="muted">Checking…</span></div></div></div>
@@ -284,10 +287,10 @@ async function viewSettings() {
           $('#stRemoteOn').onclick = () => remoteSetup(showRemote);
           return;
         }
-        const note = r.error ? r.error : `Shows up as "Plexora"${r.address ? ` · ${r.address}` : ''}`;
+        const note = r.error ? r.error : `Shows up as "${(S.settings?.plex?.device_name || '').trim() || 'Plexora'}"${r.address ? ` · ${r.address}` : ''}`;
         box.innerHTML = `<span class="pill ${r.error ? 'bad' : 'ok'}">${r.error ? 'Problem' : 'On'}</span><span class="muted small">${esc(note)}</span><button class="btn sm ghost" id="stRemoteOff">Turn off</button>`;
         $('#stRemoteOff').onclick = async () => {
-          try { await call('remote_unlink'); toast('Plexora no longer shows up in Plexamp.', 'ok'); } catch { /* shown */ }
+          try { await call('remote_unlink'); toast(`${(S.settings?.plex?.device_name || '').trim() || 'Plexora'} no longer shows up in Plexamp.`, 'ok'); } catch { /* shown */ }
           showRemote();
         };
       };
