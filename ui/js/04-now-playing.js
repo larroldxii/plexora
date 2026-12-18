@@ -417,7 +417,17 @@ function dockDrag(dock) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
       // Sideways, on the mini player: the song follows the finger, to skip.
       if (Math.abs(dx) > Math.abs(dy) && miniOn()) { d.side = $('.now', dock); d.on = 'side'; }
+      // Down, on the mini player: it follows the finger down, to put it away.
+      else if (dy > 8 && miniOn()) d.on = 'down';
       else if (dy > -8 || Math.abs(dx) > Math.abs(dy)) { d = null; return; } // only up
+    }
+    if (d.on === 'down') {
+      if (e.cancelable) e.preventDefault();
+      d.dy = Math.max(0, dy);
+      dock.style.transition = 'none';
+      dock.style.translate = `0 ${d.dy}px`;
+      dock.style.opacity = String(Math.max(0.2, 1 - d.dy / 160));
+      return;
     }
     if (d.on === 'side') {
       if (e.cancelable) e.preventDefault();
@@ -446,6 +456,18 @@ function dockDrag(dock) {
     d = null;
     if (!x?.on) return;
     DOCK_DRAG.quiet = Date.now() + 400; // not a tap
+    if (x.on === 'down') {
+      // Far enough: on down and out of sight, the music stopped. Else back up.
+      const away = (x.dy || 0) > 50;
+      dock.style.transition = 'translate .2s ease, opacity .2s ease';
+      dock.style.translate = away ? '0 120%' : '';
+      dock.style.opacity = away ? '0' : '';
+      setTimeout(() => {
+        dock.style.transition = dock.style.translate = dock.style.opacity = '';
+        if (away) { navigator.vibrate?.(12); miniAway(); }
+      }, 210);
+      return;
+    }
     if (x.on === 'side') {
       const [t1, x1] = x.track[0] || [0, 0];
       const [t2, x2] = x.track[x.track.length - 1] || [0, 0];

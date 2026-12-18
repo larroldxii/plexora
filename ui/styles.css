@@ -2312,6 +2312,16 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .np-ghost { position: fixed; z-index: 1; pointer-events: none; background: #111 center / cover no-repeat; }
 /* The visualizer that was showing, sliding off as the next one comes in (vizSwap). */
 .np-vizsnap { position: fixed; z-index: 1; pointer-events: none; }
+/* A song held to drop on the player (songDrag): where it goes, and its name following the finger. */
+.song-drop { position: fixed; z-index: 40; display: flex; align-items: center; justify-content: center; gap: 10px; border-radius: 20px; background: rgb(0 0 0 / .5); border: 1.5px dashed rgb(255 255 255 / .28); color: #ffffffd9; font-weight: 600; font-size: 15px; pointer-events: none; -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%); box-shadow: 0 14px 36px -12px #000c; animation: dropIn .16s ease both; transition: background .15s, border-color .15s, color .15s, transform .15s; }
+.nav-bar .song-drop { border-radius: 999px; }
+.song-drop.bottom { left: 12px; right: 12px; bottom: calc(16px + var(--sab) + var(--bar-h, 0px)); height: 64px; }
+/* Glass, like the mini player: brighter, with a solid edge, while the song is over it. */
+.song-drop.hot, .song-drop.done { background: rgb(255 255 255 / .16); border-color: rgb(255 255 255 / .6); border-style: solid; color: #fff; transform: scale(1.03); }
+.song-drop svg.i { width: 20px; height: 20px; }
+@keyframes dropIn { from { opacity: 0; transform: translateY(10px); } }
+.song-ghost { position: fixed; z-index: 41; left: 0; top: 0; max-width: 70vw; padding: 10px 16px; border-radius: 14px; background: var(--modal); border: 1px solid var(--line-2); box-shadow: 0 14px 34px -10px #000; color: var(--text); font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.ar-song.held, .sr-song.held { background: var(--active); }
 /* The mini player put away (its play button held): gone until something plays. */
 .nav-bar .dock.away, .dock.away { display: none !important; }
 /* Search before anything is typed: recent searches, then genres and moods. */

@@ -1251,6 +1251,108 @@ async function shuffleLibrary() {
   const ids = [...S.albums].sort(() => Math.random() - 0.5).map((a) => a.id);
   await playAlbums(ids.slice(0, 12), true);
 }
+/* ---------- a song held and dragged onto the player: it plays next (touch screens) ----------
+   On album, artist, playlist and mix pages and Search: hold a song (it lifts) and drag it onto the
+   mini player, where "Drop here to play next" shows while one's held; let go there and it plays
+   after the song playing now. Held and let go without moving: its menu, as before. Playlists you
+   can edit keep holding and dragging up or down for moving it (plTouchDrag), with the same drop. */
+const DROP = { el: null, hot: false };
+// Where a held song can go: over the mini player (or along the bottom when there's none).
+function dropShow() {
+  dropHide();
+  const el = document.createElement('div');
+  el.className = 'song-drop';
+  el.innerHTML = `${ic('queue')}<span>Drop here to play next</span>`;
+  const d = $('#dock');
+  const r = d && getComputedStyle(d).display !== 'none' ? d.getBoundingClientRect() : null;
+  if (r && r.height) Object.assign(el.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  else el.classList.add('bottom');
+  document.body.append(el);
+  DROP.el = el;
+  DROP.hot = false;
+}
+function dropOver(x, y) {
+  if (!DROP.el) return false;
+  const r = DROP.el.getBoundingClientRect();
+  const hot = x >= r.left - 12 && x <= r.right + 12 && y >= r.top - 24 && y <= r.bottom + 12;
+  if (hot !== DROP.hot) { DROP.hot = hot; DROP.el.classList.toggle('hot', hot); if (hot) navigator.vibrate?.(8); }
+  return hot;
+}
+// `done`: it was dropped there (a moment of "Plays next" first).
+function dropHide(done = false) {
+  const el = DROP.el;
+  DROP.el = null;
+  DROP.hot = false;
+  if (!el) return;
+  if (!done) { el.remove(); return; }
+  el.classList.add('done');
+  el.innerHTML = `${ic('check')}<span>Plays next</span>`;
+  setTimeout(() => el.remove(), 700);
+}
+/* `sel`: the rows in `box`; `next(row)` queues its song next; `menu(row)` (may be null) opens its
+   menu. Set again whenever the list is drawn (its listeners are added once). */
+function songDrag(box, sel, next, menu) {
+  box._sd = { sel, next, menu };
+  if (box._sdOn) return;
+  box._sdOn = true;
+  let g = null;
+  let quiet = 0, touchAt = 0;
+  const ghostAt = () => { if (g?.ghost) g.ghost.style.transform = `translate(${g.x - g.gw / 2}px, ${g.y - 76}px)`; }; // (above the finger, clear of the drop area's words)
+  const lift = () => {
+    if (!g || g.mode !== 'wait' || !g.row.isConnected) return;
+    g.mode = 'held';
+    navigator.vibrate?.(12);
+    g.row.classList.add('held');
+    // A small copy of the song (its name) that follows the finger.
+    const gh = document.createElement('div');
+    gh.className = 'song-ghost';
+    gh.textContent = (g.row.querySelector('b')?.textContent || '').trim();
+    document.body.append(gh);
+    g.ghost = gh;
+    g.gw = gh.offsetWidth;
+    ghostAt();
+    dropShow();
+  };
+  const end = (cancelled) => {
+    const x = g;
+    g = null;
+    if (!x) return;
+    clearTimeout(x.timer);
+    if (x.mode === 'wait') return;
+    quiet = Date.now() + 450;
+    x.row.classList.remove('held');
+    x.ghost?.remove();
+    const on = !cancelled && x.mode === 'drag' && DROP.hot;
+    dropHide(on);
+    if (on) box._sd.next(x.row);
+    else if (!cancelled && x.mode === 'held') box._sd.menu?.(x.row);
+  };
+  box.addEventListener('touchstart', (e) => {
+    touchAt = Date.now();
+    if (e.touches.length !== 1) { end(true); return; }
+    const row = e.target.closest(box._sd.sel);
+    if (!row || e.target.closest('button, .stars, input') || g) return;
+    const t = e.touches[0];
+    g = { row, x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY, mode: 'wait' };
+    g.timer = setTimeout(lift, 420);
+  }, { passive: true });
+  box.addEventListener('touchmove', (e) => {
+    if (!g) return;
+    const t = e.touches[0];
+    g.x = t.clientX;
+    g.y = t.clientY;
+    if (g.mode === 'wait') { if (Math.abs(g.x - g.x0) > 10 || Math.abs(g.y - g.y0) > 10) { clearTimeout(g.timer); g = null; } return; } // scrolling
+    if (e.cancelable) e.preventDefault();
+    if (g.mode === 'held' && Math.hypot(g.x - g.x0, g.y - g.y0) > 8) g.mode = 'drag';
+    ghostAt();
+    dropOver(g.x, g.y);
+  }, { passive: false });
+  box.addEventListener('touchend', () => end(false));
+  box.addEventListener('touchcancel', () => end(true));
+  // A long press is ours here (it lifts the song), not the phone's menu; nor a tap after it.
+  box.addEventListener('contextmenu', (e) => { if (Date.now() - touchAt < 900) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  box.addEventListener('click', (e) => { if (Date.now() < quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
 // Stop the music and empty the queue (the queue's Clear; holding the mini player's play button).
 function stopAll() {
   castEnd(true, false);

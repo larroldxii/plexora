@@ -331,6 +331,7 @@ async function viewMix(id) {
     if (row) playTracks(tracks, +row.dataset.i, false);
   };
   box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('.ar-song[data-i]')) playTracks(tracks, +e.target.dataset.i, false); };
+  songDrag(box, '.ar-song[data-i]', (row) => enqueue([{ ...tracks[+row.dataset.i] }], true), (row) => songMenu(+row.dataset.i, $('[data-more]', row)));
 }
 // Save as a playlist: a Plex playlist of the mix's songs, kept when the mix changes.
 function mixSave(m, tracks) {
@@ -1173,6 +1174,7 @@ async function viewSearch() {
       const play = (e) => { const r = e.target.closest('[data-si]'); if (!r) return; const t = songs[+r.dataset.si]; playAlbum(t.album_id, 'play', { startPath: t.path }); };
       sg.onclick = play;
       sg.onkeydown = (e) => { if (e.key === 'Enter') play(e); };
+      songDrag(sg, '.sr-song[data-si]', (row) => { const t = songs[+row.dataset.si]; if (t) playAlbum(t.album_id, 'next', { onlyPath: t.path }); }, null);
     }
     observeArt(v);
   };

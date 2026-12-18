@@ -363,11 +363,17 @@ function renderActivity() {
   $('#acStop').onclick = () => { invoke('cancel_job'); toast('Stopping after the current file…'); };
 }
 
-/* The mini player (a phone, or the bottom bar): hold play to stop the music and put the player away
-   (Undo brings both back); it stays away until something plays again. Swiping it sideways skips
+/* The mini player (a phone, or the bottom bar): hold play, or swipe it down, to stop the music and
+   put the player away; it stays away until something plays again. Swiping it sideways skips
    (04-now-playing.js dockDrag). */
 const MINI = { quiet: 0, away: false };
 const miniOn = () => NARROW() || (CUSTOM.navStyle === 'bar' && !deskOn());
+// Stop the music and put the mini player away.
+function miniAway() {
+  stopAll();
+  MINI.away = true;
+  renderDock();
+}
 function miniHold(b) {
   let timer = 0;
   const cancel = () => clearTimeout(timer);
@@ -377,11 +383,7 @@ function miniHold(b) {
     timer = setTimeout(() => {
       MINI.quiet = Date.now() + 700; // (the click when the finger lifts isn't a play)
       navigator.vibrate?.(20);
-      const before = { queue: P.queue.slice(), idx: P.idx, at: P.audio.currentTime || 0 };
-      stopAll();
-      MINI.away = true;
-      renderDock();
-      toast('Stopped.', 'ok', 7000, { label: 'Undo', run: () => { if (before.queue.length) playTracks(before.queue, before.idx, false, { offset: before.at }); } });
+      miniAway();
     }, 600);
   };
   b.onpointerup = b.onpointerleave = b.onpointercancel = cancel;

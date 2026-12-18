@@ -301,6 +301,7 @@ function viewAlbum(id) {
       if (row) playFrom(+row.dataset.i); // the album, from this song
     };
     box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.i) playFrom(+e.target.dataset.i); };
+    songDrag(box, '.ar-song[data-i]', (row) => addOne(+row.dataset.i, true), (row) => songMenu(+row.dataset.i, $('[data-more]', row)));
     box.oncontextmenu = (e) => {
       const row = e.target.closest('.ar-song[data-i]');
       if (!row) return;

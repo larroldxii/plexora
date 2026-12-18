@@ -734,6 +734,7 @@ function viewArtist(name) {
       if (row) playTracks(a.top, +row.dataset.i, false); // the top songs, from this one
     };
     box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.i) playTracks(a.top, +e.target.dataset.i, false); };
+    songDrag(box, '.ar-song[data-i]', (row) => enqueue([{ ...a.top[+row.dataset.i] }], true), (row) => { const r = row.getBoundingClientRect(); menu(+row.dataset.i, r.left + 40, r.bottom - 6); });
     box.oncontextmenu = (e) => { const row = e.target.closest('.ar-song[data-i]'); if (!row) return; e.preventDefault(); menu(+row.dataset.i, e.clientX, e.clientY); };
     markPlaying();
   };

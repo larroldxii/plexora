@@ -339,7 +339,9 @@ async function viewPlaylist(key) {
     };
     box.ondragend = () => { from = -1; clear(); $$('.dragging', box).forEach((x) => x.classList.remove('dragging')); };
   }
-  if (editable) plTouchDrag(box, moveTo, (i, row) => songMenu(i, $('[data-more]', row)));
+  const playNext = (i) => { const t = tracks[i]; if (t) enqueue([{ ...t }], true); };
+  if (editable) plTouchDrag(box, moveTo, (i, row) => songMenu(i, $('[data-more]', row)), playNext);
+  else songDrag(box, '.pl-song[data-i]', (row) => playNext(+row.dataset.i), (row) => songMenu(+row.dataset.i, $('[data-more]', row)));
   draw();
 }
 
@@ -347,7 +349,8 @@ async function viewPlaylist(key) {
    aside to show where it'll go, and it drops into that place when let go. Let go without moving and
    its menu opens instead. Near the top or bottom of the screen the page scrolls. (As the Library
    page's tiles move: libDrag.) */
-function plTouchDrag(box, onMove, onMenu) {
+// `onNext(i)`: the song held was dropped on the player (songDrag's drop), to play next.
+function plTouchDrag(box, onMove, onMenu, onNext) {
   const G = { g: null, touchAt: 0, quiet: 0 };
   const main = $('#main');
   const start = (x, y, target) => {
@@ -369,6 +372,7 @@ function plTouchDrag(box, onMove, onMenu) {
     box.classList.add('dragging');
     g.row.classList.add('lifted');
     navigator.vibrate?.(12);
+    if (onNext) dropShow();
     edge(g);
   };
   // The lifted song under the finger; the ones between where it was and where it'd go, a place over.
@@ -395,7 +399,7 @@ function plTouchDrag(box, onMove, onMenu) {
       const r = main.getBoundingClientRect();
       const top = r.top + 90;
       const bottom = r.bottom - 170; // (clear of the player and bottom bar)
-      const v = g.y < top ? -Math.min(16, (top - g.y) / 4 + 2) : g.y > bottom ? Math.min(16, (g.y - bottom) / 4 + 2) : 0;
+      const v = DROP.hot ? 0 : g.y < top ? -Math.min(16, (top - g.y) / 4 + 2) : g.y > bottom ? Math.min(16, (g.y - bottom) / 4 + 2) : 0;
       if (v) { const before = main.scrollTop; main.scrollTop += v; if (main.scrollTop !== before) place(g); }
     }
     requestAnimationFrame(() => edge(g));
@@ -413,6 +417,9 @@ function plTouchDrag(box, onMove, onMenu) {
       if (Math.abs(y - g.y0) < 6) return true;
       g.mode = 'drag';
     }
+    // Over the player: it'd play next (the list stays as it was).
+    if (dropOver(x, y)) { g.row.style.transform = `translateY(${y - g.y0 + (main.scrollTop - g.top0)}px) scale(.96)`; g.row.style.opacity = '.7'; return true; }
+    g.row.style.opacity = '';
     place(g);
     return true;
   };
@@ -426,6 +433,10 @@ function plTouchDrag(box, onMove, onMenu) {
     box.classList.remove('dragging');
     g.rows.forEach((r) => { r.style.transform = ''; });
     g.row.classList.remove('lifted');
+    g.row.style.opacity = '';
+    const next = !cancelled && g.mode === 'drag' && DROP.hot;
+    dropHide(next);
+    if (next) { onNext(+g.row.dataset.i); return; }
     if (g.mode === 'held') { if (!cancelled) onMenu(+g.row.dataset.i, g.row); return; }
     if (!cancelled && g.to !== g.from) onMove(+g.rows[g.from].dataset.i, +g.rows[g.to].dataset.i);
   };
