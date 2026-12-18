@@ -401,6 +401,33 @@ function sheetSettle(el, g, p, to) {
    under the finger, its top edge following it, down again too. Let go high enough, or with a flick
    up, and it opens; otherwise it drops back into the bar. A plain tap still opens it with a sweep. */
 const DOCK_DRAG = { quiet: 0 };
+// What's inside the mini player (the song, the buttons, the progress line), for fading it.
+// (A part laid out as its children alone, display: contents, can't fade itself: its children do.)
+function miniInner(dock, fn) {
+  const each = (box) => { for (const el of box.children) { if (getComputedStyle(el).display === 'contents') each(el); else fn(el); } };
+  each(dock);
+}
+/* Pulling the mini player into the bottom bar: where it is and where the bar is (as it was when the
+   pull began), and how far it is between their middles. With no bar, the bottom of the screen. */
+function mergeGeom(dock) {
+  const dr = dock.getBoundingClientRect();
+  const bar = $('#navbar');
+  const br = bar && !bar.classList.contains('hidden') ? bar.getBoundingClientRect() : null;
+  if (!br?.height) return { dist: Math.max(80, innerHeight - dr.top), sx: 1, sy: 1, bar: false };
+  return { dist: Math.max(40, br.top + br.height / 2 - (dr.top + dr.height / 2)), sx: br.width / dr.width, sy: br.height / dr.height, bar: true };
+}
+// The player `p` of the way into the bar (0: where it was, 1: one with it), under it, taking its
+// shape; `how`: a transition, or false to follow the finger. The song, its cover and buttons fade.
+function mergeTo(dock, g, p, how) {
+  p = Math.max(0, Math.min(1, p));
+  const k = 1 - Math.pow(1 - p, 2); // (the shape changes more at the start of the pull)
+  dock.style.zIndex = '8';
+  dock.style.transition = how || 'none';
+  dock.style.translate = `0 ${p * g.dist}px`;
+  dock.style.scale = g.bar ? `${1 + (g.sx - 1) * k} ${1 + (g.sy - 1) * k}` : '';
+  if (!g.bar) dock.style.opacity = String(1 - p);
+  miniInner(dock, (el) => { if (!how) el.style.transition = 'none'; el.style.opacity = String(Math.max(0, 1 - p * 2.4)); });
+}
 function dockDrag(dock) {
   let d = null;
   dock.addEventListener('touchstart', (e) => {
@@ -416,25 +443,29 @@ function dockDrag(dock) {
     if (!d.on) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
       // Sideways, on the mini player: the song follows the finger, to skip.
-      if (Math.abs(dx) > Math.abs(dy) && miniOn()) { d.side = $('.now', dock); d.on = 'side'; }
+      if (Math.abs(dx) > Math.abs(dy) && miniOn()) { d.side = dock; d.on = 'side'; }
       // Down, on the mini player: it follows the finger down, to put it away.
-      else if (dy > 8 && miniOn()) d.on = 'down';
+      else if (dy >= 8 && miniOn()) d.on = 'down';
       else if (dy > -8 || Math.abs(dx) > Math.abs(dy)) { d = null; return; } // only up
     }
     if (d.on === 'down') {
       if (e.cancelable) e.preventDefault();
       d.dy = Math.max(0, dy);
-      dock.style.transition = 'none';
-      dock.style.translate = `0 ${d.dy}px`;
-      dock.style.opacity = String(Math.max(0.2, 1 - d.dy / 160));
+      // It flows into the bottom bar with the finger: the two glass pills become one, the song,
+      // its cover and buttons fading where they are.
+      if (!d.merge) d.merge = mergeGeom(dock);
+      mergeTo(dock, d.merge, d.dy / d.merge.dist, false);
       return;
     }
     if (d.on === 'side') {
       if (e.cancelable) e.preventDefault();
       d.dx = dx;
-      d.side.style.transition = 'none';
-      d.side.style.transform = `translateX(${dx}px)`;
-      d.side.style.opacity = String(Math.max(0.2, 1 - Math.abs(dx) / 260));
+      // The player stays where it is, giving a little with the finger (held back, the further the
+      // less), the song in it as it is.
+      const give = Math.sign(dx) * Math.min(28, Math.abs(dx) * 0.22);
+      dock.style.transition = 'none';
+      dock.style.translate = `${give}px 0`;
+      dock.classList.add('swiping');
       d.track.push([e.timeStamp, t.clientX]);
       if (d.track.length > 5) d.track.shift();
       return;
@@ -457,15 +488,23 @@ function dockDrag(dock) {
     if (!x?.on) return;
     DOCK_DRAG.quiet = Date.now() + 400; // not a tap
     if (x.on === 'down') {
-      // Far enough: on down and out of sight, the music stopped. Else back up.
-      const away = (x.dy || 0) > 50;
-      dock.style.transition = 'translate .2s ease, opacity .2s ease';
-      dock.style.translate = away ? '0 120%' : '';
-      dock.style.opacity = away ? '0' : '';
-      setTimeout(() => {
-        dock.style.transition = dock.style.translate = dock.style.opacity = '';
-        if (away) { navigator.vibrate?.(12); miniAway(); }
-      }, 210);
+      const g = x.merge || mergeGeom(dock);
+      const p = (x.dy || 0) / g.dist;
+      const reset = () => {
+        dock.style.transition = dock.style.translate = dock.style.scale = dock.style.opacity = dock.style.zIndex = '';
+        miniInner(dock, (el) => { el.style.transition = el.style.opacity = ''; });
+      };
+      if (p < 0.45) {
+        // Not far enough: back up, smoothly (no bounce), the song fading back in.
+        mergeTo(dock, g, 0, 'translate .24s cubic-bezier(.2, .7, .3, 1), scale .24s cubic-bezier(.2, .7, .3, 1)');
+        miniInner(dock, (el) => { el.style.transition = 'opacity .2s ease'; });
+        setTimeout(reset, 260);
+        return;
+      }
+      // Far enough: on into the bar until they're one, then it's gone (the bar stays).
+      mergeTo(dock, g, 1, 'translate .18s cubic-bezier(.2, .7, .3, 1), scale .18s cubic-bezier(.2, .7, .3, 1)');
+      setTimeout(() => { dock.style.transition = 'opacity .12s ease'; dock.style.opacity = '0'; }, 170);
+      setTimeout(() => { reset(); navigator.vibrate?.(12); miniAway(); }, 300);
       return;
     }
     if (x.on === 'side') {
@@ -473,26 +512,19 @@ function dockDrag(dock) {
       const [t2, x2] = x.track[x.track.length - 1] || [0, 0];
       const v = t2 > t1 ? (x2 - x1) / (t2 - t1) : 0;
       const go = Math.abs(x.dx || 0) > 90 || (Math.abs(v) > 0.5 && Math.abs(x.dx || 0) > 30 && Math.sign(v) === Math.sign(x.dx));
-      const el = x.side;
-      el.style.transition = 'transform .18s ease, opacity .18s ease';
-      if (!go) { el.style.transform = ''; el.style.opacity = ''; return; }
-      // Off the side, then the next (to the left) or the one before comes in from the other.
+      // A tight spring: a quick, small bounce past where it settles.
+      const SPRING = 'cubic-bezier(.3, 1.9, .55, 1)';
+      const settle = () => {
+        dock.style.transition = `translate .38s ${SPRING}`;
+        dock.style.translate = '';
+        setTimeout(() => { dock.style.transition = ''; dock.classList.remove('swiping'); }, 400);
+      };
+      if (!go) { settle(); return; }
       const left = x.dx < 0;
-      el.style.transform = `translateX(${left ? -110 : 110}%)`;
-      el.style.opacity = '0';
       navigator.vibrate?.(8);
-      setTimeout(() => {
-        if (left) nextTrack(false); else prevTrack(true);
-        const now = $('.now', dock);
-        if (!now) return;
-        now.style.transition = 'none';
-        now.style.transform = `translateX(${left ? 40 : -40}%)`;
-        now.style.opacity = '0';
-        void now.offsetWidth;
-        now.style.transition = 'transform .2s ease, opacity .2s ease';
-        now.style.transform = '';
-        now.style.opacity = '';
-      }, 170);
+      // The new song in the player at once; the player springs back into place with it.
+      if (left) nextTrack(false); else prevTrack(true);
+      settle();
       return;
     }
     const [t1, y1] = x.track[0] || [0, 0];

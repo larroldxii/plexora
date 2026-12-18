@@ -394,7 +394,8 @@ function renderDock() {
   renderNow(); // (the wide layout's panel: the song, and what's next)
   const d = $('#dock');
   if (curTrack()) MINI.away = false;
-  d.classList.toggle('away', MINI.away && !curTrack());
+  // Away: put away (held, swiped down), or nothing's playing on a phone (no "Nothing playing" bar).
+  d.classList.toggle('away', !curTrack() && (MINI.away || (IS_ANDROID && miniOn())));
   const t = curTrack();
   if (t) {
     const fmt = P.fallback ? 'MP3 320 (converted by Plex)' : fmtFormat(t);
