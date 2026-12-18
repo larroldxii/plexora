@@ -1292,16 +1292,17 @@ function flowInit(sec) {
   const items = HS.lists.flow || [];
   const els = $$('.flow-item', box);
   const F = { pos: Math.min(items.length - 1, Math.floor(items.length / 2) > 2 ? 2 : Math.floor(items.length / 2)), anim: 0 };
-  const size = () => els[0]?.offsetWidth || 200;
+  // A cover's size (one that's drawn: those far from the middle aren't, and measure 0).
+  const size = () => els.find((e) => !e.hidden && e.offsetWidth)?.offsetWidth || 200;
   // Each cover where `pos` puts it: the middle one flat and forward, the rest turned and packed.
   const layout = () => {
     const w = size();
-    const gap = w * 0.8, step = w * 0.22; // (a clear gap beside the middle one, the rest packed close)
+    const gap = w * 0.98, step = w * 0.22; // (a clear gap beside the middle one, the rest packed close)
     els.forEach((el, i) => {
       const d = i - F.pos;
       const a = Math.min(1, Math.abs(d));
       const x = Math.abs(d) <= 1 ? d * gap : Math.sign(d) * (gap + (Math.abs(d) - 1) * step);
-      el.style.transform = `translateX(${x}px) translateZ(${-a * w * 0.42}px) rotateY(${-Math.sign(d) * a * 68}deg)`;
+      el.style.transform = `translateX(${x}px) translateZ(${-a * w * 0.42}px) rotateY(${-Math.sign(d) * a * 68}deg) scale(${1 + 0.14 * (1 - a)})`; // (the middle one a little bigger)
       el.style.zIndex = String(1000 - Math.round(Math.abs(d) * 10));
       const far = Math.abs(d) > 9;
       if (el.hidden !== far) el.hidden = far;

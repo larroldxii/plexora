@@ -2343,20 +2343,20 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .ctl.seeking, .np .ctl.seeking { color: #fff !important; background: none !important; border-color: transparent !important; box-shadow: none !important; outline: none !important; filter: drop-shadow(0 0 6px rgb(255 255 255 / .75)) drop-shadow(0 0 14px rgb(255 255 255 / .35)); }
 /* Cover Flow (Home): covers in 3D, the middle one facing you, reflections below. */
 .flow { position: relative; outline: none; touch-action: pan-y; user-select: none; -webkit-user-select: none; --cf: calc(min(46vw, 240px) * var(--k, 1)); padding-top: 6px; }
-.flow-stage { position: relative; height: calc(var(--cf) * 1.38); perspective: calc(var(--cf) * 3.4); perspective-origin: 50% 40%; transform-style: preserve-3d; overflow: hidden; margin: 0 -32px; }
-.flow-item { position: absolute; left: 50%; top: 0; width: var(--cf); height: var(--cf); margin-left: calc(var(--cf) / -2); transform-style: preserve-3d; cursor: pointer; will-change: transform; }
+.flow-stage { position: relative; height: calc(var(--cf) * 1.45); perspective: calc(var(--cf) * 3.4); perspective-origin: 50% 40%; transform-style: preserve-3d; overflow: hidden; margin: 0 -32px; }
+.flow-item { position: absolute; left: 50%; top: calc(var(--cf) * 0.07); width: var(--cf); height: var(--cf); margin-left: calc(var(--cf) / -2); transform-style: preserve-3d; cursor: pointer; will-change: transform; }
 .flow-cover { width: 100%; height: 100%; border-radius: 4px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); -webkit-box-reflect: below 3px linear-gradient(transparent 62%, rgb(0 0 0 / .32)); }
 .flow-item.round .flow-cover { border-radius: 50%; }
 .flow-cover img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .flow-cover .ph svg.i { width: 30%; height: 30%; }
-.flow-cap { position: relative; z-index: 1001; text-align: center; margin-top: calc(var(--cf) * -0.38 + 10px); min-height: 42px; text-shadow: 0 1px 6px rgb(0 0 0 / .85); pointer-events: none; } /* (over the reflections, just under the covers) */
+.flow-cap { position: relative; z-index: 1001; text-align: center; margin-top: calc(var(--cf) * -0.38 + 14px); min-height: 42px; text-shadow: 0 1px 6px rgb(0 0 0 / .85); pointer-events: none; } /* (over the reflections, just under the covers) */
 .flow.nocap .flow-cap { display: none; }
 .flow.nosub .flow-cap span { display: none; }
 .flow.nosub .flow-cap { min-height: 24px; }
 /* No heading row: the space it gave from the section above, kept. */
 .hs:not(:first-child) > .flow.nohead { margin-top: 34px; }
 @media (max-width: 760px) { .hs:not(:first-child) > .flow.nohead { margin-top: 26px; } }
-.flow.nocap .flow-stage { height: calc(var(--cf) * 1.14); }
+.flow.nocap .flow-stage { height: calc(var(--cf) * 1.22); }
 .flow-cap b { display: block; font-weight: 700; font-size: 16px; }
 .flow-cap span { display: block; color: var(--text-2); font-size: 13.5px; margin-top: 1px; }
 .flow:focus-visible .flow-cap b { text-decoration: underline; }
