@@ -561,7 +561,7 @@ const HOME_SECTIONS = {
 };
 const HOME_LOOK = {
   quick: { look: 'grid', card: 'list', rows: 2, cols: 0 },
-  flow: { look: 'row', card: 'cover', rows: 1, cols: 0, src: 'pl', pick: 'fav' },
+  flow: { look: 'row', card: 'cover', rows: 1, cols: 0, src: 'pl', pick: 'fav', cap: 'on' },
   hero: { look: 'grid', card: 'cover', rows: 1, cols: 0 },
   album: { look: 'row', card: 'cover', rows: 1, cols: 0 },
   artist: { look: 'row', card: 'cover', rows: 1, cols: 0 },
@@ -1108,6 +1108,8 @@ function hsShow(id) {
 const HS_ROWS = [1, 2, 3, 4, 5, 6];
 // A section's Size (60% to 180% of the usual) and Width (its cards 60% to 220% as wide, as tall as before).
 const HS_DIMS = { size: { min: 0.6, max: 1.8 }, wide: { min: 0.6, max: 2.2 } };
+// Cover Flow can go much smaller (a strip of little covers).
+const hsDim = (key, id) => (key === 'size' && id === 'flow' ? { min: 0.3, max: 1.8 } : HS_DIMS[key]);
 // A section's layout, changed while it's seen on Home behind (on a phone, from the bottom of the
 // screen). back: what Done returns to (the list of sections, when it came from there).
 function hsEdit(id, back) {
@@ -1120,13 +1122,13 @@ function hsEdit(id, back) {
     const s = entry();
     const L = hsLook(s);
     const row = (label, body) => `<div class="pl-look-row"><span class="k">${label}</span>${body}</div>`;
-    const hint = def.kind === 'flow' ? (L.src === 'al' && L.pick === 'fav' ? 'Favourite albums: the ones with ♥ on their page. ' : '') + 'Size makes the covers bigger or smaller. Shows and Which: what it flips through (All: A to Z). Swipe to flip, tap a side cover to bring it to the middle, tap the middle one to open it.' : def.kind === 'hero' ? (L.look === 'row' ? 'The cards scroll sideways. Across the screen: how many show at once (Auto: one, peeking at the next).' : 'Columns: how many cards side by side (Auto: as many as suit the screen).')
+    const hint = def.kind === 'flow' ? (L.src === 'al' && L.pick === 'fav' ? 'Favourite albums: the ones with ♥ on their page. ' : '') + 'Size makes the covers bigger or smaller. Shows and Which: what it flips through (All: A to Z). Names: the name and details under the middle cover. Swipe to flip, tap a side cover to bring it to the middle, tap the middle one to open it.' : def.kind === 'hero' ? (L.look === 'row' ? 'The cards scroll sideways. Across the screen: how many show at once (Auto: one, peeking at the next).' : 'Columns: how many cards side by side (Auto: as many as suit the screen).')
       : L.look === 'row' ? 'A row scrolls sideways. Rows: how many rows it has. Across the screen: how many show before the rest scrolls on (Auto: the usual size).'
         : `A grid: ${plural(L.rows, 'row')}, ${L.cols ? `${plural(L.cols, 'column')}` : 'as many columns as fit'}, with nothing to scroll sideways.`;
     // A slider (with − and +) for Size or Width.
     const slide = (key, label, less, more) => {
       const v = L[key] || 1;
-      const r = HS_DIMS[key];
+      const r = hsDim(key, s.id);
       return row(label, `<div class="hs-size"><button class="iconbtn" data-step="${key}:-0.1" aria-label="${less}" title="${less}">${ic('minus')}</button>
         <input type="range" data-dim="${key}" min="${r.min}" max="${r.max}" step="0.05" value="${v}" aria-label="${label}">
         <button class="iconbtn" data-step="${key}:0.1" aria-label="${more}" title="${more}">${ic('plus')}</button><output data-dimv="${key}">${Math.round(v * 100)}%</output></div>`);
@@ -1134,7 +1136,7 @@ function hsEdit(id, back) {
     return `
       ${row('Name', `<input type="text" id="hsName" maxlength="60" value="${esc(s.title || '')}" placeholder="${esc(def.name)}" autocomplete="off">`)}
       ${slide('size', 'Size', 'Smaller', 'Bigger')}
-      ${def.kind === 'flow' ? row('Shows', seg('src', [['pl', 'Playlists'], ['ar', 'Artists'], ['al', 'Albums']], L.src)) + row('Which', seg('pick', [['fav', 'Favourites'], ['all', 'All']], L.pick)) : slide('wide', 'Width', 'Narrower', 'Wider')}
+      ${def.kind === 'flow' ? row('Shows', seg('src', [['pl', 'Playlists'], ['ar', 'Artists'], ['al', 'Albums']], L.src)) + row('Which', seg('pick', [['fav', 'Favourites'], ['all', 'All']], L.pick)) + row('Names', seg('cap', [['on', 'Show'], ['off', 'Hide']], L.cap)) : slide('wide', 'Width', 'Narrower', 'Wider')}
       ${can.includes('look') ? row('Style', seg('look', [['row', 'Row'], ['grid', 'Grid']], L.look)) : ''}
       ${can.includes('card') ? row('Show as', seg('card', [['cover', 'Covers'], ['list', 'List']], L.card)) : ''}
       ${can.includes('rows') ? row('Rows', seg('rows', HS_ROWS.map((n) => [n, String(n)]), L.rows)) : ''}
@@ -1154,7 +1156,7 @@ function hsEdit(id, back) {
     if (keep) $('#hsName', body).focus();
   };
   // Size or Width: kept, and Auto columns again (the cards' size decides how many fit).
-  const setDim = (key, v) => set((x) => { x[key] = Math.max(HS_DIMS[key].min, Math.min(HS_DIMS[key].max, Math.round(v * 100) / 100)); x.cols = 0; });
+  const setDim = (key, v) => set((x) => { x[key] = Math.max(hsDim(key, x.id).min, Math.min(hsDim(key, x.id).max, Math.round(v * 100) / 100)); x.cols = 0; });
   body.onclick = (e) => {
     const st = e.target.closest('[data-step]');
     if (st) { const [key, d] = st.dataset.step.split(':'); setDim(key, (hsLook(entry())[key] || 1) + +d); return; }
@@ -1183,7 +1185,7 @@ function hsEdit(id, back) {
     if (box && !box.classList.contains('hs-fix') && !box.classList.contains('hs-grid')) box.style.setProperty(key === 'size' ? '--k' : '--w', String(v));
   };
   body.onchange = (e) => { const key = e.target.dataset.dim; if (key) setDim(key, +e.target.value); };
-  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide', 'src', 'pick']) delete x[k]; });
+  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide', 'src', 'pick', 'cap']) delete x[k]; });
   $('#hsDone', m).onclick = () => { closeModal(); back?.(); };
 }
 // The sections and their layouts (Customize › Home, and Edit Home at the bottom of Home).

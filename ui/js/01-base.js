@@ -177,11 +177,12 @@ function homeLookClean(x) {
   if (['cover', 'list'].includes(x.card)) o.card = x.card;
   if (Number.isInteger(x.rows) && x.rows >= 1 && x.rows <= 6) o.rows = x.rows;
   if (Number.isInteger(x.cols) && x.cols >= 0 && x.cols <= 6) o.cols = x.cols;
-  if (Number.isFinite(x.size) && x.size >= 0.5 && x.size <= 2 && Math.abs(x.size - 1) > 0.001) o.size = Math.round(x.size * 100) / 100;
+  if (Number.isFinite(x.size) && x.size >= 0.3 && x.size <= 2 && Math.abs(x.size - 1) > 0.001) o.size = Math.round(x.size * 100) / 100;
   if (Number.isFinite(x.wide) && x.wide >= 0.5 && x.wide <= 2.5 && Math.abs(x.wide - 1) > 0.001) o.wide = Math.round(x.wide * 100) / 100;
   if ([2, 3, 4].includes(x.span)) o.span = x.span;
   if (['pl', 'ar', 'al'].includes(x.src)) o.src = x.src; // (Cover Flow: what it shows)
-  if (['fav', 'all'].includes(x.pick)) o.pick = x.pick; // (… favourites or all of them) // (the wide layout: sixths of the page; 3 is half)
+  if (['fav', 'all'].includes(x.pick)) o.pick = x.pick; // (… favourites or all of them)
+  if (['on', 'off'].includes(x.cap)) o.cap = x.cap; // (… and whether the name shows under it) // (the wide layout: sixths of the page; 3 is half)
   if (typeof x.title === 'string' && x.title.trim()) o.title = x.title.trim().slice(0, 60);
   return o;
 }

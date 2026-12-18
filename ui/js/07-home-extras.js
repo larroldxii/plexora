@@ -1282,7 +1282,7 @@ function flowHtml(L) {
   const items = flowItems(L.src, L.pick);
   if (!items.length) return '';
   HS.lists.flow = items;
-  return `<div class="flow" style="--k:${L.size || 1}" tabindex="0" role="listbox" aria-label="Cover Flow"><div class="flow-stage">${items.map((x, i) => `<div class="flow-item${x.round ? ' round' : ''}" data-fi="${i}" role="option"><div class="flow-cover"${x.artId && !S.art.get(x.artId) ? ` data-art="${esc(x.artId)}"` : ''}>${x.art || S.art.get(x.artId) ? `<img src="${esc(x.art || S.art.get(x.artId))}" alt="" draggable="false">` : `<div class="ph">${ic(x.round ? 'artist' : 'album')}</div>`}</div></div>`).join('')}</div>
+  return `<div class="flow${L.cap === 'off' ? ' nocap' : ''}" style="--k:${L.size || 1}" tabindex="0" role="listbox" aria-label="Cover Flow"><div class="flow-stage">${items.map((x, i) => `<div class="flow-item${x.round ? ' round' : ''}" data-fi="${i}" role="option"><div class="flow-cover"${x.artId && !S.art.get(x.artId) ? ` data-art="${esc(x.artId)}"` : ''}>${x.art || S.art.get(x.artId) ? `<img src="${esc(x.art || S.art.get(x.artId))}" alt="" draggable="false">` : `<div class="ph">${ic(x.round ? 'artist' : 'album')}</div>`}</div></div>`).join('')}</div>
     <div class="flow-cap"><b class="ellipsis"></b><span class="ellipsis"></span></div></div>`;
 }
 function flowInit(sec) {

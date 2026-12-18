@@ -2349,7 +2349,9 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .flow-item.round .flow-cover { border-radius: 50%; }
 .flow-cover img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .flow-cover .ph svg.i { width: 30%; height: 30%; }
-.flow-cap { text-align: center; margin-top: -6px; min-height: 42px; }
+.flow-cap { position: relative; z-index: 1001; text-align: center; margin-top: calc(var(--cf) * -0.38 + 10px); min-height: 42px; text-shadow: 0 1px 6px rgb(0 0 0 / .85); pointer-events: none; } /* (over the reflections, just under the covers) */
+.flow.nocap .flow-cap { display: none; }
+.flow.nocap .flow-stage { height: calc(var(--cf) * 1.14); }
 .flow-cap b { display: block; font-weight: 700; font-size: 16px; }
 .flow-cap span { display: block; color: var(--text-2); font-size: 13.5px; margin-top: 1px; }
 .flow:focus-visible .flow-cap b { text-decoration: underline; }
