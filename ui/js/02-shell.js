@@ -363,9 +363,36 @@ function renderActivity() {
   $('#acStop').onclick = () => { invoke('cancel_job'); toast('Stopping after the current file…'); };
 }
 
+/* The mini player (a phone, or the bottom bar): hold play to stop the music and put the player away
+   (Undo brings both back); it stays away until something plays again. Swiping it sideways skips
+   (04-now-playing.js dockDrag). */
+const MINI = { quiet: 0, away: false };
+const miniOn = () => NARROW() || (CUSTOM.navStyle === 'bar' && !deskOn());
+function miniHold(b) {
+  let timer = 0;
+  const cancel = () => clearTimeout(timer);
+  b.onpointerdown = (e) => {
+    if (!miniOn() || e.button > 0) return;
+    cancel();
+    timer = setTimeout(() => {
+      MINI.quiet = Date.now() + 700; // (the click when the finger lifts isn't a play)
+      navigator.vibrate?.(20);
+      const before = { queue: P.queue.slice(), idx: P.idx, at: P.audio.currentTime || 0 };
+      stopAll();
+      MINI.away = true;
+      renderDock();
+      toast('Stopped.', 'ok', 7000, { label: 'Undo', run: () => { if (before.queue.length) playTracks(before.queue, before.idx, false, { offset: before.at }); } });
+    }, 600);
+  };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = cancel;
+  b.oncontextmenu = (e) => e.preventDefault();
+}
+
 function renderDock() {
   renderNow(); // (the wide layout's panel: the song, and what's next)
   const d = $('#dock');
+  if (curTrack()) MINI.away = false;
+  d.classList.toggle('away', MINI.away && !curTrack());
   const t = curTrack();
   if (t) {
     const fmt = P.fallback ? 'MP3 320 (converted by Plex)' : fmtFormat(t);
@@ -394,8 +421,9 @@ function renderDock() {
         <button class="ctl" id="pLyr" title="Lyrics" aria-label="Lyrics">${ic('lyrics')}</button>
         <button class="ctl" id="pFull" title="Full screen" aria-label="Full screen">${ic('expand')}</button>
       </div>`;
-    $('#pPlay').onclick = togglePlay;
-    $('#pPrev').onclick = prevTrack;
+    $('#pPlay').onclick = (e) => { if (Date.now() < MINI.quiet) { e.preventDefault(); return; } togglePlay(); };
+    miniHold($('#pPlay'));
+    $('#pPrev').onclick = () => prevTrack();
     $('#pNext').onclick = () => nextTrack(false);
     $('#pShuf').onclick = toggleShuffle;
     $('#pRep').onclick = cycleRepeat;

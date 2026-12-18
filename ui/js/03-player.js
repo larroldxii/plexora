@@ -534,9 +534,10 @@ function nextTrack(auto) {
 // Previous: back to the start of the song if it's past 3 seconds, otherwise the song that played
 // before it. With no history (e.g. the first song played after starting the app) it's the song
 // before it in the queue, or with shuffle on, the start of this one.
-function prevTrack() {
+// `always`: to the song before even well into this one (a swipe on the mini player), not back to its start.
+function prevTrack(always = false) {
   if (CAST.on) { CAST.want = null; castCmd('skipPrevious'); return; }
-  if (P.audio.currentTime > 3) { P.audio.currentTime = 0; return; }
+  if (P.audio.currentTime > 3 && !always) { P.audio.currentTime = 0; return; }
   let i = popHistory(P.back);
   if (i < 0 && !P.shuffle && P.idx > 0) i = P.idx - 1;
   if (i < 0) { P.audio.currentTime = 0; return; }
@@ -1250,6 +1251,15 @@ async function shuffleLibrary() {
   const ids = [...S.albums].sort(() => Math.random() - 0.5).map((a) => a.id);
   await playAlbums(ids.slice(0, 12), true);
 }
+// Stop the music and empty the queue (the queue's Clear; holding the mini player's play button).
+function stopAll() {
+  castEnd(true, false);
+  P.audio.stop();
+  P.queue = []; P.idx = -1; P.back = []; P.fwd = []; P.order = []; P.next = null;
+  renderDock();
+  markPlaying();
+  saveQueue();
+}
 function openQueue() {
   // In the order they play: with shuffle on, the songs played already, this one, then the shuffle order.
   let rows = P.queue.map((_, i) => i);
@@ -1263,7 +1273,7 @@ function openQueue() {
       <button class="btn ghost" id="qClear">Clear</button><button class="x" data-close aria-label="Close">×</button></div>
     <div class="drawer-body"><div class="list queue-list" style="max-height:none;background:none">${rows.map((i) => [P.queue[i], i]).map(([t, i]) => `<div class="li ${i === P.idx ? 'playing' : ''}" data-q="${i}"><div class="art" style="${t.art_url ? `background-image:url('${esc(t.art_url)}')` : ''}"></div><div style="flex:1;min-width:0"><b class="ellipsis" style="display:block">${t.dj ? `<em class="djtag" title="Picked by the Guest DJ (${esc(djName(t.dj))})">DJ</em>` : ''}${esc(t.title)}</b><span class="muted small ellipsis" style="display:block">${esc(t.artist)} • ${esc(t.album)}</span></div><span class="dim small">${fmtDur(t.duration)}</span></div>`).join('')}</div></div>`);
   $$('[data-q]', d).forEach((li) => (li.onclick = () => { pickTrack(+li.dataset.q); openQueue(); }));
-  $('#qClear', d).onclick = () => { castEnd(true, false); P.audio.stop(); P.queue = []; P.idx = -1; P.back = []; P.fwd = []; P.order = []; P.next = null; closeDrawer(); renderDock(); markPlaying(); saveQueue(); };
+  $('#qClear', d).onclick = () => { closeDrawer(); stopAll(); };
   const playing = $('.li.playing', d);
   if (playing) playing.scrollIntoView({ block: 'center' });
 }

@@ -2308,6 +2308,8 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .hs-quick .hs-body .hcard:hover { background: var(--active); }
 /* Typing on a phone: no player or bottom bar over the keyboard (02-shell.js). */
 .android body.typing .dock, .android body.typing .navbar { display: none !important; }
+/* The mini player put away (its play button held): gone until something plays. */
+.nav-bar .dock.away, .dock.away { display: none !important; }
 /* Search before anything is typed: recent searches, then genres and moods. */
 .sr-start .sr-head { margin: 22px 0 10px; }
 .sr-start .sr-head:first-child { margin-top: 8px; }

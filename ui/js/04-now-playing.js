@@ -415,7 +415,21 @@ function dockDrag(dock) {
     const dy = t.clientY - d.y0;
     if (!d.on) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      if (dy > -8 || Math.abs(dx) > Math.abs(dy)) { d = null; return; } // only up
+      // Sideways, on the mini player: the song follows the finger, to skip.
+      if (Math.abs(dx) > Math.abs(dy) && miniOn()) { d.side = $('.now', dock); d.on = 'side'; }
+      else if (dy > -8 || Math.abs(dx) > Math.abs(dy)) { d = null; return; } // only up
+    }
+    if (d.on === 'side') {
+      if (e.cancelable) e.preventDefault();
+      d.dx = dx;
+      d.side.style.transition = 'none';
+      d.side.style.transform = `translateX(${dx}px)`;
+      d.side.style.opacity = String(Math.max(0.2, 1 - Math.abs(dx) / 260));
+      d.track.push([e.timeStamp, t.clientX]);
+      if (d.track.length > 5) d.track.shift();
+      return;
+    }
+    if (!d.on) {
       d.geo = sheetGeom();
       d.el = d.geo ? openNowPlaying({ drag: true }) : null;
       if (!d.el) { d = null; return; }
@@ -432,6 +446,33 @@ function dockDrag(dock) {
     d = null;
     if (!x?.on) return;
     DOCK_DRAG.quiet = Date.now() + 400; // not a tap
+    if (x.on === 'side') {
+      const [t1, x1] = x.track[0] || [0, 0];
+      const [t2, x2] = x.track[x.track.length - 1] || [0, 0];
+      const v = t2 > t1 ? (x2 - x1) / (t2 - t1) : 0;
+      const go = Math.abs(x.dx || 0) > 90 || (Math.abs(v) > 0.5 && Math.abs(x.dx || 0) > 30 && Math.sign(v) === Math.sign(x.dx));
+      const el = x.side;
+      el.style.transition = 'transform .18s ease, opacity .18s ease';
+      if (!go) { el.style.transform = ''; el.style.opacity = ''; return; }
+      // Off the side, then the next (to the left) or the one before comes in from the other.
+      const left = x.dx < 0;
+      el.style.transform = `translateX(${left ? -110 : 110}%)`;
+      el.style.opacity = '0';
+      navigator.vibrate?.(8);
+      setTimeout(() => {
+        if (left) nextTrack(false); else prevTrack(true);
+        const now = $('.now', dock);
+        if (!now) return;
+        now.style.transition = 'none';
+        now.style.transform = `translateX(${left ? 40 : -40}%)`;
+        now.style.opacity = '0';
+        void now.offsetWidth;
+        now.style.transition = 'transform .2s ease, opacity .2s ease';
+        now.style.transform = '';
+        now.style.opacity = '';
+      }, 170);
+      return;
+    }
     const [t1, y1] = x.track[0] || [0, 0];
     const [t2, y2] = x.track[x.track.length - 1] || [0, 0];
     const speed = t2 > t1 ? (y2 - y1) / (t2 - t1) : 0; // px per ms, downwards
@@ -468,12 +509,15 @@ function openNowPlaying(opts = {}) {
   el.addEventListener('click', (e) => { if (!e.target.closest('#npLyr [data-li], .np-btns button, .np-tabs, .np-top button')) npTuck(true); }, true);
   el.addEventListener('keydown', () => npTuck(true));
   npSwipe(el);
-  // The cover: a tap shows a visualizer in its place (or the cover again), a long-press or
-  // right-click lists them all. With lyrics on, a tap there is for the lyrics instead.
-  el.addEventListener('click', (e) => { if (!LYR.on && npOnCover(e)) vizToggle(); });
+  // The cover. On a phone: hold it for a visualizer in its place, hold that for the list of them
+  // (the cover's at the top); a swipe sideways skips the song (npSwipe). On Windows: a click shows a
+  // visualizer (or the cover again), a right-click lists them. With lyrics on, a tap there is for
+  // the lyrics instead.
+  el.addEventListener('click', (e) => { if (!IS_ANDROID && !LYR.on && npOnCover(e)) vizToggle(); });
   el.addEventListener('contextmenu', (e) => {
     if (!npOnCover(e) || e.target.closest('.lyr-plain')) return;
     e.preventDefault();
+    if (IS_ANDROID && VIZ.mode === 'off' && !LYR.on) { navigator.vibrate?.(12); vizToggle(); return; }
     vizMenu(e.clientX, e.clientY);
   });
   document.body.append(el);
@@ -504,7 +548,7 @@ function openNowPlaying(opts = {}) {
   try {
     if (!localStorage.getItem('mh-viz-tip')) {
       localStorage.setItem('mh-viz-tip', '1');
-      setTimeout(() => toast(IS_ANDROID ? 'Tip: tap the cover for a visualizer, swipe it sideways for another, or long-press it for the list.'
+      setTimeout(() => toast(IS_ANDROID ? 'Tip: hold the cover for a visualizer, and hold that for the list of them. Swipe the cover sideways to skip a song.'
         : 'Tip: click the cover for a visualizer, press V (Shift+V) for another, or right-click it for the list.', 'info', 7000), 900);
     }
   } catch { /* no tip */ }
@@ -1147,7 +1191,13 @@ function npSwipe(el) {
     const dx = p.clientX - g.x0;
     const dy = p.clientY - g.y0;
     g.dx = dx;
-    if (g.side) return;
+    if (g.side) {
+      // The cover (or the visualizer in its place) follows the finger.
+      const art = $('.np-art', el);
+      if (art) { art.style.transition = 'none'; art.style.transform = `translateX(${dx}px)`; art.style.opacity = String(Math.max(0.25, 1 - Math.abs(dx) / 400)); }
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
     if (!g.on) {
       // Not sure of the direction yet: hold back the page's own pull-down, let anything else be.
       if (Math.abs(dx) < 10 && Math.abs(dy) < 10) { if (dy > 0 && g.down && e.cancelable) e.preventDefault(); return; }
@@ -1168,7 +1218,29 @@ function npSwipe(el) {
   const end = () => {
     const d = g;
     g = null;
-    if (d?.side && Math.abs(d.dx) > 50) { vizStep(d.dx < 0 ? 1 : -1); return; }
+    if (d?.side) {
+      // Far enough: off the side, and the next song (to the left) or the one before. Else back.
+      const art = $('.np-art', el);
+      const go = Math.abs(d.dx) > 80;
+      if (art) { art.style.transition = 'transform .18s ease, opacity .18s ease'; art.style.transform = go ? `translateX(${d.dx < 0 ? -110 : 110}%)` : ''; art.style.opacity = go ? '0' : ''; }
+      if (go) {
+        navigator.vibrate?.(8);
+        setTimeout(() => {
+          if (d.dx < 0) nextTrack(false); else prevTrack(true);
+          // The new cover comes in from the other side (the view may have been drawn again).
+          const a2 = $('#np .np-art');
+          if (!a2) return;
+          a2.style.transition = 'none';
+          a2.style.transform = `translateX(${d.dx < 0 ? 30 : -30}%)`;
+          a2.style.opacity = '0';
+          void a2.offsetWidth;
+          a2.style.transition = 'transform .22s ease, opacity .22s ease';
+          a2.style.transform = '';
+          a2.style.opacity = '';
+        }, 170);
+      }
+      return;
+    }
     if (!d?.on) return;
     const [t1, y1] = d.track[0] || [0, 0];
     const [t2, y2] = d.track[d.track.length - 1] || [0, 0];
@@ -1682,7 +1754,7 @@ function renderNowPlaying() {
   };
   npQueueGestures($('#npQ', el));
   $('#npPlay', el).onclick = togglePlay;
-  $('#npPrev', el).onclick = prevTrack;
+  $('#npPrev', el).onclick = () => prevTrack();
   $('#npNext', el).onclick = () => nextTrack(false);
   $('#npShuf', el).onclick = toggleShuffle;
   $('#npRep', el).onclick = cycleRepeat;

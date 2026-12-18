@@ -228,7 +228,7 @@ const vizCol = (i, a) => { const [h, s, l] = VIZ.colors[i]; return `hsla(${h}, $
 // Every visualizer by name, and their colour (a long-press or right-click on the cover).
 function vizMenu(x, y) {
   contextMenu(x, y, [
-    ...VIZ_MODES.flatMap(([k, label, head]) => [...(head ? [{ head }] : []), { icon: k === VIZ.mode ? 'check' : k === 'off' ? 'stop' : 'viz', label, run: () => setVizMode(k) }]),
+    ...VIZ_MODES.flatMap(([k, label, head]) => [...(head ? [{ head }] : []), { icon: k === VIZ.mode ? 'check' : k === 'off' ? 'image' : 'viz', label: k === 'off' ? 'Cover' : label, run: () => setVizMode(k) }]),
     '-',
     { icon: VIZ.color === 'cover' ? 'check' : 'image', label: 'Colour from the cover', run: () => setVizColor('cover') },
     { icon: VIZ.color !== 'cover' ? 'check' : 'edit', label: VIZ.color !== 'cover' ? 'Your colour (change…)' : 'Choose a colour…', run: vizColorPicker },
@@ -243,14 +243,14 @@ function setVizMode(m) {
   renderNowPlaying();
   vizAnnounce(m === 'off' ? 'Cover' : VIZ_MODES.find(([k]) => k === m)[1]);
 }
-// The last visualizer picked: a tap on the cover brings it back.
+// The last visualizer picked: holding the cover (a click on Windows) brings it back.
 VIZ.last = 'spectrum';
 try { const s = localStorage.getItem('mh-viz-last'); if (VIZ_MODES.some(([k]) => k === s && k !== 'off')) VIZ.last = s; } catch { /* ignore */ }
-// A tap on the cover: the visualizer in its place, or the cover back.
+// The visualizer in the cover's place, or the cover back.
 function vizToggle() {
   setVizMode(VIZ.mode === 'off' ? VIZ.last : 'off');
 }
-// A swipe on the cover: the next visualizer (dir 1) or the one before (-1).
+// V and Shift+V: the next visualizer (dir 1) or the one before (-1).
 function vizStep(dir) {
   const list = VIZ_MODES.filter(([k]) => k !== 'off').map(([k]) => k);
   const i = list.indexOf(VIZ.mode);
