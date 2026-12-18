@@ -79,6 +79,7 @@ function viewAlbum(id) {
     <div class="pl-btns">
       <button class="pl-gbtn" id="alShuf" title="Shuffle" aria-label="Shuffle ${esc(a.album)}" disabled>${ic('shuffle')}</button>
       <button class="ar-play pl-play" id="alPlay" aria-label="Play ${esc(a.album)}" disabled>${ic('play')}Play</button>
+      <button class="pl-gbtn pl-fav" id="alFav"></button>
       ${local ? `<button class="pl-gbtn" id="alEdit" title="Edit tags and cover" aria-label="Edit tags and cover">${ic('edit')}</button>` : ''}
       <button class="pl-gbtn" id="alMore" title="More" aria-label="More" aria-haspopup="menu">${ic('moreV')}</button>
     </div>
@@ -99,6 +100,7 @@ function viewAlbum(id) {
         <div class="ar-btns">
           <button class="ar-shuf" id="alShuf" title="Shuffle" aria-label="Shuffle ${esc(a.album)}" disabled>${ic('shuffle')}</button>
           <button class="ar-play" id="alPlay" aria-label="Play ${esc(a.album)}" disabled>${ic('play')}Play</button>
+          <button class="ar-shuf ar-fav" id="alFav"></button>
           <button class="ar-shuf" id="alMore" title="More" aria-label="More" aria-haspopup="menu">${ic('moreV')}</button>
         </div>
         <div class="ar-bio" id="alBio" hidden><p></p><button class="ar-morebtn" id="alBioMore">More</button></div>
@@ -117,6 +119,7 @@ function viewAlbum(id) {
   document.body.classList.add('ar-on');
   document.body.classList.remove('ar-solid');
   $('#alArtist').onclick = () => go(`artist:${a.artist}`);
+  favButton($('#alFav'), 'al', id, a.album);
   if (more.length) {
     S.gridSource = others;
     bindAlbumCards($('#albumGrid'));

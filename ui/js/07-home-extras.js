@@ -1247,6 +1247,130 @@ function searchStart(input, draw) {
   }
 }
 
+/* ---------- Cover Flow (a section of Home) ----------
+   Like the iPod classic's: the cover in the middle faces you, the others stand turned away on either
+   side, packed close, each with its reflection below; its name under it. Swipe (or drag) to flip
+   through, flick to fly through several; tap one at the side to bring it to the middle, the one in
+   the middle to open it. What it shows: favourite playlists, favourite artists or albums (the
+   newest), set in the section's ⋮ › Size and layout. */
+// The covers: [{ name, sub, art (a link), artId (an album's, fetched), round, open() }]. Favourites, in
+// the order they were picked, or all of them, A to Z; no
+// favourites yet: all of them.
+function flowItems(src, pick) {
+  const az = (x, y) => x.localeCompare(y, undefined, { sensitivity: 'base' });
+  if (src === 'ar') {
+    const by = new Map();
+    for (const a of S.albums) { if (!a.artist) continue; if (!by.has(a.artist)) by.set(a.artist, []); by.get(a.artist).push(a); }
+    let names = pick === 'all' ? [] : FAVS.ar.filter((n) => by.has(n));
+    if (!names.length) names = [...by.keys()].sort(az);
+    return names.map((name) => {
+      const als = by.get(name), a = als.find((x) => x.has_art) || als[0];
+      const photo = ARTISTS.get(name)?.photo_url || '';
+      return { name, sub: plural(als.length, 'album'), art: photo, artId: photo ? '' : a.id, round: true, open: () => go(`artist:${name}`) };
+    });
+  }
+  if (src === 'al') {
+    const favs = pick === 'all' ? [] : FAVS.al.map((id) => S.albums.find((a) => a.id === id)).filter(Boolean);
+    const list = favs.length ? favs : [...S.albums].sort((x, y) => az(x.artist || '', y.artist || '') || az(x.album || '', y.album || ''));
+    return list.map((a) => ({ name: a.album, sub: a.artist, art: '', artId: a.id, open: () => openAlbum(a.id) }));
+  }
+  const pls = S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists;
+  const favs = pick === 'all' ? [] : FAVS.pl.map((k) => pls.find((p) => p.key === k)).filter(Boolean);
+  return (favs.length ? favs : [...pls].sort((x, y) => az(x.title, y.title))).map((p) => ({ name: p.title, sub: plural(p.count || 0, 'song'), art: p.art_url || '', artId: '', open: () => go(`playlist:${p.key}`) }));
+}
+function flowHtml(L) {
+  const items = flowItems(L.src, L.pick);
+  if (!items.length) return '';
+  HS.lists.flow = items;
+  return `<div class="flow" style="--k:${L.size || 1}" tabindex="0" role="listbox" aria-label="Cover Flow"><div class="flow-stage">${items.map((x, i) => `<div class="flow-item${x.round ? ' round' : ''}" data-fi="${i}" role="option"><div class="flow-cover"${x.artId && !S.art.get(x.artId) ? ` data-art="${esc(x.artId)}"` : ''}>${x.art || S.art.get(x.artId) ? `<img src="${esc(x.art || S.art.get(x.artId))}" alt="" draggable="false">` : `<div class="ph">${ic(x.round ? 'artist' : 'album')}</div>`}</div></div>`).join('')}</div>
+    <div class="flow-cap"><b class="ellipsis"></b><span class="ellipsis"></span></div></div>`;
+}
+function flowInit(sec) {
+  const box = $('.flow', sec);
+  if (!box) return;
+  const items = HS.lists.flow || [];
+  const els = $$('.flow-item', box);
+  const F = { pos: Math.min(items.length - 1, Math.floor(items.length / 2) > 2 ? 2 : Math.floor(items.length / 2)), anim: 0 };
+  const size = () => els[0]?.offsetWidth || 200;
+  // Each cover where `pos` puts it: the middle one flat and forward, the rest turned and packed.
+  const layout = () => {
+    const w = size();
+    const gap = w * 0.8, step = w * 0.22; // (a clear gap beside the middle one, the rest packed close)
+    els.forEach((el, i) => {
+      const d = i - F.pos;
+      const a = Math.min(1, Math.abs(d));
+      const x = Math.abs(d) <= 1 ? d * gap : Math.sign(d) * (gap + (Math.abs(d) - 1) * step);
+      el.style.transform = `translateX(${x}px) translateZ(${-a * w * 0.42}px) rotateY(${-Math.sign(d) * a * 68}deg)`;
+      el.style.zIndex = String(1000 - Math.round(Math.abs(d) * 10));
+      const far = Math.abs(d) > 9;
+      if (el.hidden !== far) el.hidden = far;
+      if (!far) { const c = el.firstElementChild; if (c.dataset.art && !c.dataset.asked) { c.dataset.asked = '1'; wantArt(c.dataset.art).then((u) => { if (u && c.isConnected) { c.innerHTML = `<img src="${esc(u)}" alt="" draggable="false">`; c.removeAttribute('data-art'); } }); } }
+    });
+    const cur = items[Math.round(F.pos)];
+    if (cur) { $('.flow-cap b', box).textContent = cur.name; $('.flow-cap span', box).textContent = cur.sub || ''; }
+  };
+  const go2 = (to) => {
+    to = Math.max(0, Math.min(items.length - 1, to));
+    cancelAnimationFrame(F.anim);
+    const from = F.pos, t0 = performance.now(), ms = 260 + Math.min(700, Math.abs(to - from) * 70);
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / ms);
+      F.pos = from + (to - from) * (1 - Math.pow(1 - k, 3));
+      layout();
+      if (k < 1) F.anim = requestAnimationFrame(step);
+    };
+    F.anim = requestAnimationFrame(step);
+  };
+  // Dragging: the covers follow; let go and it settles on one (a flick carries it on).
+  let g = null;
+  box.onpointerdown = (e) => {
+    if (e.button > 0) return;
+    cancelAnimationFrame(F.anim);
+    g = { x0: e.clientX, y0: e.clientY, p0: F.pos, moved: false, track: [[e.timeStamp, e.clientX]], id: e.pointerId };
+  };
+  box.onpointermove = (e) => {
+    if (!g) return;
+    const dx = e.clientX - g.x0;
+    if (!g.moved) {
+      if (Math.abs(dx) < 8 && Math.abs(e.clientY - g.y0) < 8) return;
+      if (Math.abs(e.clientY - g.y0) > Math.abs(dx)) { g = null; return; } // (scrolling the page)
+      g.moved = true;
+      box.setPointerCapture?.(g.id);
+    }
+    F.pos = Math.max(-0.4, Math.min(items.length - 0.6, g.p0 - dx / (size() * 0.32)));
+    g.track.push([e.timeStamp, e.clientX]);
+    if (g.track.length > 5) g.track.shift();
+    layout();
+  };
+  const up = (e) => {
+    const x = g;
+    g = null;
+    if (!x) return;
+    if (!x.moved) {
+      // A tap: the cover at the middle opens; one at the side comes to the middle.
+      const it = e.target.closest?.('[data-fi]');
+      if (!it) return;
+      const i = +it.dataset.fi;
+      if (i === Math.round(F.pos)) items[i]?.open(); else go2(i);
+      return;
+    }
+    const [t1, x1] = x.track[0], [t2, x2] = x.track[x.track.length - 1];
+    const v = t2 > t1 ? (x2 - x1) / (t2 - t1) : 0; // px per ms
+    go2(Math.round(F.pos - v * 2.2));
+  };
+  box.onpointerup = up;
+  box.onpointercancel = () => { if (g?.moved) go2(Math.round(F.pos)); g = null; };
+  box.onkeydown = (e) => {
+    if (e.key === 'ArrowRight') { e.preventDefault(); go2(Math.round(F.pos) + 1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); go2(Math.round(F.pos) - 1); }
+    else if (e.key === 'Enter') items[Math.round(F.pos)]?.open();
+  };
+  box.addEventListener('wheel', (e) => { if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) { e.preventDefault(); go2(Math.round(F.pos) + Math.sign(e.deltaX || e.deltaY)); } }, { passive: false });
+  // Covers of albums, as they're fetched.
+  layout();
+  requestAnimationFrame(layout); // (once its size is known)
+}
+
 // Every Plex playlist (the bottom bar's Playlists; the sidebar lists them itself).
 function viewPlaylists() {
   topbar({ icon: 'playlist', title: 'Playlists', actions: `<button class="btn" id="plNew">${ic('plus')}New playlist</button>` });

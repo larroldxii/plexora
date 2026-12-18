@@ -546,9 +546,52 @@ function prevTrack(always = false) {
   P.idx = i;
   loadTrack(true);
 }
+/* Holding Next fast-forwards through the song, holding Previous rewinds: the time runs on, faster the
+   longer it's held (on the progress bars and their times), the music following it a few times a
+   second, and where it's let go it plays on from. A tap still skips. In the full-screen player and
+   on the player bar (the mini player too). */
+const HOLD = { quiet: 0 };
+function holdSeek(btn, dir, tap) {
+  if (!btn) return;
+  btn.onclick = () => { if (Date.now() >= HOLD.quiet) tap(); };
+  let timer = 0, run = 0, sent = 0, t0 = 0;
+  const finish = () => {
+    clearTimeout(timer);
+    if (!run) return;
+    clearInterval(run);
+    run = 0;
+    P.audio.currentTime = P.holdAt;
+    P.holdAt = null;
+    btn.classList.remove('seeking');
+    HOLD.quiet = Date.now() + 400; // (the click the lifted finger makes isn't a skip)
+    updateProgress();
+  };
+  btn.onpointerdown = (e) => {
+    if (e.button > 0 || !curTrack()) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const d = trackDuration();
+      if (!d) return;
+      P.holdAt = P.audio.currentTime || 0;
+      t0 = performance.now();
+      sent = t0;
+      btn.classList.add('seeking');
+      navigator.vibrate?.(10);
+      run = setInterval(() => {
+        const now = performance.now();
+        const speed = Math.min(16, 4 + ((now - t0) / 1000) * 6); // 4× at first, up to 16×
+        P.holdAt = Math.max(0, Math.min(d - 1, P.holdAt + dir * 0.06 * speed));
+        updateProgress();
+        if (now - sent > 300) { sent = now; P.audio.currentTime = P.holdAt; }
+      }, 60);
+    }, 380);
+  };
+  btn.onpointerup = btn.onpointercancel = btn.onpointerleave = finish;
+  btn.oncontextmenu = (e) => e.preventDefault(); // (the phone's own long-press menu)
+}
 function updateProgress() {
   const d = trackDuration();
-  const c = P.audio.currentTime || 0;
+  const c = P.holdAt ?? (P.audio.currentTime || 0); // (where a held Next or Previous has got to)
   for (const id of ['p', 'np']) { // dock, full-screen view
     const fill = $(`#${id}Fill`);
     if (!fill) continue;

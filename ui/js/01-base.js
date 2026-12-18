@@ -82,8 +82,8 @@ const CUSTOM_DEFAULTS = {
   // if it's been changed (HOME_LOOK has the usual one): look 'row' (scrolls sideways) or 'grid';
   // card 'cover' (big pictures) or 'list' (a small picture beside the name); rows; cols (0: as many
   // as fit); and title, a name of your own ('' for the usual one).
-  home: ['quick', 'heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'favArtists', 'again', 'most', 'rated', 'rediscover', 'downloaded', 'shortcuts']
-    .map((id) => ({ id, on: ['heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'shortcuts'].includes(id) || (id === 'quick' && !IS_ANDROID) })),
+  home: ['quick', 'flow', 'heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'favArtists', 'again', 'most', 'rated', 'rediscover', 'downloaded', 'shortcuts']
+    .map((id) => ({ id, on: ['flow', 'heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'shortcuts'].includes(id) || (id === 'quick' && !IS_ANDROID) })),
   // The bars in the colours of the cover of the song playing (glassTint): 'off', 'player' (the player
   // bar only) or 'all' (the top bar, menu and bottom bar too).
   glassTint: 'off',
@@ -179,7 +179,9 @@ function homeLookClean(x) {
   if (Number.isInteger(x.cols) && x.cols >= 0 && x.cols <= 6) o.cols = x.cols;
   if (Number.isFinite(x.size) && x.size >= 0.5 && x.size <= 2 && Math.abs(x.size - 1) > 0.001) o.size = Math.round(x.size * 100) / 100;
   if (Number.isFinite(x.wide) && x.wide >= 0.5 && x.wide <= 2.5 && Math.abs(x.wide - 1) > 0.001) o.wide = Math.round(x.wide * 100) / 100;
-  if ([2, 3, 4].includes(x.span)) o.span = x.span; // (the wide layout: sixths of the page; 3 is half)
+  if ([2, 3, 4].includes(x.span)) o.span = x.span;
+  if (['pl', 'ar', 'al'].includes(x.src)) o.src = x.src; // (Cover Flow: what it shows)
+  if (['fav', 'all'].includes(x.pick)) o.pick = x.pick; // (… favourites or all of them) // (the wide layout: sixths of the page; 3 is half)
   if (typeof x.title === 'string' && x.title.trim()) o.title = x.title.trim().slice(0, 60);
   return o;
 }

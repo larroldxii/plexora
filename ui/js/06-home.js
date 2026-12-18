@@ -541,6 +541,7 @@ async function viewHome() {
    on this device (FAVS). */
 // kind: what it shows (its layout choices go with it); all: the page "See all" opens.
 const HOME_SECTIONS = {
+  flow: { icon: 'album', name: 'Cover Flow', long: 'Cover Flow (favourite playlists, artists or albums)', kind: 'flow' },
   quick: { icon: 'grid', name: 'Quick picks', long: 'Quick picks (what you played lately, and what\'s new)', kind: 'quick' },
   heroes: { icon: 'image', name: 'Highlights', long: 'Highlights (the big cards)', kind: 'hero' },
   mixes: { icon: 'stack', name: 'Mixes for you', long: 'Mixes for you (new every day)', kind: 'mix' },
@@ -560,6 +561,7 @@ const HOME_SECTIONS = {
 };
 const HOME_LOOK = {
   quick: { look: 'grid', card: 'list', rows: 2, cols: 0 },
+  flow: { look: 'row', card: 'cover', rows: 1, cols: 0, src: 'pl', pick: 'fav' },
   hero: { look: 'grid', card: 'cover', rows: 1, cols: 0 },
   album: { look: 'row', card: 'cover', rows: 1, cols: 0 },
   artist: { look: 'row', card: 'cover', rows: 1, cols: 0 },
@@ -571,7 +573,7 @@ const HOME_LOOK = {
   pin: { look: 'grid', card: 'cover', rows: 2, cols: 0 },
 };
 // What can be changed for each kind of section.
-const hsCan = (kind) => (kind === 'hero' ? ['look', 'cols'] : kind === 'short' || kind === 'friend' || kind === 'quick' ? ['look', 'rows', 'cols'] : ['look', 'card', 'rows', 'cols']);
+const hsCan = (kind) => (kind === 'flow' ? [] : kind === 'hero' ? ['look', 'cols'] : kind === 'short' || kind === 'friend' || kind === 'quick' ? ['look', 'rows', 'cols'] : ['look', 'card', 'rows', 'cols']);
 // (Quick picks on a phone: two columns, so four rows unless set.)
 const hsLook = (s) => ({ ...HOME_LOOK[HOME_SECTIONS[s.id].kind], ...(s.id === 'quick' && NARROW() ? { rows: 4 } : {}), ...s });
 // lists: what each section shows now (for its taps); reroll: Rediscover's "Pick other albums";
@@ -579,10 +581,10 @@ const hsLook = (s) => ({ ...HOME_LOOK[HOME_SECTIONS[s.id].kind], ...(s.id === 'q
 const HS = { lists: {}, reroll: 0, loading: null, failed: false, w: 0 };
 
 /* ---------- favourites ---------- */
-const FAVS = { pl: [], ar: [] }; // playlist keys, artist names: in the order they were picked
+const FAVS = { pl: [], ar: [], al: [] }; // playlist keys, artist names, album ids: in the order they were picked
 try {
   const f = JSON.parse(localStorage.getItem('mh-favs') || 'null');
-  if (f) for (const k of ['pl', 'ar']) if (Array.isArray(f[k])) FAVS[k] = f[k].filter((x) => typeof x === 'string');
+  if (f) for (const k of ['pl', 'ar', 'al']) if (Array.isArray(f[k])) FAVS[k] = f[k].filter((x) => typeof x === 'string');
 } catch { /* none yet */ }
 function favSave() {
   try { localStorage.setItem('mh-favs', JSON.stringify(FAVS)); } catch { /* kept for this session */ }
@@ -593,8 +595,8 @@ function favToggle(kind, id, on = !isFav(kind, id)) {
   FAVS[kind] = FAVS[kind].filter((x) => x !== id);
   if (on) FAVS[kind].push(id);
   favSave();
-  const sec = kind === 'pl' ? 'favorites' : 'favArtists';
-  if (on && !CUSTOM.home.find((x) => x.id === sec)?.on) setCustom((x) => { x.home.find((s) => s.id === sec).on = true; });
+  const sec = kind === 'pl' ? 'favorites' : kind === 'ar' ? 'favArtists' : 'flow'; // (favourite albums: in Cover Flow)
+  if (kind !== 'al' && on && !CUSTOM.home.find((x) => x.id === sec)?.on) setCustom((x) => { x.home.find((s) => s.id === sec).on = true; });
   hsRedraw(sec);
   if (kind === 'pl' && on) setTimeout(autoDlTick, 500); // (kept downloaded, when that's on)
   return on;
@@ -607,13 +609,22 @@ function favButton(b, kind, id, name) {
     b.innerHTML = ic('heart');
     b.classList.toggle('on', on);
     b.setAttribute('aria-pressed', String(on));
-    b.title = on ? 'In your favourites on Home (tap to take it out)' : 'Add to your favourites on Home';
+    b.title = kind === 'al' ? (on ? 'A favourite album (tap to take it out)' : 'Add to your favourite albums') : on ? 'In your favourites on Home (tap to take it out)' : 'Add to your favourites on Home';
     b.setAttribute('aria-label', on ? `Take ${name} out of your favourites` : `Add ${name} to your favourites`);
   };
   paint();
   b.onclick = () => {
     const on = favToggle(kind, id);
     paint();
+    if (kind === 'al') {
+      // Favourite albums show in Cover Flow on Home, when it's set to them: offer to set it.
+      const fl = CUSTOM.home.find((x) => x.id === 'flow');
+      const shown = fl?.on && fl.src === 'al' && (fl.pick || 'fav') === 'fav';
+      toast(on ? `${name} is in your favourite albums.` : `${name} is out of your favourite albums.`, 'ok', 4000,
+        on ? (shown ? { label: 'See Home', run: () => go('home') } : { label: 'Show in Cover Flow', run: () => { setCustom((x) => { const c = x.home.find((s) => s.id === 'flow'); c.on = true; c.src = 'al'; c.pick = 'fav'; }); go('home'); } })
+          : { label: 'Undo', run: () => { favToggle(kind, id, true); paint(); } });
+      return;
+    }
     toast(on ? `${name} is in your favourites on Home.` : `${name} is out of your favourites.`, 'ok', 4000,
       { label: on ? 'See Home' : 'Undo', run: () => { if (on) go('home'); else { favToggle(kind, id, true); paint(); } } });
   };
@@ -884,6 +895,7 @@ function hsHtml(s) {
   const title = s.title || def.name;
   let body;
   if (def.kind === 'hero') body = hsHeroBody(L);
+  else if (def.kind === 'flow') { body = flowHtml(L); if (!body) return ''; }
   else if (def.kind === 'short') {
     const list = hsShortcuts();
     HS.lists.shortcuts = list;
@@ -959,6 +971,7 @@ function hsAfter(sec) {
   if ($('.hs-wait', sec) && id !== 'mixes') libSongs();
   if (id === 'mixes') mixTint(sec);
   if (id === 'favArtists' || id === 'pinned') hsArtistPhotos(sec);
+  if (id === 'flow') flowInit(sec);
 }
 // Favourite artists: their photos from Plex, one at a time (an album cover until then).
 async function hsArtistPhotos(sec) {
@@ -1107,7 +1120,7 @@ function hsEdit(id, back) {
     const s = entry();
     const L = hsLook(s);
     const row = (label, body) => `<div class="pl-look-row"><span class="k">${label}</span>${body}</div>`;
-    const hint = def.kind === 'hero' ? (L.look === 'row' ? 'The cards scroll sideways. Across the screen: how many show at once (Auto: one, peeking at the next).' : 'Columns: how many cards side by side (Auto: as many as suit the screen).')
+    const hint = def.kind === 'flow' ? (L.src === 'al' && L.pick === 'fav' ? 'Favourite albums: the ones with ♥ on their page. ' : '') + 'Size makes the covers bigger or smaller. Shows and Which: what it flips through (All: A to Z). Swipe to flip, tap a side cover to bring it to the middle, tap the middle one to open it.' : def.kind === 'hero' ? (L.look === 'row' ? 'The cards scroll sideways. Across the screen: how many show at once (Auto: one, peeking at the next).' : 'Columns: how many cards side by side (Auto: as many as suit the screen).')
       : L.look === 'row' ? 'A row scrolls sideways. Rows: how many rows it has. Across the screen: how many show before the rest scrolls on (Auto: the usual size).'
         : `A grid: ${plural(L.rows, 'row')}, ${L.cols ? `${plural(L.cols, 'column')}` : 'as many columns as fit'}, with nothing to scroll sideways.`;
     // A slider (with − and +) for Size or Width.
@@ -1121,12 +1134,12 @@ function hsEdit(id, back) {
     return `
       ${row('Name', `<input type="text" id="hsName" maxlength="60" value="${esc(s.title || '')}" placeholder="${esc(def.name)}" autocomplete="off">`)}
       ${slide('size', 'Size', 'Smaller', 'Bigger')}
-      ${slide('wide', 'Width', 'Narrower', 'Wider')}
+      ${def.kind === 'flow' ? row('Shows', seg('src', [['pl', 'Playlists'], ['ar', 'Artists'], ['al', 'Albums']], L.src)) + row('Which', seg('pick', [['fav', 'Favourites'], ['all', 'All']], L.pick)) : slide('wide', 'Width', 'Narrower', 'Wider')}
       ${can.includes('look') ? row('Style', seg('look', [['row', 'Row'], ['grid', 'Grid']], L.look)) : ''}
       ${can.includes('card') ? row('Show as', seg('card', [['cover', 'Covers'], ['list', 'List']], L.card)) : ''}
       ${can.includes('rows') ? row('Rows', seg('rows', HS_ROWS.map((n) => [n, String(n)]), L.rows)) : ''}
       ${can.includes('cols') ? row(L.look === 'row' ? 'Across the screen' : 'Columns', seg('cols', [[0, 'Auto'], ...(def.kind === 'hero' ? [1, 2, 3] : HS_ROWS).map((n) => [n, String(n)])], L.cols)) : ''}
-      <p class="hint">${hint} Size makes its cards bigger or smaller; Width makes them wider or narrower, as tall as before${L.cols ? `. Changing either sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.</p>`;
+      <p class="hint">${hint}${def.kind === 'flow' ? '' : ` Size makes its cards bigger or smaller; Width makes them wider or narrower, as tall as before${L.cols ? `. Changing either sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.`}</p>`;
   };
   const m = modal(entry().title || def.name, draw(), `<button class="btn ghost" id="hsReset">Usual layout</button><button class="btn primary" id="hsDone">Done</button>`);
   m.classList.add('np-colpanel', 'hs-sheet');
@@ -1166,11 +1179,11 @@ function hsEdit(id, back) {
     const v = +e.target.value;
     $(`[data-dimv="${key}"]`, body).textContent = `${Math.round(v * 100)}%`;
     const sec = $(`.hs[data-sec="${id}"]`, view());
-    const box = sec && $('.hs-body, .heroes', sec);
+    const box = sec && $('.hs-body, .heroes, .flow', sec);
     if (box && !box.classList.contains('hs-fix') && !box.classList.contains('hs-grid')) box.style.setProperty(key === 'size' ? '--k' : '--w', String(v));
   };
   body.onchange = (e) => { const key = e.target.dataset.dim; if (key) setDim(key, +e.target.value); };
-  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide']) delete x[k]; });
+  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide', 'src', 'pick']) delete x[k]; });
   $('#hsDone', m).onclick = () => { closeModal(); back?.(); };
 }
 // The sections and their layouts (Customize › Home, and Edit Home at the bottom of Home).

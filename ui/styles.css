@@ -2339,6 +2339,21 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .ar-song.held, .sr-song.held { background: var(--active); }
 /* The mini player while its song is swiped: the song slides inside it, not out of it. */
 .dock.swiping { overflow: hidden; }
+/* Next or Previous held, running through the song (holdSeek): a soft glow while it does, no circle. */
+.ctl.seeking, .np .ctl.seeking { color: #fff !important; background: none !important; border-color: transparent !important; box-shadow: none !important; outline: none !important; filter: drop-shadow(0 0 6px rgb(255 255 255 / .75)) drop-shadow(0 0 14px rgb(255 255 255 / .35)); }
+/* Cover Flow (Home): covers in 3D, the middle one facing you, reflections below. */
+.flow { position: relative; outline: none; touch-action: pan-y; user-select: none; -webkit-user-select: none; --cf: calc(min(46vw, 240px) * var(--k, 1)); padding-top: 6px; }
+.flow-stage { position: relative; height: calc(var(--cf) * 1.38); perspective: calc(var(--cf) * 3.4); perspective-origin: 50% 40%; transform-style: preserve-3d; overflow: hidden; margin: 0 -32px; }
+.flow-item { position: absolute; left: 50%; top: 0; width: var(--cf); height: var(--cf); margin-left: calc(var(--cf) / -2); transform-style: preserve-3d; cursor: pointer; will-change: transform; }
+.flow-cover { width: 100%; height: 100%; border-radius: 4px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); -webkit-box-reflect: below 3px linear-gradient(transparent 62%, rgb(0 0 0 / .32)); }
+.flow-item.round .flow-cover { border-radius: 50%; }
+.flow-cover img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.flow-cover .ph svg.i { width: 30%; height: 30%; }
+.flow-cap { text-align: center; margin-top: -6px; min-height: 42px; }
+.flow-cap b { display: block; font-weight: 700; font-size: 16px; }
+.flow-cap span { display: block; color: var(--text-2); font-size: 13.5px; margin-top: 1px; }
+.flow:focus-visible .flow-cap b { text-decoration: underline; }
+@media (max-width: 760px) { .flow-stage { margin: 0 -14px; } }
 /* The mini player put away (its play button held): gone until something plays. */
 .nav-bar .dock.away, .dock.away { display: none !important; }
 /* Search before anything is typed: recent searches, then genres and moods. */

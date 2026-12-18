@@ -1924,8 +1924,8 @@ function renderNowPlaying() {
   };
   npQueueGestures($('#npQ', el));
   $('#npPlay', el).onclick = togglePlay;
-  $('#npPrev', el).onclick = () => prevTrack();
-  $('#npNext', el).onclick = () => nextTrack(false);
+  holdSeek($('#npPrev', el), -1, () => prevTrack());
+  holdSeek($('#npNext', el), 1, () => nextTrack(false));
   $('#npShuf', el).onclick = toggleShuffle;
   $('#npRep', el).onclick = cycleRepeat;
   if ($('#npLike', el)) $('#npLike', el).onclick = toggleLike;

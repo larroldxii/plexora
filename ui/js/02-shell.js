@@ -432,8 +432,8 @@ function renderDock() {
       </div>`;
     $('#pPlay').onclick = (e) => { if (Date.now() < MINI.quiet) { e.preventDefault(); return; } togglePlay(); };
     miniHold($('#pPlay'));
-    $('#pPrev').onclick = () => prevTrack();
-    $('#pNext').onclick = () => nextTrack(false);
+    holdSeek($('#pPrev'), -1, () => prevTrack());
+    holdSeek($('#pNext'), 1, () => nextTrack(false));
     $('#pShuf').onclick = toggleShuffle;
     $('#pRep').onclick = cycleRepeat;
     $('#pQueue').onclick = () => { if (!deskTab('queue')) openQueue(); };
