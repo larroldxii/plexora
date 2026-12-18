@@ -548,7 +548,7 @@ function openNowPlaying(opts = {}) {
   try {
     if (!localStorage.getItem('mh-viz-tip')) {
       localStorage.setItem('mh-viz-tip', '1');
-      setTimeout(() => toast(IS_ANDROID ? 'Tip: hold the cover for a visualizer, and hold that for the list of them. Swipe the cover sideways to skip a song.'
+      setTimeout(() => toast(IS_ANDROID ? 'Tip: swipe the cover sideways to skip a song. Hold it for a visualizer: then a swipe picks another one, and holding it again lists them.'
         : 'Tip: click the cover for a visualizer, press V (Shift+V) for another, or right-click it for the list.', 'info', 7000), 900);
     }
   } catch { /* no tip */ }
@@ -1192,16 +1192,18 @@ function npSwipe(el) {
     const dy = p.clientY - g.y0;
     g.dx = dx;
     if (g.side) {
-      // The cover (or the visualizer in its place) follows the finger.
-      const art = $('.np-art', el);
-      if (art) { art.style.transition = 'none'; art.style.transform = `translateX(${dx}px)`; art.style.opacity = String(Math.max(0.25, 1 - Math.abs(dx) / 400)); }
+      // The cover and the next song's (or the one before's) beside it follow the finger together.
       if (e.cancelable) e.preventDefault();
+      if (g.viz) return; // (a visualizer showing: the swipe steps through them, when it's let go)
+      g.track.push([e.timeStamp, p.clientX]);
+      if (g.track.length > 5) g.track.shift();
+      carouselMove(el, g, dx);
       return;
     }
     if (!g.on) {
       // Not sure of the direction yet: hold back the page's own pull-down, let anything else be.
       if (Math.abs(dx) < 10 && Math.abs(dy) < 10) { if (dy > 0 && g.down && e.cancelable) e.preventDefault(); return; }
-      if (Math.abs(dx) > Math.abs(dy)) { if (g.cover) g.side = true; else g = null; return; }
+      if (Math.abs(dx) > Math.abs(dy)) { if (g.cover) { g.side = true; g.viz = VIZ.mode !== 'off'; } else g = null; return; }
       if (dy <= 0 || !g.down) { g = null; return; }
       g.geo = sheetGeom();
       if (!g.geo) { g = null; return; } // no animations: ⌄ or Back closes it
@@ -1218,29 +1220,9 @@ function npSwipe(el) {
   const end = () => {
     const d = g;
     g = null;
-    if (d?.side) {
-      // Far enough: off the side, and the next song (to the left) or the one before. Else back.
-      const art = $('.np-art', el);
-      const go = Math.abs(d.dx) > 80;
-      if (art) { art.style.transition = 'transform .18s ease, opacity .18s ease'; art.style.transform = go ? `translateX(${d.dx < 0 ? -110 : 110}%)` : ''; art.style.opacity = go ? '0' : ''; }
-      if (go) {
-        navigator.vibrate?.(8);
-        setTimeout(() => {
-          if (d.dx < 0) nextTrack(false); else prevTrack(true);
-          // The new cover comes in from the other side (the view may have been drawn again).
-          const a2 = $('#np .np-art');
-          if (!a2) return;
-          a2.style.transition = 'none';
-          a2.style.transform = `translateX(${d.dx < 0 ? 30 : -30}%)`;
-          a2.style.opacity = '0';
-          void a2.offsetWidth;
-          a2.style.transition = 'transform .22s ease, opacity .22s ease';
-          a2.style.transform = '';
-          a2.style.opacity = '';
-        }, 170);
-      }
-      return;
-    }
+    // The album cover showing: a swipe skips songs. A visualizer showing: it goes to the next one
+    // (to the left) or the one before.
+    if (d?.side) { if (d.viz) { if (Math.abs(d.dx) > 50) vizStep(d.dx < 0 ? 1 : -1); } else carouselEnd(el, d); return; }
     if (!d?.on) return;
     const [t1, y1] = d.track[0] || [0, 0];
     const [t2, y2] = d.track[d.track.length - 1] || [0, 0];
@@ -1252,6 +1234,102 @@ function npSwipe(el) {
   };
   el.addEventListener('touchend', end);
   el.addEventListener('touchcancel', end);
+}
+/* Swiping the cover sideways: a carousel. The cover moves with the finger and the song it's heading
+   for (the next one to the left, the one before to the right) comes in beside it, its cover already
+   showing, with the title and artist sliding and fading along. Let go far enough (or with a flick)
+   and both carry on to the new song; otherwise they spring back. Where there's no song that way,
+   the cover only gives a little. */
+// The song a swipe heads for: dir 1 the next, -1 the one before (as prevTrack(true) picks it).
+function carouselSong(dir) {
+  if (dir > 0) return upNext();
+  for (let k = P.back.length - 1; k >= 0; k--) { const i = P.queue.indexOf(P.back[k]); if (i >= 0 && i !== P.idx) return P.queue[i]; }
+  return !P.shuffle && P.idx > 0 ? P.queue[P.idx - 1] : null;
+}
+function carouselMove(el, g, dx) {
+  const art = $('.np-art', el);
+  if (!art) return;
+  const dir = dx < 0 ? 1 : -1;
+  if (g.dir !== dir) {
+    g.ghost?.remove();
+    g.dir = dir;
+    g.song = carouselSong(dir);
+    g.ghost = null;
+    if (g.song) {
+      // A copy of the cover's place, beside it, with the other song's cover.
+      const r = art.getBoundingClientRect();
+      const cs = getComputedStyle(art);
+      g.gap = r.width >= innerWidth - 2 ? 0 : 24; // edge to edge on a phone: no gap
+      g.w = r.width + g.gap;
+      const gh = document.createElement('div');
+      gh.className = 'np-ghost';
+      const url = g.song.art_hd_url || g.song.art_url;
+      Object.assign(gh.style, {
+        left: `${r.left + dir * g.w}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`,
+        borderRadius: cs.borderTopLeftRadius, backgroundImage: url ? `url(${JSON.stringify(url)})` : 'none', backgroundPosition: cs.backgroundPosition,
+        webkitMaskImage: cs.webkitMaskImage, maskImage: cs.maskImage, boxShadow: cs.boxShadow,
+      });
+      el.append(gh);
+      g.ghost = gh;
+    }
+  }
+  const w = g.w || art.getBoundingClientRect().width;
+  const pull = g.song ? Math.max(-w, Math.min(w, dx)) : dx * 0.25; // (nowhere to go: a little give)
+  g.pull = pull;
+  for (const x of [art, g.ghost]) if (x) { x.style.transition = 'none'; x.style.transform = `translateX(${pull}px)`; }
+  carouselClip(el, art, g, pull);
+  const meta = $('.np-meta', el);
+  if (meta) { meta.style.transition = 'none'; meta.style.transform = `translateX(${pull * 0.35}px)`; meta.style.opacity = String(Math.max(0, 1 - Math.abs(pull) / (w * 0.5))); }
+}
+// Unfolded, with Up next beside the player: the covers stay in their own column, not over it.
+function carouselClip(el, art, g, pull) {
+  const q = $('#npQ', el);
+  const edge = el.classList.contains('np-side') && q ? q.getBoundingClientRect().left - 8 : innerWidth;
+  g.edge = edge;
+  for (const x of [art, g.ghost]) {
+    if (!x) continue;
+    const r = x.getBoundingClientRect(); // (with the move: it's drawn where it is now)
+    const cut = Math.max(0, r.right - edge);
+    x.style.clipPath = cut > 0 ? `inset(0 ${Math.min(r.width, cut)}px 0 0)` : '';
+  }
+}
+function carouselEnd(el, d) {
+  const art = $('.np-art', el);
+  const meta = $('.np-meta', el);
+  const [t1, x1] = d.track[0] || [0, 0];
+  const [t2, x2] = d.track[d.track.length - 1] || [0, 0];
+  const v = t2 > t1 ? (x2 - x1) / (t2 - t1) : 0; // px per ms
+  const pull = d.pull || 0;
+  const go = !!d.song && (Math.abs(pull) > (d.w || 300) * 0.3 || (Math.abs(v) > 0.5 && Math.abs(pull) > 40 && Math.sign(v) === Math.sign(pull)));
+  const ease = 'transform .26s cubic-bezier(.2, .8, .2, 1)';
+  if (art) { const t0 = performance.now(); const tick = () => { if (performance.now() - t0 > 300 || !art.isConnected) { art.style.clipPath = ''; return; } carouselClip(el, art, d, 0); requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
+  if (!go) {
+    for (const x of [art, d.ghost]) if (x) { x.style.transition = ease; x.style.transform = ''; }
+    if (d.ghost) d.ghost.style.transform = '';
+    if (meta) { meta.style.transition = 'transform .26s ease, opacity .26s ease'; meta.style.transform = ''; meta.style.opacity = ''; }
+    setTimeout(() => d.ghost?.remove(), 280);
+    return;
+  }
+  navigator.vibrate?.(8);
+  const to = -d.dir * d.w;
+  for (const x of [art, d.ghost]) if (x) { x.style.transition = ease; x.style.transform = `translateX(${to}px)`; }
+  setTimeout(() => {
+    if (d.dir > 0) nextTrack(false); else prevTrack(true);
+    // The player is drawn again for the new song, its cover where the copy is: the copy goes, and
+    // the new title slides in from the side it came from.
+    requestAnimationFrame(() => {
+      d.ghost?.remove();
+      const m2 = $('#np .np-meta');
+      if (!m2) return;
+      m2.style.transition = 'none';
+      m2.style.transform = `translateX(${d.dir * 40}px)`;
+      m2.style.opacity = '0';
+      void m2.offsetWidth;
+      m2.style.transition = 'transform .28s cubic-bezier(.2, .8, .2, 1), opacity .28s ease';
+      m2.style.transform = '';
+      m2.style.opacity = '';
+    });
+  }, 260);
 }
 // Hide the pointer while the mouse rests, so it doesn't sit on the artwork.
 function npWake() {
