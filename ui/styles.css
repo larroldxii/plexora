@@ -1360,6 +1360,7 @@ button.fr-row:disabled { cursor: default; }
   .dock .mid .btns > :not(#pPlay):not(#pNext):not(#dkPlay) { display: none; }
   .mini-prev .dock .mid .btns > #pPrev { display: grid !important; }
   .mini-nobtns .dock .mid .btns { display: none; }
+  .mini-playonly .dock .mid .btns > #pNext { display: none; }
   .mini-cast .dock { grid-template-columns: minmax(0, 1fr) auto auto; }
   .mini-cast .dock .right { display: flex !important; gap: 0; }
   .mini-cast .dock .right > :not(#pCast) { display: none !important; }
@@ -1569,6 +1570,7 @@ button.fr-row:disabled { cursor: default; }
 /* Customize › Mini player: with previous too, or no buttons at all. */
 .mini-prev.nav-bar .dock .mid .btns > #pPrev { display: grid !important; } /* (over the rule that hides the others) */
 .mini-nobtns.nav-bar .dock .mid .btns { display: none; }
+.mini-playonly.nav-bar .dock .mid .btns > #pNext { display: none; }
 /* And a cast button after them: the right-hand buttons back, with only the cast one showing. */
 .mini-cast.nav-bar .dock { grid-template-columns: minmax(0, 1fr) auto auto; }
 .mini-cast.nav-bar .dock .right { display: flex !important; gap: 0; }

@@ -368,6 +368,12 @@ function renderActivity() {
    (04-now-playing.js dockDrag). */
 const MINI = { quiet: 0, away: false };
 const miniOn = () => NARROW() || (CUSTOM.navStyle === 'bar' && !deskOn());
+// A tap that plays or pauses: the player gives a little bounce upward (a dip, a hop up, then it
+// settles back down). With translate, so its own centring transform is left alone.
+function miniBounce(d) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !d.animate) return;
+  d.animate([{ translate: '0 0' }, { translate: '0 3px', offset: 0.18 }, { translate: '0 -9px', offset: 0.5 }, { translate: '0 1px', offset: 0.8 }, { translate: '0 0' }], { duration: 560, easing: 'ease-out' });
+}
 // Stop the music and put the mini player away.
 function miniAway() {
   stopAll();
@@ -443,7 +449,7 @@ function renderDock() {
     // A tap on the mini player: the full-screen player, or (as set in Customize) play or pause.
     d.onclick = (e) => {
       if (!miniOn() || Date.now() < MINI.quiet || e.target.closest('button, .stars, input, .seek')) return;
-      if (CUSTOM.miniTap === 'play') togglePlay();
+      if (CUSTOM.miniTap === 'play') { togglePlay(); miniBounce(d); }
       else if (e.target.closest('.now')) openNowPlaying();
     };
     bindSeek($('#pSeek'));
