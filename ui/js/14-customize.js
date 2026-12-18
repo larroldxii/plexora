@@ -132,6 +132,10 @@ function drawCustomize() {
         <div class="hint">The top bar, the menu, the player bar${c.navStyle === 'bar' ? ' and the bottom bar' : ''}. Glass lets the page show through, blurred, as it scrolls underneath: black glass darkens it, clear glass keeps its colours.</div></div></div>
       <div class="prow"><span class="k">Bar colour</span><div>${seg('glassTint', [['off', 'Plain'], ['player', 'Player bar'], ['all', 'All bars']], c.glassTint)}
         <div class="hint">From the cover of the song playing (or the colour you gave its album in the full-screen player), changing gently with each song: just the player bar, or the top bar, menu${c.navStyle === 'bar' ? ' and bottom bar' : ''} too. ${c.glass === 'off' ? 'Solid bars take a dark shade of it.' : 'The glass is tinted with it.'}</div></div></div>
+      <div class="prow"><span class="k">Mini player</span><div>${seg('miniBtns', [['next', 'Play, next'], ['both', 'Previous, play, next'], ['none', 'No buttons']], c.miniBtns)}
+        <div style="margin-top:10px">${seg('miniTap', [['open', 'Tap opens the player'], ['play', 'Tap plays or pauses']], c.miniTap)}</div>
+        <label class="check" style="margin-top:12px"><input type="checkbox" id="cuMiniCast" ${c.miniCast ? 'checked' : ''}> Cast button (play on another Plex player)</label>
+        <div class="hint">The player above the bottom bar (and at the foot of a phone's screen). ${c.miniTap === 'play' ? 'A tap plays or pauses, holding it stops the music and puts it away, and swiping it up opens the full-screen player.' : 'A tap opens the full-screen player; holding the play button stops the music and puts it away.'} Swiping it sideways skips, and down puts it away.</div></div></div>
       <div class="prow"><span class="k">Play button</span><div>${seg('playBtn', [['round', 'Circle'], ['plain', 'Like Next']], c.playBtn)}
         <div class="hint">The player bar's play and pause button: a white circle, or an outline like the Next button beside it.</div></div></div>
       ${c.navStyle === 'bar' ? `
@@ -243,6 +247,7 @@ function drawCustomize() {
     else if (t.id === 'cuTabs') setCustom((x) => { x.npTabs = t.checked; }, '#cuTabs');
     else if (t.dataset.barItem) setCustom((x) => { x.bar.find((s) => s.id === t.dataset.barItem).on = t.checked; }, `[data-bar-item="${t.dataset.barItem}"]`);
     else if (t.id === 'cuBarLabels') setCustom((x) => { x.barLabels = t.checked; }, '#cuBarLabels');
+    else if (t.id === 'cuMiniCast') setCustom((x) => { x.miniCast = t.checked; }, '#cuMiniCast');
     else if (t.id === 'cuBanner') setCustom((x) => { x.banner = t.checked; }, '#cuBanner');
     else if (t.id === 'cuBanH') setCustom((x) => { x.bannerH = +t.value; }, '#cuBanH');
     else if (t.id === 'cuLibHero') setCustom((x) => { x.libHero = t.checked; }, '#cuLibHero');

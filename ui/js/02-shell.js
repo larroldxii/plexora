@@ -440,7 +440,12 @@ function renderDock() {
     $('#pLyr').onclick = () => { if (!deskTab('lyrics')) openLyrics(); };
     $('#pArt').onclick = openNowPlaying;
     // Mini player (phones, and above the bottom bar): a tap anywhere on the song opens the full-screen player.
-    $('.now', d).onclick = (e) => { if ((NARROW() || (CUSTOM.navStyle === 'bar' && !deskOn())) && !e.target.closest('button, .stars')) openNowPlaying(); };
+    // A tap on the mini player: the full-screen player, or (as set in Customize) play or pause.
+    d.onclick = (e) => {
+      if (!miniOn() || Date.now() < MINI.quiet || e.target.closest('button, .stars, input, .seek')) return;
+      if (CUSTOM.miniTap === 'play') togglePlay();
+      else if (e.target.closest('.now')) openNowPlaying();
+    };
     bindSeek($('#pSeek'));
     nwLit();
     updateProgress();

@@ -50,6 +50,12 @@ const CUSTOM_DEFAULTS = {
   ],
   barSize: 'm',
   barLabels: true,
+  // The mini player (a phone, or with the bottom bar): its buttons, 'next' (play and next), 'both'
+  // (previous, play and next) or 'none'; and a tap on it, 'open' (the full-screen player) or 'play'
+  // (play or pause; then holding it puts it away, and swiping it up opens the full-screen player).
+  miniBtns: 'next',
+  miniTap: 'open',
+  miniCast: false, // a cast button on it too
   // The bottom bar and the player above it: 'round' (pill-shaped) or 'soft' (rounded squares).
   barShape: 'round',
   // The library pages (Library, Albums, Artists, genres...): 'covers' (a grid) or 'list' (rows).
@@ -109,7 +115,7 @@ const CUSTOM_DEFAULTS = {
 };
 const DESK_W = { side: [200, 420], panel: [280, 560] }; // how narrow and wide the menu and panel go
 const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'bar', 'card', 'text']; // (bar: the bottom bar)
-const CUSTOM_CHOICES = { base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
+const CUSTOM_CHOICES = { base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
 function savedCustom() {
   try { return JSON.parse(localStorage.getItem('mh-custom') || '{}') || {}; } catch { return {}; }
@@ -123,6 +129,7 @@ function loadCustom(saved = savedCustom()) {
   if (typeof saved.lyrTuck === 'boolean') c.lyrTuck = saved.lyrTuck;
   if (typeof saved.npTabs === 'boolean') c.npTabs = saved.npTabs;
   if (typeof saved.barLabels === 'boolean') c.barLabels = saved.barLabels;
+  if (typeof saved.miniCast === 'boolean') c.miniCast = saved.miniCast;
   if (saved.glassTint === true) c.glassTint = 'all'; // (0.3.45 had it on or off, for every bar)
   if (typeof saved.banner === 'boolean') c.banner = saved.banner;
   if (Number.isFinite(saved.bannerH)) c.bannerH = Math.round(Math.min(BANNER_H.max, Math.max(BANNER_H.min, saved.bannerH)));
@@ -348,6 +355,9 @@ function applyCustom() {
   r.classList.toggle('lib-list', CUSTOM.libView === 'list');
   r.classList.toggle('play-plain', CUSTOM.playBtn === 'plain');
   r.classList.toggle('bars-soft', CUSTOM.barShape === 'soft');
+  r.classList.toggle('mini-prev', CUSTOM.miniBtns === 'both');
+  r.classList.toggle('mini-nobtns', CUSTOM.miniBtns === 'none');
+  r.classList.toggle('mini-cast', CUSTOM.miniCast);
 }
 applyCustom();
 // The top bar's, player bar's and bottom bar's heights (--tb-h, --dock-h, --bar-h): with glass the

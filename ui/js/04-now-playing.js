@@ -434,6 +434,17 @@ function dockDrag(dock) {
     d = null;
     if (e.touches.length !== 1 || NP.open || !curTrack() || e.target.closest('button, input, .seek, .stars')) return;
     d = { x0: e.touches[0].clientX, y0: e.touches[0].clientY, on: false, track: [] };
+    // With a tap set to play or pause, holding the player still puts it away.
+    if (CUSTOM.miniTap === 'play' && miniOn()) {
+      const held = d;
+      held.hold = setTimeout(() => {
+        if (d !== held || held.on) return;
+        d = null;
+        MINI.quiet = Date.now() + 700; // (the tap the lifted finger makes isn't one)
+        navigator.vibrate?.(20);
+        miniAway();
+      }, 600);
+    }
   }, { passive: true });
   dock.addEventListener('touchmove', (e) => {
     if (!d) return;
@@ -442,6 +453,7 @@ function dockDrag(dock) {
     const dy = t.clientY - d.y0;
     if (!d.on) {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      clearTimeout(d.hold); // (moving: a swipe, not a hold)
       // Sideways, on the mini player: the song follows the finger, to skip.
       if (Math.abs(dx) > Math.abs(dy) && miniOn()) { d.side = dock; d.on = 'side'; }
       // Down, on the mini player: it follows the finger down, to put it away.
@@ -485,6 +497,7 @@ function dockDrag(dock) {
   const end = () => {
     const x = d;
     d = null;
+    if (x) clearTimeout(x.hold);
     if (!x?.on) return;
     DOCK_DRAG.quiet = Date.now() + 400; // not a tap
     if (x.on === 'down') {
