@@ -572,7 +572,8 @@ const HOME_LOOK = {
 };
 // What can be changed for each kind of section.
 const hsCan = (kind) => (kind === 'hero' ? ['look', 'cols'] : kind === 'short' || kind === 'friend' || kind === 'quick' ? ['look', 'rows', 'cols'] : ['look', 'card', 'rows', 'cols']);
-const hsLook = (s) => ({ ...HOME_LOOK[HOME_SECTIONS[s.id].kind], ...s });
+// (Quick picks on a phone: two columns, so four rows unless set.)
+const hsLook = (s) => ({ ...HOME_LOOK[HOME_SECTIONS[s.id].kind], ...(s.id === 'quick' && NARROW() ? { rows: 4 } : {}), ...s });
 // lists: what each section shows now (for its taps); reroll: Rediscover's "Pick other albums";
 // loading / failed: the library's songs (Most played, Top rated); w: the width laid out for.
 const HS = { lists: {}, reroll: 0, loading: null, failed: false, w: 0 };
@@ -674,7 +675,7 @@ function hsCols(L) {
   if (L.cols) return L.cols;
   const narrow = NARROW();
   const k = ({ s: 0.8, m: 1, l: 1.35 }[CUSTOM.covers] || 1) * (L.size || 1) * (L.wide || 1);
-  const min = (L.card === 'list' ? (narrow ? 280 : L.id === 'quick' ? 300 : 320) * (L.size || 1) * (L.wide || 1) : (narrow ? 130 : 170) * k);
+  const min = (L.card === 'list' ? (L.id === 'quick' ? (narrow ? 150 : deskOn() ? 300 : 240) : narrow ? 280 : 320) * (L.size || 1) * (L.wide || 1) : (narrow ? 130 : 170) * k);
   const gap = L.card === 'list' ? 12 : narrow ? 14 : 22;
   return Math.max(1, Math.floor((hsWidth(L.span) + gap) / (min + gap)));
 }

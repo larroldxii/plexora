@@ -35,8 +35,9 @@ function moveEntry(list, id, dir, shown = () => true) {
 }
 // The page's sections (secHtml): [id, icon, name, what's in it].
 const CU_SECTIONS = [
-  ['layout', 'layout', 'Layout and saved looks', 'Where the menu, panel and player go, and looks you keep', true],
-  ['colours', 'palette', 'Colours', 'Accent colour and background'],
+  ...(IS_ANDROID ? [] : [['layout', 'layout', 'Layout and saved looks', 'Where the menu, panel and player go, and looks you keep']]),
+  ['colours', 'palette', 'Colours', 'Accent colour, background, and a colour for each part'],
+  ...(IS_ANDROID ? [['layout', 'stack', 'Saved looks', 'Keep how everything looks under a name, and switch']] : []),
   ['player', 'expand', 'Full-screen player', 'Its colour, the tabs, and what lyrics tuck away'],
   ['buttons', 'play', 'Player buttons', 'Where each one goes, and their order'],
   ['navigation', 'menu', 'Navigation', 'Sidebar or bottom bar, glass, and the start page'],
@@ -110,7 +111,7 @@ function drawCustomize() {
         <label class="vc-any">Any colour <input type="color" id="cuAny" value="${c.accent}">${custom ? '<span class="pill blue">In use</span>' : ''}</label></div></div>
       <div class="prow"><span class="k">Background</span><div>${seg('base', [['dark', 'Dark'], ['black', 'Black'], ['dim', 'Dim'], ['tint', 'Tinted']], c.base)}
         <div class="hint">Black suits phones with OLED screens. Tinted takes a dark shade of your accent colour.</div></div></div>`)}
-    ${IS_ANDROID ? '' : grp('Colours of your own', 'Any colour for each part of the window. The words, lines and buttons on it follow, so they stay readable. ↺ gives a part its usual colour back.', dkColorsHtml())}`,
+    ${grp('Colours of your own', `Any colour for each part of the ${IS_ANDROID ? 'app' : 'window'}. The words, lines and buttons on it follow, so they stay readable. ↺ gives a part its usual colour back.`, dkColorsHtml())}`,
     player: () => `
     ${grp('Look', 'The colour behind the full-screen player, and how it lays itself out.', `
       <div class="prow"><span class="k">Colour</span><div>${seg('npColor', [['cover', 'Cover'], ['accent', 'Accent'], ['plain', 'Plain'], ['black', 'Black']], c.npColor)}

@@ -2259,11 +2259,23 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .glass.desk.dk-top .nowp { padding-bottom: 0; }
 /* Colours of your own win over glass and the cover's colours; on glass the player stays see-through. */
 .own-side .side { background: var(--side) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-.own-dock:not(.nav-bar) .dock { background: var(--dock) !important; }
+.own-dock .dock { background: var(--dock) !important; }
 .own-dock.glass:not(.dk-top):not(.dk-black) .dock { background: color-mix(in srgb, var(--dock) 92%, transparent) !important; }
 /* The wide layout's player bar set to Black: nothing of the page or the cover shows through. */
+/* A light background of your own: the words on Home's banner (where it fades into the page) dark, with
+   a soft glow of the page behind them; and the look in use in its accent colour. */
+.light .hb-over { color: var(--text); }
+.light .hb-who { text-shadow: 0 0 10px color-mix(in srgb, var(--bg) 85%, transparent), 0 0 3px color-mix(in srgb, var(--bg) 70%, transparent); }
+.light .hb-k, .light .hb-sub { color: var(--text-2); }
+.light .lk.on .lk-n small { color: var(--blue); }
 .dk-black.desk .dock { background: #000 !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .own-dock .dock { color: var(--text); }
+/* The bottom bar in a colour of your own (or on a background of your own): its words follow. */
+.own-bar .navbar { background: var(--navbar) !important; border-color: var(--line-2) !important; }
+.own-bar.glass .navbar { background: color-mix(in srgb, var(--navbar) 92%, transparent) !important; }
+.own-bar .nb-item, .own-bg .nb-item { color: var(--text-2); }
+.own-bar .nb-item.on, .own-bg .nb-item.on { color: var(--text); }
+@media (hover: hover) { .own-bar .nb-item:hover, .own-bg .nb-item:hover { color: var(--text); } }
 .own-side .side { color: var(--text); }
 .own-bg.glass body:not(.ar-on) .topbar { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 .own-bg.glass body.hb-on:not(.hb-solid) .topbar { background: none; }
@@ -2294,6 +2306,13 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .hs-quick .hs-body { --g: 14px; }
 .hs.hs-quick .hs-body.hs-list .hcard, .hs-quick .hs-body .hcard { padding: 0 16px 0 0; gap: 16px; border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--surface-2) 86%, transparent); }
 .hs-quick .hs-body .hcard:hover { background: var(--active); }
+/* On a phone: two columns, the name on up to two lines. */
+@media (max-width: 760px) {
+  .hs-quick .hs-body { --g: 8px; }
+  .hs.hs-quick .hs-body.hs-list .hcard, .hs-quick .hs-body .hcard { gap: 10px; padding-right: 8px; border-radius: 8px; }
+  .hs-quick .hs-body .hcard .tile { width: calc(56px * var(--k, 1)); height: calc(56px * var(--k, 1)); }
+  .hs-quick .hcard b.ellipsis { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; line-height: 1.25; }
+}
 .hs-quick .hs-body .hcard .tile { width: calc(72px * var(--k, 1)); height: calc(72px * var(--k, 1)); border-radius: 0; }
 .dk-find { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: min(420px, 30vw); height: 40px; padding: 0 16px; border-radius: 20px; background: color-mix(in srgb, var(--surface-2) 82%, transparent); border: 1px solid var(--line-2); color: var(--text-2); font-size: 14px; cursor: pointer; }
 .dk-find:hover { background: var(--active); color: var(--text); }
@@ -2350,6 +2369,12 @@ body.hb-on:not(.hb-solid) .topbar .dk-find { filter: none; background: rgb(16 16
 .lk-thumb .m s:first-child { height: 3px; }
 .lk-thumb .d { height: 9px; display: flex; align-items: center; justify-content: center; }
 .lk-thumb .d s { width: 34%; height: 2px; border-radius: 1px; }
+/* A phone's look: tall, the player and the bottom bar floating at the foot. */
+.lk-thumb.ph { width: 34px; height: 56px; position: relative; border-radius: 6px; }
+.lk-thumb.ph .m { position: absolute; inset: 4px 4px auto; padding: 0; }
+.lk-thumb.ph .pd { position: absolute; left: 3px; right: 3px; bottom: 11px; height: 6px; border-radius: 3px; display: flex; align-items: center; justify-content: center; }
+.lk-thumb.ph .pd s { width: 40%; height: 1.5px; }
+.lk-thumb.ph .nb { position: absolute; left: 5px; right: 5px; bottom: 3px; height: 6px; border-radius: 3px; }
 /* What can be taken hold of on the page. */
 .dk-part { flex: none; display: flex; align-items: center; gap: 6px; min-height: 36px; margin-bottom: 8px; padding: 0 4px 0 8px; border-radius: 10px; background: var(--blue); color: var(--on-blue, #fff); cursor: grab; touch-action: none; }
 .dk-part b { flex: 1; font-size: 13.5px; font-weight: 600; }

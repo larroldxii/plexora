@@ -54,8 +54,8 @@ const stub = `
 // Pages that open without an album, artist, playlist or device to show.
 const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings',
   ...['playback', 'songs', 'remote', 'spotify', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
-  ...['colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'stats', 'recap', 'eq'];
-const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices', 'customize:layout'];
+  ...['layout', 'colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'stats', 'recap', 'eq'];
+const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 for (const name of ['desktop', 'wide', 'phone']) {

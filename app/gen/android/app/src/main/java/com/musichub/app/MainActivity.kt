@@ -21,6 +21,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
 
@@ -77,6 +78,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(LocalNetwork(this), "PlexHubLan")
     webView.addJavascriptInterface(Share(this), "PlexHubShare")
     webView.addJavascriptInterface(Net(this), "PlexHubNet")
+    webView.addJavascriptInterface(Look(this), "PlexHubLook")
     // The page keeps its controls clear of the status and navigation bars and a camera cutout
     // itself, from their sizes (SystemBars), and draws its own colours under them. The view is
     // padded only for the keyboard, which covers the bottom bar.
@@ -193,6 +195,23 @@ class Share(private val activity: MainActivity) {
         activity.startActivity(Intent.createChooser(send, null))
       } catch (e: Exception) {
         // No app takes it: nothing to do.
+      }
+    }
+  }
+}
+
+/**
+ * The status and navigation bars' icons (the clock, battery, gesture line): dark over a light page
+ * (a background of the user's own), light otherwise (as the app starts). The page says which
+ * (window.PlexHubLook.icons, from ui/js/01-base.js statusIcons).
+ */
+class Look(private val activity: MainActivity) {
+  @JavascriptInterface
+  fun icons(dark: Boolean) {
+    activity.runOnUiThread {
+      WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+        isAppearanceLightStatusBars = dark
+        isAppearanceLightNavigationBars = dark
       }
     }
   }

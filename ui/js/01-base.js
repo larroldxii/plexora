@@ -96,12 +96,12 @@ const CUSTOM_DEFAULTS = {
     on: true, side: 'left', panel: 'right', player: 'bottom', bar: 'art', sideW: 264, panelW: 360,
     nav: ['home', 'search', 'library', 'albums', 'artists', 'tracks', 'downloads', 'playlists', 'devices', 'import', 'cleanup', 'friends', 'stats', 'plex', 'customize', 'settings'],
   },
-  // Colours of your own for parts of the window (Windows; DESK_PARTS): part -> #rrggbb. What isn't
-  // here keeps the background's own shades.
+  // Colours of your own for parts of the window (DESK_PARTS): part -> #rrggbb. What isn't here keeps
+  // the background's own shades.
   colors: {},
 };
 const DESK_W = { side: [200, 420], panel: [280, 560] }; // how narrow and wide the menu and panel go
-const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'card', 'text'];
+const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'bar', 'card', 'text']; // (bar: the bottom bar)
 const CUSTOM_CHOICES = { base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
 function savedCustom() {
@@ -255,7 +255,7 @@ function deskFrame() {
 function applyColors(bgNow) {
   const r = document.documentElement;
   const black = deskOn() && CUSTOM.desk.bar === 'black'; // the wide layout's player bar
-  const own = IS_ANDROID ? {} : { ...CUSTOM.colors, ...(black ? { dock: '#000000' } : {}) };
+  const own = { ...CUSTOM.colors, ...(black ? { dock: '#000000' } : {}) };
   r.classList.toggle('dk-black', black);
   const put = (el, vars) => { for (const k of SHADE_KEYS) { if (vars) el.style.setProperty(k, vars[k]); else el.style.removeProperty(k); } };
   const bg = own.bg || bgNow;
@@ -275,15 +275,37 @@ function applyColors(bgNow) {
       r.style.setProperty('--menu', `${mixHex(up, sh['--text'], 0.03)}f7`);
     }
   } else for (const k of ['--text', '--text-2', '--text-3', '--text-hi', '--on-text', '--track']) r.style.removeProperty(k);
-  // The menu, the panel and the player bar, each with the words and buttons that suit its colour.
-  for (const [part, el, name] of [['side', '.side', '--side'], ['panel', '#now', '--now'], ['dock', '#dock', '--dock']].map(([p, sel, n]) => [p, document.querySelector(sel), n])) {
+  // The menu, the panel, the player bar and the bottom bar, each with the words and buttons that suit its colour.
+  for (const [part, el, name] of [['side', '.side', '--side'], ['panel', '#now', '--now'], ['dock', '#dock', '--dock'], ['bar', '#navbar', '--navbar']].map(([p, sel, n]) => [p, document.querySelector(sel), n])) {
     put(el, own[part] ? shadesOn(own[part], own.text, own.card) : null);
     if (own[part]) el.style.setProperty(name, own[part]); else el.style.removeProperty(name);
     r.classList.toggle(`own-${part}`, !!own[part]);
   }
   r.classList.toggle('own-bg', !!own.bg);
   r.classList.toggle('light', readsOn(bg) !== '#f5f5f7');
+  statusIcons();
 }
+/* Android's status bar and navigation bar: their clock, icons and gesture line dark over a light
+   page, light over a dark one. What's under them: the full-screen player and the pages coloured by a
+   cover are dark; the menu when it's open has its own colour; otherwise the background. */
+const ICONS_AT = { dark: false, queued: false };
+function statusIcons() {
+  if (!window.PlexHubLook || ICONS_AT.queued) return;
+  ICONS_AT.queued = true;
+  requestAnimationFrame(() => {
+    ICONS_AT.queued = false;
+    const b = document.body;
+    const own = CUSTOM.colors;
+    const bg = own.bg || cssHex(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
+    const under = document.getElementById('np') || b.classList.contains('ar-on') ? '#000000' : b.classList.contains('nav-open') ? own.side || bg : bg;
+    const dark = readsOn(under) !== '#f5f5f7';
+    if (dark === ICONS_AT.dark) return;
+    ICONS_AT.dark = dark;
+    try { window.PlexHubLook.icons(dark); } catch { /* an older app */ }
+  });
+}
+// Pages, the menu and the full-screen player coming and going.
+if (window.PlexHubLook) new MutationObserver(statusIcons).observe(document.body, { attributes: true, attributeFilter: ['class'], childList: true });
 // The background's shades, as set (`c.base`) and in the accent's colour when it's Tinted:
 function baseShades(c) {
   const [h, s] = hexHsl(c.accent);

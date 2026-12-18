@@ -337,7 +337,9 @@ function dkDraw() {
 }
 
 /* ---------- colours ---------- */
-const DK_COLORS = [['bg', 'Background', '--bg'], ['side', 'Menu', '--side'], ['panel', 'Playing panel', '--side'], ['dock', 'Player bar', '--dock'], ['card', 'Cards and buttons', '--surface'], ['text', 'Text', '--text'], ['accent', 'Accent', '--blue']];
+const DK_COLORS = [['bg', 'Background', '--bg'], ['side', 'Menu', '--side'], ['panel', 'Playing panel', '--side'], ['dock', 'Player bar', '--dock'], ['bar', 'Bottom bar', '--surface-2'], ['card', 'Cards and buttons', '--surface'], ['text', 'Text', '--text'], ['accent', 'Accent', '--blue']];
+// The parts there are here: the panel is the wide layout's (Windows), the bottom bar is there when it's in use.
+const dkParts = () => DK_COLORS.filter(([p]) => (p !== 'panel' || !IS_ANDROID) && (p !== 'bar' || CUSTOM.navStyle === 'bar' || !!CUSTOM.colors.bar));
 const dkBlack = (part) => part === 'dock' && CUSTOM.desk.bar === 'black';
 const dkOwn = (part) => (part === 'accent' ? CUSTOM.accent !== CUSTOM_DEFAULTS.accent : dkBlack(part) || !!CUSTOM.colors[part]);
 function dkColor(part) {
@@ -347,8 +349,8 @@ function dkColor(part) {
 }
 function dkColorsHtml() {
   const { text } = CUSTOM.colors;
-  const faint = text ? DK_COLORS.filter(([p]) => ['bg', 'side', 'panel', 'dock'].includes(p) && hexContrast(text, dkColor(p)) < TEXT_MIN).map(([, l]) => l.toLowerCase()) : [];
-  return `<div class="dk-cols">${DK_COLORS.map(([part, label]) => {
+  const faint = text ? dkParts().filter(([p]) => ['bg', 'side', 'panel', 'dock', 'bar'].includes(p) && hexContrast(text, dkColor(p)) < TEXT_MIN).map(([, l]) => l.toLowerCase()) : [];
+  return `<div class="dk-cols">${dkParts().map(([part, label]) => {
     const v = dkColor(part);
     const own = dkOwn(part);
     return `<div class="dk-col ${own ? 'own' : ''}"><input type="color" data-dkcolor="${part}" value="${v}" aria-label="${label}"><span>${label}</span>
@@ -409,6 +411,11 @@ function lookThumb(custom) {
   const side = (p, w) => `<i style="flex:0 0 ${w}px;background:${part(p)}"></i>`;
   const row = `${c.desk.side === 'left' ? side('side', 13) : ''}${c.desk.panel === 'left' ? side('panel', 15) : ''}<i class="m"><s style="background:${text};width:40%"></s><s style="background:${card}"></s><s style="background:${card}"></s></i>${c.desk.panel === 'right' ? side('panel', 15) : ''}${c.desk.side === 'right' ? side('side', 13) : ''}`;
   const dock = `<i class="d" style="background:${part('dock')}"><s style="background:${c.accent}"></s></i>`;
+  // A phone: the page, the player above the bottom bar (or the sidebar's menu).
+  if (IS_ANDROID) {
+    const bar = c.navStyle === 'bar' ? `<i class="nb" style="background:${c.colors.bar || mixHex(bg, text, 0.12)}"></i>` : '';
+    return `<span class="lk-thumb ph" style="background:${bg}" aria-hidden="true"><i class="m"><s style="background:${text};width:45%"></s><s style="background:${card}"></s><s style="background:${card}"></s></i><i class="pd" style="background:${c.colors.dock || mixHex(bg, text, 0.05)}"><s style="background:${c.accent}"></s></i>${bar}</span>`;
+  }
   return `<span class="lk-thumb" style="background:${bg}" aria-hidden="true">${c.desk.player === 'top' ? dock : ''}<i class="r">${row}</i>${c.desk.player === 'top' ? '' : dock}</span>`;
 }
 function dkLooksHtml() {
@@ -505,6 +512,7 @@ function dkClick(e) {
 // Customize › Layout and saved looks.
 function dkCustomizeHtml(grp) {
   const wide = DESK_MQ.matches;
+  if (IS_ANDROID) return grp('Saved looks', 'Keep how everything looks now under a name, and switch between them.', dkLooksHtml());
   return `
     ${grp('Wide layout', 'For a wide window on this PC: the menu with your playlists down the side, the song playing and what\'s next in a panel, and the page across everything between.', `
       <div class="prow"><span class="k">Wide windows</span><div><label class="check"><input type="checkbox" id="dkUse" ${CUSTOM.desk.on ? 'checked' : ''}> Use the wide layout</label>

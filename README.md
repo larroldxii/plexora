@@ -31,6 +31,7 @@ Both apps share the same engine, pages and player. A phone can't open the NAS sh
 | Playback: gapless, sweet fades, Guest DJ, queue, history, ratings, related songs | ✓ | ✓ with lock-screen, notification and headset controls, and it keeps playing with the screen off |
 | Lyrics in the full-screen player, lit line by line when they're synced | ✓ (also from the songs' tags) | ✓ |
 | Customize: accent colour, background, the full-screen player's buttons and tabs, Home, the menu, cover size, start page | ✓ | ✓ |
+| Colours of your own for each part (background, menu, player, bottom bar, cards, text, accent) and saved looks | ✓ | ✓ |
 | Wide layout: the menu with your playlists, the page, and a panel with the song playing and what's next, all movable, in colours of your own, saved as looks | ✓ | |
 | Plex playlists: play, reorder, rename, new from albums | ✓ (and change covers) | ✓ |
 | Copy playlists to Spotify | ✓ (and save as CSV) | ✓ |
