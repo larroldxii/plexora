@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::player::EmitFn;
 use crate::plex::{s, xml_attr, PlexPlayQueue, PRODUCT};
-use crate::{Core, VERSION};
+use crate::{version, Core};
 
 /// A Plex player on the account, as the cast list shows it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -144,7 +144,7 @@ impl Core {
             .header("Accept", "application/json")
             .header("X-Plex-Client-Identifier", &st.plex.client_id)
             .header("X-Plex-Product", PRODUCT)
-            .header("X-Plex-Version", VERSION)
+            .header("X-Plex-Version", version())
             .header("X-Plex-Token", &st.plex.token);
         let resp = rb.send().context("Couldn't reach plex.tv. Is this device online?")?;
         match resp.status().as_u16() {
@@ -220,7 +220,7 @@ impl Cast {
             .header("X-Plex-Target-Client-Identifier", &player.id)
             .header("X-Plex-Token", &st.plex.token)
             .header("X-Plex-Product", PRODUCT)
-            .header("X-Plex-Version", VERSION)
+            .header("X-Plex-Version", version())
             .header("X-Plex-Device-Name", crate::plex::name_header(&self.core.device_name()))
             .header("X-Plex-Platform", std::env::consts::OS)
             .header("Accept", "application/xml")

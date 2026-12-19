@@ -1,7 +1,7 @@
 //! MusicBrainz release search + "apply this release to these files", with Cover Art Archive covers.
 
 use crate::tags::{self, TagEdit};
-use crate::{art, util, Core, VERSION};
+use crate::{art, util, version, Core};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
@@ -56,9 +56,9 @@ impl Core {
         }
         let contact = self.settings().mb_contact;
         let ua = if contact.trim().is_empty() {
-            format!("Plexora/{VERSION}")
+            format!("Plexora/{}", version())
         } else {
-            format!("Plexora/{VERSION} ( {} )", contact.trim())
+            format!("Plexora/{} ( {} )", version(), contact.trim())
         };
         for attempt in 0..3 {
             let resp = self

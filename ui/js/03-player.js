@@ -941,7 +941,10 @@ listen('remote', (e) => {
       break;
     }
     case 'play': if (P.audio.paused) togglePlay(); break;
-    case 'pause': case 'stop': if (!P.audio.paused) P.audio.pause(); break;
+    case 'pause': case 'stop':
+      if (!P.audio.paused) P.audio.pause();
+      if (m.message) toast(m.message, 'warn', 12000); // stopped from the Plex server's Dashboard (core/src/nowplaying.rs)
+      break;
     case 'skipNext': nextTrack(false); break;
     case 'skipPrevious': prevTrack(); break;
     case 'stepForward': P.audio.currentTime = Math.min(trackDuration() || Infinity, P.audio.currentTime + 30); break;

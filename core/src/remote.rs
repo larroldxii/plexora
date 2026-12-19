@@ -407,7 +407,7 @@ impl Remote {
         };
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer><Player title=\"{name}\" protocol=\"plex\" protocolVersion=\"1\" protocolCapabilities=\"timeline,playback,playqueues\" machineIdentifier=\"{pid}\" product=\"Plexora\" platform=\"Windows\" platformVersion=\"\" deviceClass=\"pc\" state=\"{state}\" address=\"{ip}\" port=\"{port}\" version=\"{}\" provides=\"client,player,pubsub-player\"><Connection protocol=\"http\" address=\"{ip}\" port=\"{port}\" uri=\"http://{ip}:{port}\" local=\"1\"/></Player></MediaContainer>",
-            crate::VERSION,
+            crate::version(),
             name = xml_esc(&self.core.device_name())
         )
     }

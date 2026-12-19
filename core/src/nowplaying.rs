@@ -4,15 +4,20 @@
 //! Plex players report "timelines" to the server: `/:/timeline` with the song, its position and
 //! the state, when anything changes and every few seconds while playing. When the song changes
 //! or playback stops, the last song gets a final "stopped" report so the server ends its session.
+//!
+//! The server links the report to the song's stream by the client id in the stream's address
+//! (plex.rs, to_track). That gives the session an id, so it can be stopped from the Dashboard
+//! (⋯ › Stop playback): the server cuts the stream and answers the next report with
+//! terminationText, the reason given there. Plexora then pauses and shows it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::player::Player;
+use crate::player::{EmitFn, Player};
 use crate::Core;
 
 /// How often to report while nothing changes.
-const PLAYING_EVERY: Duration = Duration::from_secs(10);
+const PLAYING_EVERY: Duration = Duration::from_secs(5);
 const PAUSED_EVERY: Duration = Duration::from_secs(30);
 
 /// Plex's name for a player state; None when nothing is playing.
@@ -34,7 +39,8 @@ struct Report {
 }
 
 impl Core {
-    fn send_timeline(&self, r: &Report) {
+    /// Sends a report. Some(reason) when the server says this playback was stopped from its Dashboard.
+    fn send_timeline(&self, r: &Report) -> Option<String> {
         let q = [
             ("ratingKey", r.key.clone()),
             ("key", format!("/library/metadata/{}", r.key)),
@@ -43,19 +49,28 @@ impl Core {
             ("duration", r.dur_ms.to_string()),
             ("hasMDE", "1".to_string()),
         ];
-        if let Err(e) = self.plex_get("/:/timeline", &q) {
-            crate::log::add("plex", &format!("Now Playing report failed: {e:#}"));
+        match self.plex_get("/:/timeline", &q) {
+            Ok(v) => {
+                let mc = &v["MediaContainer"];
+                let text = mc["terminationText"].as_str().unwrap_or("").trim().to_string();
+                (!text.is_empty() || !mc["terminationCode"].is_null()).then(|| if text.is_empty() { "Your Plex server stopped this playback.".to_string() } else { text })
+            }
+            Err(e) => {
+                crate::log::add("plex", &format!("Now Playing report failed: {e:#}"));
+                None
+            }
         }
     }
 }
 
 /// Watches the player and reports to the Plex server, for as long as the app runs.
-pub fn start(core: Arc<Core>, player: Arc<Player>) {
+pub fn start(core: Arc<Core>, player: Arc<Player>, emit: EmitFn) {
     let _ = std::thread::Builder::new().name("plex-nowplaying".into()).spawn(move || {
         // The last report sent, and the latest seen (whose position ends the session).
         let mut sent: Option<Report> = None;
         let mut seen: Option<Report> = None;
         let mut sent_at = Instant::now();
+        let mut stopped_key = String::new();
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let s = player.status();
@@ -68,12 +83,19 @@ pub fn start(core: Arc<Core>, player: Arc<Player>) {
                 }),
                 _ => None,
             };
+            // After a stop from the Dashboard, stay quiet until another song plays (or it's played again).
+            if !stopped_key.is_empty() {
+                if now.as_ref().is_some_and(|n| n.key == stopped_key && n.state != "playing") {
+                    continue;
+                }
+                stopped_key.clear();
+            }
             // Stopped, or on to another song: end the last one's session.
             if let Some(prev) = &sent {
                 if now.as_ref().map_or(true, |n| n.key != prev.key) {
                     let mut end = seen.clone().filter(|r| r.key == prev.key).unwrap_or_else(|| prev.clone());
                     end.state = "stopped";
-                    core.send_timeline(&end);
+                    let _ = core.send_timeline(&end);
                     sent = None;
                 }
             }
@@ -89,7 +111,20 @@ pub fn start(core: Arc<Core>, player: Arc<Player>) {
                     }
                 };
                 if due {
-                    core.send_timeline(n);
+                    if let Some(why) = core.send_timeline(n) {
+                        // Stopped from the server's Dashboard: pause here too and say why.
+                        crate::log::add("plex", &format!("Stopped from the Plex Dashboard: {why}"));
+                        player.pause();
+                        emit("remote", serde_json::json!({ "cmd": "stop", "message": why }));
+                        let mut end = n.clone();
+                        end.state = "stopped";
+                        let _ = core.send_timeline(&end);
+                        sent = None;
+                        seen = None;
+                        // Until this song changes, don't report it again (it would start a new session).
+                        stopped_key = n.key.clone();
+                        continue;
+                    }
                     sent = Some(n.clone());
                     sent_at = Instant::now();
                 }

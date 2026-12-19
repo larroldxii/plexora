@@ -1140,6 +1140,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             #[cfg(target_os = "android")]
             android::init(app.handle());
+            mh::set_version(APP_VERSION);
             let core = Arc::new(Core::open(dir)?);
             // A crash is written to the log (Settings → Diagnostics) before the usual report.
             let default_hook = std::panic::take_hook();
@@ -1155,7 +1156,7 @@ pub fn run() {
                 Arc::new(emitter(app.handle())),
             ));
             // What's playing shows in the Plex server's Dashboard.
-            mh::nowplaying::start(core.clone(), player.clone());
+            mh::nowplaying::start(core.clone(), player.clone(), Arc::new(emitter(app.handle())));
             let remote = Remote::new(core.clone(), player.clone(), Arc::new(emitter(app.handle())));
             if remote.linked() {
                 let r = remote.clone();

@@ -2,7 +2,7 @@
 
 use crate::library::norm_id;
 use crate::settings::Settings;
-use crate::{pathfmt, util, Core, VERSION};
+use crate::{pathfmt, util, version, Core};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
@@ -363,7 +363,7 @@ impl Core {
             .header("Accept", "application/json")
             .header("X-Plex-Client-Identifier", client_id)
             .header("X-Plex-Product", PRODUCT)
-            .header("X-Plex-Version", VERSION)
+            .header("X-Plex-Version", version())
             .header("X-Plex-Platform", std::env::consts::OS)
             .header("X-Plex-Device-Name", name_header(&self.device_name()));
         if token.is_empty() {
@@ -1227,7 +1227,13 @@ impl Core {
             stream_url: if part_key.is_empty() {
                 String::new()
             } else {
-                url_with(&ctx.base, &part_key, &[("X-Plex-Token", ctx.token.clone())])
+                // The client id ties the stream to Plexora's Now Playing reports (nowplaying.rs),
+                // so the server's Dashboard can stop it. (The token stays last: offline.rs swaps it.)
+                url_with(
+                    &ctx.base,
+                    &part_key,
+                    &[("X-Plex-Client-Identifier", ctx.client_id.clone()), ("X-Plex-Product", PRODUCT.into()), ("X-Plex-Token", ctx.token.clone())],
+                )
             },
             transcode_url: url_with(
                 &ctx.base,
@@ -1326,7 +1332,7 @@ impl Core {
             .header("Accept", "application/json")
             .header("X-Plex-Client-Identifier", pcid)
             .header("X-Plex-Product", PRODUCT)
-            .header("X-Plex-Version", VERSION)
+            .header("X-Plex-Version", version())
             .header("X-Plex-Platform", "Windows")
             .header("X-Plex-Device", "Windows")
             .header("X-Plex-Device-Name", name_header(&self.device_name()))

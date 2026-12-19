@@ -46,7 +46,18 @@ use std::time::{Duration, Instant};
 
 pub use settings::Settings;
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+static APP_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Set once at start-up by the app, before Core::open: its own version (this crate's is not the
+/// app's). Sent to Plex (shown in the server's Dashboard), and in the user agent.
+pub fn set_version(v: &str) {
+    let _ = APP_VERSION.set(v.to_string());
+}
+
+/// The app's version (this crate's own until the app sets it).
+pub fn version() -> &'static str {
+    APP_VERSION.get().map(String::as_str).unwrap_or(env!("CARGO_PKG_VERSION"))
+}
 
 /// Event sink: (event name, JSON payload). The app forwards these to the UI.
 pub type Emit = dyn Fn(&str, serde_json::Value) + Send + Sync;
@@ -121,7 +132,7 @@ impl Core {
         log::set_secrets(s.sign_ins());
         let lib = library::Library::load(&data_dir.join("library.json"));
         let http = reqwest::blocking::Client::builder()
-            .user_agent(format!("Plexora/{VERSION}"))
+            .user_agent(format!("Plexora/{}", version()))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
             .build()?;
