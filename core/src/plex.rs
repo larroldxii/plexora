@@ -376,16 +376,21 @@ impl Core {
     /// A request to the Plex server. When the server can't be reached at its saved address, Plexora
     /// looks for it at its current one (plex_find_server) and asks again there.
     pub(crate) fn plex_call(&self, method: Method, path: &str, query: &[(&str, String)]) -> Result<Value> {
-        match self.plex_call_once(method.clone(), path, query) {
+        self.plex_call_as(method, path, query, None)
+    }
+
+    /// The same, sent as another of Plexora's devices (`as_client`) instead of the usual one.
+    pub(crate) fn plex_call_as(&self, method: Method, path: &str, query: &[(&str, String)], as_client: Option<&str>) -> Result<Value> {
+        match self.plex_call_once(method.clone(), path, query, as_client) {
             Err(e) if unreachable(&e) => match self.plex_find_server() {
-                Ok(_) => self.plex_call_once(method, path, query),
+                Ok(_) => self.plex_call_once(method, path, query, as_client),
                 Err(_) => Err(e),
             },
             r => r,
         }
     }
 
-    fn plex_call_once(&self, method: Method, path: &str, query: &[(&str, String)]) -> Result<Value> {
+    fn plex_call_once(&self, method: Method, path: &str, query: &[(&str, String)], as_client: Option<&str>) -> Result<Value> {
         let st = self.settings();
         let base = st.plex.server_url.trim().trim_end_matches('/').to_string();
         if base.is_empty() || st.plex.token.is_empty() {
@@ -394,7 +399,7 @@ impl Core {
         let url = format!("{base}{path}");
         let rb = self.http.request(method, &url).query(query);
         let resp = self
-            .plex_headers(rb, st.plex_server_token(), &st.plex.client_id)
+            .plex_headers(rb, st.plex_server_token(), as_client.unwrap_or(&st.plex.client_id))
             .send()
             .with_context(|| format!("Can't reach Plex at {base}"))?;
         let status = resp.status();
@@ -1179,8 +1184,16 @@ impl Core {
         StreamCtx {
             base: st.plex.server_url.trim().trim_end_matches('/').to_string(),
             token: st.plex_server_token().to_string(),
-            client_id: st.plex.client_id.clone(),
+            client_id: self.session_client_id(),
         }
+    }
+
+    /// The device that plays here, as Plex knows it: in songs' stream addresses and the Now
+    /// Playing reports (nowplaying.rs). It's the remote-control player's id (made now if need be,
+    /// then kept), so Home Assistant and other controllers match the playing session to the player
+    /// they can control.
+    pub(crate) fn session_client_id(&self) -> String {
+        self.player_client_id().unwrap_or_else(|_| self.settings().plex.client_id)
     }
 
     pub(crate) fn library_path_set(&self) -> std::collections::HashSet<String> {
@@ -1440,10 +1453,8 @@ impl Core {
                 let _ = self.player_headers(self.http.delete(format!("https://plex.tv/devices/{id}.xml")), &token, &pcid).send();
             }
         }
-        self.update_settings(|s| {
-            s.plex.player_token.clear();
-            s.plex.player_client_id.clear();
-        })?;
+        // (The id stays: it's also the device in songs' stream addresses, see session_client_id.)
+        self.update_settings(|s| s.plex.player_token.clear())?;
         Ok(())
     }
 

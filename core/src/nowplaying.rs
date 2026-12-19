@@ -49,7 +49,8 @@ impl Core {
             ("duration", r.dur_ms.to_string()),
             ("hasMDE", "1".to_string()),
         ];
-        match self.plex_get("/:/timeline", &q) {
+        let me = self.session_client_id();
+        match self.plex_call_as(reqwest::Method::GET, "/:/timeline", &q, Some(&me)) {
             Ok(v) => {
                 let mc = &v["MediaContainer"];
                 let text = mc["terminationText"].as_str().unwrap_or("").trim().to_string();
