@@ -8,6 +8,9 @@
 //!   describes the player (/resources), reports what's playing ("timelines", polled or pushed to
 //!   subscribed controllers) and takes commands (/player/playback/...). Commands go to the UI as
 //!   "remote" events, since the UI owns the queue.
+//! - plex.tv's pubsub: a websocket held open to plex.tv. While it's open plex.tv lists the player
+//!   as present, which Home Assistant (and other controllers going by plex.tv's list) require;
+//!   and controllers that can't reach the player directly send their commands through it.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -154,6 +157,51 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     Some(Request { method, path: url.path().to_string(), query, headers, peer: stream.peer_addr().ok()?.ip() })
 }
 
+fn xml_unesc(s: &str) -> String {
+    s.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// The attributes of an XML tag's text (`<Name a="1" b="2"/>`).
+fn tag_attrs(tag: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut rest = tag;
+    while let Some(eq) = rest.find("=\"") {
+        let key = rest[..eq].rsplit(|c: char| c.is_whitespace() || c == '<').next().unwrap_or("").to_string();
+        let after = &rest[eq + 2..];
+        let Some(end) = after.find('"') else { break };
+        if !key.is_empty() {
+            out.insert(key, xml_unesc(&after[..end]));
+        }
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+/// A command plex.tv relays through pubsub, as a request to the player:
+/// `<Message command="processRemoteControlCommand"><Command path="/player/playback/pause" commandID="3" .../></Message>`.
+fn relayed_command(xml: &str) -> Option<Request> {
+    let first_end = xml.find('>')?;
+    if tag_attrs(&xml[..first_end]).get("command").map(String::as_str) != Some("processRemoteControlCommand") {
+        return None;
+    }
+    let inner = &xml[first_end + 1..];
+    let start = inner.find('<')?;
+    let end = inner[start..].find('>')? + start;
+    let mut attrs = tag_attrs(&inner[start..end]);
+    let full = attrs.remove("path")?;
+    let (path, q) = full.split_once('?').unwrap_or((&full, ""));
+    let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+    let mut query = attrs;
+    if let Ok(u) = reqwest::Url::parse(&format!("http://localhost/?{q}")) {
+        query.extend(u.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())));
+    }
+    let mut headers = HashMap::new();
+    if let Some(c) = query.get("clientIdentifier").or_else(|| query.get("X-Plex-Client-Identifier")) {
+        headers.insert("x-plex-client-identifier".to_string(), c.clone());
+    }
+    Some(Request { method: "GET".into(), path, query, headers, peer: IpAddr::from([0, 0, 0, 0]) })
+}
+
 impl Remote {
     pub fn new(core: Arc<Core>, player: Arc<Player>, emit: EmitFn) -> Arc<Remote> {
         Arc::new(Remote {
@@ -213,6 +261,8 @@ impl Remote {
         std::thread::Builder::new().name("remote-timeline".into()).spawn(move || me.timelines())?;
         let me = self.clone();
         std::thread::Builder::new().name("remote-publish".into()).spawn(move || me.publish_loop())?;
+        let me = self.clone();
+        std::thread::Builder::new().name("remote-pubsub".into()).spawn(move || me.pubsub_loop())?;
         Ok(port)
     }
 
@@ -258,38 +308,43 @@ impl Remote {
         let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let Some(req) = read_request(&mut stream) else { return };
+        let (status, body) = self.route(&req);
+        self.respond(&mut stream, status, &body);
+        if req.path == "/player/timeline/subscribe" && status.starts_with("200") {
+            self.send_timeline_to(&req.client());
+        }
+    }
+
+    /// Answers a request (or a command plex.tv relays, see pubsub): (HTTP status, body).
+    fn route(&self, req: &Request) -> (&'static str, String) {
+        const OK: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response code=\"200\" status=\"OK\"/>";
+        let ok = || ("200 OK", OK.to_string());
         if req.method == "OPTIONS" {
-            return self.respond(&mut stream, "200 OK", "");
+            return ("200 OK", String::new());
         }
         let client = req.client();
         if let (Some(c), false) = (req.q("commandID"), client.is_empty()) {
             self.lock().commands.insert(client.clone(), c.to_string());
         }
-        let ok = |me: &Self, s: &mut TcpStream| me.respond(s, "200 OK", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response code=\"200\" status=\"OK\"/>");
         match req.path.as_str() {
-            "/resources" => {
-                let body = self.resources_xml();
-                self.respond(&mut stream, "200 OK", &body)
-            }
+            "/resources" => ("200 OK", self.resources_xml()),
             "/" => {
                 let pid = self.player_id();
-                let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer machineIdentifier=\"{pid}\" version=\"1.0\"><Player title=\"{}\" machineIdentifier=\"{pid}\"/></MediaContainer>", xml_esc(&self.core.device_name()));
-                self.respond(&mut stream, "200 OK", &body)
+                ("200 OK", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><MediaContainer machineIdentifier=\"{pid}\" version=\"1.0\"><Player title=\"{}\" machineIdentifier=\"{pid}\"/></MediaContainer>", xml_esc(&self.core.device_name())))
             }
             "/player/timeline/subscribe" => {
                 let port = req.q("port").unwrap_or("");
                 if client.is_empty() || port.is_empty() {
-                    return self.respond(&mut stream, "400 Bad Request", "");
+                    return ("400 Bad Request", String::new());
                 }
                 let proto = req.q("protocol").unwrap_or("http");
                 let url = format!("{proto}://{}:{port}", req.peer);
                 self.lock().subs.insert(client.clone(), Sub { url, last: Instant::now() });
-                ok(&self, &mut stream);
-                self.send_timeline_to(&client);
+                ok()
             }
             "/player/timeline/unsubscribe" => {
                 self.lock().subs.remove(&client);
-                ok(&self, &mut stream)
+                ok()
             }
             "/player/timeline/poll" => {
                 if let Some(s) = self.lock().subs.get_mut(&client) {
@@ -305,14 +360,13 @@ impl Remote {
                     }
                 }
                 let cmd = req.q("commandID").unwrap_or("0").to_string();
-                let body = self.timeline_xml(&cmd);
-                self.respond(&mut stream, "200 OK", &body)
+                ("200 OK", self.timeline_xml(&cmd))
             }
-            "/player/playback/playMedia" => match self.play_media(&req) {
-                Ok(()) => ok(&self, &mut stream),
+            "/player/playback/playMedia" => match self.play_media(req) {
+                Ok(()) => ok(),
                 Err(e) => {
                     self.lock().error = format!("{e:#}");
-                    self.respond(&mut stream, "500 Internal Server Error", "")
+                    ("500 Internal Server Error", String::new())
                 }
             },
             "/player/playback/createPlayQueue" => {
@@ -321,11 +375,11 @@ impl Remote {
                 match self.core.plex_create_play_queue(&uri, shuffle) {
                     Ok(pq) => {
                         self.emit_play(&pq, pq.selected, 0.0, shuffle, None);
-                        ok(&self, &mut stream)
+                        ok()
                     }
                     Err(e) => {
                         self.lock().error = format!("{e:#}");
-                        self.respond(&mut stream, "500 Internal Server Error", "")
+                        ("500 Internal Server Error", String::new())
                     }
                 }
             }
@@ -334,9 +388,9 @@ impl Remote {
                 match self.core.plex_play_queue(&id) {
                     Ok(pq) => {
                         (self.emit)("remote", json!({ "cmd": "queue", "queue": { "id": pq.id, "version": pq.version }, "tracks": pq.tracks }));
-                        ok(&self, &mut stream)
+                        ok()
                     }
-                    Err(_) => self.respond(&mut stream, "404 Not Found", ""),
+                    Err(_) => ("404 Not Found", String::new()),
                 }
             }
             p if p.starts_with("/player/playback/") => {
@@ -348,12 +402,12 @@ impl Remote {
                     }
                 }
                 (self.emit)("remote", v);
-                ok(&self, &mut stream);
                 self.cv.notify_all();
+                ok()
             }
             // Navigation and mirroring are for TV apps; accept and ignore.
-            p if p.starts_with("/player/") => ok(&self, &mut stream),
-            _ => self.respond(&mut stream, "404 Not Found", ""),
+            p if p.starts_with("/player/") => ok(),
+            _ => ("404 Not Found", String::new()),
         }
     }
 
@@ -533,6 +587,79 @@ impl Remote {
         }
     }
 
+    /// Holds the pubsub websocket to plex.tv open while the player is on (see the top of this
+    /// file), reconnecting after a drop, and runs the commands that come through it.
+    fn pubsub_loop(self: Arc<Self>) {
+        let mut wait = 5u64;
+        let mut user_id = String::new();
+        while !self.stop.load(Ordering::SeqCst) {
+            let st = self.core.settings();
+            let (pid, token) = (st.plex.player_client_id.clone(), st.plex.player_token.clone());
+            if pid.is_empty() || token.is_empty() {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            if user_id.is_empty() {
+                user_id = self.core.plex_account_id(&token).unwrap_or_default();
+            }
+            let res = if user_id.is_empty() { Err(anyhow::anyhow!("couldn't read the Plex account")) } else { self.pubsub_session(&user_id, &pid, &token) };
+            if let Err(e) = res {
+                crate::log::add("remote", &format!("plex.tv connection (pubsub) dropped: {e:#}"));
+            } else {
+                wait = 5;
+            }
+            // Again after a pause, longer each time it fails (up to two minutes).
+            for _ in 0..wait {
+                if self.stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            wait = (wait * 2).min(120);
+        }
+    }
+
+    /// One pubsub connection, until it drops or the player is turned off. Ok when it was up for a
+    /// while (so the next try comes soon).
+    fn pubsub_session(&self, user_id: &str, pid: &str, token: &str) -> Result<()> {
+        let url = format!("wss://pubsub.plex.tv/sub/websockets/{user_id}/{pid}?X-Plex-Token={token}");
+        let (mut ws, _) = tungstenite::connect(url.as_str()).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let tcp = match ws.get_mut() {
+            tungstenite::stream::MaybeTlsStream::Rustls(s) => s.get_mut(),
+            tungstenite::stream::MaybeTlsStream::Plain(s) => s,
+            _ => anyhow::bail!("unexpected connection type"),
+        };
+        tcp.set_read_timeout(Some(Duration::from_secs(1)))?;
+        let since = Instant::now();
+        let mut pinged = Instant::now();
+        loop {
+            let st = self.core.settings();
+            if self.stop.load(Ordering::SeqCst) || st.plex.player_token != token || st.plex.player_client_id != pid {
+                let _ = ws.close(None);
+                return Ok(());
+            }
+            if pinged.elapsed() > Duration::from_secs(30) {
+                ws.send(tungstenite::Message::Ping(Vec::new().into())).map_err(|e| anyhow::anyhow!("{e}"))?;
+                pinged = Instant::now();
+            }
+            match ws.read() {
+                Ok(tungstenite::Message::Text(t)) => {
+                    if let Some(req) = relayed_command(t.as_str()) {
+                        let _ = self.route(&req);
+                    }
+                }
+                Ok(tungstenite::Message::Close(_)) => {
+                    return if since.elapsed() > Duration::from_secs(60) { Ok(()) } else { Err(anyhow::anyhow!("closed by plex.tv")) };
+                }
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(e) => {
+                    return if since.elapsed() > Duration::from_secs(60) { Ok(()) } else { Err(anyhow::anyhow!("{e}")) };
+                }
+            }
+        }
+    }
+
     /// Keeps plex.tv up to date with where the player answers.
     fn publish_loop(self: Arc<Self>) {
         loop {
@@ -578,5 +705,24 @@ impl Remote {
                 std::thread::sleep(Duration::from_secs(1));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod pubsub_tests {
+    use super::*;
+
+    #[test]
+    fn reads_commands_relayed_by_plex_tv() {
+        let r = relayed_command(r#"<Message command="processRemoteControlCommand"><Command path="/player/playback/seekTo" offset="61000" commandID="7" clientIdentifier="ha-1"/></Message>"#).unwrap();
+        assert_eq!(r.path, "/player/playback/seekTo");
+        assert_eq!(r.q("offset"), Some("61000"));
+        assert_eq!(r.client(), "ha-1");
+        // The query can also come in the path.
+        let r = relayed_command(r#"<Message command="processRemoteControlCommand"><C path="player/playback/playMedia?key=%2Flibrary%2Fmetadata%2F5&amp;offset=0"/></Message>"#).unwrap();
+        assert_eq!(r.path, "/player/playback/playMedia");
+        assert_eq!(r.q("key"), Some("/library/metadata/5"));
+        assert!(relayed_command(r#"<Message command="somethingElse"><C path="/x"/></Message>"#).is_none());
+        assert!(relayed_command("").is_none());
     }
 }

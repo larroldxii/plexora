@@ -13,6 +13,8 @@ lofty = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 walkdir = "2"
+# The pubsub connection to plex.tv that keeps the remote-control player present (pubsub.rs).
+tungstenite = { version = "0.24", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 rayon = "1"
 sha1_smol = "1"
 base64 = "0.22"

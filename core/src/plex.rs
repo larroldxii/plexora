@@ -527,6 +527,18 @@ impl Core {
         Ok(PlexAccount::from_user(&v))
     }
 
+    /// The Plex account's number (pubsub addresses use it), read with the player's sign-in.
+    pub(crate) fn plex_account_id(&self, player_token: &str) -> Result<String> {
+        let pcid = self.settings().plex.player_client_id;
+        let rb = self.http.get("https://plex.tv/api/v2/user").timeout(Duration::from_secs(12));
+        let v: Value = self.player_headers(rb, player_token, &pcid).send()?.error_for_status()?.json()?;
+        let id = v["id"].as_u64().map(|n| n.to_string()).unwrap_or_default();
+        if id.is_empty() {
+            bail!("plex.tv gave no account number");
+        }
+        Ok(id)
+    }
+
     /// Poll the PIN; when the user has approved it, the token is saved and true is returned.
     pub fn plex_pin_check(&self, id: u64) -> Result<bool> {
         let st = self.settings();
