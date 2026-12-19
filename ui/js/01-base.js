@@ -275,6 +275,12 @@ function applyColors(bgNow) {
   const r = document.documentElement;
   const black = deskOn() && CUSTOM.desk.bar === 'black'; // the wide layout's player bar
   const own = { ...CUSTOM.colors, ...(black ? { dock: '#000000' } : {}) };
+  // Bar colour (Customize › Navigation) on: the cover's colour, not a colour of your own, on the bars
+  // it covers (the wide layout's player bar has its own choice, in Edit layout).
+  if (!deskOn() && CUSTOM.glassTint !== 'off') {
+    delete own.dock;
+    if (CUSTOM.glassTint === 'all') { delete own.side; delete own.bar; }
+  }
   r.classList.toggle('dk-black', black);
   const put = (el, vars) => { for (const k of SHADE_KEYS) { if (vars) el.style.setProperty(k, vars[k]); else el.style.removeProperty(k); } };
   const bg = own.bg || bgNow;

@@ -2292,9 +2292,9 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .own-bar .nb-item.on, .own-bg .nb-item.on { color: var(--text); }
 @media (hover: hover) { .own-bar .nb-item:hover, .own-bg .nb-item:hover { color: var(--text); } }
 .own-side .side { color: var(--text); }
-.own-bg.glass body:not(.ar-on) .topbar { background: color-mix(in srgb, var(--bg) 72%, transparent); }
+.own-bg.glass:not(.tint-all) body:not(.ar-on) .topbar { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 .own-bg.glass body.hb-on:not(.hb-solid) .topbar { background: none; }
-.own-bg.glass .dock, .own-bg.glass .side, .own-bg.glass .navbar { background: color-mix(in srgb, var(--dock) 78%, transparent); }
+.own-bg.glass:not(.tint-dock) .dock, .own-bg.glass:not(.tint-all) .side, .own-bg.glass:not(.tint-all) .navbar { background: color-mix(in srgb, var(--dock) 78%, transparent); }
 /* On a light background of your own, the pages that take their colours from a cover stay dark. */
 .light body.ar-on .content { --bg: #0f0f11; --surface: #18181b; --surface-2: #212125; --hover: #1c1c1f; --active: #28282c; --line: #262629; --line-2: #36363a; --text: #f5f5f7; --text-2: #a1a1a6; --text-3: #75757a; --text-hi: #fff; --on-text: #0b0b0c; --btn-hover: #2e2e33; --track: #2a2a2d; background: var(--bg); color: var(--text); }
 .tint-all.desk .nowp:not([style*="--now"]) { background: hsl(var(--gl-h) var(--gl-s) 8%); transition: background-color .8s ease; }
