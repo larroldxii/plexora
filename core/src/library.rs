@@ -736,6 +736,19 @@ impl Core {
         Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg)))
     }
 
+    /// A cover from the web (a Plex server's), as a small data URL the page can read the colours of:
+    /// a server that doesn't let the page read its pixels (no CORS for the app's origin) still
+    /// gives them to the app. Only http(s) links, and only pictures.
+    pub fn cover_sample(&self, url: &str) -> Result<String> {
+        let u = url.trim();
+        if !(u.starts_with("http://") || u.starts_with("https://")) {
+            bail!("not a web link");
+        }
+        let bytes = self.http.get(u).timeout(std::time::Duration::from_secs(15)).send()?.error_for_status()?.bytes()?;
+        let jpg = art::square_jpeg(&bytes, 32, 90)?;
+        Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg)))
+    }
+
     /// The sharpest cover we have for a library file, for the full-screen player, as a data: URL:
     /// the largest of its embedded picture and the cover images in its folder (such as a cover.jpg
     /// saved by "Find bigger covers"). Sent untouched when it's at most `max` pixels, else shrunk

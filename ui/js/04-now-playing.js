@@ -1551,20 +1551,40 @@ function npCoverColors(img) {
   return { auto, more };
 }
 // The cover's colours (null until known), read once per cover; `then` runs when they're found.
+// When the server won't let the page read a cover's pixels (Plex lets only some sites read them,
+// so on a phone the bar and the player stayed plain), the app fetches a small copy instead.
+const NP_WAIT = new Map(); // cover url -> the `then`s waiting for it (one read for them all)
 function npFound(url, then) {
   if (!url) return null;
   if (NP_TINT.has(url)) return NP_TINT.get(url);
-  const img = new Image();
-  img.crossOrigin = 'anonymous'; // Plex allows it, so the pixels can be read
-  img.onload = () => {
-    let found = { auto: NP_NEUTRAL.slice(0, 2), more: [], failed: true };
-    try { found = npCoverColors(img); } catch { /* keep the neutral colour (the pixels couldn't be read) */ }
-    NP_TINT.set(url, found);
-    if (NP_TINT.size > 300) NP_TINT.delete(NP_TINT.keys().next().value);
-    then(found);
+  if (NP_WAIT.has(url)) { NP_WAIT.get(url).push(then); return null; }
+  NP_WAIT.set(url, [then]);
+  const done = (found) => {
+    if (!found.failed) { // (a cover that couldn't be read is tried again next time)
+      NP_TINT.set(url, found);
+      if (NP_TINT.size > 300) NP_TINT.delete(NP_TINT.keys().next().value);
+    }
+    const waiting = NP_WAIT.get(url) || [];
+    NP_WAIT.delete(url);
+    for (const f of waiting) f(found);
   };
-  img.onerror = () => then(null);
-  img.src = corsUrl(url);
+  const read = (src, next) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      let found = null;
+      try { found = npCoverColors(img); } catch { /* the pixels couldn't be read */ }
+      if (found) done(found); else next();
+    };
+    img.onerror = next;
+    img.src = src;
+  };
+  const failed = () => done({ auto: NP_NEUTRAL.slice(0, 2), more: [], failed: true });
+  const viaApp = () => {
+    if (!/^https?:/i.test(url)) { failed(); return; }
+    invoke('cover_sample', { url }).then((d) => (d ? read(d, failed) : failed()), failed);
+  };
+  read(corsUrl(url), viaApp);
   return null;
 }
 function npTint(t) {

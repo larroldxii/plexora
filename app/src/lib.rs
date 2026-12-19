@@ -546,6 +546,11 @@ async fn track_art_hd(state: State<'_, AppState>, path: String) -> Res<Option<St
 }
 
 #[tauri::command]
+async fn cover_sample(state: State<'_, AppState>, url: String) -> Res<String> {
+    work(&state, move |c| c.cover_sample(&url)).await
+}
+
+#[tauri::command]
 async fn image_preview(state: State<'_, AppState>, path: String) -> Res<String> {
     work(&state, move |c| c.image_preview(&path)).await
 }
@@ -1231,6 +1236,7 @@ pub fn run() {
             album_art,
             track_art_hd,
             image_preview,
+            cover_sample,
             save_tags,
             write_folder_art,
             organize_preview,
