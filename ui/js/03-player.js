@@ -599,11 +599,7 @@ function updateProgress() {
     $(`#${id}Cur`).textContent = fmtDur(c);
     $(`#${id}Dur`).textContent = fmtDur(d);
   }
-  const t = curTrack();
-  if (t && !P.scrobbled && !CAST.on && d > 30 && c / d > 0.9) {
-    P.scrobbled = true;
-    invoke('plex_scrobble', { key: t.key }).catch(() => {});
-  }
+  // (Plays are counted by the Plex server from the Now Playing reports, core/src/nowplaying.rs.)
   if (!P.audio.paused && Date.now() - SAVED.at > 5000) savePos();
 }
 function bindSeek(el) {

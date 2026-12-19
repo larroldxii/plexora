@@ -1154,6 +1154,8 @@ pub fn run() {
                 Arc::new(move |key: &str| c2.plex_loudness(key)),
                 Arc::new(emitter(app.handle())),
             ));
+            // What's playing shows in the Plex server's Dashboard.
+            mh::nowplaying::start(core.clone(), player.clone());
             let remote = Remote::new(core.clone(), player.clone(), Arc::new(emitter(app.handle())));
             if remote.linked() {
                 let r = remote.clone();
