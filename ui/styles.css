@@ -2359,7 +2359,7 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 /* The back: a wide card as tall as the cover, over the covers beside it: the picture on the left;
    the name, the first songs and Play, Shuffle and Open on the right. */
 .flow-back { position: absolute; top: 0; left: 50%; width: min(385px, calc((100vw - 36px) / 1.14)); /* (/1.14: the middle cover, and so its back, is drawn that much bigger) */ height: 176px; transform: translateX(-50%) rotateY(180deg); backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 10px; background: linear-gradient(#27272b, #151517); border: 1px solid rgb(255 255 255 / .1); box-shadow: 0 10px 34px rgb(0 0 0 / .55); padding: 0.75em; box-sizing: border-box; display: flex; gap: 0.9em; font-size: 12px; text-align: left; cursor: default; } /* (one size, whatever size the covers are) */
-.fb-art { width: min(42%, 100%); max-height: 100%; align-self: center; aspect-ratio: 1; flex: none; border-radius: 6px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
+.fb-art { width: 33%; max-height: 100%; align-self: center; aspect-ratio: 1; flex: none; border-radius: 6px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
 .fb-art.round { border-radius: 50%; }
 .fb-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .fb-art svg.i { width: 36%; height: 36%; }
