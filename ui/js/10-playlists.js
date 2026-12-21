@@ -189,6 +189,7 @@ async function viewPlaylist(key) {
         cfg.selection.playlist_names = { ...(cfg.selection.playlist_names || {}), [key]: p.title };
       }) },
     ]),
+    ...(offline || !(S.plexPlaylists || []).some((x) => x.key === key) ? [] : ['-', { icon: 'trash', label: 'Delete playlist…', run: () => deletePlaylist(p) }]),
   ]);
   try {
     tracks = await call('plex_playlist_tracks', { key }, { quiet: !!kept });
@@ -494,6 +495,29 @@ async function changePlaylistCover(p) {
   toast('Cover updated in Plex.', 'ok');
   if (S.route === `playlist:${p.key}`) go(S.route, false);
 }
+// Deletes a playlist from Plex, once that's been confirmed (Plex can't bring it back), and what's kept
+// of it here: its download, its ♥, its pin and its place in the recent searches.
+function deletePlaylist(p) {
+  const m = modal('Delete playlist?', `<p style="margin-top:0"><b>${esc(p.title)}</b>${p.count ? ` (${plural(p.count, 'song')})` : ''} will be deleted from Plex, on all your devices. This can't be undone.</p>
+    <p class="muted" style="margin-bottom:0">The songs stay in your library.${offlineOf(p.key) ? ' Its download on this device is removed too.' : ''}</p>`,
+  '<button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="plDelGo">Delete</button>');
+  const b = $('#plDelGo', m);
+  $('.modal-foot [data-close]', m).focus();
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await call('plex_playlist_delete', { key: p.key }); } catch { b.disabled = false; return; }
+    closeModal();
+    S.plexPlaylists = (S.plexPlaylists || []).filter((x) => x.key !== p.key);
+    if (offlineOf(p.key) || OFF.busy === p.key) { await invoke('offline_remove', { key: p.key }).catch(() => {}); await loadOffline(); }
+    if (isFav('pl', p.key)) { FAVS.pl = FAVS.pl.filter((x) => x !== p.key); favSave(); }
+    if (isPinned('playlist', p.key)) { PINS.list = PINS.list.filter((x) => !(x.t === 'playlist' && x.id === p.key)); pinsSave(); }
+    RECENT.list = RECENT.list.filter((x) => !(x.k === 'playlist' && x.id === p.key));
+    recentSave();
+    histDrop(`playlist:${p.key}`);
+    if (['playlists', 'browse:downloaded'].includes(S.route)) go(S.route, false); else renderNav();
+    toast(`Deleted "${p.title}".`, 'ok');
+  };
+}
 function renamePlaylist(p) {
   const m = modal('Rename playlist', `<input type="text" id="plNewName" value="${esc(p.title)}" style="width:100%">`,
     '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="plRenGo">Rename</button>');
@@ -508,7 +532,7 @@ function renamePlaylist(p) {
     await loadPlaylists();
     renderNav();
     toast(`Renamed to "${title}".`, 'ok');
-    if (S.route === `playlist:${p.key}`) go(S.route, false);
+    if ([`playlist:${p.key}`, 'playlists'].includes(S.route)) go(S.route, false);
   };
   $('#plRenGo', m).onclick = save;
   input.onkeydown = (e) => { if (e.key === 'Enter') save(); };

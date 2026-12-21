@@ -11,6 +11,19 @@ function histSwap(route) {
   R.hist[R.idx] = route;
   R.pos[R.idx] = 0;
 }
+// A page that's gone for good (a deleted playlist): out of the history, so Back and Forward pass it by.
+// If it's the one showing, the page before it shows instead.
+function histDrop(route) {
+  const here = S.route === route;
+  const keep = R.hist.map((x, i) => i).filter((i) => R.hist[i] !== route);
+  const at = keep.filter((i) => i <= R.idx).length - 1;
+  for (const k of ['hist', 'pos', 'rail']) R[k] = keep.map((i) => R[k][i]);
+  R.idx = Math.max(0, at);
+  R.cur = here ? -1 : R.idx;
+  if (!here) return;
+  if (at >= 0) go(R.hist[R.idx], false);
+  else { R.hist = []; R.pos = []; R.rail = []; R.idx = -1; go('playlists'); }
+}
 function go(route, push = true) {
   if (routeHead(S.route) === 'settings' && routeHead(route) !== 'settings') stLeave();
   if (R.cur >= 0 && R.hist[R.cur] === S.route) R.pos[R.cur] = $('#main').scrollTop;

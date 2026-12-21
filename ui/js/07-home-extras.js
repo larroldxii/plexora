@@ -1402,6 +1402,18 @@ function viewPlaylists() {
   view().innerHTML = `${offline ? '<p class="muted" style="margin:0 0 16px">Plex can\'t be reached: these are your downloaded playlists, which play from this device.</p>' : ''}
     ${playlistCards(pls)}`;
   bindRoutes(view());
+  // Hold a playlist (or right-click it): its menu.
+  view().oncontextmenu = (e) => {
+    const key = e.target.closest('[data-pl]')?.dataset.pl;
+    const p = key && pls.find((x) => x.key === key);
+    if (!p) return;
+    e.preventDefault();
+    contextMenu(e.clientX, e.clientY, [{ head: p.title },
+      { icon: 'playlist', label: 'Open', run: () => go(`playlist:${key}`) },
+      pinItem({ t: 'playlist', id: key, name: p.title }),
+      ...(offline ? [] : [{ icon: 'edit', label: 'Rename…', run: () => renamePlaylist(p) }, '-', { icon: 'trash', label: 'Delete playlist…', run: () => deletePlaylist(p) }]),
+    ]);
+  };
 }
 // Playlist cards (Playlists, Library's Downloaded); a downloaded one has a mark on its cover.
 function playlistCards(pls, sub = (p) => `${plural(p.count, 'track')} • ${fmtLong(p.duration)}`) {

@@ -805,6 +805,11 @@ async fn plex_dj_pick(state: State<'_, AppState>, mode: String, key: String, nex
 }
 
 #[tauri::command]
+async fn plex_playlist_delete(state: State<'_, AppState>, key: String) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_delete(&key)).await
+}
+
+#[tauri::command]
 async fn plex_playlist_rename(state: State<'_, AppState>, key: String, title: String) -> Res<()> {
     work(&state, move |c| c.plex_playlist_rename(&key, &title)).await
 }
@@ -1282,6 +1287,7 @@ pub fn run() {
             track_lyrics,
             plex_dj_pick,
             plex_playlist_rename,
+            plex_playlist_delete,
             plex_playlist_summary,
             plex_playlist_cover_data,
             plex_friends,

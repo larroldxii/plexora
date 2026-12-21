@@ -1160,6 +1160,16 @@ impl Core {
         Ok(item_id)
     }
 
+    /// Deletes a playlist from Plex, for good (its songs stay in the library).
+    pub fn plex_playlist_delete(&self, key: &str) -> Result<()> {
+        // Only ever one playlist: a key that isn't one would make another address of this.
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_digit()) {
+            bail!("That isn't a Plex playlist.");
+        }
+        self.plex_call(Method::DELETE, &format!("/playlists/{key}"), &[])?;
+        Ok(())
+    }
+
     pub fn plex_playlist_rename(&self, key: &str, title: &str) -> Result<()> {
         let title = title.trim();
         if title.is_empty() {
@@ -1853,6 +1863,30 @@ mod tests {
         assert_eq!(loudness_of(&only(serde_json::json!({ "streamType": 2, "gain": -3.0 }))).unwrap().gain, Some(-3.0));
         assert!(loudness_of(&only(serde_json::json!({ "streamType": 2, "startRamp": "-50 0;", "endRamp": "-50 0;" }))).is_some());
         assert!(loudness_of(&only(serde_json::json!({ "streamType": 2, "codec": "flac" }))).is_none());
+    }
+
+    #[test]
+    fn deletes_only_the_playlist_asked_for() {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        let server = serve(move |p| {
+            log.lock().unwrap().push(p.to_string());
+            (p == "/playlists/77").then(String::new)
+        });
+        let dir = std::env::temp_dir().join(format!("plexhub-pdelete-{}", util::new_id()));
+        let core = Core::open(dir.clone()).unwrap();
+        core.update_settings(|s| {
+            s.plex.server_url = server.clone();
+            s.plex.token = "t".into();
+        })
+        .unwrap();
+        for bad in ["", "77/items", "../library", "77?x=1"] {
+            assert!(core.plex_playlist_delete(bad).is_err(), "{bad}");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        core.plex_playlist_delete("77").unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["/playlists/77"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
