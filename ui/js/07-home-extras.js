@@ -1361,11 +1361,13 @@ function flowInit(sec) {
     let back = el.querySelector('.flow-back');
     if (!back) {
       const img = el.querySelector('.flow-cover img')?.src || '';
+      const x0 = { round: el.classList.contains('round') };
       back = document.createElement('div');
       back.className = 'flow-back';
-      back.innerHTML = `<div class="fb-head">${img ? `<img src="${esc(img)}" alt="">` : ''}<div class="fb-t"><b class="ellipsis">${esc(it.name)}</b><span class="ellipsis">${esc(it.sub || '')}</span></div></div>
+      back.innerHTML = `<div class="fb-art${x0.round ? ' round' : ''}">${img ? `<img src="${esc(img)}" alt="">` : ic(it.kind === 'artist' ? 'artist' : 'album')}</div>
+        <div class="fb-main"><div class="fb-top"><div class="fb-t"><b class="ellipsis">${esc(it.name)}</b><span class="ellipsis">${esc(it.sub || '')}</span></div><button class="fb-open" data-fb="open" aria-label="${it.kind === 'artist' ? 'Go to artist' : it.kind === 'album' ? 'Open album' : 'Open playlist'}">Open</button></div>
         <ol class="fb-list"><li class="wait"></li><li class="wait"></li><li class="wait"></li></ol>
-        <div class="fb-btns"><button class="fb-play" data-fb="play">${ic('play')}Play</button><button class="fb-r" data-fb="shuffle" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button><button class="fb-r" data-fb="open" title="${it.kind === 'artist' ? 'Go to artist' : it.kind === 'album' ? 'Open album' : 'Open playlist'}" aria-label="Open">${ic(it.kind === 'artist' ? 'artist' : it.kind === 'album' ? 'album' : 'playlist')}</button></div>`;
+        <div class="fb-btns"><button class="fb-play" data-fb="play">${ic('play')}Play</button><button class="fb-r" data-fb="shuffle" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button></div></div>`;
       el.querySelector('.flow-card').append(back);
       back.onclick = (e) => {
         const b = e.target.closest('[data-fb]');

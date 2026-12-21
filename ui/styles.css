@@ -2356,24 +2356,36 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .hs:has(> .flow.has-flip) { position: relative; z-index: 30; } /* (above the sections after it: a grown card reaches over them) */
 .flow.has-flip .flow-cap { opacity: 0; transition: opacity 0.2s; }
 .flow-cover, .flow-now { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
-.flow-back { position: absolute; top: 0; left: 50%; width: max(100%, 220px); height: max(100%, 220px); transform: translateX(-50%) rotateY(180deg); backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 6px; background: linear-gradient(#27272b, #151517); border: 1px solid rgb(255 255 255 / .1); box-shadow: 0 10px 34px rgb(0 0 0 / .55); padding: 7% 7% 6%; box-sizing: border-box; display: flex; flex-direction: column; gap: 5%; font-size: clamp(12px, calc(var(--cf) * 0.056), 15px); /* (sized in px, not scaled: Android won't draw text below a minimum size) */ text-align: left; cursor: default; }
-.fb-head { display: flex; gap: 0.7em; align-items: center; min-width: 0; }
-.fb-head img { width: 2.9em; height: 2.9em; border-radius: 3px; object-fit: cover; flex: none; }
-.fb-t { min-width: 0; display: flex; flex-direction: column; }
+/* The back: a wide card as tall as the cover, over the covers beside it: the picture on the left;
+   the name, the first songs and Play, Shuffle and Open on the right. */
+.flow-back { position: absolute; top: 0; left: 50%; width: min(385px, calc((100vw - 36px) / 1.14)); /* (/1.14: the middle cover, and so its back, is drawn that much bigger) */ height: 176px; transform: translateX(-50%) rotateY(180deg); backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 10px; background: linear-gradient(#27272b, #151517); border: 1px solid rgb(255 255 255 / .1); box-shadow: 0 10px 34px rgb(0 0 0 / .55); padding: 0.75em; box-sizing: border-box; display: flex; gap: 0.9em; font-size: 12px; text-align: left; cursor: default; } /* (one size, whatever size the covers are) */
+.fb-art { width: min(42%, 100%); max-height: 100%; align-self: center; aspect-ratio: 1; flex: none; border-radius: 6px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
+.fb-art.round { border-radius: 50%; }
+.fb-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fb-art svg.i { width: 36%; height: 36%; }
+.fb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.3em; }
+.fb-top { display: flex; align-items: flex-start; gap: 0.5em; }
+.fb-t { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.fb-top .fb-open { all: unset; cursor: pointer; flex: none; margin-top: 0.35em; height: 2em; padding: 0 0.9em; border-radius: 1em; font-size: 0.95em; display: inline-flex; align-items: center; justify-content: center; background: rgb(255 255 255 / .12); color: #fff; font-weight: 700; } /* (glass, like Shuffle: only Play is white) */
+.fb-top .fb-open:active { transform: scale(0.94); }
 .fb-t b { font-size: 1.12em; font-weight: 700; }
 .fb-t span { color: var(--text-2); font-size: 0.9em; }
-.fb-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 0.15em; color: #d6d6d6; }
-.fb-list li { display: flex; gap: 0.7em; line-height: 1.75; min-width: 0; }
-.fb-list li .n { color: var(--text-3); min-width: 1.4em; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
-.fb-list li.wait { height: 1.75em; border-radius: 4px; background: rgb(255 255 255 / .06); margin: 0.1em 0; }
+.fb-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; color: #d6d6d6; }
+.fb-list li { display: flex; gap: 0.6em; line-height: 1.6; min-width: 0; }
+.fb-list li .n { color: var(--text-3); min-width: 1.3em; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+.fb-list li.wait { height: 1.4em; border-radius: 4px; background: rgb(255 255 255 / .06); margin: 0.1em 0; }
 .fb-list li.none { color: var(--text-3); }
-.fb-btns { display: flex; gap: 0.5em; align-items: center; }
-.fb-btns button { all: unset; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; height: 2.6em; border-radius: 1.3em; }
-.fb-btns svg.i { width: 1.25em; height: 1.25em; }
+.fb-btns { display: flex; gap: 0.5em; align-items: center; margin-top: auto; margin-bottom: 0.4em; }
+.fb-btns button { all: unset; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; height: 2.1em; border-radius: 1.05em; font-size: 0.95em; }
+.fb-btns svg.i { width: 1.1em; height: 1.1em; }
 .fb-btns .fb-play { flex: 1; gap: 0.4em; background: #fff; color: #000; font-weight: 700; }
 .fb-btns .fb-play svg.i path { fill: currentColor; }
-.fb-btns .fb-r { width: 2.6em; background: rgb(255 255 255 / .12); color: #fff; }
+.fb-btns .fb-r { width: 2.1em; flex: none; background: rgb(255 255 255 / .12); color: #fff; }
 .fb-btns button:active { transform: scale(0.94); }
+/* Small covers: the card is taller than Cover Flow's space, which grows to hold it (so all of it can be tapped). */
+.flow-stage { transition: height 0.35s ease; }
+.flow.has-flip .flow-stage { height: max(calc(var(--cf) * 1.45), calc(var(--cf) * 0.07 + 190px)); }
+.flow.nocap.has-flip .flow-stage { height: max(calc(var(--cf) * 1.22), calc(var(--cf) * 0.07 + 190px)); }
 @media (prefers-reduced-motion: reduce) { .flow-card { transition-duration: 0.01s; } }
 .flow-cover img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .flow-cover .ph svg.i { width: 30%; height: 30%; }
