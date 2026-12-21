@@ -577,7 +577,7 @@ const HOME_SECTIONS = {
   favorites: { icon: 'heart', name: 'Favourite playlists', kind: 'playlist' },
   pinned: { icon: 'pin', name: 'Pinned', long: 'Pinned (albums, artists, playlists, genres…)', kind: 'pin' },
   live: { icon: 'levels', name: 'Friends listening now', kind: 'friend', all: 'friends' },
-  recent: { icon: 'album', name: 'Recently added', kind: 'album', all: RECENT_ROUTE },
+  recent: { icon: 'clock', name: 'Recently added', long: 'Recently added songs', kind: 'song', all: RECENT_ROUTE },
   played: { icon: 'history', name: 'Recently played', kind: 'song' },
   playlists: { icon: 'playlist', name: 'Playlists', kind: 'playlist', all: 'playlists' },
   favArtists: { icon: 'artist', name: 'Favourite artists', kind: 'artist' },
@@ -806,7 +806,7 @@ function hsQuick(n) {
 // What each section shows (n at most). null: still loading.
 const HS_DATA = {
   favorites: () => { const all = S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists; return FAVS.pl.map((k) => all.find((p) => p.key === k)).filter(Boolean); },
-  recent: (n) => recentAlbums(n),
+  recent: (n) => (S.tracks ? recentSongs(n) : HS.failed ? [] : null),
   played: (n) => hsPlayed(n),
   playlists: (n) => (S.plexPlaylists || []).slice(0, n),
   favArtists: () => FAVS.ar.map((name) => [name, S.albums.filter((a) => a.artist === name)]).filter(([, als]) => als.length),

@@ -22,7 +22,7 @@ function libSongs() {
     HS.loading = invoke('library_tracks')
       .then((l) => { S.tracks = l || []; HS.failed = false; return S.tracks; })
       .catch(() => { HS.failed = true; return null; })
-      .finally(() => { HS.loading = null; hsRedraw('most'); hsRedraw('rated'); });
+      .finally(() => { HS.loading = null; for (const id of ['recent', 'most', 'rated']) hsRedraw(id); });
   }
   return HS.loading;
 }
