@@ -18,6 +18,8 @@ async function loadDevices() {
    any album newer than anything Plex has (copied in, not scanned by Plex yet). Without Plex: when
    each came into the folder (library.rs, Track::added_at). */
 const PLEX_RECENT = { list: null, at: 0, busy: false };
+const RECENT_ROUTE = 'browse:recent'; // its See all: the newest albums on a page of their own (browseRecent)
+const RECENT_MAX = 200; // how many that page shows
 function plexRecent() {
   const plex = S.settings?.plex || {};
   if (S.source !== 'local' || !plex.section_key || !plex.server_url) return null;
@@ -27,7 +29,7 @@ function plexRecent() {
       .then((list) => {
         const changed = JSON.stringify(list) !== JSON.stringify(PLEX_RECENT.list);
         PLEX_RECENT.list = list;
-        if (changed && S.route === 'home' && !S.drawer && !S.modal) go('home', false);
+        if (changed && ['home', RECENT_ROUTE].includes(S.route) && !S.drawer && !S.modal) go(S.route, false);
       })
       .catch(() => {}) // (Plex not reached: the folder's own order meanwhile)
       .finally(() => { PLEX_RECENT.at = Date.now(); PLEX_RECENT.busy = false; });
@@ -152,7 +154,7 @@ async function scanLibrary() {
     else toast(`Scan finished: ${plural(r.tracks, 'track')} in ${plural(r.albums, 'album')}, ${r.added} new, ${r.removed} removed${r.unreadable ? `, ${r.unreadable} unreadable` : ''}.`, 'ok', 7000);
     await loadAlbums();
     if (!curTrack()) renderDock();
-    if (['home', 'albums', 'artists', 'tracks'].includes(S.route) || /^(artist|album):/.test(S.route)) go(S.route, false);
+    if (['home', 'albums', 'artists', 'tracks', RECENT_ROUTE].includes(S.route) || /^(artist|album):/.test(S.route)) go(S.route, false);
   } catch { /* shown */ }
 }
 
@@ -548,7 +550,7 @@ const HOME_SECTIONS = {
   favorites: { icon: 'heart', name: 'Favourite playlists', kind: 'playlist' },
   pinned: { icon: 'pin', name: 'Pinned', long: 'Pinned (albums, artists, playlists, genres…)', kind: 'pin' },
   live: { icon: 'levels', name: 'Friends listening now', kind: 'friend', all: 'friends' },
-  recent: { icon: 'album', name: 'Recently added', kind: 'album', all: 'albums' },
+  recent: { icon: 'album', name: 'Recently added', kind: 'album', all: RECENT_ROUTE },
   played: { icon: 'history', name: 'Recently played', kind: 'song' },
   playlists: { icon: 'playlist', name: 'Playlists', kind: 'playlist', all: 'playlists' },
   favArtists: { icon: 'artist', name: 'Favourite artists', kind: 'artist' },

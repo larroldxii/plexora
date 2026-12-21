@@ -440,7 +440,7 @@ async function init() {
     await loadAlbums();
     if (!curTrack()) renderDock();
     if ((S.route === 'albums' || S.route.startsWith('artist:') || S.route.startsWith('album:')) && !S.drawer) renderGrid();
-    else if ((S.route === 'home' || S.route === 'artists') && !S.drawer && !S.modal) go(S.route, false);
+    else if (['home', 'artists', RECENT_ROUTE].includes(S.route) && !S.drawer && !S.modal) go(S.route, false);
   }, 400));
   listen('import-finished', async (e) => {
     const r = e.payload || {};

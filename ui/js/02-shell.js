@@ -156,9 +156,8 @@ function railHtml(kind) {
     }
     const ids = browseIds(kind);
     if (!ids) return '';
-    const want = new Set(ids);
-    const list = S.albums.filter((a) => want.has(a.id));
-    return `${head(what === 'compilations' ? BROWSE_NAME[what] : decodeURIComponent(name || ''), plural(list.length, 'album'))}<div class="rail-grid">${list.map(albumItem).join('')}</div>`;
+    const list = albumsOf(ids, what === 'recent');
+    return `${head(what === 'compilations' || what === 'recent' ? BROWSE_NAME[what] : decodeURIComponent(name || ''), plural(list.length, 'album'))}<div class="rail-grid">${list.map(albumItem).join('')}</div>`;
   }
   if (kind === 'playlists') return `${head('Playlists', plural(pls.length, 'playlist'))}<div class="rail-rows">${pls.map(plItem).join('')}</div>`;
   // Search: what the Search page found (songs play from there, so they're left out here).

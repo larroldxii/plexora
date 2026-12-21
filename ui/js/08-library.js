@@ -12,7 +12,7 @@ const LIB_CATS = [['artists', 'artist', 'Artists'], ['albums', 'album', 'Albums'
   ['styles', 'layers', 'Styles', true], ['downloaded', 'download', 'Downloaded']];
 // The Plex filter of each browsable list.
 const BROWSE_FIELD = { genres: 'genre', moods: 'mood', styles: 'style' };
-const BROWSE_NAME = { genres: 'Genres', moods: 'Moods', styles: 'Styles', years: 'Years', compilations: 'Compilations', downloaded: 'Downloaded' };
+const BROWSE_NAME = { genres: 'Genres', moods: 'Moods', styles: 'Styles', years: 'Years', compilations: 'Compilations', downloaded: 'Downloaded', recent: 'Recently added' };
 // A colour for a tile, the same every time for the same name.
 const hueOf = (s) => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
 const isVarious = (a) => /^various( artists)?$|^va$/i.test((a.artist || '').trim());
@@ -346,9 +346,10 @@ function browseVals(what) {
   return BROWSE.values[BROWSE_FIELD[what]]?.map((v) => [v.key, v.title, 0]) || null;
 }
 const browseRoute = (what, [v, n]) => `browse:${what === 'years' ? 'year' : BROWSE_FIELD[what] || 'genre'}:${encodeURIComponent(v)}:${encodeURIComponent(n)}`;
-// The albums (ids) on one value's page, or on Compilations; null while Plex hasn't sent them.
+// The albums (ids) on one value's page, on Compilations or on Recently added; null while Plex hasn't sent them.
 function browseIds(route) {
   const [, field, value] = route.split(':').map((x) => decodeURIComponent(x));
+  if (field === 'recent') return recentAlbums(RECENT_MAX).map((a) => a.id);
   if (field === 'compilations') {
     if (S.source === 'plex' && !BROWSE.albums.compilations) return null;
     return [...new Set([...S.albums.filter(isVarious).map((a) => a.id), ...(S.source === 'plex' ? BROWSE.albums.compilations : [])])];
@@ -358,13 +359,14 @@ function browseIds(route) {
   return BROWSE.albums[`${field}:${value}`] || null;
 }
 
-// browse:<list> (genres, moods, styles, years, compilations, downloaded), or browse:<field>:<value>:<name>
+// browse:<list> (genres, moods, styles, years, compilations, downloaded, recent), or browse:<field>:<value>:<name>
 // for the albums with that genre, mood, style or year.
 async function viewBrowse(arg) {
   const [what, key, name] = arg.split(':').map((x) => decodeURIComponent(x || ''));
   const field = BROWSE_FIELD[what];
   if (key !== undefined && key !== '' && name !== undefined) return browseAlbums(what, key, name);
   if (what === 'downloaded') { topbar({ icon: 'download', parent: 'Library', title: 'Downloads' }); browseDownloaded(); return; }
+  if (what === 'recent') { browseRecent(); return; }
   topbar({ icon: LIB_CATS.find((c) => c[0] === what)?.[1] || 'library', parent: 'Library', title: BROWSE_NAME[what] || 'Library', actions: libViewBtn() });
   bindLibView();
   if (needLibrary()) return;
@@ -405,10 +407,15 @@ async function browseAlbums(field, value, name) {
   }
   showAlbums(browseIds(route), `No albums with ${name} yet.`);
 }
-// A grid of these albums (by id), in the library's order (artist, then year).
-function showAlbums(ids, none) {
+// The albums with these ids, in the library's order (artist, then year), or in the order given.
+function albumsOf(ids, asGiven = false) {
+  if (asGiven) return ids.map((id) => S.albumById.get(id)).filter(Boolean);
   const want = new Set(ids);
-  const list = S.albums.filter((a) => want.has(a.id));
+  return S.albums.filter((a) => want.has(a.id));
+}
+// A grid of these albums (by id; see albumsOf).
+function showAlbums(ids, none, asGiven = false) {
+  const list = albumsOf(ids, asGiven);
   if (!list.length) { emptyState('album', 'No albums', esc(none), '', null); return; }
   view().innerHTML = `<p class="muted" style="margin:0 0 14px">${plural(list.length, 'album')} • <button class="linkbtn" id="brPlay">Play all</button> • <button class="linkbtn" id="brShuf">Shuffle</button></p><div id="selbar"></div><div class="albums" id="albumGrid"></div>`;
   S.gridSource = () => list;
@@ -416,6 +423,13 @@ function showAlbums(ids, none) {
   $('#brShuf').onclick = () => playAlbums([...list].sort(() => Math.random() - 0.5).map((a) => a.id), true);
   bindAlbumCards($('#albumGrid'));
   renderGrid();
+}
+// Recently added's See all (Home): the newest albums, newest first, as the section has them.
+function browseRecent() {
+  topbar({ icon: 'album', parent: 'Library', title: BROWSE_NAME.recent, actions: libViewBtn() });
+  bindLibView();
+  if (needLibrary()) return;
+  showAlbums(browseIds(RECENT_ROUTE), 'Albums you add to your library show here.', true);
 }
 // Compilations: albums Plex calls compilations (their release type), and any by Various Artists.
 async function browseCompilations() {
