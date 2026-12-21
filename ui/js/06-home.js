@@ -18,8 +18,7 @@ async function loadDevices() {
    any album newer than anything Plex has (copied in, not scanned by Plex yet). Without Plex: when
    each came into the folder (library.rs, Track::added_at). */
 const PLEX_RECENT = { list: null, at: 0, busy: false };
-const RECENT_ROUTE = 'browse:recent'; // its See all: the newest albums on a page of their own (browseRecent)
-const RECENT_MAX = 200; // how many that page shows
+const RECENT_ROUTE = 'browse:recent'; // its See all: the newest songs, on a page of their own (TR_SETS)
 function plexRecent() {
   const plex = S.settings?.plex || {};
   if (S.source !== 'local' || !plex.section_key || !plex.server_url) return null;
@@ -46,6 +45,34 @@ function recentAlbums(n) {
   const ordered = plex.map((r) => S.albumById.get(r.id)).filter(Boolean);
   const rest = byFolder.filter((a) => !inPlex.has(a.id) && a.added <= top);
   return [...fresh, ...ordered, ...rest].slice(0, n);
+}
+/* The newest songs. Songs of an album that came together (within a day of each other) stay together,
+   in the album's order; songs added to an album later come on their own. In a Plex library, by when
+   Plex added them; in a library folder, the albums go in the order recentAlbums has them. */
+function recentSongs(n) {
+  const by = new Map();
+  for (const t of S.tracks || []) { if (!by.has(t.album_id)) by.set(t.album_id, []); by.get(t.album_id).push(t); }
+  const pos = S.source === 'local' ? new Map(recentAlbums(Infinity).map((a, i) => [a.id, i])) : null;
+  const lots = [];
+  for (const [id, songs] of by) {
+    songs.sort((a, b) => b.added - a.added);
+    let lot = null;
+    for (const t of songs) {
+      if (!lot || lot.last - t.added > 86400) {
+        lots.push(lot = { at: t.added, pos: pos ? (lot ? Infinity : pos.get(id) ?? Infinity) : 0, songs: [] });
+      }
+      lot.last = t.added;
+      lot.songs.push(t);
+    }
+  }
+  const order = (a, b) => (a === b ? 0 : a - b); // (Infinity too)
+  lots.sort((a, b) => order(a.pos, b.pos) || b.at - a.at);
+  const out = [];
+  for (const { songs } of lots) {
+    if (out.length >= n) break;
+    out.push(...songs.sort((a, b) => (a.disc || 0) - (b.disc || 0) || (a.track || 0) - (b.track || 0) || trCmp(a.title, b.title)));
+  }
+  return out.slice(0, n);
 }
 async function loadPlaylists() {
   if (!S.settings?.plex?.server_url) { S.plexPlaylists = null; return; }
@@ -555,8 +582,8 @@ const HOME_SECTIONS = {
   playlists: { icon: 'playlist', name: 'Playlists', kind: 'playlist', all: 'playlists' },
   favArtists: { icon: 'artist', name: 'Favourite artists', kind: 'artist' },
   again: { icon: 'clock', name: 'Albums you played lately', kind: 'album' },
-  most: { icon: 'tracks', name: 'Most played', long: 'Most played songs', kind: 'song', all: 'tracks' },
-  rated: { icon: 'star', name: 'Top rated', long: 'Top rated songs', kind: 'song', all: 'tracks' },
+  most: { icon: 'tracks', name: 'Most played', long: 'Most played songs', kind: 'song', all: 'browse:most' },
+  rated: { icon: 'star', name: 'Top rated', long: 'Top rated songs', kind: 'song', all: 'browse:rated' },
   rediscover: { icon: 'stack', name: 'Rediscover', long: 'Rediscover (other albums every day)', kind: 'album' },
   downloaded: { icon: 'download', name: 'Downloaded', long: 'Downloaded playlists', kind: 'playlist', all: 'browse:downloaded' },
   shortcuts: { icon: 'shuffle', name: 'Jump back in', kind: 'short' },

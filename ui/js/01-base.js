@@ -62,7 +62,7 @@ const CUSTOM_DEFAULTS = {
   libView: 'covers',
   // The Library page: its banner (how many songs) and its tiles, shown or not, in order (LIB_CATS).
   libHero: true,
-  lib: ['artists', 'albums', 'tracks', 'genres', 'playlists', 'compilations', 'years', 'moods', 'styles', 'downloaded'].map((id) => ({ id, on: true })),
+  lib: ['artists', 'albums', 'tracks', 'recent', 'genres', 'playlists', 'compilations', 'years', 'moods', 'styles', 'downloaded'].map((id) => ({ id, on: true })),
   // The player bar's play button: 'round' (white circle) or 'plain' (an outline, like Next).
   playBtn: 'round',
   lyrTuck: true, // full-screen player: tuck the title and buttons away while lyrics play (npTuck)

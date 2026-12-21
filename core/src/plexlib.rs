@@ -370,6 +370,7 @@ impl Core {
                     key: s(&t["ratingKey"]),
                     rating: t["userRating"].as_f64().map_or(0, |r| r.round().clamp(0.0, 10.0) as u32),
                     plays: t["viewCount"].as_u64().unwrap_or(0) as u32,
+                    added: t["addedAt"].as_u64().unwrap_or(0),
                 })
             })
             .collect();
@@ -645,6 +646,15 @@ mod tests {
         }
         let r = core.plex_recent_albums().unwrap();
         assert_eq!(r, vec![RecentAlbum { id: "B/New".into(), added: 300 }, RecentAlbum { id: "A/Old".into(), added: 200 }]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn songs_carry_when_plex_added_them() {
+        let server = serve(|p, q| (p == "/library/sections/1/all" && q.contains("type=10")).then(|| r#"{"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"11","parentRatingKey":"201","title":"New","addedAt":1766000000}]}}"#.into()));
+        let (core, dir) = core_for(&server, "songs-added");
+        let rows = core.plex_lib_tracks().unwrap();
+        assert_eq!((rows[0].key.as_str(), rows[0].added), ("11", 1766000000));
         let _ = std::fs::remove_dir_all(dir);
     }
 

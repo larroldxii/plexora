@@ -8,7 +8,10 @@
    (the same one again: the other way round); filtered to lossless, rated or never-played songs;
    searched by title, artist and album. Sorted by a name, it's in letter sections with an A–Z index
    down the right edge to jump with. Only the rows on screen are drawn (a big library has tens of
-   thousands). Shuffle and Play play the list as it is, filtered and sorted. */
+   thousands). Shuffle and Play play the list as it is, filtered and sorted.
+   Recently added, Most played and Top rated (See all on Home, and the Library page's Recently added)
+   are the same page with only their songs, in their own order (TR_SETS): no sorting or filters, and
+   a tap plays the list from that song on. */
 const TR_ROW = 64;
 const TR_HEAD = 34;
 const TR_SORTS = [['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['plays', 'Plays'], ['rating', 'Rating']];
@@ -16,7 +19,12 @@ const TR_FILTERS = [['lossless', 'Lossless'], ['rated', 'Rated'], ['unplayed', '
 const TR_LOSSLESS = ['flac', 'alac', 'wav', 'aiff', 'pcm', 'ape', 'wavpack'];
 const TR_LETTERS = '#ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const TR_WORDS = { title: ['A to Z', 'Z to A'], artist: ['by artist, A to Z', 'by artist, Z to A'], album: ['by album, A to Z', 'by album, Z to A'], plays: ['most played first', 'least played first'], rating: ['best rated first', 'lowest rated first'] };
-const TR = { list: [], layout: null };
+const TR = { list: [], layout: null, set: '', q: '' }; // set: which of TR_SETS shows ('': every song); q: what's searched for in it
+const TR_SETS = {
+  recent: { icon: 'clock', name: 'Recently added', words: 'newest first', none: 'Songs you add to your library show here.', list: () => recentSongs(1000) },
+  most: { icon: 'tracks', name: 'Most played', words: 'most played first', none: 'Songs you play show here.', list: () => HS_DATA.most(Infinity) || [] },
+  rated: { icon: 'star', name: 'Top rated', words: 'best rated first', none: 'Songs you rate show here.', list: () => HS_DATA.rated(Infinity) || [] },
+};
 // A library song's Plex key and rating, once they've been fetched (null until then, or when the
 // song isn't in Plex). For the library folder's songs: Plex's carry their own.
 const libRating = (t) => S.ratings?.get(pathKey(t.path)) || null;
@@ -33,33 +41,39 @@ function trLetter(s) {
 }
 const trCmp = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
 
-async function viewTracks() {
-  topbar({ icon: 'tracks', parent: 'Library', title: 'Tracks' });
+async function viewTracks(arg = '', set = '') {
+  const def = TR_SETS[set];
+  const name = def?.name || 'Tracks';
+  const tb = topbar({ icon: def?.icon || 'tracks', parent: 'Library', title: name });
+  if (def) tb.classList.add('top-level'); // (its name is on the page, as Tracks' is)
+  if (TR.set !== set) TR.q = '';
+  TR.set = set;
+  const route = S.route;
   if (needLibrary()) return;
   if (!S.tracks) {
     view().innerHTML = '<div class="spinner"></div>';
     S.tracks = await call('library_tracks').catch(() => []);
-    if (!S.route.startsWith('tracks')) return;
+    if (S.route !== route) return;
   }
   if (!TR_SORTS.some(([k]) => k === S.tsort.key)) S.tsort = { key: 'title', dir: 1 };
   if (!S.tfilter) S.tfilter = new Set();
   view().innerHTML = `<div class="tr-page" id="trPage">
     <div class="tr-top">
       <button class="iconbtn tr-back" id="trBack" title="Back" aria-label="Back">${ic('back')}</button>
-      <div class="tr-name"><h1>Tracks</h1><p id="trCount"></p></div>
+      <div class="tr-name"><h1>${name}</h1><p id="trCount"></p></div>
       <button class="tr-round" id="trShuf" title="Shuffle" aria-label="Shuffle these songs">${ic('shuffle')}</button>
       <button class="tr-round" id="trPlay" title="Play" aria-label="Play these songs">${ic('play')}</button>
     </div>
-    <label class="tr-search">${ic('search')}<input type="search" id="trQ" placeholder="Search songs, artists and albums" aria-label="Search songs" value="${esc(S.q)}" autocomplete="off"></label>
-    <div class="tr-chips" id="trChips"></div>
+    <label class="tr-search">${ic('search')}<input type="search" id="trQ" placeholder="Search songs, artists and albums" aria-label="Search songs" value="${esc(def ? TR.q : S.q)}" autocomplete="off"></label>
+    ${def ? '<div class="tr-gap"></div>' : '<div class="tr-chips" id="trChips"></div>'}
     <div class="tr-list" id="trList"></div>
     <nav class="tr-index" id="trIndex" aria-label="Jump to a letter" hidden></nav>
   </div>`;
   $('#trBack').onclick = () => (R.idx > 0 ? back() : go('library'));
   $('#trShuf').onclick = () => trPlay(true);
   $('#trPlay').onclick = () => trPlay(false);
-  $('#trQ').oninput = debounce((e) => { S.q = e.target.value; drawTracks(); }, 150);
-  $('#trChips').onclick = (e) => {
+  $('#trQ').oninput = debounce((e) => { if (def) TR.q = e.target.value; else S.q = e.target.value; drawTracks(); }, 150);
+  if (!def) $('#trChips').onclick = (e) => {
     const s = e.target.closest('[data-tsort]');
     const f = e.target.closest('[data-tfilter]');
     if (s) {
@@ -76,14 +90,22 @@ async function viewTracks() {
   trBindIndex();
   drawTracks();
   // The library folder's songs: their ratings come from Plex, and fill in when they arrive.
-  if (starsOn() && S.tracks.some((t) => !t.key)) loadRatings().then((got) => { if (got && S.route.startsWith('tracks')) drawTracks(true); });
+  // (Their Plex keys too, which playing one of the lists needs.)
+  if ((def || starsOn()) && S.tracks.some((t) => !t.key)) loadRatings().then((got) => { if (got && S.route === route) drawTracks(true); });
 }
 
 // The songs shown: searched, filtered and sorted.
 function trList() {
-  const q = S.q.trim().toLowerCase();
+  const q = (TR.set ? TR.q : S.q).trim().toLowerCase();
+  const has = (t) => !q || `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q);
+  if (TR.set) {
+    const all = TR_SETS[TR.set].list();
+    TR.all = all.length;
+    return all.filter(has);
+  }
+  TR.all = S.tracks.length;
   const f = S.tfilter;
-  const list = S.tracks.filter((t) => (!q || `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q))
+  const list = S.tracks.filter((t) => has(t)
     && (!f.has('lossless') || TR_LOSSLESS.includes((t.codec || '').toLowerCase()))
     && (!f.has('rated') || trRated(t).r > 0)
     && (!f.has('unplayed') || !t.plays));
@@ -101,7 +123,7 @@ function trList() {
 }
 // Where each row (and, sorted by a name, each letter's heading) goes.
 function trLayout(list) {
-  const named = ['title', 'artist', 'album'].includes(S.tsort.key);
+  const named = !TR.set && ['title', 'artist', 'album'].includes(S.tsort.key);
   const items = [];
   const tops = [];
   const heads = new Map(); // letter -> its heading's item
@@ -132,10 +154,11 @@ function drawTracks(keepScroll = false) {
   TR.list = list;
   TR.layout = L;
   const n = list.length;
-  const all = S.tracks.length;
-  $('#trCount').textContent = `${n === all ? plural(n, 'song') : `${n.toLocaleString()} of ${plural(all, 'song')}`} · ${TR_WORDS[S.tsort.key][S.tsort.dir > 0 ? 0 : 1]}`;
+  const all = TR.all;
+  const def = TR_SETS[TR.set];
+  $('#trCount').textContent = `${n === all ? plural(n, 'song') : `${n.toLocaleString()} of ${plural(all, 'song')}`} · ${def?.words || TR_WORDS[S.tsort.key][S.tsort.dir > 0 ? 0 : 1]}`;
   // Sort (the one in use lit), then the filters.
-  $('#trChips').innerHTML = `<div class="tr-sort" role="group" aria-label="Sort by">${TR_SORTS.map(([k, l]) => `<button data-tsort="${k}" class="${S.tsort.key === k ? 'on' : ''}" aria-pressed="${S.tsort.key === k}">${l}</button>`).join('')}</div>
+  if (!def) $('#trChips').innerHTML = `<div class="tr-sort" role="group" aria-label="Sort by">${TR_SORTS.map(([k, l]) => `<button data-tsort="${k}" class="${S.tsort.key === k ? 'on' : ''}" aria-pressed="${S.tsort.key === k}">${l}</button>`).join('')}</div>
     <span class="tr-sep" aria-hidden="true"></span>
     ${TR_FILTERS.map(([k, l]) => `<button class="tr-chip ${S.tfilter.has(k) ? 'on' : ''}" data-tfilter="${k}" aria-pressed="${S.tfilter.has(k)}">${l}</button>`).join('')}`;
   $('#trPage').classList.toggle('indexed', L.named && n > 0);
@@ -143,7 +166,7 @@ function drawTracks(keepScroll = false) {
   idx.hidden = !L.named || !n;
   idx.innerHTML = L.named ? TR_LETTERS.map((c) => `<button data-letter="${c}" class="${L.heads.has(c) ? '' : 'off'}" tabindex="-1" aria-label="${c === '#' ? 'Numbers and symbols' : c}">${c}</button>`).join('') : '';
   box.style.height = n ? `${L.height}px` : '';
-  box.innerHTML = n ? '' : '<div class="empty"><p>No songs match.</p></div>';
+  box.innerHTML = n ? '' : `<div class="empty"><p>${def && !all ? def.none : 'No songs match.'}</p></div>`;
   TR.letter = '';
   let queued = false;
   S.onScroll = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; trPaint(); }); } };
@@ -208,7 +231,7 @@ function trToList() {
   const offset = box.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
   if (main.scrollTop > offset - 160) main.scrollTop = Math.max(0, offset - 160);
 }
-// A tap plays the song (its album, from there); ⋮, a right-click or a long-press opens its menu.
+// A tap plays the song (its album, from there; in Recently added and the like, the list from there); ⋮, a right-click or a long-press opens its menu.
 function trBindList() {
   const box = $('#trList');
   box.onclick = (e) => {
@@ -216,8 +239,7 @@ function trBindList() {
     if (more) { trMenu(+more.dataset.more, more); return; }
     const r = e.target.closest('.tr-row');
     if (!r) return;
-    const t = TR.list[+r.dataset.i];
-    if (t) playAlbum(t.album_id, 'play', { startPath: t.path });
+    trPlayAt(+r.dataset.i);
   };
   box.oncontextmenu = (e) => {
     const r = e.target.closest('.tr-row');
@@ -226,13 +248,22 @@ function trBindList() {
     trMenu(+r.dataset.i, null, e.clientX, e.clientY, r);
   };
 }
+function trPlayAt(i) {
+  const t = TR.list[i];
+  if (!t) return;
+  if (!TR.set) { playAlbum(t.album_id, 'play', { startPath: t.path }); return; }
+  const from = i < 200 ? 0 : i; // (hsPlaySongs takes the first 200)
+  hsPlaySongs(trKeyed(TR.list.slice(from, from + 200)), i - from);
+}
+// Songs with their Plex keys (the library folder's have them once their ratings have come).
+const trKeyed = (list) => list.map((t) => (t.key ? t : { ...t, key: libRating(t)?.key || '' }));
 function trMenu(i, anchor, x, y, row) {
   const t = TR.list[i];
   if (!t) return;
   const a = S.albumById.get(t.album_id);
   row?.classList.add('ctx');
   const items = [
-    { icon: 'play', label: 'Play', run: () => playAlbum(t.album_id, 'play', { startPath: t.path }) },
+    { icon: 'play', label: 'Play', run: () => trPlayAt(i) },
     { icon: 'next', label: 'Play next', run: () => playAlbum(t.album_id, 'next', { onlyPath: t.path }) },
     { icon: 'queue', label: 'Add to queue', run: () => playAlbum(t.album_id, 'queue', { onlyPath: t.path }) },
     ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
@@ -256,7 +287,7 @@ function trMenu(i, anchor, x, y, row) {
 async function trPlay(shuffle) {
   const list = TR.list;
   if (!list.length) return;
-  const keyed = list.filter((t) => t.key);
+  const keyed = (TR.set ? trKeyed(list) : list).filter((t) => t.key);
   if (!keyed.length) { // the library folder's songs: from the first song's album
     const t = shuffle ? list[Math.floor(Math.random() * list.length)] : list[0];
     playAlbum(t.album_id, 'play', { startPath: t.path });

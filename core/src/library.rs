@@ -196,6 +196,8 @@ pub struct TrackRow {
     pub key: String,
     pub rating: u32,
     pub plays: u32,
+    /// When it was added (Plex's date, or Track::added_at), for Recently added.
+    pub added: u64,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -689,6 +691,7 @@ impl Core {
                 key: String::new(),
                 rating: 0,
                 plays: 0,
+                added: t.added_at(),
             })
             .collect()
     }

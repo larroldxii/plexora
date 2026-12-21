@@ -29,6 +29,7 @@ function go(route, push = true) {
   if (push) R.rail[R.idx] = rail;
   R.cur = R.idx;
   const pos = push ? 0 : R.pos[R.idx] || 0;
+  if (push && route.startsWith('browse:')) TR.q = ''; // (Recently added and the like open whole; Back keeps what was searched for)
   S.route = route;
   S.onScroll = null;
   if (S.io) S.io.disconnect();
@@ -75,10 +76,11 @@ function railOpens(list, route) {
   if (RAIL_KIDS[list]) return RAIL_KIDS[list].includes(to);
   const [, what] = (route || '').split(':');
   // The Library page: its own lists. (Albums, Artists, Tracks and Playlists are pages with lists of
-  // their own, so they open whole.)
-  if (list === 'library') return to === 'browse' && !!BROWSE_NAME[what];
+  // their own, and so are the lists of songs like Recently added, so they open whole.)
+  if (list === 'library') return to === 'browse' && !!BROWSE_NAME[what] && !TR_SETS[what];
   if (routeHead(list) !== 'browse') return false;
   const kind = list.split(':')[1];
+  if (TR_SETS[kind]) return false;
   if (RAIL_LISTS.includes(kind)) return to === 'browse' && what === (kind === 'years' ? 'year' : BROWSE_FIELD[kind]);
   return to === (kind === 'downloaded' ? 'playlist' : 'album');
 }
@@ -156,8 +158,9 @@ function railHtml(kind) {
     }
     const ids = browseIds(kind);
     if (!ids) return '';
-    const list = albumsOf(ids, what === 'recent');
-    return `${head(what === 'compilations' || what === 'recent' ? BROWSE_NAME[what] : decodeURIComponent(name || ''), plural(list.length, 'album'))}<div class="rail-grid">${list.map(albumItem).join('')}</div>`;
+    const want = new Set(ids);
+    const list = S.albums.filter((a) => want.has(a.id));
+    return `${head(what === 'compilations' ? BROWSE_NAME[what] : decodeURIComponent(name || ''), plural(list.length, 'album'))}<div class="rail-grid">${list.map(albumItem).join('')}</div>`;
   }
   if (kind === 'playlists') return `${head('Playlists', plural(pls.length, 'playlist'))}<div class="rail-rows">${pls.map(plItem).join('')}</div>`;
   // Search: what the Search page found (songs play from there, so they're left out here).

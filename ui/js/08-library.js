@@ -1,18 +1,18 @@
 'use strict';
 /* Plexora's page, part 8 of 16 (index.html loads them in order): the Library page, albums and artists. */
 /* ---------- Library (the bottom bar's Library; "Browse" in the sidebar) ----------
-   Every way into the music: artists, albums, tracks, genres, playlists, compilations, years, moods,
+   Every way into the music: artists, albums, tracks, the newest songs, genres, playlists, compilations, years, moods,
    styles and what's downloaded, as covers or as a list (the button at the top; CUSTOM.libView).
    Genres, moods, styles and release types come from Plex's own filters, so every genre an album
    has counts; a library folder (Windows) has each album's genre and year from its tags. */
 const BROWSE = { values: {}, albums: {} }; // what Plex said, this session
 // [id, icon, name, Plex only]
-const LIB_CATS = [['artists', 'artist', 'Artists'], ['albums', 'album', 'Albums'], ['tracks', 'tracks', 'Tracks'], ['genres', 'tag', 'Genres'],
+const LIB_CATS = [['artists', 'artist', 'Artists'], ['albums', 'album', 'Albums'], ['tracks', 'tracks', 'Tracks'], ['recent', 'clock', 'Recently added'], ['genres', 'tag', 'Genres'],
   ['playlists', 'playlist', 'Playlists'], ['compilations', 'stack', 'Compilations'], ['years', 'calendar', 'Years'], ['moods', 'smile', 'Moods', true],
   ['styles', 'layers', 'Styles', true], ['downloaded', 'download', 'Downloaded']];
 // The Plex filter of each browsable list.
 const BROWSE_FIELD = { genres: 'genre', moods: 'mood', styles: 'style' };
-const BROWSE_NAME = { genres: 'Genres', moods: 'Moods', styles: 'Styles', years: 'Years', compilations: 'Compilations', downloaded: 'Downloaded', recent: 'Recently added' };
+const BROWSE_NAME = { genres: 'Genres', moods: 'Moods', styles: 'Styles', years: 'Years', compilations: 'Compilations', downloaded: 'Downloaded', recent: 'Recently added', most: 'Most played', rated: 'Top rated' };
 // A colour for a tile, the same every time for the same name.
 const hueOf = (s) => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 17);
 const isVarious = (a) => /^various( artists)?$|^va$/i.test((a.artist || '').trim());
@@ -77,7 +77,7 @@ function bigArt(id, size) {
 }
 // The pictures the tiles and the banner have when you haven't given them one: covers from the
 // library, each a different album, changing day by day: the artists tile an album of the artist
-// with the most, compilations a compilation, years the newest year's, playlists and downloads a
+// with the most, recently added the newest, compilations a compilation, years the newest year's, playlists and downloads a
 // playlist's own picture. { id: { album } | { url } }
 function libDefaultArt() {
   const day = Math.floor(Date.now() / 86400000);
@@ -97,6 +97,8 @@ function libDefaultArt() {
   const newest = Math.max(0, ...S.albums.map((a) => a.year || 0));
   const pl = (list) => list?.find((p) => p.art_url);
   const picks = { hero: next() };
+  const latest = recentAlbums(40).find((a) => a.has_art)?.id;
+  picks.recent = next((a) => a.id === latest);
   picks.artists = next((a) => a.artist === most);
   picks.compilations = next(isVarious);
   picks.years = next((a) => a.year === newest);
@@ -346,10 +348,9 @@ function browseVals(what) {
   return BROWSE.values[BROWSE_FIELD[what]]?.map((v) => [v.key, v.title, 0]) || null;
 }
 const browseRoute = (what, [v, n]) => `browse:${what === 'years' ? 'year' : BROWSE_FIELD[what] || 'genre'}:${encodeURIComponent(v)}:${encodeURIComponent(n)}`;
-// The albums (ids) on one value's page, on Compilations or on Recently added; null while Plex hasn't sent them.
+// The albums (ids) on one value's page, or on Compilations; null while Plex hasn't sent them.
 function browseIds(route) {
   const [, field, value] = route.split(':').map((x) => decodeURIComponent(x));
-  if (field === 'recent') return recentAlbums(RECENT_MAX).map((a) => a.id);
   if (field === 'compilations') {
     if (S.source === 'plex' && !BROWSE.albums.compilations) return null;
     return [...new Set([...S.albums.filter(isVarious).map((a) => a.id), ...(S.source === 'plex' ? BROWSE.albums.compilations : [])])];
@@ -359,14 +360,14 @@ function browseIds(route) {
   return BROWSE.albums[`${field}:${value}`] || null;
 }
 
-// browse:<list> (genres, moods, styles, years, compilations, downloaded, recent), or browse:<field>:<value>:<name>
-// for the albums with that genre, mood, style or year.
+// browse:<list> (genres, moods, styles, years, compilations, downloaded), browse:<songs> (recent, most,
+// rated: TR_SETS), or browse:<field>:<value>:<name> for the albums with that genre, mood, style or year.
 async function viewBrowse(arg) {
   const [what, key, name] = arg.split(':').map((x) => decodeURIComponent(x || ''));
   const field = BROWSE_FIELD[what];
   if (key !== undefined && key !== '' && name !== undefined) return browseAlbums(what, key, name);
   if (what === 'downloaded') { topbar({ icon: 'download', parent: 'Library', title: 'Downloads' }); browseDownloaded(); return; }
-  if (what === 'recent') { browseRecent(); return; }
+  if (TR_SETS[what]) return viewTracks('', what);
   topbar({ icon: LIB_CATS.find((c) => c[0] === what)?.[1] || 'library', parent: 'Library', title: BROWSE_NAME[what] || 'Library', actions: libViewBtn() });
   bindLibView();
   if (needLibrary()) return;
@@ -407,15 +408,10 @@ async function browseAlbums(field, value, name) {
   }
   showAlbums(browseIds(route), `No albums with ${name} yet.`);
 }
-// The albums with these ids, in the library's order (artist, then year), or in the order given.
-function albumsOf(ids, asGiven = false) {
-  if (asGiven) return ids.map((id) => S.albumById.get(id)).filter(Boolean);
+// A grid of these albums (by id), in the library's order (artist, then year).
+function showAlbums(ids, none) {
   const want = new Set(ids);
-  return S.albums.filter((a) => want.has(a.id));
-}
-// A grid of these albums (by id; see albumsOf).
-function showAlbums(ids, none, asGiven = false) {
-  const list = albumsOf(ids, asGiven);
+  const list = S.albums.filter((a) => want.has(a.id));
   if (!list.length) { emptyState('album', 'No albums', esc(none), '', null); return; }
   view().innerHTML = `<p class="muted" style="margin:0 0 14px">${plural(list.length, 'album')} • <button class="linkbtn" id="brPlay">Play all</button> • <button class="linkbtn" id="brShuf">Shuffle</button></p><div id="selbar"></div><div class="albums" id="albumGrid"></div>`;
   S.gridSource = () => list;
@@ -423,13 +419,6 @@ function showAlbums(ids, none, asGiven = false) {
   $('#brShuf').onclick = () => playAlbums([...list].sort(() => Math.random() - 0.5).map((a) => a.id), true);
   bindAlbumCards($('#albumGrid'));
   renderGrid();
-}
-// Recently added's See all (Home): the newest albums, newest first, as the section has them.
-function browseRecent() {
-  topbar({ icon: 'album', parent: 'Library', title: BROWSE_NAME.recent, actions: libViewBtn() });
-  bindLibView();
-  if (needLibrary()) return;
-  showAlbums(browseIds(RECENT_ROUTE), 'Albums you add to your library show here.', true);
 }
 // Compilations: albums Plex calls compilations (their release type), and any by Various Artists.
 async function browseCompilations() {
