@@ -201,8 +201,8 @@ async function viewPlaylist(key) {
   if (!stillHere()) return;
   const play = $('#plPlay');
   const shuf = $('#plShuf');
-  play.onclick = () => playTracks(tracks, 0, false);
-  shuf.onclick = () => playTracks(tracks, 0, true);
+  play.onclick = () => playTracks(tracks, 0, false, { from: `pl:${key}` });
+  shuf.onclick = () => playTracks(tracks, 0, true, { from: `pl:${key}` });
   // Songs can be reordered and removed, except in smart playlists (Plex fills those from rules).
   // Each change shows at once and is sent to Plex in order; if Plex refuses, it's put back.
   const editable = !p.smart && !offline;

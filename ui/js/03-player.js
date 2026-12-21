@@ -53,6 +53,7 @@ function playTracks(list, start = 0, shuffle, opts = {}) {
   P.back = [];
   P.fwd = [];
   P.remote = opts.remote || null;
+  P.from = opts.from || ''; // (what it was started from, when that's a playlist: 'pl:<key>', for Cover Flow's marker)
   P.idx = P.shuffle && shuffle ? Math.floor(Math.random() * list.length) : Math.min(start, list.length - 1);
   reshuffle();
   loadTrack(true, opts.offset || 0);
@@ -620,6 +621,7 @@ function bindSeek(el) {
 }
 function markPlaying() {
   const t = curTrack();
+  if (typeof flowMark === 'function') flowMark();
   $$('.trow[data-key], .ar-song[data-key], .tr-row[data-key], .hs-song[data-key], .hs-sc[data-key]').forEach((r) => r.classList.toggle('playing', !!t && r.dataset.key === t.key));
   $$('.trow[data-path], .tr-row[data-path]:not([data-key])').forEach((r) => r.classList.toggle('playing', !!t && r.dataset.path === pathKey(t.local_path)));
 }

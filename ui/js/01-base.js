@@ -184,7 +184,8 @@ function homeLookClean(x) {
   if (['fav', 'all'].includes(x.pick)) o.pick = x.pick; // (… favourites or all of them)
   if (['on', 'off'].includes(x.head)) o.head = x.head; // (… its heading row: shown, or hidden and its menu opened by holding it)
   if (['on', 'top', 'off'].includes(x.cap)) o.cap = x.cap;
-  if (['on', 'off'].includes(x.sub)) o.sub = x.sub; // (… and the line under the name: songs, albums, artist) // (… and where the name shows: under it, as the section's title, or not at all) // (the wide layout: sixths of the page; 3 is half)
+  if (['on', 'off'].includes(x.sub)) o.sub = x.sub;
+  if (['open', 'menu', 'play'].includes(x.tap)) o.tap = x.tap; // (… and what a tap on its middle cover does) // (… and the line under the name: songs, albums, artist) // (… and where the name shows: under it, as the section's title, or not at all) // (the wide layout: sixths of the page; 3 is half)
   if (typeof x.title === 'string' && x.title.trim()) o.title = x.title.trim().slice(0, 60);
   return o;
 }

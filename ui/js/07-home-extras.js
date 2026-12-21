@@ -1266,24 +1266,50 @@ function flowItems(src, pick) {
     return names.map((name) => {
       const als = by.get(name), a = als.find((x) => x.has_art) || als[0];
       const photo = ARTISTS.get(name)?.photo_url || '';
-      return { name, sub: plural(als.length, 'album'), art: photo, artId: photo ? '' : a.id, round: true, open: () => go(`artist:${name}`) };
+      const ids = () => [...als].sort((x, y) => (x.year || 0) - (y.year || 0)).map((x) => x.id);
+      return { name, sub: plural(als.length, 'album'), art: photo, artId: photo ? '' : a.id, round: true, open: () => go(`artist:${name}`),
+        play: () => playAlbums(ids(), false), shuffle: () => playAlbums(ids(), true), kind: 'artist',
+        lines: async () => [...als].sort((x, y) => (y.year || 0) - (x.year || 0)).map((x) => [x.year || '', x.album]), playing: (t) => (t.album_artist || t.artist) === name };
     });
   }
   if (src === 'al') {
     const favs = pick === 'all' ? [] : FAVS.al.map((id) => S.albums.find((a) => a.id === id)).filter(Boolean);
     const list = favs.length ? favs : [...S.albums].sort((x, y) => az(x.artist || '', y.artist || '') || az(x.album || '', y.album || ''));
-    return list.map((a) => ({ name: a.album, sub: a.artist, art: '', artId: a.id, open: () => openAlbum(a.id) }));
+    return list.map((a) => ({ name: a.album, sub: a.artist, art: '', artId: a.id, open: () => openAlbum(a.id), play: () => playAlbum(a.id), shuffle: () => playAlbums([a.id], true), kind: 'album',
+      lines: async () => ((await albumFromPlex(a.id, true)) || []).map((t, k) => [t.track || k + 1, t.title]), playing: (t) => albumIdOf(t) === a.id }));
   }
   const pls = S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists;
   const favs = pick === 'all' ? [] : FAVS.pl.map((k) => pls.find((p) => p.key === k)).filter(Boolean);
-  return (favs.length ? favs : [...pls].sort((x, y) => az(x.title, y.title))).map((p) => ({ name: p.title, sub: plural(p.count || 0, 'song'), art: p.art_url || '', artId: '', open: () => go(`playlist:${p.key}`) }));
+  return (favs.length ? favs : [...pls].sort((x, y) => az(x.title, y.title))).map((p) => ({ name: p.title, sub: plural(p.count || 0, 'song'), art: p.art_url || '', artId: '', open: () => go(`playlist:${p.key}`),
+    play: () => flowPlayList(p), shuffle: () => flowPlayList(p, true), kind: 'playlist',
+    lines: async () => ((await call('plex_playlist_tracks', { key: p.key }, { quiet: true }).catch(() => null)) || []).map((t, k) => [k + 1, `${t.title}${t.artist ? ` · ${t.artist}` : ''}`]), playing: () => P.from === `pl:${p.key}` }));
 }
+// Play a playlist from Cover Flow: its songs from Plex (or the copy kept on the phone).
+async function flowPlayList(p, shuffle = false) {
+  let tracks = await call('plex_playlist_tracks', { key: p.key }, { quiet: true }).catch(() => null);
+  if (!tracks?.length && offlineOf(p.key)) tracks = await invoke('offline_tracks', { key: p.key }).catch(() => null);
+  if (tracks?.length) playTracks(tracks, 0, shuffle, { from: `pl:${p.key}` });
+  else toast(`Couldn't get the songs of ${p.title}.`, 'warn');
+}
+// Tap the middle cover › Shows a menu: a little pop-up by the cover.
+function flowChoices(it, el) {
+  npMenuAt(el.querySelector('.flow-cover') || el, [
+    { head: it.name },
+    { icon: 'play', label: 'Play', run: () => it.play() },
+    { icon: 'shuffle', label: 'Shuffle', run: () => it.shuffle() },
+    { icon: it.kind === 'artist' ? 'artist' : it.kind === 'album' ? 'album' : 'playlist', label: it.kind === 'artist' ? 'Go to artist' : it.kind === 'album' ? 'Open album' : 'Open playlist', run: () => it.open() },
+  ]);
+}
+// Where Cover Flow was left (this session), when nothing in it is playing.
+const FLOW = { at: new Map(), mark: null };
+// The playing marker, on whichever cover is playing now (markPlaying calls this on every song).
+function flowMark() { FLOW.mark?.(); }
 function flowHtml(L) {
   const items = flowItems(L.src, L.pick);
   const cap = L.cap === 'top' && L.head === 'off' ? 'on' : L.cap; // (no heading to put the name in: under the covers)
   if (!items.length) return '';
   HS.lists.flow = items;
-  return `<div class="flow${cap === 'off' || cap === 'top' ? ' nocap' : ''}${cap === 'top' ? ' captop' : ''}${L.head === 'off' ? ' nohead' : ''}${L.sub === 'off' ? ' nosub' : ''}" style="--k:${L.size || 1}" tabindex="0" role="listbox" aria-label="Cover Flow"><div class="flow-stage">${items.map((x, i) => `<div class="flow-item${x.round ? ' round' : ''}" data-fi="${i}" role="option"><div class="flow-cover"${x.artId && !S.art.get(x.artId) ? ` data-art="${esc(x.artId)}"` : ''}>${x.art || S.art.get(x.artId) ? `<img src="${esc(x.art || S.art.get(x.artId))}" alt="" draggable="false">` : `<div class="ph">${ic(x.round ? 'artist' : 'album')}</div>`}</div></div>`).join('')}</div>
+  return `<div class="flow${cap === 'off' || cap === 'top' ? ' nocap' : ''}${cap === 'top' ? ' captop' : ''}${L.head === 'off' ? ' nohead' : ''}${L.sub === 'off' ? ' nosub' : ''}" style="--k:${L.size || 1}" tabindex="0" role="listbox" aria-label="Cover Flow"><div class="flow-stage">${items.map((x, i) => `<div class="flow-item${x.round ? ' round' : ''}" data-fi="${i}" role="option"><div class="flow-card"><span class="flow-now" aria-label="Playing"><i></i><i></i><i></i></span><div class="flow-cover"${x.artId && !S.art.get(x.artId) ? ` data-art="${esc(x.artId)}"` : ''}>${x.art || S.art.get(x.artId) ? `<img src="${esc(x.art || S.art.get(x.artId))}" alt="" draggable="false">` : `<div class="ph">${ic(x.round ? 'artist' : 'album')}</div>`}</div></div></div>`).join('')}</div>
     <div class="flow-cap"><b class="ellipsis"></b><span class="ellipsis"></span></div></div>`;
 }
 function flowInit(sec) {
@@ -1291,7 +1317,21 @@ function flowInit(sec) {
   if (!box) return;
   const items = HS.lists.flow || [];
   const els = $$('.flow-item', box);
-  const F = { pos: Math.min(items.length - 1, Math.floor(items.length / 2) > 2 ? 2 : Math.floor(items.length / 2)), anim: 0 };
+  const L = hsLook(CUSTOM.home.find((x) => x.id === 'flow') || {});
+  const where = `${L.src}:${L.pick}`;
+  const playingAt = () => { const t = curTrack(); return t ? items.findIndex((x) => x.playing?.(t)) : -1; };
+  // It starts on what's playing; or where it was left; or a little way in.
+  const first = playingAt();
+  const F = { pos: first >= 0 ? first : Math.min(items.length - 1, FLOW.at.get(where) ?? (Math.floor(items.length / 2) > 2 ? 2 : Math.floor(items.length / 2))), anim: 0 };
+  let marked = -2;
+  FLOW.mark = () => {
+    if (!box.isConnected) { FLOW.mark = null; return; }
+    const i = playingAt();
+    if (i === marked) return;
+    marked = i;
+    els.forEach((el, k) => el.classList.toggle('playing', k === i));
+  };
+  FLOW.mark();
   // A cover's size (one that's drawn: those far from the middle aren't, and measure 0).
   const size = () => els.find((e) => !e.hidden && e.offsetWidth)?.offsetWidth || 200;
   // Each cover where `pos` puts it: the middle one flat and forward, the rest turned and packed.
@@ -1306,7 +1346,7 @@ function flowInit(sec) {
       el.style.zIndex = String(1000 - Math.round(Math.abs(d) * 10));
       const far = Math.abs(d) > 9;
       if (el.hidden !== far) el.hidden = far;
-      if (!far) { const c = el.firstElementChild; if (c.dataset.art && !c.dataset.asked) { c.dataset.asked = '1'; wantArt(c.dataset.art).then((u) => { if (u && c.isConnected) { c.innerHTML = `<img src="${esc(u)}" alt="" draggable="false">`; c.removeAttribute('data-art'); } }); } }
+      if (!far) { const c = el.querySelector('.flow-cover'); if (c.dataset.art && !c.dataset.asked) { c.dataset.asked = '1'; wantArt(c.dataset.art).then((u) => { if (u && c.isConnected) { c.innerHTML = `<img src="${esc(u)}" alt="" draggable="false">`; c.removeAttribute('data-art'); } }); } }
     });
     const cur = items[Math.round(F.pos)];
     if (cur) {
@@ -1314,6 +1354,47 @@ function flowInit(sec) {
       const h = box.classList.contains('captop') && $('.sec-title', sec); // (Names: In the title)
       if (h && h.textContent !== cur.name) { h.textContent = cur.name; h.title = cur.sub ? `${cur.name} · ${cur.sub}` : cur.name; }
     }
+  };
+  // Tap the middle cover › Flips it over: it turns round to show its back, with its first songs
+  // (an artist's: albums) and Play, Shuffle and Open. A tap on the back, a swipe, or a tap anywhere
+  // else turns it face up again. (Small covers have no room on their back: a menu instead.)
+  F.flip = -1;
+  const flip = (i) => {
+    if (F.flip === i) return;
+    if (F.flip >= 0) els[F.flip]?.classList.remove('flipped');
+    F.flip = i;
+    document.removeEventListener('pointerdown', F.away, true);
+    if (i < 0) return;
+    const it = items[i], el = els[i];
+    let back = el.querySelector('.flow-back');
+    if (!back) {
+      const img = el.querySelector('.flow-cover img')?.src || '';
+      back = document.createElement('div');
+      back.className = 'flow-back';
+      back.innerHTML = `<div class="fb-head">${img ? `<img src="${esc(img)}" alt="">` : ''}<div class="fb-t"><b class="ellipsis">${esc(it.name)}</b><span class="ellipsis">${esc(it.sub || '')}</span></div></div>
+        <ol class="fb-list"><li class="wait"></li><li class="wait"></li><li class="wait"></li></ol>
+        <div class="fb-btns"><button class="fb-play" data-fb="play">${ic('play')}Play</button><button class="fb-r" data-fb="shuffle" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button><button class="fb-r" data-fb="open" title="${it.kind === 'artist' ? 'Go to artist' : it.kind === 'album' ? 'Open album' : 'Open playlist'}" aria-label="Open">${ic(it.kind === 'artist' ? 'artist' : it.kind === 'album' ? 'album' : 'playlist')}</button></div>`;
+      el.querySelector('.flow-card').append(back);
+      back.onclick = (e) => {
+        const b = e.target.closest('[data-fb]');
+        flip(-1);
+        if (!b) return;
+        if (b.dataset.fb === 'open') it.open(); else it[b.dataset.fb]();
+      };
+      it.lines?.().then((rows) => {
+        const ol = back.querySelector('.fb-list');
+        ol.innerHTML = rows.length ? rows.slice(0, 8).map(([n, t]) => `<li><span class="n">${esc(String(n))}</span><span class="ellipsis">${esc(t)}</span></li>`).join('') : '<li class="none">Nothing here yet.</li>';
+        // Only whole rows: those that don't fit are left off.
+        const bottom = ol.offsetTop + ol.clientHeight; // (layout sizes: the card may be mid-turn)
+        [...ol.children].forEach((li) => { if (li.offsetTop + li.offsetHeight > bottom + 1) li.remove(); });
+      }).catch(() => { back.querySelector('.fb-list').innerHTML = ''; });
+    }
+    void el.offsetWidth;
+    el.classList.add('flipped');
+    navigator.vibrate?.(8);
+    // A tap anywhere outside Cover Flow turns it back.
+    F.away = (e) => { if (!box.contains(e.target)) flip(-1); };
+    setTimeout(() => { if (F.flip === i) document.addEventListener('pointerdown', F.away, true); }, 0);
   };
   const go2 = (to) => {
     to = Math.max(0, Math.min(items.length - 1, to));
@@ -1324,6 +1405,7 @@ function flowInit(sec) {
       F.pos = from + (to - from) * (1 - Math.pow(1 - k, 3));
       layout();
       if (k < 1) F.anim = requestAnimationFrame(step);
+      else FLOW.at.set(where, Math.round(F.pos));
     };
     F.anim = requestAnimationFrame(step);
   };
@@ -1349,6 +1431,7 @@ function flowInit(sec) {
       clearTimeout(F.hold);
       if (Math.abs(e.clientY - g.y0) > Math.abs(dx)) { g = null; return; } // (scrolling the page)
       g.moved = true;
+      flip(-1);
       box.setPointerCapture?.(g.id);
     }
     F.pos = Math.max(-0.4, Math.min(items.length - 0.6, g.p0 - dx / (size() * 0.32)));
@@ -1363,10 +1446,14 @@ function flowInit(sec) {
     if (!x) return;
     if (!x.moved) {
       // A tap: the cover at the middle opens; one at the side comes to the middle.
+      if (e.target.closest?.('.flow-back')) return; // (its buttons, and a tap on it to turn it back: flip())
       const it = e.target.closest?.('[data-fi]');
-      if (!it) return;
+      if (!it) { flip(-1); return; }
       const i = +it.dataset.fi;
-      if (i === Math.round(F.pos)) items[i]?.open(); else go2(i);
+      if (i !== Math.round(F.pos)) { flip(-1); go2(i); }
+      else if (L.tap === 'menu' && items[i]?.play) { if (size() < 140) flowChoices(items[i], els[i]); else flip(i); }
+      else if (L.tap === 'play' && items[i]?.play) { items[i].play(); els[i].classList.remove('bump'); void els[i].offsetWidth; els[i].classList.add('bump'); }
+      else items[i]?.open();
       return;
     }
     const [t1, x1] = x.track[0], [t2, x2] = x.track[x.track.length - 1];
@@ -1379,7 +1466,8 @@ function flowInit(sec) {
   box.onkeydown = (e) => {
     if (e.key === 'ArrowRight') { e.preventDefault(); go2(Math.round(F.pos) + 1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); go2(Math.round(F.pos) - 1); }
-    else if (e.key === 'Enter') items[Math.round(F.pos)]?.open();
+    else if (e.key === 'Escape') flip(-1);
+    else if (e.key === 'Enter') { const it = items[Math.round(F.pos)]; if (L.tap === 'menu' && it?.play) flip(F.flip === Math.round(F.pos) ? -1 : Math.round(F.pos)); else if (L.tap === 'play' && it?.play) it.play(); else it?.open(); }
   };
   box.addEventListener('wheel', (e) => { if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) { e.preventDefault(); go2(Math.round(F.pos) + Math.sign(e.deltaX || e.deltaY)); } }, { passive: false });
   // Covers of albums, as they're fetched.

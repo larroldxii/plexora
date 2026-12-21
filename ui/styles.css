@@ -2348,11 +2348,45 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .flow-item { position: absolute; left: 50%; top: calc(var(--cf) * 0.07); width: var(--cf); height: var(--cf); margin-left: calc(var(--cf) / -2); transform-style: preserve-3d; cursor: pointer; will-change: transform; }
 .flow-cover { width: 100%; height: 100%; border-radius: 4px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); -webkit-box-reflect: below 3px linear-gradient(transparent 62%, rgb(0 0 0 / .32)); }
 .flow-item.round .flow-cover { border-radius: 50%; }
+/* Each cover sits on a card that can turn over (Tap the middle cover › Flips it over). */
+.flow-card { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 0.62s cubic-bezier(.3, .75, .25, 1); }
+.flow-item.flipped .flow-card { transform: rotateY(180deg); }
+.flow-cover, .flow-now { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.flow-back { position: absolute; inset: 0; transform: rotateY(180deg); backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 6px; background: linear-gradient(#27272b, #151517); border: 1px solid rgb(255 255 255 / .1); box-shadow: 0 10px 34px rgb(0 0 0 / .55); padding: 7% 7% 6%; box-sizing: border-box; display: flex; flex-direction: column; gap: 5%; font-size: clamp(10px, calc(var(--cf) * 0.056), 15px); text-align: left; cursor: default; }
+.fb-head { display: flex; gap: 0.7em; align-items: center; min-width: 0; }
+.fb-head img { width: 2.9em; height: 2.9em; border-radius: 3px; object-fit: cover; flex: none; }
+.fb-t { min-width: 0; display: flex; flex-direction: column; }
+.fb-t b { font-size: 1.12em; font-weight: 700; }
+.fb-t span { color: var(--text-2); font-size: 0.9em; }
+.fb-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 0.15em; color: #d6d6d6; }
+.fb-list li { display: flex; gap: 0.7em; line-height: 1.75; min-width: 0; }
+.fb-list li .n { color: var(--text-3); min-width: 1.4em; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+.fb-list li.wait { height: 1.75em; border-radius: 4px; background: rgb(255 255 255 / .06); margin: 0.1em 0; }
+.fb-list li.none { color: var(--text-3); }
+.fb-btns { display: flex; gap: 0.5em; align-items: center; }
+.fb-btns button { all: unset; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; height: 2.6em; border-radius: 1.3em; }
+.fb-btns svg.i { width: 1.25em; height: 1.25em; }
+.fb-btns .fb-play { flex: 1; gap: 0.4em; background: #fff; color: #000; font-weight: 700; }
+.fb-btns .fb-play svg.i path { fill: currentColor; }
+.fb-btns .fb-r { width: 2.6em; background: rgb(255 255 255 / .12); color: #fff; }
+.fb-btns button:active { transform: scale(0.94); }
+@media (prefers-reduced-motion: reduce) { .flow-card { transition-duration: 0.01s; } }
 .flow-cover img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .flow-cover .ph svg.i { width: 30%; height: 30%; }
 .flow-cap { position: relative; z-index: 1001; text-align: center; margin-top: calc(var(--cf) * -0.38 + 14px); min-height: 42px; text-shadow: 0 1px 6px rgb(0 0 0 / .85); pointer-events: none; } /* (over the reflections, just under the covers) */
 .flow.nocap .flow-cap { display: none; }
 .flow.nosub .flow-cap span { display: none; }
+/* What's playing: three little bars moving, in a dark round badge at the cover's corner. */
+.flow-now { --b: clamp(18px, calc(var(--cf) * 0.15), 34px); position: absolute; right: 6%; bottom: 6%; z-index: 2; width: var(--b); height: var(--b); border-radius: 50%; background: rgb(0 0 0 / .62); display: none; align-items: flex-end; justify-content: center; gap: calc(var(--b) * 0.08); padding-bottom: calc(var(--b) * 0.27); box-sizing: border-box; box-shadow: 0 1px 6px rgb(0 0 0 / .5); }
+.flow-item.playing .flow-now { display: flex; }
+.flow-now i { width: calc(var(--b) * 0.11); height: calc(var(--b) * 0.3); border-radius: 2px; background: #fff; animation: flow-eq 0.9s ease-in-out infinite alternate; }
+.flow-now i:nth-child(2) { animation-delay: -0.35s; }
+.flow-now i:nth-child(3) { animation-delay: -0.6s; }
+@keyframes flow-eq { from { height: calc(var(--b) * 0.16); } to { height: calc(var(--b) * 0.46); } }
+@media (prefers-reduced-motion: reduce) { .flow-now i { animation: none; height: calc(var(--b) * 0.34); } }
+/* A tap that plays it: a little push. */
+.flow-item.bump .flow-cover { animation: flow-bump 0.42s ease-out; }
+@keyframes flow-bump { 40% { transform: scale(0.93); } 100% { transform: none; } }
 .flow.nosub .flow-cap { min-height: 24px; }
 /* No heading row: the space it gave from the section above, kept. */
 .hs:not(:first-child) > .flow.nohead { margin-top: 34px; }
