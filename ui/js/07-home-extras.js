@@ -1291,15 +1291,6 @@ async function flowPlayList(p, shuffle = false) {
   if (tracks?.length) playTracks(tracks, 0, shuffle, { from: `pl:${p.key}` });
   else toast(`Couldn't get the songs of ${p.title}.`, 'warn');
 }
-// Tap the middle cover › Shows a menu: a little pop-up by the cover.
-function flowChoices(it, el) {
-  npMenuAt(el.querySelector('.flow-cover') || el, [
-    { head: it.name },
-    { icon: 'play', label: 'Play', run: () => it.play() },
-    { icon: 'shuffle', label: 'Shuffle', run: () => it.shuffle() },
-    { icon: it.kind === 'artist' ? 'artist' : it.kind === 'album' ? 'album' : 'playlist', label: it.kind === 'artist' ? 'Go to artist' : it.kind === 'album' ? 'Open album' : 'Open playlist', run: () => it.open() },
-  ]);
-}
 // Where Cover Flow was left (this session), when nothing in it is playing.
 const FLOW = { at: new Map(), mark: null };
 // The playing marker, on whichever cover is playing now (markPlaying calls this on every song).
@@ -1362,6 +1353,7 @@ function flowInit(sec) {
   const flip = (i) => {
     if (F.flip === i) return;
     if (F.flip >= 0) els[F.flip]?.classList.remove('flipped');
+    box.classList.toggle('has-flip', i >= 0);
     F.flip = i;
     document.removeEventListener('pointerdown', F.away, true);
     if (i < 0) return;
@@ -1389,6 +1381,8 @@ function flowInit(sec) {
         [...ol.children].forEach((li) => { if (li.offsetTop + li.offsetHeight > bottom + 1) li.remove(); });
       }).catch(() => { back.querySelector('.fb-list').innerHTML = ''; });
     }
+    // A small cover's back grows to a size that can be read (over what's below it).
+    el.style.setProperty('--fk', String(Math.max(1, Math.min(3, 232 / size()))));
     void el.offsetWidth;
     el.classList.add('flipped');
     navigator.vibrate?.(8);
@@ -1451,7 +1445,7 @@ function flowInit(sec) {
       if (!it) { flip(-1); return; }
       const i = +it.dataset.fi;
       if (i !== Math.round(F.pos)) { flip(-1); go2(i); }
-      else if (L.tap === 'menu' && items[i]?.play) { if (size() < 140) flowChoices(items[i], els[i]); else flip(i); }
+      else if (L.tap === 'menu' && items[i]?.play) flip(i);
       else if (L.tap === 'play' && items[i]?.play) { items[i].play(); els[i].classList.remove('bump'); void els[i].offsetWidth; els[i].classList.add('bump'); }
       else items[i]?.open();
       return;
