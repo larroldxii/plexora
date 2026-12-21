@@ -1381,8 +1381,6 @@ function flowInit(sec) {
         [...ol.children].forEach((li) => { if (li.offsetTop + li.offsetHeight > bottom + 1) li.remove(); });
       }).catch(() => { back.querySelector('.fb-list').innerHTML = ''; });
     }
-    // A small cover's back grows to a size that can be read (over what's below it).
-    el.style.setProperty('--fk', String(Math.max(1, Math.min(3, 232 / size()))));
     void el.offsetWidth;
     el.classList.add('flipped');
     navigator.vibrate?.(8);

@@ -2351,12 +2351,12 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 /* Each cover sits on a card that can turn over (Tap the middle cover › Flips it over). */
 .flow-card { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 0.62s cubic-bezier(.3, .75, .25, 1); }
 .flow-card { transform-origin: 50% 0; }
-.flow-item.flipped .flow-card { transform: rotateY(180deg) scale(var(--fk, 1)); }
+.flow-item.flipped .flow-card { transform: rotateY(180deg); }
 .flow.has-flip { z-index: 30; }
 .hs:has(> .flow.has-flip) { position: relative; z-index: 30; } /* (above the sections after it: a grown card reaches over them) */
 .flow.has-flip .flow-cap { opacity: 0; transition: opacity 0.2s; }
 .flow-cover, .flow-now { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
-.flow-back { position: absolute; inset: 0; transform: rotateY(180deg); backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 6px; background: linear-gradient(#27272b, #151517); border: 1px solid rgb(255 255 255 / .1); box-shadow: 0 10px 34px rgb(0 0 0 / .55); padding: 7% 7% 6%; box-sizing: border-box; display: flex; flex-direction: column; gap: 5%; font-size: min(calc(var(--cf) * 0.056), 15px); /* (in step with the card: a small one is grown by --fk) */ text-align: left; cursor: default; }
+.flow-back { position: absolute; top: 0; left: 50%; width: max(100%, 220px); height: max(100%, 220px); transform: translateX(-50%) rotateY(180deg); backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 6px; background: linear-gradient(#27272b, #151517); border: 1px solid rgb(255 255 255 / .1); box-shadow: 0 10px 34px rgb(0 0 0 / .55); padding: 7% 7% 6%; box-sizing: border-box; display: flex; flex-direction: column; gap: 5%; font-size: clamp(12px, calc(var(--cf) * 0.056), 15px); /* (sized in px, not scaled: Android won't draw text below a minimum size) */ text-align: left; cursor: default; }
 .fb-head { display: flex; gap: 0.7em; align-items: center; min-width: 0; }
 .fb-head img { width: 2.9em; height: 2.9em; border-radius: 3px; object-fit: cover; flex: none; }
 .fb-t { min-width: 0; display: flex; flex-direction: column; }
