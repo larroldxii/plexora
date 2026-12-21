@@ -2364,21 +2364,24 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .fb-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .fb-art svg.i { width: 36%; height: 36%; }
 .fb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.3em; }
-.fb-top { display: flex; align-items: flex-start; gap: 0.5em; }
-.fb-t { min-width: 0; flex: 1; display: flex; flex-direction: column; }
-.fb-top .fb-open { all: unset; cursor: pointer; flex: none; margin-top: 0.35em; height: 2em; padding: 0 0.9em; border-radius: 1em; font-size: 0.95em; display: inline-flex; align-items: center; justify-content: center; background: rgb(255 255 255 / .12); color: #fff; font-weight: 700; } /* (glass, like Shuffle: only Play is white) */
-.fb-top .fb-open:active { transform: scale(0.94); }
-.fb-t b { font-size: 1.12em; font-weight: 700; }
-.fb-t span { color: var(--text-2); font-size: 0.9em; }
+.fb-top { display: flex; align-items: center; gap: 0.6em; }
+.fb-top .fb-r { all: unset; cursor: pointer; flex: none; width: 2em; height: 2em; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: rgb(255 255 255 / .12); color: #fff; }
+.fb-top .fb-r svg.i { width: 1.05em; height: 1.05em; }
+.fb-top .fb-r:active { transform: scale(0.94); }
+.fb-t { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 0.5em; } /* (the name, then its details, small, beside it) */
+.fb-t b { font-size: 1.12em; font-weight: 700; min-width: 0; }
+.fb-t span { color: var(--text-2); font-size: 0.8em; flex: none; max-width: 45%; }
 .fb-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; color: #d6d6d6; }
-.fb-list li { display: flex; gap: 0.6em; line-height: 1.6; min-width: 0; }
+.fb-list li { display: flex; gap: 0.6em; line-height: 1.75; min-width: 0; }
 .fb-list li .n { color: var(--text-3); min-width: 1.3em; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
 .fb-list li.wait { height: 1.4em; border-radius: 4px; background: rgb(255 255 255 / .06); margin: 0.1em 0; }
 .fb-list li.none { color: var(--text-3); }
 .fb-btns { display: flex; gap: 0.5em; align-items: center; margin-top: auto; margin-bottom: 0.4em; }
 .fb-btns button { all: unset; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; height: 2.1em; border-radius: 1.05em; font-size: 0.95em; }
 .fb-btns svg.i { width: 1.1em; height: 1.1em; }
-.fb-btns .fb-play { flex: 1; gap: 0.4em; background: #fff; color: #000; font-weight: 700; }
+.fb-btns .fb-play, .fb-btns .fb-shuf { flex: 1 1 0; min-width: 0; gap: 0.4em; font-weight: 700; } /* (the same width) */
+.fb-btns .fb-shuf { background: rgb(255 255 255 / .12); color: #fff; }
+.fb-btns .fb-play { background: #fff; color: #000; font-weight: 700; }
 .fb-btns .fb-play svg.i path { fill: currentColor; }
 .fb-btns .fb-r { width: 2.1em; flex: none; background: rgb(255 255 255 / .12); color: #fff; }
 .fb-btns button:active { transform: scale(0.94); }

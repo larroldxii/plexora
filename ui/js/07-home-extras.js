@@ -1365,9 +1365,9 @@ function flowInit(sec) {
       back = document.createElement('div');
       back.className = 'flow-back';
       back.innerHTML = `<div class="fb-art${x0.round ? ' round' : ''}">${img ? `<img src="${esc(img)}" alt="">` : ic(it.kind === 'artist' ? 'artist' : 'album')}</div>
-        <div class="fb-main"><div class="fb-top"><div class="fb-t"><b class="ellipsis">${esc(it.name)}</b><span class="ellipsis">${esc(it.sub || '')}</span></div><button class="fb-open" data-fb="open" aria-label="${it.kind === 'artist' ? 'Go to artist' : it.kind === 'album' ? 'Open album' : 'Open playlist'}">Open</button></div>
+        <div class="fb-main"><div class="fb-top"><div class="fb-t"><b class="ellipsis">${esc(it.name)}</b><span class="ellipsis">${esc(it.sub || '')}</span></div><button class="fb-r" data-fb="open" title="${it.kind === 'artist' ? 'Go to artist' : it.kind === 'album' ? 'Open album' : 'Open playlist'}" aria-label="${it.kind === 'artist' ? 'Go to artist' : it.kind === 'album' ? 'Open album' : 'Open playlist'}">${ic(it.kind === 'artist' ? 'artist' : it.kind === 'album' ? 'album' : 'playlist')}</button></div>
         <ol class="fb-list"><li class="wait"></li><li class="wait"></li><li class="wait"></li></ol>
-        <div class="fb-btns"><button class="fb-play" data-fb="play">${ic('play')}Play</button><button class="fb-r" data-fb="shuffle" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button></div></div>`;
+        <div class="fb-btns"><button class="fb-play" data-fb="play">${ic('play')}Play</button><button class="fb-shuf" data-fb="shuffle">${ic('shuffle')}Shuffle</button></div></div>`;
       el.querySelector('.flow-card').append(back);
       back.onclick = (e) => {
         const b = e.target.closest('[data-fb]');
@@ -1377,7 +1377,7 @@ function flowInit(sec) {
       };
       it.lines?.().then((rows) => {
         const ol = back.querySelector('.fb-list');
-        ol.innerHTML = rows.length ? rows.slice(0, 8).map(([n, t]) => `<li><span class="n">${esc(String(n))}</span><span class="ellipsis">${esc(t)}</span></li>`).join('') : '<li class="none">Nothing here yet.</li>';
+        ol.innerHTML = rows.length ? rows.slice(0, 4).map(([n, t]) => `<li><span class="n">${esc(String(n))}</span><span class="ellipsis">${esc(t)}</span></li>`).join('') : '<li class="none">Nothing here yet.</li>';
         // Only whole rows: those that don't fit are left off.
         const bottom = ol.offsetTop + ol.clientHeight; // (layout sizes: the card may be mid-turn)
         [...ol.children].forEach((li) => { if (li.offsetTop + li.offsetHeight > bottom + 1) li.remove(); });
