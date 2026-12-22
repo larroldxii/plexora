@@ -2364,6 +2364,12 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .flow-card { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 0.62s cubic-bezier(.3, .75, .25, 1); }
 .flow-card { transform-origin: 50% 0; }
 .flow-item.flipped .flow-card { transform: rotateY(180deg); }
+/* The covers fade out at the sides (--fe: how much is left at the very edge). Not while one is
+   flipped: its card is nearly as wide as the screen. */
+@property --fe { syntax: '<number>'; inherits: false; initial-value: 0; }
+.flow-stage { --fd: min(12%, 110px); -webkit-mask-image: linear-gradient(90deg, rgb(0 0 0 / var(--fe)), rgb(0 0 0 / max(.42, var(--fe))) calc(var(--fd) * .5), #000 var(--fd), #000 calc(100% - var(--fd)), rgb(0 0 0 / max(.42, var(--fe))) calc(100% - var(--fd) * .5), rgb(0 0 0 / var(--fe))); mask-image: linear-gradient(90deg, rgb(0 0 0 / var(--fe)), rgb(0 0 0 / max(.42, var(--fe))) calc(var(--fd) * .5), #000 var(--fd), #000 calc(100% - var(--fd)), rgb(0 0 0 / max(.42, var(--fe))) calc(100% - var(--fd) * .5), rgb(0 0 0 / var(--fe))); -webkit-mask-size: 100% 300%; mask-size: 100% 300%; -webkit-mask-position: 0 50%; mask-position: 0 50%; mask-clip: no-clip; } /* (no-clip: a turning cover rises a little above) */
+.flow.unfaded .flow-stage { --fe: 1; }
+.flow.nomask .flow-stage { -webkit-mask-image: none; mask-image: none; } /* (a mask, even a clear one, would spoil the card's glass and cut its foot) */
 .flow.has-flip { z-index: 30; }
 .hs:has(> .flow.has-flip) { position: relative; z-index: 30; } /* (above the sections after it: a grown card reaches over them) */
 .flow.has-flip .flow-cap { opacity: 0; transition: opacity 0.2s; }
@@ -2402,7 +2408,7 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .fb-btns .fb-r { width: 2.1em; flex: none; background: rgb(255 255 255 / .12); color: #fff; }
 .fb-btns button:active { transform: scale(0.94); }
 /* Small covers: the card is taller than Cover Flow's space, which grows to hold it (so all of it can be tapped). */
-.flow-stage { transition: height 0.35s ease; }
+.flow-stage { transition: height 0.35s ease, --fe 0.13s linear; }
 .flow.has-flip .flow-stage { height: max(calc(var(--cf) * 1.45), calc(var(--cf) * 0.07 + 190px)); }
 .flow.nocap.has-flip .flow-stage { height: max(calc(var(--cf) * 1.22), calc(var(--cf) * 0.07 + 190px)); }
 @media (prefers-reduced-motion: reduce) { .flow-card { transition-duration: 0.01s; } }

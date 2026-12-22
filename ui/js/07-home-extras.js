@@ -1361,6 +1361,10 @@ function flowInit(sec) {
     if (F.flip === i) return;
     if (F.flip >= 0) els[F.flip]?.classList.remove('flipped');
     box.classList.toggle('has-flip', i >= 0);
+    // The fade at the sides goes before the card's back comes round, and returns once it's away.
+    clearTimeout(F.fade);
+    if (i >= 0) { box.classList.add('unfaded'); F.fade = setTimeout(() => box.classList.add('nomask'), 130); }
+    else F.fade = setTimeout(() => box.classList.remove('nomask', 'unfaded'), 340);
     F.flip = i;
     document.removeEventListener('pointerdown', F.away, true);
     if (i < 0) return;
