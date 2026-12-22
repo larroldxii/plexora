@@ -2032,18 +2032,18 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 .mx-card { --mx-panel: hsl(var(--mh, 35) var(--ms, 26%) 29%); position: relative; display: flex; flex-direction: column; min-width: 0; border-radius: 22px; overflow: hidden; background: var(--mx-panel); cursor: pointer; outline: none; transition: background .5s; }
 .mx-card:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media (hover: hover) { .mx-card:hover .mx-photo img { filter: brightness(1.06); } }
-.mx-photo { position: absolute; inset: 0; background: #0004; }
+.mx-photo { position: absolute; top: 0; left: 0; right: 0; aspect-ratio: 1 / .68; overflow: hidden; background: #0004; -webkit-box-reflect: below 0; } /* (its mirror image carries on under the glass) */
 .mx-pic { position: relative; z-index: 2; aspect-ratio: 1 / .68; } /* (the part of the photo left clear, with the name) */
-.mx-photo > img, .mx-fill img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 35%; display: block; }
-.mx-card { --wh: calc(26px * var(--k, 1)); } /* (the wave's height) */
+.mx-photo > img, .mx-fill img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mx-card { --wh: calc(26px * var(--k, 1)); --wy: 6px; } /* (the wave's height, and how far it's let down) */
 .mx-foot { position: relative; }
 /* The glass: cut to the wave along its top. */
-.mx-glass { position: absolute; left: 0; right: 0; bottom: 0; top: calc(var(--wh) * -1); background: linear-gradient(rgb(255 255 255 / .16), rgb(255 255 255 / .03)), hsl(var(--mh, 35) var(--ms, 26%) 22% / .46); -webkit-backdrop-filter: blur(12px) saturate(165%) brightness(.78); backdrop-filter: blur(12px) saturate(165%) brightness(.78);
+.mx-glass { position: absolute; left: 0; right: 0; bottom: 0; top: calc(var(--wy) - var(--wh)); background: linear-gradient(rgb(255 255 255 / .16), rgb(255 255 255 / .03)), hsl(var(--mh, 35) var(--ms, 26%) 22% / .46); -webkit-backdrop-filter: blur(12px) saturate(165%) brightness(.78); backdrop-filter: blur(12px) saturate(165%) brightness(.78);
   --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 40' preserveAspectRatio='none'%3E%3Cpath d='M0 26 C50 12 110 40 160 24 C176 18 190 15 200 15 L200 40 L0 40Z'/%3E%3C/svg%3E") 0 0 / 100% var(--wh) no-repeat, linear-gradient(#000, #000) 0 calc(var(--wh) - .5px) / 100% calc(100% - var(--wh) + .5px) no-repeat; -webkit-mask: var(--m); mask: var(--m); }
 .mx-fill { position: absolute; inset: 0; display: grid; place-items: center; color: #ffffff59; }
 .mx-fill .ph { display: grid; place-items: center; }
 .mx-fill svg.i { width: 34%; height: 34%; }
-.mx-wave { position: absolute; left: 0; top: calc(var(--wh) * -1); width: 100%; height: var(--wh); overflow: visible; pointer-events: none; }
+.mx-wave { position: absolute; left: 0; top: calc(var(--wy) - var(--wh)); width: 100%; height: var(--wh); overflow: visible; pointer-events: none; }
 .mx-wave .w1 { fill: rgb(255 255 255 / .13); } /* (a thinner swell behind it) */
 .mx-wave .w2 { fill: none; stroke: rgb(255 255 255 / .5); stroke-width: 1; vector-effect: non-scaling-stroke; } /* (light along its edge) */
 .mx-name { position: absolute; left: 14px; right: 12px; bottom: 6px; font: 800 20px/1.15 var(--font-display); color: #fff; text-shadow: 0 1px 10px #0009; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2092,7 +2092,7 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 .heroes.hs-hrow:not(.hs-fix) { grid-auto-columns: min(100%, calc(460px * var(--k, 1) * var(--w, 1)), calc(86% * var(--k, 1) * var(--w, 1))); }
 .hs-body .album .cover { aspect-ratio: var(--w, 1); }
 .hs-body .album.artist .cover { aspect-ratio: 1; width: min(100%, calc(100% / var(--w, 1))); margin: 0 auto; }
-.hs-body .mx-pic { aspect-ratio: calc(1 / .68 * var(--w, 1)); }
+.hs-body .mx-pic, .hs-body .mx-photo { aspect-ratio: calc(1 / .68 * var(--w, 1)); }
 .heroes:not(.hs-hsmall):not(.hs-hrow) .hero { aspect-ratio: calc(2.1 * var(--w, 1) / var(--k, 1)); }
 .heroes.hs-hrow:not(.hs-hsmall) .hero { aspect-ratio: calc(2.1 * var(--w, 1)); }
 @media (max-width: 760px) {
@@ -2107,10 +2107,11 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 /* A mix's other artists: one line, cut short with … */
 .mx-artists { display: block; min-height: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: none; }
 /* Mix cards: a smaller name. */
-.mx-artists { position: relative; color: #ffffffe0; text-shadow: 0 1px 6px #0006; }
-.mx-name { bottom: calc(var(--wh) * .62 + 2px); text-shadow: 0 1px 3px #000a, 0 0 12px #0009; font-size: calc(16px * clamp(.8, var(--k, 1), 1.4)); }
+.mx-artists { position: relative; padding-top: 10px; padding-bottom: 12px; color: #ffffffe0; text-shadow: 0 1px 6px #0006; }
+.mx-name { bottom: calc(var(--wh) * .62 + 2px - var(--wy)); text-shadow: 0 1px 3px #000a, 0 0 12px #0009; font-size: calc(16px * clamp(.8, var(--k, 1), 1.4)); }
 @media (max-width: 760px) {
-  .mx-card { --wh: calc(17px * var(--k, 1)); }
+  .mx-card { --wh: calc(17px * var(--k, 1)); --wy: 5px; }
+  .mx-artists { padding-top: 8px; padding-bottom: 10px; }
   .mx-name { font-size: calc(14px * clamp(.8, var(--k, 1), 1.4)); }
 }
 /* ---------- the list beside a page (a Fold open in landscape: railShow) ----------

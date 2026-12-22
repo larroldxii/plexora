@@ -1104,7 +1104,7 @@ function hsMenu(id, anchor) {
     ...(id === 'favorites' ? [{ icon: 'heart', label: 'Choose playlists…', run: () => favPick('pl') }] : []),
     ...(id === 'favArtists' ? [{ icon: 'heart', label: 'Choose artists…', run: () => favPick('ar') }] : []),
     ...(id === 'rediscover' ? [{ icon: 'shuffle', label: 'Pick other albums', run: () => { HS.reroll++; hsRedraw(id); } }] : []),
-    ...(id === 'mixes' ? [{ icon: 'sync', label: 'Make new mixes', hint: 'Other songs, around the same artists', run: () => { MIXES.reroll++; MIXES.day = 0; MIXES.tried = 0; MIXES.list = null; hsRedraw(id); } }] : []),
+    ...(id === 'mixes' ? [{ icon: 'sync', label: 'Make new mixes', hint: 'Around other artists you play', run: () => { MIXES.reroll++; MIXES.day = 0; MIXES.tried = 0; MIXES.list = null; hsRedraw(id); } }] : []),
     { icon: 'grid', label: 'Size and layout…', hint: def.kind === 'flow' ? 'Size, what it shows, heading and names' : 'Bigger or smaller, row or grid, rows, columns', run: () => hsEdit(id) },
     ...(deskOn() ? [{ icon: 'layout', label: 'Width on the page…', hint: 'The full width, or beside other sections', run: () => { const r = anchor.getBoundingClientRect(); contextMenu(r.right - 200, r.bottom + 4, dkSpanItems(id)); } }] : []),
     ...(at > 0 ? [{ icon: 'up', label: 'Move up', run: () => hsMove(id, -1) }] : []),

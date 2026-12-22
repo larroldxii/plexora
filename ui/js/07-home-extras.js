@@ -32,14 +32,14 @@ function libSongs() {
    their songs you play most, mixed with songs that sound like them (Plex's sonic analysis), many
    of which you've hardly heard. Made once a day, or again with New mix; kept on this device. */
 const MIX_BANDS = ['#2f6fed', '#a834be', '#c2410c', '#0f766e', '#be123c', '#b45309'];
-const MIXES = { list: null, day: 0, server: '', busy: null, reroll: 0, tried: 0 };
+const MIXES = { list: null, day: 0, server: '', busy: null, reroll: 0, tried: 0, leads: [] }; // leads: the artists the last mixes were made around, newest first
 const MIXES_V = 2; // (mixes kept from an older version are made again)
 try {
   const m = JSON.parse(localStorage.getItem('mh-mixes') || 'null');
-  if (m && m.v === MIXES_V && Array.isArray(m.list)) Object.assign(MIXES, { list: m.list, day: m.day || 0, server: m.server || '', reroll: m.reroll || 0 });
+  if (m && m.v === MIXES_V && Array.isArray(m.list)) Object.assign(MIXES, { list: m.list, day: m.day || 0, server: m.server || '', reroll: m.reroll || 0, leads: Array.isArray(m.leads) ? m.leads : m.list.map((x) => x.lead).filter(Boolean) });
 } catch { /* made again */ }
 function mixesSave() {
-  try { localStorage.setItem('mh-mixes', JSON.stringify({ v: MIXES_V, list: MIXES.list, day: MIXES.day, server: MIXES.server, reroll: MIXES.reroll })); } catch { /* this session only */ }
+  try { localStorage.setItem('mh-mixes', JSON.stringify({ v: MIXES_V, list: MIXES.list, day: MIXES.day, server: MIXES.server, reroll: MIXES.reroll, leads: MIXES.leads })); } catch { /* this session only */ }
 }
 // A mix's card: its artist's photo, its name on it, and over the bottom of it a pane of glass with a
 // wavy edge, in the photo's colour, with the other artists on it.
@@ -114,6 +114,11 @@ async function mixesMake() {
     let artists = [...plays].sort((a, b) => b[1] - a[1]).map(([a]) => a);
     if (artists.length < 9) artists = artists.concat(mixShuffle([...new Set(keyed.map((t) => t.artist).filter(Boolean))], rnd).filter((a) => !artists.includes(a)));
     artists = artists.slice(0, 24);
+    // Other artists each time: drawn by chance, the more played the likelier; those the last mixes
+    // were made around go to the back.
+    artists = artists.map((a, i) => [a, rnd() ** (1 + i * 0.12)]).sort((x, y) => y[1] - x[1]).map(([a]) => a);
+    const lately = MIXES.leads.slice(0, Math.max(0, Math.min(12, artists.length - 3)));
+    artists = [...artists.filter((a) => !lately.includes(a)), ...lately.slice().reverse().filter((a) => artists.includes(a))];
     // Each artist's genre: the one most of their albums have.
     const genreOf = new Map();
     for (const name of artists) {
@@ -195,6 +200,7 @@ async function mixesMake() {
       });
     }
     MIXES.list = mixes;
+    MIXES.leads = [...new Set([...mixes.map((m) => m.lead), ...MIXES.leads])].slice(0, 12);
     MIXES.day = dayNum();
     MIXES.server = server;
     mixesSave();
