@@ -2092,7 +2092,10 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 .heroes.hs-hrow:not(.hs-fix) { grid-auto-columns: min(100%, calc(460px * var(--k, 1) * var(--w, 1)), calc(86% * var(--k, 1) * var(--w, 1))); }
 .hs-body .album .cover { aspect-ratio: var(--w, 1); }
 .hs-body .album.artist .cover { aspect-ratio: 1; width: min(100%, calc(100% / var(--w, 1))); margin: 0 auto; }
-.hs-body .mx-pic, .hs-body .mx-photo { aspect-ratio: calc(1 / .68 * var(--w, 1)); }
+/* Mixes: Height (--h) alone sets how tall the photo is; Width only how wide the cards are. */
+.hs-body .mx-pic, .hs-body .mx-photo { aspect-ratio: auto; height: calc(204px * var(--h, 1)); }
+.hs-body .mx-photo > img, .hs-body .mx-photo .mx-fill img { object-position: 50% 25%; } /* (wide, short ones: heads rather than chests) */
+@media (max-width: 760px) { .hs-body .mx-pic, .hs-body .mx-photo { height: calc(136px * var(--h, 1)); } }
 .heroes:not(.hs-hsmall):not(.hs-hrow) .hero { aspect-ratio: calc(2.1 * var(--w, 1) / var(--k, 1)); }
 .heroes.hs-hrow:not(.hs-hsmall) .hero { aspect-ratio: calc(2.1 * var(--w, 1)); }
 @media (max-width: 760px) {
@@ -2108,11 +2111,12 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 .mx-artists { display: block; min-height: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: none; }
 /* Mix cards: a smaller name. */
 .mx-artists { position: relative; padding-top: 10px; padding-bottom: 12px; color: #ffffffe0; text-shadow: 0 1px 6px #0006; }
-.mx-name { bottom: calc(var(--wh) * .62 + 2px - var(--wy)); text-shadow: 0 1px 3px #000a, 0 0 12px #0009; font-size: calc(16px * clamp(.8, var(--k, 1), 1.4)); }
+.mx-name { bottom: calc(var(--wh) * .62 + 2px - var(--wy)); text-shadow: 0 1px 3px #000a, 0 0 12px #0009; font-size: clamp(11.5px, 6.8cqi, 17px); }
+.mx-pic, .mx-foot { container-type: inline-size; } /* (the text goes by the card's width) */
+.mx-foot .mx-artists { font-size: clamp(11px, 6.3cqi, 14px); }
 @media (max-width: 760px) {
   .mx-card { --wh: calc(17px * var(--k, 1)); --wy: 5px; }
   .mx-artists { padding-top: 8px; padding-bottom: 10px; }
-  .mx-name { font-size: calc(14px * clamp(.8, var(--k, 1), 1.4)); }
 }
 /* ---------- the list beside a page (a Fold open in landscape: railShow) ----------
    The list the page was opened from, smaller, in a column on the left that scrolls on its own; the
