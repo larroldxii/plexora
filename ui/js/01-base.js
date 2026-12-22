@@ -58,7 +58,8 @@ const CUSTOM_DEFAULTS = {
   miniCast: false, // a cast button on it too
   // Pop-ups (menus, and Play on): their look, 'dark', 'clear' or 'black' glass or 'color' (glass in the
   // cover's colour); and, on a phone, their layout: 'list', 'song' (what it's about on top), 'tiles',
-  // 'bubble' (small, by the button) or 'wheel', which Guest DJ, Add to playlist and Play on can have
+  // 'bubble' (small, by the button), 'wheel', 'two' (columns), 'strip' (a row of icons) or
+  // 'quick' (the three used most on top), which Guest DJ, Add to playlist and Play on can have
   // of their own ('same': the others'). Their size, corners, icons ('plain', 'color' or 'none'), what
   // happens to what's behind, and how they open ('auto': at once, or the bubble's own pop).
   popLook: 'dark',
@@ -130,7 +131,7 @@ const CUSTOM_DEFAULTS = {
 };
 const DESK_W = { side: [200, 420], panel: [280, 560] }; // how narrow and wide the menu and panel go
 const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'bar', 'card', 'text']; // (bar: the bottom bar)
-const CUSTOM_CHOICES = { popLook: ['dark', 'clear', 'black', 'color'], popLayout: ['list', 'song', 'tiles', 'bubble', 'wheel'], popDj: ['same', 'list', 'song', 'tiles', 'bubble', 'wheel'], popPl: ['same', 'list', 'song', 'tiles', 'bubble', 'wheel'], popCast: ['same', 'list', 'song', 'tiles', 'bubble', 'wheel'],
+const CUSTOM_CHOICES = { popLook: ['dark', 'clear', 'black', 'color'], popLayout: ['list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip', 'wheel'], popDj: ['same', 'list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip', 'wheel'], popPl: ['same', 'list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip', 'wheel'], popCast: ['same', 'list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip', 'wheel'],
   popSize: ['s', 'm', 'l'], popRound: ['soft', 'round', 'extra'], popIcons: ['plain', 'color', 'none'], popBehind: ['clear', 'dim', 'blur'], popOpen: ['auto', 'slide', 'pop', 'fade', 'unfold'], base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
 function savedCustom() {
@@ -702,15 +703,17 @@ function contextMenu(x, y, items, onClose) {
   // (Pop-ups in a look or layout of your own: a playlist's cover, or a picture of its own beside a
   // choice that's ticked (alt), and the tick at the end.)
   const rich = popRich();
+  const kind = POP.kind, sample = POP.sample;
+  POP.sample = false;
   const icon = (it) => (!rich ? ic(it.icon) : it.pic !== undefined ? `<span class="pop-pic">${it.pic ? `<img src="${esc(it.pic)}" alt="" loading="lazy">` : ic(it.icon)}</span>` : it.alt ? ic(it.alt) : it.icon && it.icon !== 'check' ? ic(it.icon) : '');
   el.innerHTML = items.map((it, i) => (it === '-' ? '<hr>' : it.own ? `<div class="ctx-own">${it.own}</div>` : it.head ? `<div class="ctx-head">${esc(it.head)}</div>`
     : `<button role="menuitem" data-i="${i}"${rich && it.icon === 'check' ? ' class="on"' : ''}>${icon(it)}${it.hint ? `<span class="ctx-two"><span>${esc(it.label)}</span><small>${esc(it.hint)}</small></span>` : rich ? `<span class="ctx-two"><span>${esc(it.label)}</span></span>` : esc(it.label)}${rich && it.icon === 'check' ? ic('check').replace('class="', 'class="pop-tick ') : ''}</button>`)).join('');
   document.body.append(el);
-  if (rich) popDress(el);
+  if (rich) popDress(el, items);
   const r = el.getBoundingClientRect();
   el.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
   el.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
-  $$('button[data-i]', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; closeMenu(); it.run(); }));
+  $$('button[data-i]', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; if (!sample) popUsed(kind, it); closeMenu(); it.run(); }));
   S.menu = { el, onClose };
   if (rich) { popPlace(el); S.menu.behind = popBehind(el); }
   POP.kind = '';

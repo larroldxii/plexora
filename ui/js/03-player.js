@@ -1212,7 +1212,7 @@ function castPanelRedraw() {
     ${CAST.findError ? `<p class="small cast-note bad">Couldn't ask Plex for your players. ${esc(CAST.findError)}</p>` : ''}
     ${none ? '<p class="muted small cast-note">No other Plex players found. Plexamp, Plexora on a computer (Settings → Remote control) and Plex apps on TVs show up here while they\'re on and signed in to your Plex account.</p>' : ''}
     ${CAST.on ? `<label class="cast-vol">${ic('volume')}<span class="sr">Volume on ${esc(CAST.player.name)}</span><input type="range" id="castVol" min="0" max="1" step="0.01" value="${CAST.audio.volume}"></label>` : ''}`;
-  if (m.classList.contains('popl-wheel')) popWheel($$('.cast-row', m));
+  if (m.matches('.popl-wheel, .popl-strip')) popWheel($$('.cast-row', m), m.matches('.popl-strip'));
 }
 
 // The keyboard's media keys and Windows' media controls (handled by the app, see main.rs).

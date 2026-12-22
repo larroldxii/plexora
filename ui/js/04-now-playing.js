@@ -1724,7 +1724,19 @@ const popLayout = () => {
 };
 const popRich = () => popLayout() !== 'list' || ['popLook', 'popSize', 'popRound', 'popIcons', 'popBehind', 'popOpen'].some((k) => CUSTOM[k] !== CUSTOM_DEFAULTS[k]);
 // What was tapped last, outside a pop-up (one opened from another's choice stays by the same button).
-const POP = { el: null, x: 0, y: 0, r: null, kind: '' };
+const POP = { el: null, x: 0, y: 0, r: null, kind: '', sample: false };
+// How often each choice has been picked (Quick row shows the ones used most): by its name, apart for
+// Guest DJ and Add to playlist. Kept on this device. (Counted in every layout, so it's known already.)
+const POP_USES = (() => { try { return JSON.parse(localStorage.getItem('mh-pop-uses') || '{}') || {}; } catch { return {}; } })();
+const popUses = (kind, it) => POP_USES[kind || 'menu']?.[it.label] || 0;
+function popUsed(kind, it) {
+  if (!it?.label) return;
+  const of = (POP_USES[kind || 'menu'] ||= {});
+  of[it.label] = (of[it.label] || 0) + 1;
+  // Halved now and then, so what's used lately counts for more (and what isn't any more goes).
+  if (of[it.label] > 30) for (const k of Object.keys(of)) { of[k] = Math.floor(of[k] / 2); if (!of[k]) delete of[k]; }
+  try { localStorage.setItem('mh-pop-uses', JSON.stringify(POP_USES)); } catch { /* for this session */ }
+}
 document.addEventListener('pointerdown', (e) => {
   if (e.target.closest?.('.ctx-menu, .modal, .scrim')) return;
   const el = e.target.closest?.('button, [role=button]') || e.target;
@@ -1742,8 +1754,22 @@ function popAbout() {
   if (page) return { pic: $('.pl-art img, .al-art img, .ar-art img, img', page)?.src || '', title: text('h1', page), sub: text('.al-artist, .pl-meta', page) };
   return null;
 }
-function popDress(el) {
-  const lay = popLayout();
+// A menu's choices: [the first ones, those under a second heading (how often, for the DJ), that heading].
+function popGroups(el) {
+  const kids = [...el.children];
+  const second = kids.findIndex((k, i) => i > 0 && k.matches('.ctx-head') && kids.slice(0, i).some((x) => x.matches('button')));
+  const btns = (l) => l.filter((k) => k.matches('button'));
+  return second < 0 ? [btns(kids), [], null] : [btns(kids.slice(0, second)), btns(kids.slice(second)), kids[second]];
+}
+function popDress(el, items) {
+  let lay = popLayout();
+  // A strip of icons is for a short menu whose choices all have one: else two columns, or tiles.
+  if (lay === 'strip' && el.matches('.ctx-menu')) {
+    const [first] = popGroups(el);
+    if (first.length > 10) lay = 'tiles';
+    else if (first.length < 3 || first.some((b) => !$('svg.i:not(.pop-tick), .pop-pic', b))) lay = 'two';
+  }
+  if (lay === 'quick' && items && popGroups(el)[0].length < 3) lay = 'list';
   const about = popAbout();
   el.classList.add('pop', `pop-${CUSTOM.popLook}`, `popl-${lay}`, `pops-${CUSTOM.popSize}`, `popr-${CUSTOM.popRound}`, `popi-${CUSTOM.popIcons}`);
   // (how it opens: once it's in its place, which is measured first)
@@ -1770,12 +1796,12 @@ function popDress(el) {
     el.prepend(head);
     popDrag(el, head);
   }
-  if (lay === 'wheel' && el.matches('.ctx-menu')) {
-    // The first choices on the wheel; any under a second heading (how often, for the DJ) below it.
-    const kids = [...el.children];
-    const second = kids.findIndex((k, i) => i > 0 && k.matches('.ctx-head') && kids.slice(0, i).some((x) => x.matches('button')));
-    popWheel(kids.slice(0, second < 0 ? kids.length : second).filter((k) => k.matches('button')));
-    if (second >= 0) { const more = document.createElement('div'); more.className = 'pop-more'; kids[second].after(more); more.append(...kids.slice(second + 1).filter((k) => k.matches('button'))); }
+  if (lay === 'quick' && items) popQuick(el, items);
+  if ((lay === 'wheel' || lay === 'strip') && el.matches('.ctx-menu')) {
+    // The first choices on the wheel or strip; any under a second heading below it.
+    const [first, rest, head] = popGroups(el);
+    popWheel(first, lay === 'strip');
+    if (head) { const more = document.createElement('div'); more.className = 'pop-more'; head.after(more); more.append(...rest); }
     $$(':scope > hr', el).forEach((h) => h.remove());
   }
 }
@@ -1787,31 +1813,58 @@ function popBehind(el) {
   el.before(b);
   return b;
 }
-// Choices put on a wheel: turn it, then tap the one in the middle (or Choose). Fewer than three: as they are.
-function popWheel(btns) {
+// Quick row: the three choices used most, big on top (in the menu's own order, so they stay put); the
+// first few until it's known. Not what's chosen already, or anything that deletes.
+function popQuick(el, items) {
+  const [first] = popGroups(el);
+  const of = (b) => items[+b.dataset.i];
+  const fit = (b) => !b.classList.contains('on') && !['trash', 'x'].includes(of(b).icon);
+  const kind = POP.kind;
+  const rank = first.map((b, i) => ({ b, i, n: popUses(kind, of(b)) - (of(b).icon === 'plus' ? 0.5 : 0) })).filter((x) => fit(x.b));
+  const top = first.length === 3 ? first : rank.sort((x, y) => y.n - x.n || x.i - y.i).slice(0, 3).sort((x, y) => x.i - y.i).map((x) => x.b);
+  const row = document.createElement('div');
+  row.className = 'pop-quick';
+  first[0].before(row);
+  row.append(...top);
+  if (first.length > top.length) row.after(document.createElement('hr'));
+  // (a line left with nothing between it and another, or at the end, goes)
+  [...el.children].forEach((k) => { if (k.matches('hr') && (!k.nextElementSibling || k.nextElementSibling.matches('hr'))) k.remove(); });
+}
+// Choices put on a wheel: turn it, then tap the one in the middle (or Choose). Fewer than three: as they
+// are. strip: a row of their icons instead, slid sideways, with the name of the middle one (tapped to
+// choose it) under them.
+function popWheel(btns, strip = false) {
   if (btns.length < 3) return;
-  const H = 58;
+  const H = strip ? 62 : 58;
+  const pos = strip ? 'scrollLeft' : 'scrollTop';
   const box = document.createElement('div');
-  box.className = 'pop-wheel';
+  box.className = strip ? 'pop-strip' : 'pop-wheel';
   box.innerHTML = '<i></i><div class="pop-turn"></div>';
   const go = document.createElement('button');
-  go.className = 'pop-go';
+  go.className = strip ? 'pop-name' : 'pop-go';
   go.type = 'button';
-  go.textContent = 'Choose';
+  if (!strip) go.textContent = 'Choose';
+  // (the name and the line under it, of the one in the middle)
+  const name = (i) => { if (!strip) return; const b = btns[i]; const [n, sub] = [$('.ctx-two > span, .cast-two > b', b), $('small', b)]; go.innerHTML = `<b>${esc(n?.textContent || b.textContent)}</b><small>${esc(sub?.textContent || (b.classList.contains('on') ? 'Chosen now' : ''))}</small>`; };
+  if (strip) btns.forEach((b) => b.setAttribute('aria-label', b.textContent.trim()));
+  // (as tall as the longest of them needs, so it holds still as they change)
+  if (strip) requestAnimationFrame(() => { let h = 0; btns.forEach((b, i) => { name(i); h = Math.max(h, go.offsetHeight); }); name(at()); go.style.minHeight = `${h + 1}px`; });
   btns[0].before(box);
   box.after(go);
   const turn = box.lastElementChild;
   btns.forEach((b) => { const w = document.createElement('div'); w.className = 'pop-w'; w.append(b); turn.append(w); });
-  const at = () => Math.max(0, Math.min(btns.length - 1, Math.round(turn.scrollTop / H)));
+  const at = () => Math.max(0, Math.min(btns.length - 1, Math.round(turn[pos] / H)));
   let last = btns.findIndex((b) => b.classList.contains('on')); // it starts on the one chosen now (or a little way in, with some either side)
-  if (last < 0) last = Math.min(2, btns.length - 2);
-  requestAnimationFrame(() => { turn.scrollTop = last * H; });
-  turn.onscroll = () => { const i = at(); if (i !== last) { last = i; navigator.vibrate?.(3); } };
+  if (last < 0) last = strip ? Math.floor((btns.length - 1) / 2) : Math.min(2, btns.length - 2);
+  name(last);
+  requestAnimationFrame(() => { turn[pos] = last * H; });
+  turn.onscroll = () => { const i = at(); if (i !== last) { last = i; name(i); navigator.vibrate?.(3); } };
+  if (strip) turn.addEventListener('wheel', (e) => { if (!e.deltaX) { e.preventDefault(); turn.scrollTo({ left: (at() + Math.sign(e.deltaY)) * H, behavior: 'smooth' }); } }, { passive: false });
   turn.addEventListener('click', (e) => {
     const i = btns.findIndex((b) => b.contains(e.target));
     if (i < 0 || i === at()) return;
     e.stopPropagation();
-    turn.scrollTo({ top: i * H, behavior: 'smooth' });
+    turn.scrollTo({ [strip ? 'left' : 'top']: i * H, behavior: 'smooth' });
   }, true);
   go.onclick = (e) => { e.stopPropagation(); btns[at()].click(); };
 }
