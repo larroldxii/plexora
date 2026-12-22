@@ -57,6 +57,19 @@ object PlaybackBridge {
     }
   }
 
+  /** The music plays on a speaker (casting), not on this phone: its calls and headphones don't matter to it. */
+  @Volatile
+  var away = false
+    private set
+
+  @JvmStatic
+  fun setAway(on: Boolean) {
+    main.post {
+      away = on
+      PlaybackService.current?.let { if (on) it.dropFocus() }
+    }
+  }
+
   @JvmStatic
   fun openUrl(ctx: Context, url: String) {
     val app = ctx.applicationContext

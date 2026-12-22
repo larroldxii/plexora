@@ -28,6 +28,7 @@ pub mod remote;
 pub mod secrets;
 pub mod settings;
 pub mod sleep;
+pub mod speakers;
 pub mod spotify;
 pub mod sync;
 pub mod tags;

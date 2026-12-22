@@ -715,6 +715,7 @@ function lanIntro(player = '') {
 // Android's answer (MainActivity.kt), and changes made in the phone's settings.
 window.plexHubLan = async (state) => {
   if (state === 'granted') {
+    CAST.listedAt = 0; // (speakers can be found now)
     await plexCheckAddress(true);
     // Nothing could load while the home network was off limits: load it now.
     if (!S.albums?.length) {
@@ -1003,12 +1004,14 @@ async function remoteSetup(onDone) {
   toast(`"${name}" wasn't approved in time. Try Set up again.`, 'warn', 8000);
 }
 
-/* ---------- casting: play on another Plex player (core/src/cast.rs) ----------
+/* ---------- casting: play on another Plex player, or a speaker (core/src/cast.rs, speakers.rs) ----------
    The cast button lists the Plex players on the account (Plexamp, Plexora on a computer, Plex apps
    on TVs) and hands the queue to the one picked as a Plex play queue, so it plays through it by
    itself, also with this phone asleep. This app then shows what it plays and drives it: P.audio
    is CastAudio, which sends play, pause, seeks and the volume there; Next, Previous, picking a
-   song in the queue, adding and removing songs go there too. "This phone" brings the music back. */
+   song in the queue, adding and removing songs go there too. "This phone" brings the music back.
+   Speakers on the home network that aren't Plex players (WiiM...) are listed as well: this app
+   walks those through the queue itself, so it has to stay running. */
 const HERE = IS_ANDROID ? 'This phone' : 'This computer';
 const castRepeat = () => ({ off: 0, one: 1, all: 2 }[P.repeat] || 0);
 const plexKey = (t) => (/^\d+$/.test(t?.key || '') ? t.key : '');
@@ -1121,6 +1124,7 @@ listen('cast', (e) => {
     const name = CAST.player?.name || 'the player';
     // From where it was last heard of (the clock here ran on meanwhile).
     castEnd(false, false, CAST.audio.s.pos);
+    if (st.error === 'taken') { toast(`${name} is playing something else now, so the music is back on ${HERE.toLowerCase()}, paused.`, 'info', 10000); return; }
     toast(`Lost touch with ${name}, so the music is back on ${HERE.toLowerCase()}, paused.`, 'warn', 10000);
     return;
   }
@@ -1170,6 +1174,7 @@ function castPanel() {
   $('#castFind', m).onclick = () => castFind(true);
   const list = $('#castList', m);
   list.onclick = (e) => {
+    if (e.target.closest('#castLan')) { lanIntro('your speaker'); return; }
     const b = e.target.closest('[data-cast]');
     if (!b) return;
     const id = b.dataset.cast;
@@ -1206,9 +1211,10 @@ function castPanelRedraw() {
   const none = !CAST.finding && !CAST.findError && CAST.players && !players.length;
   $('#castList', m).innerHTML = `
     ${row('', IS_ANDROID ? 'phone' : 'output', HERE, CAST.on ? 'Bring the music back here' : '', !CAST.on, false, false)}
-    ${players.map((p) => row(p.id, p.product === 'Plexamp' ? 'speaker' : 'cast', p.name || p.product || 'Plex player', hint(p), on(p), CAST.busy === p.id, !p.uris?.length)).join('')}
+    ${players.map((p) => row(p.id, p.product === 'Plexamp' || p.platform === 'speaker' ? 'speaker' : 'cast', p.name || p.product || 'Plex player', hint(p), on(p), CAST.busy === p.id, !p.uris?.length)).join('')}
     ${CAST.finding ? '<p class="muted small cast-note"><span class="spinner sm"></span>Looking for your Plex players…</p>' : ''}
     ${CAST.findError ? `<p class="small cast-note bad">Couldn't ask Plex for your players. ${esc(CAST.findError)}</p>` : ''}
+    ${!CAST.finding && !players.some((p) => p.platform === 'speaker') ? `<p class="muted small cast-note">${IS_ANDROID && lanNeeded() ? 'Android hasn\'t let Plexora reach your home network, so speakers such as a WiiM can\'t be found. <button class="btn sm" id="castLan">Allow it</button>' : `Speakers such as a WiiM show up while ${HERE.toLowerCase()} is on the same home network.`}</p>` : ''}
     ${none ? '<p class="muted small cast-note">No other Plex players found. Plexamp, Plexora on a computer (Settings → Remote control) and Plex apps on TVs show up here while they\'re on and signed in to your Plex account.</p>' : ''}
     ${CAST.on ? `<label class="cast-vol">${ic('volume')}<span class="sr">Volume on ${esc(CAST.player.name)}</span><input type="range" id="castVol" min="0" max="1" step="0.01" value="${CAST.audio.volume}"></label>` : ''}`;
   if (m.matches('.popl-strip')) popStrip($$('.cast-row', m));

@@ -17,8 +17,8 @@ use crate::player::{EmitFn, Player};
 use crate::Core;
 
 /// How often to report while nothing changes.
-const PLAYING_EVERY: Duration = Duration::from_secs(5);
-const PAUSED_EVERY: Duration = Duration::from_secs(30);
+pub(crate) const PLAYING_EVERY: Duration = Duration::from_secs(5);
+pub(crate) const PAUSED_EVERY: Duration = Duration::from_secs(30);
 
 /// Plex's name for a player state; None when nothing is playing.
 fn plex_state(state: &str) -> Option<&'static str> {
@@ -31,16 +31,16 @@ fn plex_state(state: &str) -> Option<&'static str> {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-struct Report {
-    key: String,
-    state: &'static str,
-    time_ms: u64,
-    dur_ms: u64,
+pub(crate) struct Report {
+    pub key: String,
+    pub state: &'static str,
+    pub time_ms: u64,
+    pub dur_ms: u64,
 }
 
 impl Core {
     /// Sends a report. Some(reason) when the server says this playback was stopped from its Dashboard.
-    fn send_timeline(&self, r: &Report) -> Option<String> {
+    pub(crate) fn send_timeline(&self, r: &Report) -> Option<String> {
         let q = [
             ("ratingKey", r.key.clone()),
             ("key", format!("/library/metadata/{}", r.key)),

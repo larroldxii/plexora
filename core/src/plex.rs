@@ -704,6 +704,23 @@ impl Core {
         Ok((server, out))
     }
 
+    /// The server's address as in songs' links now, and as something else on the home network is to
+    /// reach it: a home address when one answers (a plain one first, which every speaker can use).
+    pub(crate) fn plex_address_for_speakers(&self) -> (String, String) {
+        let st = self.settings();
+        let now = st.plex.server_url.trim().trim_end_matches('/').to_string();
+        let mut home: Vec<String> = std::iter::once(now.clone()).filter(|u| is_home_url(u)).chain(known_home_urls(&st)).collect();
+        if !home.iter().any(|u| u.starts_with("http://")) {
+            if let Ok((_, all)) = self.plex_server_addresses() {
+                home.extend(all.into_iter().filter(|(_, via)| *via == "home").map(|(u, _)| u));
+            }
+        }
+        home.sort_by_key(|u| !u.starts_with("http://"));
+        home.dedup();
+        let to = self.first_answering(&home, st.plex_server_token(), Duration::from_secs(3)).map(|i| home[i].clone());
+        (now.clone(), to.unwrap_or(now))
+    }
+
     /// Of `uris`, tried all at once (each waiting up to `wait`), the first in the list that answers.
     fn first_answering(&self, uris: &[String], token: &str, wait: Duration) -> Option<usize> {
         let answered: Vec<bool> = std::thread::scope(|sc| {

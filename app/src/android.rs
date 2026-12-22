@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jlong, JNI_FALSE};
 use jni::{JNIEnv, JavaVM};
+use musichub_core::cast::Cast;
 use musichub_core::player::Player;
 use tauri::{AppHandle, Emitter};
 
@@ -152,15 +153,40 @@ fn send(np: &NowPlaying) {
 
 /// Mirrors the engine into the media notification (like the Windows media controls in lib.rs):
 /// on a new song, a play/pause change, or a jump in position (a seek).
-pub fn start_media_controls(player: Arc<Player>) {
+///
+/// While a speaker plays instead (casting to a WiiM, say), it mirrors that: this app walks it through
+/// the queue, so it has to stay awake, which the notification's service sees to. (A Plex player
+/// goes on by itself.) The phone isn't the one playing then, so calls and headphones don't pause it.
+pub fn start_media_controls(player: Arc<Player>, cast: Arc<Cast>) {
     let _ = PLAYER.set(player.clone());
     std::thread::spawn(move || {
         let mut shown: (u64, String) = (u64::MAX, String::new());
         let mut shown_state = String::new();
         // Where the notification thinks the song is, and since when.
         let mut anchor = (0.0f64, Instant::now());
+        let mut away = false;
         loop {
             std::thread::sleep(Duration::from_millis(500));
+            let speaker = cast.speaker_now();
+            if speaker.is_some() != away {
+                away = speaker.is_some();
+                with_bridge(|env, cls, _| {
+                    env.call_static_method(cls, "setAway", "(Z)V", &[JValue::Bool(away.into())])?;
+                    Ok(())
+                });
+                shown = (u64::MAX, String::new());
+            }
+            if let Some(n) = speaker {
+                let expected = if shown_state == "playing" { anchor.0 + anchor.1.elapsed().as_secs_f64() } else { anchor.0 };
+                let song = (0, format!("{}\n{}", n.title, n.album));
+                if song != shown || n.state != shown_state || (n.pos - expected).abs() > 2.0 {
+                    shown = song;
+                    shown_state = n.state.clone();
+                    anchor = (n.pos, Instant::now());
+                    send(&NowPlaying { title: &n.title, artist: &n.artist, album: &n.album, art_url: &n.art_url, state: &n.state, pos: n.pos, dur: n.dur });
+                }
+                continue;
+            }
             let s = player.status();
             let state = match s.state.as_str() {
                 "playing" => "playing",

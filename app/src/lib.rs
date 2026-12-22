@@ -1175,7 +1175,7 @@ pub fn run() {
                 });
             }
             let cast = Cast::new(core.clone(), Arc::new(emitter(app.handle())));
-            app.manage(AppState { core: core.clone(), player: player.clone(), remote, cast, sleep: SleepTimer::default() });
+            app.manage(AppState { core: core.clone(), player: player.clone(), remote, cast: cast.clone(), sleep: SleepTimer::default() });
             #[cfg(windows)]
             if let Some(w) = app.get_webview_window("main") {
                 style_title_bar(&w);
@@ -1185,7 +1185,7 @@ pub fn run() {
             // The media notification: lock-screen and headset controls, and it keeps the music
             // playing with the screen off.
             #[cfg(target_os = "android")]
-            android::start_media_controls(player);
+            android::start_media_controls(player, cast);
             start_background(app.handle().clone(), core);
             Ok(())
         })

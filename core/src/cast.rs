@@ -8,6 +8,8 @@
 //! - Plex's remote-control ("companion") protocol, from the controller's side: commands to
 //!   /player/playback/... and what's playing from /player/timeline/poll, which the UI gets as
 //!   "cast" events.
+//! - Speakers on the home network that aren't Plex players (WiiM...) are listed and played on too,
+//!   in another way: speakers.rs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -19,6 +21,8 @@ use serde_json::{json, Value};
 
 use crate::player::EmitFn;
 use crate::plex::{s, xml_attr, PlexPlayQueue, PRODUCT};
+use crate::nowplaying::{Report, PAUSED_EVERY, PLAYING_EVERY};
+use crate::speakers::{is_speaker, CastNow, Look, Speaker};
 use crate::{version, Core};
 
 /// A Plex player on the account, as the cast list shows it.
@@ -104,13 +108,15 @@ pub fn parse_timeline(xml: &str) -> Option<Timeline> {
 }
 
 /// The player being played on.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Target {
     session: u64,
     player: CastPlayer,
     /// The address that answered.
     uri: String,
     queue_id: String,
+    /// It's a speaker, not a Plex player.
+    speaker: Option<Arc<Speaker>>,
 }
 
 pub struct Cast {
@@ -130,8 +136,25 @@ const PARAMS: &[&str] = &["offset", "key", "playQueueItemID", "volume", "shuffle
 const LOST_AFTER: Duration = Duration::from_secs(30);
 
 impl Core {
-    /// The Plex players on the account that Plexora could play on (not this app itself).
+    /// Where Plexora could play: the Plex players on the account and the speakers on the home network.
     pub fn cast_players(&self) -> Result<Vec<CastPlayer>> {
+        let (players, speakers) = std::thread::scope(|sc| {
+            let near = sc.spawn(|| self.speakers());
+            (self.plex_players(), near.join().unwrap_or_default())
+        });
+        let mut out = match players {
+            Ok(p) => p,
+            Err(_) if !speakers.is_empty() => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        // After the players that are on, before those that may be off.
+        let i = out.iter().position(|p| !p.online || p.uris.is_empty()).unwrap_or(out.len());
+        out.splice(i..i, speakers);
+        Ok(out)
+    }
+
+    /// The Plex players on the account (not this app itself).
+    fn plex_players(&self) -> Result<Vec<CastPlayer>> {
         let st = self.settings();
         if st.plex.token.is_empty() {
             bail!("Sign in to Plex first (Plex page).");
@@ -251,6 +274,9 @@ impl Cast {
         if keys.is_empty() {
             bail!("Nothing to play there.");
         }
+        if is_speaker(&player) {
+            return self.start_speaker(player, &keys, start, offset_ms, shuffle, repeat);
+        }
         let same = self.lock().as_ref().filter(|t| t.player.id == player.id).map(|t| t.uri.clone());
         let uri = match same {
             Some(u) => u,
@@ -276,18 +302,44 @@ impl Cast {
             ("type", "music".into()),
         ];
         self.send(&player, &uri, "/player/playback/playMedia", &params, Duration::from_secs(15))?;
+        self.begin(player, uri, queue, None)
+    }
+
+    /// The same on a speaker (speakers.rs).
+    fn start_speaker(self: &Arc<Self>, player: CastPlayer, keys: &[String], start: usize, offset_ms: u64, shuffle: bool, repeat: u8) -> Result<CastSession> {
+        let queue = self.core.plex_queue_songs(keys, start.min(keys.len() - 1), shuffle, repeat)?;
+        let speaker = Speaker::open(self.core.clone(), &player, &queue, repeat)?;
+        speaker.start(offset_ms)?;
+        self.begin(player, String::new(), queue, Some(speaker))
+    }
+
+    fn begin(self: &Arc<Self>, player: CastPlayer, uri: String, queue: PlexPlayQueue, speaker: Option<Arc<Speaker>>) -> Result<CastSession> {
         let session = self.sessions.fetch_add(1, Ordering::SeqCst) + 1;
-        let before = self.lock().replace(Target { session, player: player.clone(), uri, queue_id: queue.id.clone() });
+        let on_speaker = speaker.is_some();
+        let before = self.lock().replace(Target { session, player: player.clone(), uri, queue_id: queue.id.clone(), speaker });
         // Moved over from another player: that one stops.
         if let Some(old) = before.filter(|t| t.player.id != player.id) {
             let me = self.clone();
-            std::thread::spawn(move || {
-                let _ = me.send(&old.player, &old.uri, "/player/playback/stop", &[("type", "music".into())], Duration::from_secs(5));
-            });
+            std::thread::spawn(move || me.stop_target(&old));
         }
         let me = self.clone();
-        std::thread::Builder::new().name("cast-poll".into()).spawn(move || me.follow(session))?;
+        std::thread::Builder::new().name("cast-poll".into()).spawn(move || if on_speaker { me.follow_speaker(session) } else { me.follow(session) })?;
         Ok(CastSession { session, player, queue })
+    }
+
+    fn stop_target(&self, t: &Target) {
+        match &t.speaker {
+            Some(s) => s.stop(),
+            None => {
+                let _ = self.send(&t.player, &t.uri, "/player/playback/stop", &[("type", "music".into())], Duration::from_secs(5));
+            }
+        }
+    }
+
+    /// What a speaker is playing (None with a Plex player, or nothing cast).
+    pub fn speaker_now(&self) -> Option<CastNow> {
+        let s = self.lock().as_ref().and_then(|t| t.speaker.clone())?;
+        Some(s.now())
     }
 
     /// A command to the player playing (see COMMANDS), with its parameters.
@@ -296,6 +348,9 @@ impl Cast {
             bail!("Unknown command: {cmd}");
         }
         let t = self.current()?;
+        if let Some(s) = &t.speaker {
+            return s.command(cmd, params);
+        }
         let mut q: Vec<(&str, String)> = params.iter().filter_map(|(k, v)| PARAMS.iter().find(|p| **p == k).map(|p| (*p, v.clone()))).collect();
         q.push(("type", "music".into()));
         self.send(&t.player, &t.uri, &format!("/player/playback/{cmd}"), &q, Duration::from_secs(8))?;
@@ -305,6 +360,9 @@ impl Cast {
     /// The play queue on the player now (after it changed it: shuffle, or another controller).
     pub fn queue(&self, id: Option<&str>) -> Result<PlexPlayQueue> {
         let t = self.current()?;
+        if let Some(s) = &t.speaker {
+            return Ok(s.queue());
+        }
         let id = id.filter(|i| !i.is_empty()).map(str::to_string).unwrap_or(t.queue_id);
         let pq = self.core.plex_play_queue_window(&id, crate::plex::CAST_WINDOW)?;
         if let Some(t) = self.lock().as_mut() {
@@ -322,6 +380,9 @@ impl Cast {
     pub fn add(&self, keys: &[String], after: Option<&str>) -> Result<PlexPlayQueue> {
         let t = self.current()?;
         let pq = self.core.plex_queue_add(&t.queue_id, keys, after)?;
+        if let Some(s) = &t.speaker {
+            return Ok(s.added(pq, after));
+        }
         self.refresh(&t);
         Ok(pq)
     }
@@ -330,6 +391,9 @@ impl Cast {
     pub fn remove(&self, item: &str) -> Result<PlexPlayQueue> {
         let t = self.current()?;
         let pq = self.core.plex_queue_remove(&t.queue_id, item)?;
+        if let Some(s) = &t.speaker {
+            return Ok(s.removed(item));
+        }
         self.refresh(&t);
         Ok(pq)
     }
@@ -338,7 +402,80 @@ impl Cast {
     pub fn stop(&self, stop_player: bool) {
         let t = self.lock().take();
         if let (Some(t), true) = (t, stop_player) {
-            let _ = self.send(&t.player, &t.uri, "/player/playback/stop", &[("type", "music".into())], Duration::from_secs(5));
+            self.stop_target(&t);
+        }
+    }
+
+    /// Walks a speaker through the queue while this session lasts, says what it plays as "cast"
+    /// events, and tells the Plex server (so the plays count, as with any player).
+    fn follow_speaker(self: Arc<Self>, session: u64) {
+        let mut unheard: Option<Instant> = None;
+        let mut last = Timeline::default();
+        let mut told: Option<(Report, Instant)> = None;
+        let end = |told: &mut Option<(Report, Instant)>, time_ms: u64| {
+            if let Some((mut r, _)) = told.take() {
+                r.state = "stopped";
+                r.time_ms = r.time_ms.max(time_ms);
+                let _ = self.core.send_timeline(&r);
+            }
+        };
+        let mut n = 0u32;
+        loop {
+            let speaker = self.lock().as_ref().filter(|t| t.session == session).and_then(|t| t.speaker.clone());
+            let Some(speaker) = speaker else {
+                end(&mut told, last.time);
+                return;
+            };
+            let gone = match speaker.look(n % 5 == 0) {
+                Ok(Look::Playing(tl)) => {
+                    unheard = None;
+                    if self.lock().as_ref().map(|t| t.session) != Some(session) {
+                        continue;
+                    }
+                    let mut v = serde_json::to_value(&tl).unwrap_or_default();
+                    v["session"] = json!(session);
+                    (self.emit)("cast", v);
+                    // The server: each change, and every few seconds.
+                    let state = match tl.state.as_str() {
+                        "playing" => Some("playing"),
+                        "paused" => Some("paused"),
+                        _ => None,
+                    };
+                    if told.as_ref().is_some_and(|(r, _)| r.key != tl.key || tl.state == "stopped") {
+                        let at = if last.key == tl.key { tl.time } else { last.time };
+                        end(&mut told, at);
+                    }
+                    if let Some(state) = state.filter(|_| !tl.key.is_empty()) {
+                        let every = if state == "playing" { PLAYING_EVERY } else { PAUSED_EVERY };
+                        if told.as_ref().map_or(true, |(r, at)| r.state != state || at.elapsed() >= every) {
+                            let r = Report { key: tl.key.clone(), state, time_ms: tl.time, dur_ms: tl.duration };
+                            if self.core.send_timeline(&r).is_some() {
+                                speaker.stop(); // stopped from the server's Dashboard
+                            }
+                            told = Some((r, Instant::now()));
+                        }
+                    }
+                    last = tl;
+                    None
+                }
+                Ok(Look::Taken) => Some("taken".to_string()),
+                Err(e) => {
+                    let since = *unheard.get_or_insert_with(Instant::now);
+                    (since.elapsed() >= LOST_AFTER).then(|| format!("{e:#}"))
+                }
+            };
+            if let Some(why) = gone {
+                end(&mut told, last.time);
+                let mut g = self.lock();
+                if g.as_ref().map(|t| t.session) == Some(session) {
+                    *g = None;
+                    drop(g);
+                    (self.emit)("cast", json!({ "session": session, "gone": true, "error": why, "time": last.time, "key": last.key, "item_id": last.item_id }));
+                }
+                return;
+            }
+            n += 1;
+            std::thread::sleep(Duration::from_millis(if unheard.is_some() { 2000 } else { 900 }));
         }
     }
 
@@ -495,7 +632,7 @@ mod tests {
         let core = Arc::new(core);
 
         // The list: other players only, the one that can be reached first, without the relay.
-        let players = core.cast_players().unwrap();
+        let players = core.plex_players().unwrap();
         assert_eq!(players.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["amp", "tv"]);
         assert_eq!(players[0].uris, [player.clone()]);
         assert!(players[0].online && players[0].local && !players[1].online);

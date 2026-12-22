@@ -86,7 +86,7 @@ class PlaybackService : Service() {
   // Headphones pulled out or Bluetooth gone: pause rather than play out of the speaker.
   private val noisy = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-      if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && PlaybackBridge.now.state == "playing") {
+      if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && PlaybackBridge.now.state == "playing" && !PlaybackBridge.away) {
         PlaybackBridge.action("pause")
       }
     }
@@ -151,6 +151,13 @@ class PlaybackService : Service() {
     return START_NOT_STICKY
   }
 
+  /** The music has moved to a speaker: other apps' sound is none of its business now. */
+  fun dropFocus() {
+    if (hasFocus) audio.abandonAudioFocusRequest(focusRequest)
+    hasFocus = false
+    resumeOnGain = false
+  }
+
   /** Shows [PlaybackBridge.now]: the session's state and metadata, and the notification. */
   fun render() {
     val np = PlaybackBridge.now
@@ -203,7 +210,7 @@ class PlaybackService : Service() {
     if (playing) {
       wake?.acquire(6 * 60 * 60 * 1000L)
       wifi?.acquire()
-      if (!hasFocus) {
+      if (!hasFocus && !PlaybackBridge.away) {
         hasFocus = audio.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
       }
     } else {
