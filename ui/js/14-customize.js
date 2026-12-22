@@ -6,7 +6,7 @@
 const ACCENTS = [['#2f6fed', 'Blue'], ['#8b5cf6', 'Purple'], ['#d946ef', 'Magenta'], ['#ec4899', 'Pink'], ['#ef4444', 'Red'], ['#f97316', 'Orange'],
   ['#eab308', 'Yellow'], ['#22c55e', 'Green'], ['#14b8a6', 'Teal'], ['#06b6d4', 'Cyan'], ['#64748b', 'Slate']];
 // [id, icon, label, Windows only]
-const NAV_ENTRIES = [['library', 'library', 'Browse (genres, years, moods, downloads...)'], ['albums', 'album', 'Albums'], ['artists', 'artist', 'Artists'], ['tracks', 'tracks', 'Tracks'], ['playlists', 'playlist', 'Playlists'],
+const NAV_ENTRIES = [['library', 'library', 'Browse (genres, years, moods, downloads...)'], ['albums', 'album', 'Albums'], ['artists', 'artist', 'Artists'], ['tracks', 'tracks', 'Tracks'], ['wishlist', 'bookmark', 'Wishlist'], ['playlists', 'playlist', 'Playlists'],
   ['devices', 'device', 'Devices', true], ['import', 'import', 'Import', true], ['cleanup', 'cleanup', 'Cleanup', true], ['friends', 'users', 'Friends'], ['stats', 'chart', 'Your stats'], ['plex', 'plex', 'Plex']];
 const npShown = (x) => NP_ITEMS[x.id] && !(IS_ANDROID && NP_ITEMS[x.id].desktop);
 // Change the customizations, save them and show the result everywhere. `focus`: a button to focus

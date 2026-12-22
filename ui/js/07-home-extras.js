@@ -343,8 +343,12 @@ async function viewMix(id) {
 // Save as a playlist: a Plex playlist of the mix's songs, kept when the mix changes.
 function mixSave(m, tracks) {
   const name = `${m.title} · ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+  listSave(name, tracks.map((t) => t.key), 'It stays as it is when the mix changes tomorrow.');
+}
+// Asks for a name and makes a Plex playlist of these songs (their keys).
+function listSave(name, keys, note = '') {
   const md = modal('Save as a playlist', `<label class="fld">Name<input type="text" id="mxName" value="${esc(name)}" maxlength="120" style="width:100%"></label>
-    <p class="muted small" style="margin-bottom:0">A playlist in Plex with these ${plural(tracks.length, 'song')}. It stays as it is when the mix changes tomorrow.</p>`,
+    <p class="muted small" style="margin-bottom:0">A playlist in Plex with ${keys.length === 1 ? 'this song' : `these ${plural(keys.length, 'song')}`}. ${esc(note)}</p>`,
   '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="mxGo">Save</button>');
   const input = $('#mxName', md);
   input.focus();
@@ -352,8 +356,10 @@ function mixSave(m, tracks) {
   $('#mxGo', md).onclick = async () => {
     const title = input.value.trim();
     if (!title) { input.focus(); return; }
+    const b = $('#mxGo', md);
+    b.disabled = true; // (a second tap would make a second one)
     let key;
-    try { key = await call('plex_playlist_from', { title, keys: tracks.map((t) => t.key) }); } catch { return; }
+    try { key = await call('plex_playlist_from', { title, keys }); } catch { b.disabled = false; return; }
     closeModal();
     await loadPlaylists();
     renderNav();

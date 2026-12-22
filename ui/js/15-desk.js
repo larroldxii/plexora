@@ -13,7 +13,7 @@
 const DESK_NAV = {
   home: ['home', 'Home', 'home'], search: ['search', 'Search', 'search'], library: ['library', 'Library', 'library'],
   albums: ['album', 'Albums', 'albums'], artists: ['artist', 'Artists', 'artists'], tracks: ['tracks', 'Tracks', 'tracks'],
-  downloads: ['download', 'Downloads', 'browse:downloaded'], playlists: ['playlist', 'Playlists', 'playlists'], devices: ['device', 'Devices', ''],
+  downloads: ['download', 'Downloads', 'browse:downloaded'], wishlist: ['bookmark', 'Wishlist', 'wishlist'], playlists: ['playlist', 'Playlists', 'playlists'], devices: ['device', 'Devices', ''],
   import: ['import', 'Import', 'import'], cleanup: ['cleanup', 'Cleanup', 'cleanup'], friends: ['users', 'Friends', 'friends'],
   stats: ['chart', 'Your stats', 'stats'], plex: ['plex', 'Plex', 'plex'], customize: ['palette', 'Customize', 'customize'], settings: ['settings', 'Settings', 'settings'],
 };

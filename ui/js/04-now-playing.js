@@ -2126,7 +2126,7 @@ window.plexHubShared = () => {
 const LINK = { ready: false };
 function linkSheet(text) {
   const url = (text.match(/https?:\/\/[^\s<>"]+/) || [''])[0].replace(/[).,!?]+$/, '');
-  if (!url) { toast('There\'s no link in what was shared. Share a song or an album from a music app.', 'warn', 7000); return; }
+  if (!url) { toast('There\'s no link in what was shared. Share a song, an album or a playlist from a music app.', 'warn', 7000); return; }
   if (needLibrary()) return;
   if (NP.open) closeNowPlaying();
   const m = modal('Find in your library', '<div class="shr-list"><p class="muted shr-wait"><span class="spinner sm"></span>Reading the link…</p></div>');
@@ -2137,7 +2137,9 @@ function linkSheet(text) {
   const row = (go, icon, name, hint, cls = '') => `<button class="cast-row ${cls}" data-go="${go}"><span class="shr-m">${ic(icon)}</span><span class="cast-two"><b>${esc(name)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span></button>`;
   invoke('share_open', { link: url }).then((x) => {
     if (!here()) return;
+    if (x.kind === 'playlist') { linkList(m, list, x, url); return; }
     const album = x.kind === 'album';
+    const wish = { kind: album ? 'album' : 'song', title: x.title, artist: x.artist, album: x.album, duration: x.duration, tracks: x.tracks, cover: x.cover, url };
     const own = album ? x.albums.map((id) => S.albumById.get(id)).filter(Boolean) : x.songs;
     const first = own[0];
     const pic = (first && S.art.get(album ? first.id : first.album_id)) || x.cover;
@@ -2146,6 +2148,7 @@ function linkSheet(text) {
     list.innerHTML = `<div class="shr-song">${pic ? `<img src="${esc(pic)}" alt="">` : ''}<span><b>${esc(first ? (album ? first.album : first.title) : x.title)}</b><small>${esc([first?.artist || x.artist, album ? '' : first?.album || x.album].filter(Boolean).join(' · '))}</small></span></div>
       <p class="shr-verdict" role="status">${first ? `You have this ${album ? 'album' : 'song'}` : `This ${album ? 'album' : 'song'} isn't in your library`}</p>
       ${first ? `${row('play', 'play', 'Play', '', 'shr-top')}${row('next', 'next', 'Play next')}${row('queue', 'queue', 'Add to queue')}${row('album', 'album', album ? 'Open album' : 'Go to album', album ? '' : first.album)}` : ''}
+      ${!first && x.title ? (isWish(wish) ? row('wish', 'check', 'On your Wishlist', 'See the list', 'shr-top') : row('save', 'bookmark', 'Save for later', 'On your Wishlist, which tells you when you have it', 'shr-top')) : ''}
       ${!first && x.others?.length ? `<p class="shr-sub">Other versions you have</p>${x.others.map((t, i) => row(`o${i}`, 'play', t.title, songHint(t))).join('')}` : ''}
       ${!first && x.library_artist ? row('artist', 'artist', `More by ${x.library_artist}`, 'In your library') : ''}
       ${!first ? row('open', 'globe', from ? `Open in ${from}` : 'Open the link', '') : ''}`;
@@ -2155,6 +2158,8 @@ function linkSheet(text) {
       if (!go2) return;
       closeModal();
       if (go2 === 'open') invoke('open_path', { path: url }).catch((e2) => toast(String(e2), 'error', 7000));
+      else if (go2 === 'save') wishAdd([wish]);
+      else if (go2 === 'wish') go('wishlist');
       else if (go2 === 'artist') go(`artist:${x.library_artist}`);
       else if (go2 === 'album') openAlbum(album ? first.id : first.album_id);
       else if (/^o\d/.test(go2)) one(x.others[+go2.slice(1)], 'play');
@@ -2164,9 +2169,173 @@ function linkSheet(text) {
   }, (e) => {
     if (!here()) return;
     const why = String(e).replace(/^Error: /, '');
-    list.innerHTML = `<p class="shr-verdict" role="status">${esc(why)}${/[.?!]$/.test(why) ? '' : '.'}</p>${/your library/.test(why) ? '' : '<p class="muted small shr-note">Links to songs and albums on Spotify, Apple Music, Deezer, YouTube Music and Tidal work.</p>'}`;
+    list.innerHTML = `<p class="shr-verdict" role="status">${esc(why)}${/[.?!]$/.test(why) ? '' : '.'}</p>${/your library/.test(why) ? '' : '<p class="muted small shr-note">Links to songs and albums on Spotify, Apple Music, Deezer, YouTube Music and Tidal work, and playlists on Spotify, Apple Music and Deezer.</p>'}`;
   });
 }
+// A friend's playlist: which of its songs you have (to play, or to keep as a Plex playlist), and the
+// ones you don't (for the wishlist).
+function linkList(m, list, x, url) {
+  const have = x.items.filter((i) => i.song);
+  const miss = x.items.filter((i) => !i.song);
+  const from = SHARE_ON.find((s) => s.id === x.service)?.name || '';
+  const wishOf = (i) => ({ kind: 'song', title: i.title, artist: i.artist, album: i.album, duration: i.duration, cover: i.cover, url: i.url || url });
+  const cut = x.service === 'spotify' && x.items.length >= 100 ? 'Spotify shows other apps only the first 100 songs of a playlist.'
+    : x.tracks > x.items.length ? `${from} showed only ${x.items.length} of its ${x.tracks.toLocaleString()} songs.` : '';
+  const keys = have.map((i) => i.song.key).filter(Boolean);
+  const btn = (go2, icon, name, hint, cls = '') => `<button class="cast-row ${cls}" data-go="${go2}"><span class="shr-m">${ic(icon)}</span><span class="cast-two"><b>${esc(name)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span></button>`;
+  const two = (i) => `<span class="cast-two"><b>${esc(i.title)}</b><small>${esc(i.artist)}</small></span>`;
+  const paint = () => {
+    const left = miss.filter((i) => !isWish(wishOf(i)));
+    list.innerHTML = `<div class="shr-song">${x.cover ? `<img src="${esc(x.cover)}" alt="">` : ''}<span><b>${esc(x.title)}</b><small>${esc([x.artist, from, plural(x.items.length, 'song')].filter(Boolean).join(' · '))}</small></span></div>
+      <p class="shr-verdict" role="status">${!have.length ? 'None of its songs are in your library' : !miss.length ? 'You have every song' : `You have ${have.length} of ${x.items.length} songs`}</p>
+      ${cut ? `<p class="muted small shr-note lnk-cut">${esc(cut)}</p>` : ''}
+      ${have.length ? btn('play', 'play', miss.length ? 'Play the ones you have' : 'Play', '', 'shr-top') : ''}
+      ${keys.length ? btn('keep', 'playlistAdd', 'Make a Plex playlist', `With the ${plural(keys.length, 'song')} you have`) : ''}
+      ${!miss.length ? '' : left.length ? btn('save', 'bookmark', miss.length === 1 ? 'Save the missing song' : 'Save the missing songs', `${left.length} for your Wishlist`) : btn('wish', 'check', 'The missing songs are on your Wishlist', 'See the list')}
+      ${btn('open', 'globe', from ? `Open in ${from}` : 'Open the link', '')}
+      ${miss.length ? `<p class="shr-sub">Not in your library (${miss.length})</p>${miss.map((i, n) => { const on = isWish(wishOf(i)); return `<div class="lnk-t">${two(i)}<button class="iconbtn ${on ? 'on' : ''}" data-w="${n}" aria-pressed="${on}" title="${on ? 'On your Wishlist' : 'Save for later'}" aria-label="${esc(`${on ? 'Take off your Wishlist' : 'Save for later'}: ${i.title}`)}">${ic(on ? 'check' : 'bookmark')}</button></div>`; }).join('')}` : ''}
+      ${have.length ? `<p class="shr-sub">In your library (${have.length})</p>${have.map((i, n) => `<button class="lnk-t" data-p="${n}">${two(i)}${ic('play')}</button>`).join('')}` : ''}`;
+  };
+  paint();
+  list.onclick = (e) => {
+    const b = e.target.closest('[data-go], [data-w], [data-p]');
+    if (!b) return;
+    if (b.dataset.w) { // stays open: there may be more to pick
+      const w = wishOf(miss[+b.dataset.w]);
+      if (isWish(w)) wishDrop([wishId(w)]); else wishAdd([w], true);
+      const body = $('.modal-body', m);
+      const at = body?.scrollTop;
+      paint();
+      if (body) body.scrollTop = at;
+      $(`[data-w="${b.dataset.w}"]`, list)?.focus({ preventScroll: true });
+      return;
+    }
+    closeModal();
+    const songs = have.map((i) => i.song);
+    if (b.dataset.p) hsPlaySongs(songs, +b.dataset.p);
+    else if (b.dataset.go === 'play') hsPlaySongs(songs, 0);
+    else if (b.dataset.go === 'keep') listSave(x.title, keys, miss.length ? `The ${miss.length === 1 ? 'one' : miss.length} you don't have ${miss.length === 1 ? 'is' : 'are'} left out.` : '');
+    else if (b.dataset.go === 'save') wishAdd(miss.map(wishOf));
+    else if (b.dataset.go === 'wish') go('wishlist');
+    else invoke('open_path', { path: url }).catch((e2) => toast(String(e2), 'error', 7000));
+  };
+}
+
+/* ---------- the wishlist ----------
+   Songs and albums from friends' links that aren't in the library, kept on this device: { id, kind,
+   title, artist, album, duration, tracks, cover, url, at, have }. `have` is where the library has it
+   now ({ song } or { album }), looked up at start, when the library changes and on the page. */
+const wishId = (w) => [w.kind === 'album' ? 'album' : 'song', w.title, w.artist].map((x) => String(x || '').trim().toLowerCase()).join('|');
+const WISH = { list: [], busy: false, again: false };
+try {
+  const p = JSON.parse(localStorage.getItem('mh-wish') || '[]');
+  if (Array.isArray(p)) WISH.list = p.filter((w) => w && typeof w.title === 'string' && w.title).map((w) => ({ ...w, id: wishId(w) }));
+} catch { /* none yet */ }
+const isWish = (w) => { const id = wishId(w); return WISH.list.some((x) => x.id === id); };
+function wishSave() {
+  try { localStorage.setItem('mh-wish', JSON.stringify(WISH.list)); } catch { toast('There\'s no room left to keep your Wishlist on this device.', 'warn', 7000); }
+}
+function wishAdd(items, quiet = false) {
+  const fresh = [];
+  for (const w of items) if (!isWish(w) && !fresh.some((x) => x.id === wishId(w))) fresh.push({ ...w, id: wishId(w), at: Date.now(), have: null });
+  if (!fresh.length) return;
+  WISH.list = [...fresh, ...WISH.list];
+  wishSave();
+  if (!quiet) toast(`${fresh.length === 1 ? `"${fresh[0].title}" is` : `${plural(fresh.length, 'song')} are`} on your Wishlist.`, 'ok', 5000, { label: 'See', run: () => go('wishlist') });
+}
+function wishDrop(ids, undo = false) {
+  const before = WISH.list;
+  const gone = before.filter((w) => ids.includes(w.id));
+  WISH.list = before.filter((w) => !ids.includes(w.id));
+  wishSave();
+  if (undo && gone.length) {
+    toast(gone.length === 1 ? `"${gone[0].title}" is off your Wishlist.` : `${gone.length} are off your Wishlist.`, 'ok', 6000, { label: 'Undo', run: () => {
+      WISH.list = [...WISH.list, ...gone.filter((g) => !WISH.list.some((w) => w.id === g.id))].sort((a, b) => b.at - a.at);
+      wishSave();
+      wishDraw();
+    } });
+  }
+}
+// Which of them the library has now. Says so when something has turned up.
+async function wishCheck() {
+  if (!WISH.list.length || S.source === 'none') return;
+  if (WISH.busy) { WISH.again = true; return; }
+  WISH.busy = true;
+  try {
+    const asked = WISH.list.slice();
+    const got = await invoke('share_have', { items: asked.map((w) => ({ kind: w.kind, title: w.title, artist: w.artist || '', album: w.album || '', duration: +w.duration || 0, tracks: +w.tracks || 0 })) });
+    if (!Array.isArray(got)) return;
+    const found = [];
+    asked.forEach((w, i) => {
+      const g = got[i];
+      const have = g?.album ? { album: g.album } : g?.song ? { song: g.song } : null;
+      if (have && !w.have) found.push(w);
+      w.have = have;
+    });
+    wishSave();
+    wishDraw();
+    const mine = found.filter((w) => WISH.list.includes(w));
+    if (mine.length && S.route !== 'wishlist') {
+      toast(mine.length === 1 ? `"${mine[0].title}" from your Wishlist is in your library now.` : `${mine.length} from your Wishlist are in your library now.`, 'ok', 9000, { label: 'See', run: () => go('wishlist') });
+    }
+  } catch { /* Plex isn't answering: next time */ } finally {
+    WISH.busy = false;
+    if (WISH.again) { WISH.again = false; wishCheck(); }
+  }
+}
+function viewWish() {
+  topbar({ icon: 'bookmark', title: 'Wishlist' }).classList.add('tb-big'); // (its name shows with the bottom bar too)
+  view().innerHTML = '<div id="wish"></div>';
+  wishDraw();
+  wishCheck();
+}
+function wishDraw() {
+  const box = $('#wish');
+  if (!box || S.route !== 'wishlist') return;
+  if (!WISH.list.length) {
+    box.innerHTML = `<div class="empty"><div class="art">${ic('bookmark')}</div><h2>Nothing on your Wishlist</h2><p>${IS_ANDROID ? 'Share a song, album or playlist from a music app to Plexora. If it isn\'t in your library, choose Save for later and it\'s kept here.' : 'Music saved for later from a friend\'s link is kept here.'}</p></div>`;
+    return;
+  }
+  const have = WISH.list.filter((w) => w.have);
+  const not = WISH.list.filter((w) => !w.have);
+  const albumOf = (w) => w.have?.album || w.have?.song?.album_id || '';
+  const row = (w) => {
+    const id = albumOf(w);
+    const pic = (id && S.art.get(id)) || w.cover;
+    return `<div class="sr-song" data-w="${esc(w.id)}" tabindex="0" role="button"><div class="cover"${id ? ` data-al="${esc(id)}"` : ''}>${pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : `<span class="ph">${ic(w.kind === 'album' ? 'album' : 'tracks')}</span>`}</div>
+      <div class="sr-t"><b class="ellipsis">${esc(w.title)}</b><small class="ellipsis">${esc([w.kind === 'album' ? 'Album' : '', w.artist].filter(Boolean).join(' · '))}</small></div>
+      <button class="iconbtn" data-more title="More" aria-label="More for ${esc(w.title)}" aria-haspopup="menu">${ic('moreV')}</button></div>`;
+  };
+  box.innerHTML = `${have.length ? `<div class="wish-h"><h2>In your library now</h2><button class="btn" id="wishClear">${have.length === 1 ? 'Take it off' : 'Take these off'}</button></div><div class="sr-songs">${have.map(row).join('')}</div>` : ''}
+    ${not.length ? `<div class="wish-h"><h2>Not in your library yet</h2></div><div class="sr-songs">${not.map(row).join('')}</div>` : ''}`;
+  $$('.cover img', box).forEach((i) => { i.onerror = () => { i.outerHTML = `<span class="ph">${ic('tracks')}</span>`; }; });
+  $$('[data-al]', box).forEach((c) => wantArt(c.dataset.al).then((u) => { if (u && c.isConnected) c.innerHTML = `<img src="${esc(u)}" alt="">`; }));
+  if ($('#wishClear')) $('#wishClear').onclick = () => { wishDrop(have.map((w) => w.id), true); wishDraw(); };
+  const open = (w) => { if (w.have?.album) openAlbum(w.have.album); else if (w.have?.song) hsPlaySongs([w.have.song]); else return false; return true; };
+  const menu = (w, x, y) => {
+    const from = SHARE_ON.find((s) => s.id === linkService(w.url))?.name;
+    contextMenu(x, y, [
+      { head: w.title },
+      ...(w.have?.song ? [{ icon: 'play', label: 'Play', run: () => open(w) }] : []),
+      ...(albumOf(w) ? [{ icon: 'album', label: w.have.album ? 'Open album' : 'Go to album', run: () => openAlbum(albumOf(w)) }] : []),
+      ...(w.url ? [{ icon: 'globe', label: from ? `Open in ${from}` : 'Open the link', run: () => invoke('open_path', { path: w.url }).catch((e) => toast(String(e), 'error', 7000)) }] : []),
+      { icon: 'copy', label: 'Copy the title and artist', run: () => navigator.clipboard.writeText([w.title, w.artist].filter(Boolean).join(' - ')).then(() => toast('Copied.', 'ok', 2500), () => toast('Couldn\'t copy it.', 'warn')) },
+      '-',
+      { icon: 'trash', label: 'Take off the Wishlist', run: () => { wishDrop([w.id], true); wishDraw(); } },
+    ]);
+  };
+  const at = (e) => WISH.list.find((w) => w.id === e.target.closest('[data-w]')?.dataset.w);
+  const rowMenu = (e, w) => { const r = (e.target.closest('[data-more]') || e.target.closest('[data-w]')).getBoundingClientRect(); menu(w, r.right - 220, r.bottom); };
+  box.onclick = (e) => {
+    const w = at(e);
+    if (w && (e.target.closest('[data-more]') || !open(w))) rowMenu(e, w);
+  };
+  box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('.sr-song')) e.target.click(); };
+  box.oncontextmenu = (e) => { const w = at(e); if (w) { e.preventDefault(); menu(w, e.clientX, e.clientY); } };
+}
+// Which service a link is from (an id in SHARE_ON), by its address.
+const linkService = (url) => { const h = (String(url || '').match(/^https?:\/\/([^/]+)/) || [])[1] || ''; return /spotify/.test(h) ? 'spotify' : /apple/.test(h) ? 'apple' : /deezer/.test(h) ? 'deezer' : /tidal/.test(h) ? 'tidal' : /youtu/.test(h) ? 'youtube' : ''; };
+
 /* The full-screen player's buttons. The Customize page puts each one in the row beside the controls,
    as a tab along the bottom (those with a `tab` name), or hides it (CUSTOM.np). `run` is what a tap
    does (given the button, for menus that open from it); `on` lights the button; `desktop` ones

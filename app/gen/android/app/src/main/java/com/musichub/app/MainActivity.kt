@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Base64
+import android.view.KeyEvent
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
@@ -52,6 +53,18 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     if (takeShared(intent)) web?.evaluateJavascript("window.plexHubShared && window.plexHubShared()", null)
+  }
+
+  /** While casting, the volume buttons are the other player's. */
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    val dir = when (event.keyCode) {
+      KeyEvent.KEYCODE_VOLUME_UP -> 1
+      KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+      else -> 0
+    }
+    if (dir == 0 || PlaybackBridge.castVolume < 0) return super.dispatchKeyEvent(event)
+    if (event.action == KeyEvent.ACTION_DOWN) PlaybackBridge.volumeKey(dir)
+    return true
   }
 
   /** Text shared to Plexora from another app (a song's link), until the page takes it (Share.taken). */

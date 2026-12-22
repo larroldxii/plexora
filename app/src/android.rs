@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use jni::objects::{JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jlong, JNI_FALSE};
+use jni::sys::{jboolean, jint, jlong, JNI_FALSE};
 use jni::{JNIEnv, JavaVM};
 use musichub_core::cast::Cast;
 use musichub_core::player::Player;
@@ -25,6 +25,8 @@ const BRIDGE: &str = "com.musichub.app.PlaybackBridge";
 static APP: OnceLock<AppHandle> = OnceLock::new();
 /// The engine, for ducking (`nativeDuck`), which goes straight to it rather than through the UI.
 static PLAYER: OnceLock<Arc<Player>> = OnceLock::new();
+/// Volumes for the player being cast to, from the phone's volume buttons (`nativeCastVolume`).
+static VOLUME: OnceLock<std::sync::mpsc::Sender<u32>> = OnceLock::new();
 
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
@@ -159,14 +161,35 @@ fn send(np: &NowPlaying) {
 /// goes on by itself.) The phone isn't the one playing then, so calls and headphones don't pause it.
 pub fn start_media_controls(player: Arc<Player>, cast: Arc<Cast>) {
     let _ = PLAYER.set(player.clone());
+    let (tx, rx) = std::sync::mpsc::channel::<u32>();
+    let _ = VOLUME.set(tx);
+    let to = cast.clone();
+    std::thread::spawn(move || {
+        // One at a time: held down, the button asks faster than the speaker answers, so only the
+        // newest is sent.
+        while let Ok(v) = rx.recv() {
+            let v = rx.try_iter().last().unwrap_or(v);
+            let _ = to.command("setParameters", &[("volume".into(), v.to_string())]);
+        }
+    });
     std::thread::spawn(move || {
         let mut shown: (u64, String) = (u64::MAX, String::new());
         let mut shown_state = String::new();
         // Where the notification thinks the song is, and since when.
         let mut anchor = (0.0f64, Instant::now());
         let mut away = false;
+        let mut volume: jint = -1;
         loop {
             std::thread::sleep(Duration::from_millis(500));
+            // For the volume buttons, while casting.
+            let v = cast.volume_now().map_or(-1, |v| v as jint);
+            if v != volume {
+                volume = v;
+                with_bridge(|env, cls, _| {
+                    env.call_static_method(cls, "setCastVolume", "(I)V", &[JValue::Int(v)])?;
+                    Ok(())
+                });
+            }
             let speaker = cast.speaker_now();
             if speaker.is_some() != away {
                 away = speaker.is_some();
@@ -243,5 +266,18 @@ pub extern "system" fn Java_com_musichub_app_PlaybackBridge_nativeMediaAction(
 pub extern "system" fn Java_com_musichub_app_PlaybackBridge_nativeDuck(_env: JNIEnv, _class: JClass, on: jboolean) {
     if let Some(player) = PLAYER.get() {
         player.set_ducked(on != JNI_FALSE);
+    }
+}
+
+/// The phone's volume buttons while casting: the player's new volume (0 to 100). Sent from here, not
+/// by the page, which may be asleep with the screen off. `show`: the page is to show it.
+#[no_mangle]
+pub extern "system" fn Java_com_musichub_app_PlaybackBridge_nativeCastVolume(_env: JNIEnv, _class: JClass, volume: jint, show: jboolean) {
+    let v = volume.clamp(0, 100) as u32;
+    if let Some(tx) = VOLUME.get() {
+        let _ = tx.send(v);
+    }
+    if let Some(app) = APP.get() {
+        let _ = app.emit("cast-volume", serde_json::json!({ "volume": v, "show": show != JNI_FALSE }));
     }
 }

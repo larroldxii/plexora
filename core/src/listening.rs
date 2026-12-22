@@ -203,13 +203,19 @@ impl Core {
             bail!("There are no songs to put in it.");
         }
         let mid = s(&self.plex_get("/", &[])?["MediaContainer"]["machineIdentifier"]);
-        let uri = format!("server://{mid}/com.plexapp.plugins.library/library/metadata/{}", keys.join(","));
+        let uri = |ks: &[&str]| format!("server://{mid}/com.plexapp.plugins.library/library/metadata/{}", ks.join(","));
+        // A part at a time: a long list doesn't fit in one address.
+        let mut chunks = keys.chunks(150);
         let v = self.plex_call(
             Method::POST,
             "/playlists",
-            &[("type", "audio".into()), ("title", title.to_string()), ("smart", "0".into()), ("uri", uri)],
+            &[("type", "audio".into()), ("title", title.to_string()), ("smart", "0".into()), ("uri", uri(chunks.next().unwrap_or(&[])))],
         )?;
-        Ok(s(&v["MediaContainer"]["Metadata"][0]["ratingKey"]))
+        let pid = s(&v["MediaContainer"]["Metadata"][0]["ratingKey"]);
+        for c in chunks.filter(|_| !pid.is_empty()) {
+            self.plex_call(Method::PUT, &format!("/playlists/{pid}/items"), &[("uri", uri(c))])?;
+        }
+        Ok(pid)
     }
 }
 

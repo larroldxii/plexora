@@ -126,6 +126,9 @@ pub struct Cast {
     sessions: AtomicU64,
     /// Goes up with every request to a player (players echo it, and some want it to grow).
     command: AtomicU64,
+    /// The player's volume (0 to 100, once it has said), and when it was last set from here: what it
+    /// says just after may be from before.
+    volume: Mutex<(Option<u32>, Option<Instant>)>,
 }
 
 /// Commands the UI may send to the player.
@@ -217,7 +220,7 @@ impl Core {
 
 impl Cast {
     pub fn new(core: Arc<Core>, emit: EmitFn) -> Arc<Cast> {
-        Arc::new(Cast { core, emit, target: Mutex::new(None), sessions: AtomicU64::new(0), command: AtomicU64::new(0) })
+        Arc::new(Cast { core, emit, target: Mutex::new(None), sessions: AtomicU64::new(0), command: AtomicU64::new(0), volume: Mutex::new((None, None)) })
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Target>> {
@@ -316,6 +319,7 @@ impl Cast {
     fn begin(self: &Arc<Self>, player: CastPlayer, uri: String, queue: PlexPlayQueue, speaker: Option<Arc<Speaker>>) -> Result<CastSession> {
         let session = self.sessions.fetch_add(1, Ordering::SeqCst) + 1;
         let on_speaker = speaker.is_some();
+        *crate::util::lock(&self.volume) = (None, None);
         let before = self.lock().replace(Target { session, player: player.clone(), uri, queue_id: queue.id.clone(), speaker });
         // Moved over from another player: that one stops.
         if let Some(old) = before.filter(|t| t.player.id != player.id) {
@@ -342,12 +346,28 @@ impl Cast {
         Some(s.now())
     }
 
+    /// The volume of the player cast to, 0 to 100 (None: not casting, or it hasn't said).
+    pub fn volume_now(&self) -> Option<u32> {
+        self.lock().as_ref()?;
+        crate::util::lock(&self.volume).0
+    }
+
+    fn heard_volume(&self, v: Option<u32>) {
+        let mut g = crate::util::lock(&self.volume);
+        if v.is_some() && g.1.map_or(true, |t| t.elapsed() > Duration::from_millis(2500)) {
+            g.0 = v;
+        }
+    }
+
     /// A command to the player playing (see COMMANDS), with its parameters.
     pub fn command(&self, cmd: &str, params: &[(String, String)]) -> Result<()> {
         if !COMMANDS.contains(&cmd) {
             bail!("Unknown command: {cmd}");
         }
         let t = self.current()?;
+        if let Some(v) = params.iter().find(|(k, _)| k == "volume").and_then(|(_, v)| v.parse::<u32>().ok()) {
+            *crate::util::lock(&self.volume) = (Some(v.min(100)), Some(Instant::now()));
+        }
         if let Some(s) = &t.speaker {
             return s.command(cmd, params);
         }
@@ -434,6 +454,7 @@ impl Cast {
                     }
                     let mut v = serde_json::to_value(&tl).unwrap_or_default();
                     v["session"] = json!(session);
+                    self.heard_volume(tl.volume);
                     (self.emit)("cast", v);
                     // The server: each change, and every few seconds.
                     let state = match tl.state.as_str() {
@@ -496,6 +517,7 @@ impl Cast {
                     let tl = parse_timeline(&xml).unwrap_or_else(|| Timeline { state: "stopped".into(), ..Default::default() });
                     let mut v = serde_json::to_value(&tl).unwrap_or_default();
                     v["session"] = json!(session);
+                    self.heard_volume(tl.volume);
                     (self.emit)("cast", v);
                     last = tl;
                     // Players that answer at once instead of waiting: not more than once a second.

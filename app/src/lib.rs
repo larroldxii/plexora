@@ -975,6 +975,12 @@ async fn share_open(state: State<'_, AppState>, link: String) -> Res<mh::share::
     work(&state, move |c| c.share_open(&link)).await
 }
 
+/// Which of the wishlist's songs and albums are in the library now.
+#[tauri::command]
+async fn share_have(state: State<'_, AppState>, items: Vec<mh::share::ShareSong>) -> Res<Vec<mh::share::Have>> {
+    work(&state, move |c| c.share_have(&items)).await
+}
+
 #[tauri::command]
 async fn spotify_status(state: State<'_, AppState>) -> Res<SpotifyStatus> {
     work(&state, |c| Ok(c.spotify_status())).await
@@ -1329,6 +1335,7 @@ pub fn run() {
             playlist_export_csv,
             share_find,
             share_open,
+            share_have,
             spotify_status,
             spotify_connect,
             spotify_disconnect,

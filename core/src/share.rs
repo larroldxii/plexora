@@ -11,6 +11,7 @@ use anyhow::{bail, Context, Result};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -258,6 +259,13 @@ impl Core {
             out.albums = albums_like(&out, &albums);
         } else {
             let rows = self.library_track_rows().map_err(unread)?;
+            if out.kind == "playlist" {
+                let index = by_title(&rows);
+                for i in &mut out.items {
+                    i.song = have_song(&index, &i.title, &i.artist, &i.album, i.duration);
+                }
+                return Ok(out);
+            }
             (out.songs, out.others) = songs_like(&out, &rows);
             // (a video's name can have the two the other way round)
             if out.service == "youtube" && out.songs.is_empty() && out.others.is_empty() {
@@ -275,6 +283,24 @@ impl Core {
             .map(|a| a.artist.clone())
             .unwrap_or_default();
         Ok(out)
+    }
+
+    /// Which of these (a wishlist) are in the library now, in the same order.
+    pub fn share_have(&self, items: &[ShareSong]) -> Result<Vec<Have>> {
+        let albums = self.library_albums()?;
+        let rows = if items.iter().any(|i| i.kind != "album") { self.library_track_rows()? } else { Vec::new() };
+        let index = by_title(&rows);
+        Ok(items
+            .iter()
+            .map(|i| {
+                if i.kind == "album" {
+                    let want = Linked { title: i.title.clone(), artist: i.artist.clone(), tracks: i.tracks, ..Default::default() };
+                    Have { album: albums_like(&want, &albums).into_iter().next().unwrap_or_default(), song: None }
+                } else {
+                    Have { album: String::new(), song: have_song(&index, &i.title, &i.artist, &i.album, i.duration) }
+                }
+            })
+            .collect())
     }
 
     fn link_read(&self, link: &str) -> Result<Linked> {
@@ -297,7 +323,25 @@ impl Core {
                 });
             }
         }
-        let Some((kind, id)) = at else { bail!("That link isn't to a song or an album") };
+        let Some((kind, id)) = at else { bail!("That link isn't to a song, an album or a playlist") };
+        if kind == "playlist" {
+            let mut out = match service {
+                "spotify" => spotify_list(&self.link_page(&format!("https://open.spotify.com/embed/playlist/{id}"))?).context("Couldn't read that Spotify playlist. Is it public?")?,
+                "apple" => apple_list(&self.link_page(url.as_str())?).context("Couldn't read that Apple Music playlist. Is it public?")?,
+                "deezer" => self.deezer_list(&id)?,
+                _ => bail!("Playlists can be read from Spotify, Apple Music and Deezer only"),
+            };
+            if out.items.is_empty() {
+                bail!("There are no songs in that playlist, or it isn't public");
+            }
+            if !out.cover.starts_with("https://") {
+                out.cover.clear();
+            }
+            out.service = service.into();
+            out.kind = kind.into();
+            out.tracks = out.tracks.max(out.items.len() as u32);
+            return Ok(out);
+        }
         let album = kind == "album";
         let mut out = match service {
             "spotify" => {
@@ -344,6 +388,28 @@ impl Core {
         Ok(out)
     }
 
+    fn deezer_list(&self, id: &str) -> Result<Linked> {
+        let r = self.deezer(&format!("playlist/{id}"), &[("limit", "1")])?;
+        let mut out = Linked {
+            title: text(&r["title"]),
+            artist: text(&r["creator"]["name"]),
+            tracks: r["nb_tracks"].as_u64().unwrap_or(0) as u32,
+            cover: text(&r["picture_medium"]),
+            ..Default::default()
+        };
+        // A hundred at a time, up to LIST_MAX.
+        while out.items.len() < LIST_MAX {
+            let v = self.deezer(&format!("playlist/{id}/tracks"), &[("limit", "100"), ("index", &out.items.len().to_string())])?;
+            let page = v["data"].as_array().cloned().unwrap_or_default();
+            let n = page.len();
+            out.items.extend(page.iter().map(|t| ListItem::of(deezer_hit(t), text(&t["album"]["cover_medium"]))));
+            if n < 100 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     fn link_page(&self, url: &str) -> Result<String> {
         Ok(self.http.get(url).timeout(TIMEOUT).send().context("Couldn't open the link")?.error_for_status()?.text()?)
     }
@@ -370,6 +436,37 @@ pub struct Linked {
     pub albums: Vec<String>,
     /// The artist, as the library names them (empty: not there).
     pub library_artist: String,
+    /// A playlist's songs (`artist` is whose it is, `tracks` how many it has: a service may show fewer).
+    pub items: Vec<ListItem>,
+}
+
+/// The most songs read of a playlist.
+const LIST_MAX: usize = 2000;
+
+/// A song of a playlist, and the library's copy of it.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct ListItem {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration: f64,
+    pub cover: String,
+    pub url: String,
+    pub song: Option<TrackRow>,
+}
+
+impl ListItem {
+    fn of(h: Hit, cover: String) -> ListItem {
+        ListItem { title: h.title, artist: h.artists.join(", "), album: h.album, duration: h.secs, url: h.url, cover, song: None }
+    }
+}
+
+/// Where a wished-for song or album is in the library (neither: it isn't).
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Have {
+    pub song: Option<TrackRow>,
+    /// The album's id.
+    pub album: String,
 }
 
 impl Linked {
@@ -395,17 +492,24 @@ fn service_of(url: &Url) -> Result<&'static str> {
     })
 }
 
-/// What a link points at: "track" or "album", and its id.
+/// What a link points at: "track", "album" or "playlist", and its id.
 fn link_id(service: &str, url: &Url) -> Option<(&'static str, String)> {
     let ok = |s: &str| (!s.is_empty() && s.len() < 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))).then(|| s.to_string());
     let param = |k: &str| url.query_pairs().find(|(n, _)| n == k).and_then(|(_, v)| ok(&v));
     let parts: Vec<&str> = url.path_segments()?.filter(|p| !p.is_empty()).collect();
     if service == "youtube" {
         let id = if url.host_str() == Some("youtu.be") { parts.first().and_then(|p| ok(p)) } else { param("v") };
-        return id.map(|id| ("track", id));
+        return id.map(|id| ("track", id)).or_else(|| param("list").map(|id| ("playlist", id)));
     }
-    let at = parts.iter().position(|p| matches!(*p, "track" | "album" | "song"))?;
-    let kind = if parts[at] == "album" { "album" } else { "track" };
+    let at = parts.iter().position(|p| matches!(*p, "track" | "album" | "song" | "playlist"))?;
+    let kind = match parts[at] {
+        "album" => "album",
+        "playlist" => "playlist",
+        _ => "track",
+    };
+    if service == "apple" && kind == "playlist" {
+        return parts.last().filter(|id| id.starts_with("pl.")).map(|id| (kind, id.to_string()));
+    }
     if service == "apple" {
         // …/album/<name>/<id>?i=<song's id>, or …/song/<name>/<id>
         if let Some(song) = param("i") {
@@ -418,9 +522,67 @@ fn link_id(service: &str, url: &Url) -> Option<(&'static str, String)> {
 }
 
 /// Spotify's player for other sites says what it plays, in the page's data.
-fn spotify_page(page: &str) -> Option<Linked> {
+fn spotify_entity(page: &str) -> Option<Value> {
     let from = page.find("\"entity\":")? + "\"entity\":".len();
-    let v = serde_json::Deserializer::from_str(&page[from..]).into_iter::<Value>().next()?.ok()?;
+    serde_json::Deserializer::from_str(&page[from..]).into_iter::<Value>().next()?.ok()
+}
+
+/// A playlist there: its first 100 songs.
+fn spotify_list(page: &str) -> Option<Linked> {
+    let v = spotify_entity(page)?;
+    let image = v["visualIdentity"]["image"].as_array().and_then(|a| a.get(1).or(a.first())).map(|i| text(&i["url"]));
+    let items = v["trackList"].as_array()?.iter().filter(|t| t["entityType"] != "episode").map(|t| ListItem {
+        title: text(&t["title"]),
+        artist: text(&t["subtitle"]).replace('\u{a0}', " "),
+        duration: t["duration"].as_f64().unwrap_or(0.0) / 1000.0,
+        url: text(&t["uri"]).strip_prefix("spotify:track:").map(|id| format!("https://open.spotify.com/track/{id}")).unwrap_or_default(),
+        ..Default::default()
+    });
+    Some(Linked {
+        title: text(&v["name"]),
+        artist: text(&v["subtitle"]),
+        cover: image.unwrap_or_default(),
+        items: items.filter(|i| !i.title.is_empty()).collect(),
+        ..Default::default()
+    })
+}
+
+/// A playlist's page on Apple Music has its songs in the page's data.
+fn apple_list(page: &str) -> Option<Linked> {
+    let data = |mark: &str| -> Option<Value> {
+        let at = page.find(mark)?;
+        let from = at + page[at..].find('>')? + 1;
+        serde_json::from_str(page[from..from + page[from..].find("</script>")?].trim()).ok()
+    };
+    let about = data("id=schema:music-playlist").or_else(|| data("id=\"schema:music-playlist\""))?;
+    let body = data("id=\"serialized-server-data\"")?;
+    let items = body["data"][0]["data"]["sections"]
+        .as_array()?
+        .iter()
+        .flat_map(|x| x["items"].as_array().into_iter().flatten())
+        .filter(|t| t["contentDescriptor"]["kind"] == "song" && t["artistName"].is_string())
+        .map(|t| ListItem {
+            title: text(&t["title"]),
+            artist: text(&t["artistName"]),
+            album: text(&t["tertiaryLinks"][0]["title"]),
+            duration: t["duration"].as_f64().unwrap_or(0.0) / 1000.0,
+            cover: text(&t["artwork"]["dictionary"]["url"]).replace("{w}x{h}bb.{f}", "300x300bb.jpg"),
+            url: text(&t["contentDescriptor"]["url"]),
+            song: None,
+        });
+    let items: Vec<ListItem> = items.collect();
+    Some(Linked {
+        title: text(&about["name"]),
+        artist: text(&about["author"]["name"]),
+        tracks: about["numTracks"].as_u64().unwrap_or(0) as u32,
+        cover: items.first().map(|i| i.cover.clone()).unwrap_or_default(),
+        items,
+        ..Default::default()
+    })
+}
+
+fn spotify_page(page: &str) -> Option<Linked> {
+    let v = spotify_entity(page)?;
     let artists: Vec<String> = v["artists"].as_array().into_iter().flatten().map(|a| text(&a["name"])).collect();
     Some(Linked {
         title: text(&v["name"]),
@@ -474,7 +636,7 @@ fn video_song(title: &str, channel: &str) -> (String, String) {
 
 /// The library's copies of a link's song (the same album first, then the nearest length), and its
 /// other versions there.
-fn songs_like(link: &Linked, rows: &[TrackRow]) -> (Vec<TrackRow>, Vec<TrackRow>) {
+fn songs_like<'a>(link: &Linked, rows: impl IntoIterator<Item = &'a TrackRow>) -> (Vec<TrackRow>, Vec<TrackRow>) {
     let (title, kind, theirs, album) = (plain(&link.title), version(&link.title), credits(&link.artist), plain_album(&link.album));
     let mut songs = Vec::new();
     let mut others = Vec::new();
@@ -495,6 +657,20 @@ fn songs_like(link: &Linked, rows: &[TrackRow]) -> (Vec<TrackRow>, Vec<TrackRow>
         v.into_iter().take(6).map(|(_, r)| r.clone()).collect()
     };
     (best(songs), best(others))
+}
+
+/// The library's songs by title, to look up many at once.
+fn by_title(rows: &[TrackRow]) -> HashMap<String, Vec<&TrackRow>> {
+    let mut m: HashMap<String, Vec<&TrackRow>> = HashMap::new();
+    for r in rows {
+        m.entry(plain(&r.title)).or_default().push(r);
+    }
+    m
+}
+
+fn have_song(index: &HashMap<String, Vec<&TrackRow>>, title: &str, artist: &str, album: &str, duration: f64) -> Option<TrackRow> {
+    let want = Linked { title: title.into(), artist: artist.into(), album: album.into(), duration, ..Default::default() };
+    songs_like(&want, index.get(&plain(title))?.iter().copied()).0.into_iter().next()
 }
 
 /// The library's albums that are the link's, the nearest number of songs first.
@@ -640,7 +816,10 @@ mod tests {
         assert_eq!(id("https://music.youtube.com/watch?v=5NV6Rdv1a3I&si=x"), "youtube track 5NV6Rdv1a3I");
         assert_eq!(id("https://youtu.be/5NV6Rdv1a3I?t=3"), "youtube track 5NV6Rdv1a3I");
         assert_eq!(id("https://tidal.com/browse/track/20115564/u"), "tidal track 20115564");
-        for no in ["https://open.spotify.com/playlist/37i9", "https://evil.example/track/1", "https://open.spotify.com.evil.example/track/1", "https://music.amazon.com/albums/B00", "ftp://tidal.com/track/1"] {
+        assert_eq!(id("https://open.spotify.com/playlist/37i9?si=1"), "spotify playlist 37i9");
+        assert_eq!(id("https://music.apple.com/us/playlist/todays-hits/pl.f4d1-x"), "apple playlist pl.f4d1-x");
+        assert_eq!(id("https://www.deezer.com/en/playlist/3155776842"), "deezer playlist 3155776842");
+        for no in ["https://open.spotify.com/artist/37i9", "https://evil.example/track/1", "https://open.spotify.com.evil.example/track/1", "https://music.amazon.com/albums/B00", "ftp://tidal.com/track/1"] {
             assert_eq!(id(no), "", "{no}");
         }
     }
@@ -662,6 +841,10 @@ mod tests {
         assert!(songs_like(&link, &rows).0.is_empty());
         assert_eq!(video_song("Breezeblocks", "alt-J - Topic"), ("Breezeblocks".into(), "alt-J".into()));
         assert_eq!(unescape("A &amp; B&#39;s"), "A & B's");
+        // Many at once, as for a playlist or the wishlist.
+        let index = by_title(&rows);
+        assert_eq!(have_song(&index, "Get Lucky", "Daft Punk", "", 369.0).map(|r| r.album), Some("Random Access Memories".into()));
+        assert!(have_song(&index, "Get Lucky (Live)", "Daft Punk", "", 369.0).is_none() && have_song(&index, "One More Time", "Daft Punk", "", 0.0).is_none());
     }
 
     /// Reads one link of each service (needs the internet).
@@ -677,6 +860,12 @@ mod tests {
             "https://music.youtube.com/watch?v=5NV6Rdv1a3I", "https://tidal.com/browse/track/20115564",
         ] {
             println!("{l}\n  {:?}", core.link_read(l).map(|x| (x.kind, x.title, x.artist, x.album, x.duration, x.tracks, x.cover)));
+        }
+        for l in [
+            "https://open.spotify.com/playlist/5ABHKGoOzxkaa28ttQV9sE", "https://music.apple.com/us/playlist/top-100-usa/pl.606afcbb70264d2eb2b51d8dbcfa6a12",
+            "https://www.deezer.com/en/playlist/3155776842",
+        ] {
+            println!("{l}\n  {:?}", core.link_read(l).map(|x| (x.kind, x.title, x.artist, x.tracks, x.cover, x.items.len(), x.items.into_iter().next())));
         }
         let a = ShareSong { kind: "album".into(), tracks: 14, ..song("An Awesome Wave", "alt-J", "", 0.0) };
         for on in ["apple", "deezer"] {

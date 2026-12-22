@@ -1133,6 +1133,19 @@ async function castRefresh(id) {
   } catch { /* again on its next report */ } finally { CAST.refreshing = false; }
 }
 // What the player says it's playing.
+// The phone's volume buttons while casting (Rust has told the player already). `show`: Android isn't
+// showing its own slider.
+listen('cast-volume', (e) => {
+  const { volume, show } = e.payload || {};
+  if (!CAST.on || typeof volume !== 'number') return;
+  CAST.audio.vol = volume / 100;
+  CAST.audio.volAt = performance.now();
+  $$('#pVol, #npVol, #castVol').forEach((i) => { i.value = CAST.audio.vol; });
+  if (!show || $('#castVol')) return;
+  $$('#toasts .vol').forEach((x) => x.remove());
+  toast(`${CAST.player?.name || 'Volume'}: ${volume}%`, 'info', 1500);
+  $('#toasts').lastElementChild?.classList.add('vol');
+});
 listen('cast', (e) => {
   const st = e.payload || {};
   if (!CAST.on || st.session !== CAST.session) return;

@@ -338,7 +338,7 @@ function bindArTop(onShare) {
 const VIEWS = {
   home: viewHome, albums: viewAlbums, artists: viewArtists, artist: viewArtist, album: viewAlbum, tracks: viewTracks,
   playlist: viewPlaylist, playlists: viewPlaylists, library: viewLibrary, browse: viewBrowse, device: viewDevice, import: viewImport, plex: viewPlex, cleanup: viewCleanup, settings: viewSettings,
-  customize: viewCustomize, search: viewSearch, friends: viewFriends, stats: viewStats, recap: viewRecap, eq: viewEq, mix: viewMix,
+  customize: viewCustomize, search: viewSearch, friends: viewFriends, stats: viewStats, recap: viewRecap, eq: viewEq, mix: viewMix, wishlist: viewWish,
 };
 
 async function init() {
@@ -383,6 +383,8 @@ async function init() {
   if (S.source === 'plex') invoke('scan_library').catch(() => {});
   // Favourites kept downloaded: checked once things have settled.
   setTimeout(autoDlTick, 8000);
+  // Something on the wishlist that has turned up.
+  setTimeout(wishCheck, 6000);
   // A newer Plexora (at most one look a day; Settings → Updates).
   setTimeout(updTick, 15000);
   // Just updated: what's new in this version (once).
@@ -442,6 +444,7 @@ async function init() {
     if (NP.open && curTrack()) npPaintArt($('#np .np-art'), curTrack());
     await loadAlbums();
     if (!curTrack()) renderDock();
+    wishCheck();
     if ((S.route === 'albums' || S.route.startsWith('artist:') || S.route.startsWith('album:')) && !S.drawer) renderGrid();
     else if (['home', 'artists', RECENT_ROUTE].includes(S.route) && !S.drawer && !S.modal) go(S.route, false);
   }, 400));

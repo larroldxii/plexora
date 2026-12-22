@@ -262,7 +262,7 @@ function renderNav() {
   // Entries can be hidden on the Customize page; Home, Customize and Settings always show.
   const shown = (id) => !CUSTOM.nav.includes(id);
   let h = item('home', 'home', 'Home');
-  const lib = [['library', 'library', 'Browse'], ['albums', 'album', 'Albums'], ['artists', 'artist', 'Artists'], ['tracks', 'tracks', 'Tracks']].filter(([id]) => shown(id));
+  const lib = [['library', 'library', 'Browse'], ['albums', 'album', 'Albums'], ['artists', 'artist', 'Artists'], ['tracks', 'tracks', 'Tracks'], ['wishlist', 'bookmark', 'Wishlist']].filter(([id]) => shown(id));
   if (lib.length) h += `<div class="nav-label">Library</div>${lib.map(([id, icon, label]) => item(id, icon, label)).join('')}`;
   if (shown('playlists')) {
     h += `<div class="nav-label">Playlists<button id="navPlAdd" title="New Plex playlist from albums" aria-label="New playlist">${ic('plus')}</button></div>`;
@@ -316,6 +316,7 @@ const BAR_ITEMS = {
   home: ['home', 'Home'], library: ['library', 'Library', false, 'Library (genres, years, moods, downloads...)'],
   albums: ['album', 'Albums'], artists: ['artist', 'Artists'], tracks: ['tracks', 'Tracks'],
   playlists: ['playlist', 'Playlists'], downloads: ['download', 'Downloads', false, 'Downloads (playlists kept on this device)'],
+  wishlist: ['bookmark', 'Wishlist', false, 'Wishlist (music saved for later)'],
   friends: ['users', 'Friends', false, 'Friends (sharing and listening together)'],
   stats: ['chart', 'Stats', false, 'Your stats (and the year\'s recap)'],
   nowplaying: ['queue', 'Playing', false, 'Now playing (the full-screen player)'],

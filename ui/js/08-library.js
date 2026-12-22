@@ -9,7 +9,7 @@ const BROWSE = { values: {}, albums: {} }; // what Plex said, this session
 // [id, icon, name, Plex only]
 const LIB_CATS = [['artists', 'artist', 'Artists'], ['albums', 'album', 'Albums'], ['tracks', 'tracks', 'Tracks'], ['recent', 'clock', 'Recently added'], ['genres', 'tag', 'Genres'],
   ['playlists', 'playlist', 'Playlists'], ['compilations', 'stack', 'Compilations'], ['years', 'calendar', 'Years'], ['moods', 'smile', 'Moods', true],
-  ['styles', 'layers', 'Styles', true], ['downloaded', 'download', 'Downloaded']];
+  ['styles', 'layers', 'Styles', true], ['downloaded', 'download', 'Downloaded'], ['wishlist', 'bookmark', 'Wishlist']];
 // The Plex filter of each browsable list.
 const BROWSE_FIELD = { genres: 'genre', moods: 'mood', styles: 'style' };
 const BROWSE_NAME = { genres: 'Genres', moods: 'Moods', styles: 'Styles', years: 'Years', compilations: 'Compilations', downloaded: 'Downloaded', recent: 'Recently added', most: 'Most played', rated: 'Top rated' };
@@ -119,7 +119,7 @@ function libArt(id, size) {
   return d?.url ? Promise.resolve(d.url) : d?.album ? bigArt(d.album, size) : Promise.resolve(null);
 }
 const libShown = (x) => { const c = LIB_CATS.find((y) => y[0] === x.id); return !!c && (S.source === 'plex' || !c[3]); };
-const libRoute = (id) => (['artists', 'albums', 'tracks', 'playlists'].includes(id) ? id : `browse:${id}`);
+const libRoute = (id) => (['artists', 'albums', 'tracks', 'playlists', 'wishlist'].includes(id) ? id : `browse:${id}`);
 // The library's wave, for the banner: lines rising and falling across its lower right.
 const LIB_WAVE = `<svg class="lh-wave" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true">${Array.from({ length: 9 }, (_, i) => {
   const y = 120 - i * 5;
@@ -150,6 +150,7 @@ async function viewLibrary() {
     tracks: plural(songs, 'track'),
     playlists: plural(pls, 'playlist'),
     years: plural(years, 'year'),
+    wishlist: WISH.list.length ? `${WISH.list.length} saved` : 'Nothing yet',
     downloaded: OFF.playlists.length ? `${plural(OFF.playlists.length, 'playlist')} • ${fmtBytes(OFF.size)}` : 'Nothing yet',
   };
   const cats = CUSTOM.lib.filter((x) => x.on && libShown(x)).map((x) => LIB_CATS.find((c) => c[0] === x.id));

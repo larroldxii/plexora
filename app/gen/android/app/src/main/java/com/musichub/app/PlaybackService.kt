@@ -16,6 +16,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
+import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
@@ -119,6 +120,7 @@ class PlaybackService : Service() {
       setSessionActivity(openAppIntent())
       isActive = true
     }
+    syncVolume()
     val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
     wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PlexHub:playback").apply { setReferenceCounted(false) }
     val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -156,6 +158,42 @@ class PlaybackService : Service() {
     if (hasFocus) audio.abandonAudioFocusRequest(focusRequest)
     hasFocus = false
     resumeOnGain = false
+  }
+
+  /**
+   * While a speaker plays, the phone's volume buttons (with the screen off too) and Android's volume
+   * slider are the speaker's: the session says it plays elsewhere, at [PlaybackBridge.castVolume].
+   */
+  private var remote: VolumeProvider? = null
+
+  fun syncVolume() {
+    val v = if (PlaybackBridge.away) PlaybackBridge.castVolume else -1
+    if (v < 0) {
+      if (remote != null) session.setPlaybackToLocal(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+      remote = null
+      return
+    }
+    val step = PlaybackBridge.VOLUME_STEP
+    val at = (v + step / 2) / step
+    val r = remote
+    if (r != null) {
+      if (r.currentVolume != at) r.currentVolume = at
+      return
+    }
+    remote = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, 100 / step, at) {
+      override fun onSetVolumeTo(volume: Int) = PlaybackBridge.changeCastVolume(volume * step, false)
+      override fun onAdjustVolume(direction: Int) {
+        // (0 is the button let go; bigger ones are mute and unmute)
+        if (direction == 1 || direction == -1) PlaybackBridge.changeCastVolume(PlaybackBridge.castVolume + direction * step, false)
+      }
+    }.also { session.setPlaybackToRemote(it) }
+  }
+
+  /** A volume button pressed in the app: the same, with Android's slider. False: nothing to change here. */
+  fun adjustRemote(dir: Int): Boolean {
+    if (remote == null) return false
+    session.controller.adjustVolume(dir, AudioManager.FLAG_SHOW_UI)
+    return true
   }
 
   /** Shows [PlaybackBridge.now]: the session's state and metadata, and the notification. */

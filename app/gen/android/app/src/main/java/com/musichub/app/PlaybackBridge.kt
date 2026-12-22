@@ -66,9 +66,47 @@ object PlaybackBridge {
   fun setAway(on: Boolean) {
     main.post {
       away = on
-      PlaybackService.current?.let { if (on) it.dropFocus() }
+      PlaybackService.current?.let {
+        if (on) it.dropFocus()
+        it.syncVolume()
+      }
     }
   }
+
+  /** The volume of the player being cast to (0 to 100), or -1: not casting, or it hasn't said. Main thread only. */
+  var castVolume = -1
+    private set
+  private var setAt = 0L
+
+  @JvmStatic
+  fun setCastVolume(v: Int) {
+    main.post {
+      // (just changed here: what the player says may be from before)
+      if (v >= 0 && castVolume >= 0 && android.os.SystemClock.elapsedRealtime() - setAt < 2000) return@post
+      castVolume = v
+      PlaybackService.current?.syncVolume()
+    }
+  }
+
+  /** Sets the volume there. [show]: the page shows it (Android's own slider isn't up). */
+  fun changeCastVolume(v: Int, show: Boolean) {
+    if (castVolume < 0) return
+    castVolume = v.coerceIn(0, 100)
+    setAt = android.os.SystemClock.elapsedRealtime()
+    PlaybackService.current?.syncVolume()
+    try {
+      nativeCastVolume(castVolume, show)
+    } catch (e: UnsatisfiedLinkError) {
+    }
+  }
+
+  /** A volume button pressed in the app while casting: [dir] is 1 or -1. */
+  fun volumeKey(dir: Int) {
+    if (PlaybackService.current?.adjustRemote(dir) != true) changeCastVolume(castVolume + dir * VOLUME_STEP, true)
+  }
+
+  /** How much one press changes it (of 100). */
+  const val VOLUME_STEP = 2
 
   @JvmStatic
   fun openUrl(ctx: Context, url: String) {
@@ -104,4 +142,7 @@ object PlaybackBridge {
 
   @JvmStatic
   external fun nativeDuck(on: Boolean)
+
+  @JvmStatic
+  external fun nativeCastVolume(volume: Int, show: Boolean)
 }

@@ -45,7 +45,7 @@ const CUSTOM_DEFAULTS = {
   navStyle: 'side',
   bar: [
     { id: 'home', on: true }, { id: 'library', on: true }, { id: 'albums', on: true }, { id: 'artists', on: true }, { id: 'tracks', on: false },
-    { id: 'playlists', on: true }, { id: 'downloads', on: false }, { id: 'friends', on: false }, { id: 'stats', on: false }, { id: 'nowplaying', on: false }, { id: 'plex', on: false }, { id: 'import', on: false },
+    { id: 'playlists', on: true }, { id: 'downloads', on: false }, { id: 'wishlist', on: false }, { id: 'friends', on: false }, { id: 'stats', on: false }, { id: 'nowplaying', on: false }, { id: 'plex', on: false }, { id: 'import', on: false },
     { id: 'cleanup', on: false }, { id: 'customize', on: false }, { id: 'settings', on: true }, { id: 'menu', on: false },
   ],
   barSize: 'm',
@@ -82,7 +82,7 @@ const CUSTOM_DEFAULTS = {
   libView: 'covers',
   // The Library page: its banner (how many songs) and its tiles, shown or not, in order (LIB_CATS).
   libHero: true,
-  lib: ['artists', 'albums', 'tracks', 'recent', 'genres', 'playlists', 'compilations', 'years', 'moods', 'styles', 'downloaded'].map((id) => ({ id, on: true })),
+  lib: ['artists', 'albums', 'tracks', 'recent', 'genres', 'playlists', 'compilations', 'years', 'moods', 'styles', 'downloaded', 'wishlist'].map((id) => ({ id, on: true })),
   // The player bar's play button: 'round' (white circle) or 'plain' (an outline, like Next).
   playBtn: 'round',
   lyrTuck: true, // full-screen player: tuck the title and buttons away while lyrics play (npTuck)
@@ -127,7 +127,7 @@ const CUSTOM_DEFAULTS = {
   // are small buttons at its foot.
   desk: {
     on: true, side: 'left', panel: 'right', player: 'bottom', bar: 'art', sideW: 264, panelW: 360,
-    nav: ['home', 'search', 'library', 'albums', 'artists', 'tracks', 'downloads', 'playlists', 'devices', 'import', 'cleanup', 'friends', 'stats', 'plex', 'customize', 'settings'],
+    nav: ['home', 'search', 'library', 'albums', 'artists', 'tracks', 'downloads', 'wishlist', 'playlists', 'devices', 'import', 'cleanup', 'friends', 'stats', 'plex', 'customize', 'settings'],
   },
   // Colours of your own for parts of the window (DESK_PARTS): part -> #rrggbb. What isn't here keeps
   // the background's own shades.
@@ -620,6 +620,7 @@ const ICONS = {
   star: '<path d="M12 3.6l2.6 5.3 5.8.85-4.2 4.1 1 5.8L12 16.9l-5.2 2.75 1-5.8-4.2-4.1 5.8-.85z"/>',
   pin: '<path d="M9 3.5h6l-1 5.5 3.5 3v2h-11v-2L10 9z"/><path d="M12 14v6.5"/>',
   minus: '<path d="M5 12h14"/>',
+  bookmark: '<path d="M6.5 4h11v16.5L12 16.3l-5.5 4.2z"/>',
   chart: '<path d="M5 20v-8M10 20V5M15 20v-6M20 20V9"/>',
   sparkle: '<path d="M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9-1.9 5.6-1.9-5.6-5.6-1.9 5.6-1.9z"/><path d="M19 15.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
   eq: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',

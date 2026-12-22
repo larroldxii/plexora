@@ -1048,6 +1048,15 @@ button.fr-row:disabled { cursor: default; }
 .shr-wait { display: flex; align-items: center; gap: 10px; padding: 6px 12px 14px; margin: 0; }
 .shr-verdict { margin: 0 12px 10px; font-weight: 600; }
 .shr-sub { margin: 14px 12px 4px; font-size: 13px; color: var(--text-2); }
+.lnk-cut { margin: -4px 12px 12px; }
+.lnk-t { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 4px 12px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; flex: none; }
+.lnk-t .cast-two { flex: 1; min-width: 0; }
+.lnk-t > svg.i { flex: none; width: 17px; height: 17px; margin-right: 13px; color: var(--text-2); }
+.lnk-t .iconbtn { flex: none; width: 44px; height: 44px; }
+.lnk-t .iconbtn.on { color: var(--accent-text, #fff); }
+button.lnk-t:hover { background: var(--hover); }
+.wish-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; margin: 6px 0 8px; }
+.wish-h h2 { margin: 0; font-size: 18px; }
 .shr-grid .shr-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .shr-grid .shr-song, .shr-grid .shr-top, .shr-grid .shr-note { grid-column: 1 / -1; margin-top: 0; margin-bottom: 0; }
 .shr-grid .shr-song { padding-bottom: 6px; }
@@ -1586,8 +1595,8 @@ button.fr-row:disabled { cursor: default; }
    buttons up there has no top bar: just the strip under the status bar, with glass. */
 .nav-bar .topbar .navtoggle, .nav-bar .topbar.top-level .crumb { display: none; }
 @media (max-width: 760px) {
-  .nav-bar .topbar.top-level.no-actions { min-height: 0; padding: 0; border-bottom: 0; }
-  .glass.nav-bar .topbar.top-level.no-actions { padding-top: var(--sat); }
+  .nav-bar .topbar.top-level.no-actions:not(.tb-big) { min-height: 0; padding: 0; border-bottom: 0; }
+  .glass.nav-bar .topbar.top-level.no-actions:not(.tb-big) { padding-top: var(--sat); }
 }
 .nav-bar .side { position: fixed; z-index: 45; top: 0; bottom: 0; left: 0; width: min(300px, 84vw); padding-top: calc(14px + var(--sat)); padding-bottom: calc(12px + var(--sab)); padding-left: calc(12px + var(--sal)); transform: translateX(-102%); visibility: hidden; transition: transform .22s ease, visibility 0s .22s; }
 .nav-bar:not(.glass) .side { border-right: 1px solid var(--line); }
