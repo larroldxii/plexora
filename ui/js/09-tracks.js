@@ -267,7 +267,6 @@ function trMenu(i, anchor, x, y, row) {
     { icon: 'next', label: 'Play next', run: () => playAlbum(t.album_id, 'next', { onlyPath: t.path }) },
     { icon: 'queue', label: 'Add to queue', run: () => playAlbum(t.album_id, 'queue', { onlyPath: t.path }) },
     ...shareItem(t),
-    ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
     '-',
     ...(isPlexId(t.album_id) ? [] : [
       { icon: 'edit', label: 'Edit album tags', run: () => editAlbum(t.album_id) },

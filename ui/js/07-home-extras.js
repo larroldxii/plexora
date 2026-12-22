@@ -326,7 +326,6 @@ async function viewMix(id) {
       { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
       ...shareItem(t),
-      ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
       '-',
       ...(album ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
       ...(t.artist ? [{ icon: 'artist', label: 'Go to artist', run: () => go(`artist:${t.artist}`) }] : []),

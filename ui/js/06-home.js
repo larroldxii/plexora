@@ -1078,7 +1078,6 @@ async function hsSongMenu(id, i, anchor, x, y) {
     { icon: 'next', label: 'Play next', run: () => add(true) },
     { icon: 'queue', label: 'Add to queue', run: () => add(false) },
     ...shareItem(t),
-    ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
     '-',
     ...(a ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
     ...(a || t.artist ? [{ icon: 'artist', label: 'Go to artist', run: () => go(`artist:${a ? a.artist : t.artist}`) }] : []),

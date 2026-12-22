@@ -52,7 +52,7 @@ const onCustomize = () => routeHead(S.route) === 'customize';
 const cuSection = () => secNow('customize', CU_SECTIONS);
 // A pop-up to look at (Pop-ups › Try it): its choices do nothing.
 const cuPopShow = (b) => {
-  if (b.dataset.kind === 'share') { const t = curTrack(); shareSheet(t?.title ? t : { title: 'A song', artist: 'Its artist', album: 'Its album' }, true); return; }
+  if (b.dataset.kind === 'share') { const t = curTrack(); shareSheet(t?.title ? t : { title: 'A song', artist: 'Its artist', album: 'Its album' }, { sample: true }); return; }
   const none = () => {};
   POP.kind = b.dataset.kind || '';
   POP.sample = true; // (not counted as used)

@@ -1041,9 +1041,12 @@ button.fr-row:disabled { cursor: default; }
 .shr .shr-top { background: rgb(255 255 255 / .11); margin-bottom: 6px; }
 .shr .shr-top:hover { background: rgb(255 255 255 / .16); }
 .shr-end { margin-top: 6px; }
+.shr-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.shr-two .shr-end { margin: 0; background: rgb(255 255 255 / .07); }
+.shr-two .shr-end:hover { background: rgb(255 255 255 / .12); }
 .shr-note { margin: 8px 12px 0; }
 .shr-grid .shr-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.shr-grid .shr-song, .shr-grid .shr-top, .shr-grid .shr-end, .shr-grid .shr-note { grid-column: 1 / -1; margin-top: 0; margin-bottom: 0; }
+.shr-grid .shr-song, .shr-grid .shr-top, .shr-grid .shr-list > .shr-end, .shr-grid .shr-two, .shr-grid .shr-note { grid-column: 1 / -1; margin-top: 0; margin-bottom: 0; }
 .shr-grid .shr-song { padding-bottom: 6px; }
 .shr-grid .cast-row:has(.shr-logo) { position: relative; flex-direction: column; justify-content: center; gap: 7px; min-height: 112px; padding: 12px 4px 11px; text-align: center; border-radius: 16px; background: linear-gradient(rgb(255 255 255 / .12), rgb(255 255 255 / .05)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .14); }
 .shr-grid .cast-row:has(.shr-logo):hover { background: linear-gradient(rgb(255 255 255 / .18), rgb(255 255 255 / .1)); }

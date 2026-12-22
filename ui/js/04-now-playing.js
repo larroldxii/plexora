@@ -1921,7 +1921,6 @@ function npMoreMenu(anchor) {
     { icon: 'moon', label: 'Sleep timer', hint: sleep, run: () => sleepMenu(anchor) },
     { icon: 'eq', label: 'Equalizer', hint: EQ.on ? eqName() : 'Off', run: () => { closeNowPlaying(); go('eq'); } },
     { icon: 'share', label: 'Share', run: () => shareSheet(t) },
-    ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', hint: 'In their Plex', run: () => shareSong(t) }] : []),
     '-',
     ...(album ? [{ icon: 'album', label: 'Go to album', run: () => { closeNowPlaying(); openAlbum(album); } }] : []),
     ...(t.artist ? [{ icon: 'artist', label: 'Go to artist', run: () => { closeNowPlaying(); go(`artist:${t.artist}`); } }] : []),
@@ -1947,13 +1946,15 @@ const shareFav = () => { const f = localStorage.getItem('mh-share-fav'); return 
 const shareText = (t) => `“${t.title}”${t.artist ? ` by ${t.artist}` : ''}`;
 const canLookUp = (t) => !!(t?.title && t?.artist);
 // For a song's menu.
-const shareItem = (t) => (t?.title ? [{ icon: 'share', label: 'Share', run: () => shareSheet(t) }] : []);
+const shareItem = (t, friend = true) => (t?.title ? [{ icon: 'share', label: 'Share', run: () => shareSheet(t, { friend }) }] : []);
 
 // sample: only to look at (Customize › Pop-ups › Try it): nothing is looked up or sent.
-function shareSheet(t, sample = false) {
-  if (!canLookUp(t) && !sample) { shareSend(t, []); return; }
-  const song = { title: t.title, artist: t.artist, album: t.album || '', duration: t.duration || 0 };
-  const q = encodeURIComponent(`${t.artist} ${t.title}`.replace(/[‘’]/g, "'").replace(/[“”"]/g, '')); // (plain quotes: a shorter link)
+// friend: offer a friend in Plex too (shareSong), for a song in the Plex library.
+function shareSheet(t, { sample = false, friend = true } = {}) {
+  friend = friend && (sample || canShare(t));
+  if (!canLookUp(t) && !friend) { shareSend(t, []); return; }
+  const song = { title: t.title, artist: t.artist || '', album: t.album || '', duration: t.duration || 0 };
+  const q = encodeURIComponent(`${t.artist || ''} ${t.title}`.trim().replace(/[‘’]/g, "'").replace(/[“”"]/g, '')); // (plain quotes: a shorter link)
   const pic = t.art_url || S.art.get(t.album_id) || '';
   const cover = sample ? null : sharePic(t); // (read now, so sharing opens at once)
   // Each service: page (undefined while it's looked up, '' not there, null couldn't ask).
@@ -1987,17 +1988,19 @@ function shareSheet(t, sample = false) {
     const order = [...SHARE_ON].sort((a, b) => (b.id === fav) - (a.id === fav));
     const busy = SHARE_ON.some(looking);
     const none = !busy && nowhere();
-    const bare = row('none', `<span class="shr-m">${ic('image')}</span>`, 'Just the name and cover', none ? 'Not found on Apple Music or Deezer' : 'No links', { cls: none ? 'shr-top' : 'shr-end' });
+    const pal = friend ? row('friend', `<span class="shr-m">${ic('users')}</span>`, 'Friend on Plex', 'Adds it to their Plex', { cls: 'shr-end' }) : '';
+    const bare = row('none', `<span class="shr-m">${ic('image')}</span>`, none || !friend ? 'Just the name and cover' : 'Name and cover', none ? 'Not found on Apple Music or Deezer' : 'No links', { cls: none ? 'shr-top' : 'shr-end' });
     list.innerHTML = `<div class="shr-song">${pic ? `<img src="${esc(pic)}" alt="">` : ''}<span><b>${esc(t.title)}</b><small>${esc([t.artist, t.album].filter(Boolean).join(' · '))}</small></span></div>
       ${none ? bare : row('all', `<span class="shr-m">${ic('share')}</span>`, 'All links', busy ? 'Looking the song up…' : 'Your friend picks their own service', { cls: 'shr-top', busy })}
       ${order.map((s) => row(s.id, `<span class="shr-m shr-logo"><svg viewBox="${s.box}" width="${s.w}" height="${s.h}" aria-hidden="true"><path d="${s.logo}"/></svg></span>`, s.name, looking(s) ? 'Looking…' : page[s.id] ? 'Straight to the song' : 'Opens a search for it', { busy: sending === s.id, fav: s.id === fav })).join('')}
-      ${none ? '' : bare}
+      ${none ? pal : friend ? `<div class="shr-two">${pal}${bare}</div>` : bare}
       <p class="muted small shr-note">${matchMedia('(hover: none)').matches ? 'Hold' : 'Right-click'} a service to keep it at the top.</p>`;
     if (had) $(`[data-share="${had}"]`, list)?.focus();
   }
   const send = async (id) => {
     if (sample) { closeModal(); return; }
     if (sending) return;
+    if (id === 'friend') { closeModal(); shareSong(t); return; }
     sending = id;
     const s = SHARE_ON.find((x) => x.id === id);
     if (s ? looking(s) : id === 'all') { draw(); await (s ? new Promise((r) => { const i = setInterval(() => { if (!looking(s)) { clearInterval(i); r(); } }, 60); }) : all); }
