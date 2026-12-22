@@ -590,7 +590,7 @@ const HOME_SECTIONS = {
 };
 const HOME_LOOK = {
   quick: { look: 'grid', card: 'list', rows: 2, cols: 0 },
-  flow: { look: 'row', card: 'cover', rows: 1, cols: 0, src: 'pl', pick: 'fav', cap: 'on', head: 'on', sub: 'on', tap: 'open' },
+  flow: { look: 'row', card: 'cover', rows: 1, cols: 0, src: 'pl', pick: 'fav', cap: 'on', head: 'on', sub: 'on', tap: 'open', glass: 'clear' },
   hero: { look: 'grid', card: 'cover', rows: 1, cols: 0 },
   album: { look: 'row', card: 'cover', rows: 1, cols: 0 },
   artist: { look: 'row', card: 'cover', rows: 1, cols: 0 },
@@ -1165,7 +1165,7 @@ function hsEdit(id, back) {
     return `
       ${row('Name', `<input type="text" id="hsName" maxlength="60" value="${esc(s.title || '')}" placeholder="${esc(def.name)}" autocomplete="off">`)}
       ${slide('size', 'Size', 'Smaller', 'Bigger')}
-      ${def.kind === 'flow' ? row('Shows', seg('src', [['pl', 'Playlists'], ['ar', 'Artists'], ['al', 'Albums']], L.src)) + row('Tap the middle cover', seg('tap', [['open', 'Opens it'], ['menu', 'Flips it over'], ['play', 'Plays it']], L.tap)) + row('Which', seg('pick', [['fav', 'Favourites'], ['all', 'All']], L.pick)) + row('Heading', seg('head', [['on', 'Show'], ['off', 'Hide']], L.head)) + row('Names', seg('cap', [['on', 'Under'], ...(L.head === 'off' ? [] : [['top', 'In the title']]), ['off', 'Hide']], L.cap === 'top' && L.head === 'off' ? 'on' : L.cap)) + (L.cap === 'on' || (L.cap === 'top' && L.head === 'off') ? row('Details', seg('sub', [['on', 'Show'], ['off', 'Hide']], L.sub)) : '') : slide('wide', 'Width', 'Narrower', 'Wider')}
+      ${def.kind === 'flow' ? row('Shows', seg('src', [['pl', 'Playlists'], ['ar', 'Artists'], ['al', 'Albums']], L.src)) + row('Tap the middle cover', seg('tap', [['open', 'Opens it'], ['menu', 'Flips it over'], ['play', 'Plays it']], L.tap)) + (L.tap === 'menu' ? row('Pop-up', seg('glass', [['clear', 'Glass'], ['black', 'Black glass'], ['color', 'Cover’s colour']], L.glass)) : '') + row('Which', seg('pick', [['fav', 'Favourites'], ['all', 'All']], L.pick)) + row('Heading', seg('head', [['on', 'Show'], ['off', 'Hide']], L.head)) + row('Names', seg('cap', [['on', 'Under'], ...(L.head === 'off' ? [] : [['top', 'In the title']]), ['off', 'Hide']], L.cap === 'top' && L.head === 'off' ? 'on' : L.cap)) + (L.cap === 'on' || (L.cap === 'top' && L.head === 'off') ? row('Details', seg('sub', [['on', 'Show'], ['off', 'Hide']], L.sub)) : '') : slide('wide', 'Width', 'Narrower', 'Wider')}
       ${can.includes('look') ? row('Style', seg('look', [['row', 'Row'], ['grid', 'Grid']], L.look)) : ''}
       ${can.includes('card') ? row('Show as', seg('card', [['cover', 'Covers'], ['list', 'List']], L.card)) : ''}
       ${can.includes('rows') ? row('Rows', seg('rows', HS_ROWS.map((n) => [n, String(n)]), L.rows)) : ''}
@@ -1214,7 +1214,7 @@ function hsEdit(id, back) {
     if (box && !box.classList.contains('hs-fix') && !box.classList.contains('hs-grid')) box.style.setProperty(key === 'size' ? '--k' : '--w', String(v));
   };
   body.onchange = (e) => { const key = e.target.dataset.dim; if (key) setDim(key, +e.target.value); };
-  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide', 'src', 'pick', 'cap', 'head', 'sub', 'tap']) delete x[k]; });
+  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide', 'src', 'pick', 'cap', 'head', 'sub', 'tap', 'glass']) delete x[k]; });
   $('#hsDone', m).onclick = () => { closeModal(); back?.(); };
 }
 // The sections and their layouts (Customize › Home, and Edit Home at the bottom of Home).

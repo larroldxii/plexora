@@ -1300,7 +1300,7 @@ function flowHtml(L) {
   const cap = L.cap === 'top' && L.head === 'off' ? 'on' : L.cap; // (no heading to put the name in: under the covers)
   if (!items.length) return '';
   HS.lists.flow = items;
-  return `<div class="flow${cap === 'off' || cap === 'top' ? ' nocap' : ''}${cap === 'top' ? ' captop' : ''}${L.head === 'off' ? ' nohead' : ''}${L.sub === 'off' ? ' nosub' : ''}" style="--k:${L.size || 1}" tabindex="0" role="listbox" aria-label="Cover Flow"><div class="flow-stage">${items.map((x, i) => `<div class="flow-item${x.round ? ' round' : ''}" data-fi="${i}" role="option"><div class="flow-card"><span class="flow-now" aria-label="Playing"><i></i><i></i><i></i></span><div class="flow-cover"${x.artId && !S.art.get(x.artId) ? ` data-art="${esc(x.artId)}"` : ''}>${x.art || S.art.get(x.artId) ? `<img src="${esc(x.art || S.art.get(x.artId))}" alt="" draggable="false">` : `<div class="ph">${ic(x.round ? 'artist' : 'album')}</div>`}</div></div></div>`).join('')}</div>
+  return `<div class="flow${cap === 'off' || cap === 'top' ? ' nocap' : ''}${cap === 'top' ? ' captop' : ''}${L.head === 'off' ? ' nohead' : ''}${L.sub === 'off' ? ' nosub' : ''}${L.glass === 'black' ? ' blackglass' : L.glass === 'color' ? ' colorglass' : ''}" style="--k:${L.size || 1}" tabindex="0" role="listbox" aria-label="Cover Flow"><div class="flow-stage">${items.map((x, i) => `<div class="flow-item${x.round ? ' round' : ''}" data-fi="${i}" role="option"><div class="flow-card"><span class="flow-now" aria-label="Playing"><i></i><i></i><i></i></span><div class="flow-cover"${x.artId && !S.art.get(x.artId) ? ` data-art="${esc(x.artId)}"` : ''}>${x.art || S.art.get(x.artId) ? `<img src="${esc(x.art || S.art.get(x.artId))}" alt="" draggable="false">` : `<div class="ph">${ic(x.round ? 'artist' : 'album')}</div>`}</div></div></div>`).join('')}</div>
     <div class="flow-cap"><b class="ellipsis"></b><span class="ellipsis"></span></div></div>`;
 }
 function flowInit(sec) {
@@ -1382,6 +1382,16 @@ function flowInit(sec) {
         const bottom = ol.offsetTop + ol.clientHeight; // (layout sizes: the card may be mid-turn)
         [...ol.children].forEach((li) => { if (li.offsetTop + li.offsetHeight > bottom + 1) li.remove(); });
       }).catch(() => { back.querySelector('.fb-list').innerHTML = ''; });
+    }
+    // Pop-up › Cover's colour: its glass takes the cover's colour (a duller cover: its most used vivid one).
+    if (L.glass === 'color') {
+      const tint = (c) => {
+        if (!c || c.failed) return;
+        const [h, s] = c.auto[1] < 25 && c.more[0] ? c.more[0] : c.auto;
+        back.style.setProperty('--fh', String(h));
+        back.style.setProperty('--fs', `${s}%`);
+      };
+      tint(npFound(el.querySelector('.flow-cover img')?.src || '', tint));
     }
     void el.offsetWidth;
     el.classList.add('flipped');
