@@ -2364,12 +2364,13 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .flow-card { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 0.62s cubic-bezier(.3, .75, .25, 1); }
 .flow-card { transform-origin: 50% 0; }
 .flow-item.flipped .flow-card { transform: rotateY(180deg); }
-/* The covers fade out at the sides (--fe: how much is left at the very edge). Not while one is
-   flipped: its card is nearly as wide as the screen. */
-@property --fe { syntax: '<number>'; inherits: false; initial-value: 0; }
-.flow-stage { --fd: min(12%, 110px); -webkit-mask-image: linear-gradient(90deg, rgb(0 0 0 / var(--fe)), rgb(0 0 0 / max(.42, var(--fe))) calc(var(--fd) * .5), #000 var(--fd), #000 calc(100% - var(--fd)), rgb(0 0 0 / max(.42, var(--fe))) calc(100% - var(--fd) * .5), rgb(0 0 0 / var(--fe))); mask-image: linear-gradient(90deg, rgb(0 0 0 / var(--fe)), rgb(0 0 0 / max(.42, var(--fe))) calc(var(--fd) * .5), #000 var(--fd), #000 calc(100% - var(--fd)), rgb(0 0 0 / max(.42, var(--fe))) calc(100% - var(--fd) * .5), rgb(0 0 0 / var(--fe))); -webkit-mask-size: 100% 300%; mask-size: 100% 300%; -webkit-mask-position: 0 50%; mask-position: 0 50%; mask-clip: no-clip; } /* (no-clip: a turning cover rises a little above) */
-.flow.unfaded .flow-stage { --fe: 1; }
-.flow.nomask .flow-stage { -webkit-mask-image: none; mask-image: none; } /* (a mask, even a clear one, would spoil the card's glass and cut its foot) */
+/* The covers fade out at the sides. While one is flipped a mask won't do (it would fade the card too,
+   and spoil its glass), so the page's colour is laid over the sides instead, between the covers and it. */
+.flow-stage { --fd: min(12%, 110px); transform-style: flat; -webkit-mask-image: linear-gradient(90deg, transparent, rgb(0 0 0 / .42) calc(var(--fd) * .5), #000 var(--fd), #000 calc(100% - var(--fd)), rgb(0 0 0 / .42) calc(100% - var(--fd) * .5), transparent); mask-image: linear-gradient(90deg, transparent, rgb(0 0 0 / .42) calc(var(--fd) * .5), #000 var(--fd), #000 calc(100% - var(--fd)), rgb(0 0 0 / .42) calc(100% - var(--fd) * .5), transparent); -webkit-mask-size: 100% 300%; mask-size: 100% 300%; -webkit-mask-position: 0 50%; mask-position: 0 50%; mask-clip: no-clip; } /* (no-clip: a turning cover rises a little above) */
+.flow.nomask .flow-stage { -webkit-mask-image: none; mask-image: none; }
+.flow.nomask .flow-stage::before, .flow.nomask .flow-stage::after { content: ''; position: absolute; z-index: 1001; top: 0; bottom: 0; left: 0; width: var(--fd); background: linear-gradient(90deg, var(--bg), color-mix(in srgb, var(--bg) 58%, transparent) 50%, transparent); pointer-events: none; }
+.flow.nomask .flow-stage::after { left: auto; right: 0; transform: scaleX(-1); }
+.flow-item.lift { z-index: 1002 !important; }
 .flow.has-flip { z-index: 30; }
 .hs:has(> .flow.has-flip) { position: relative; z-index: 30; } /* (above the sections after it: a grown card reaches over them) */
 .flow.has-flip .flow-cap { opacity: 0; transition: opacity 0.2s; }
@@ -2408,7 +2409,7 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 .fb-btns .fb-r { width: 2.1em; flex: none; background: rgb(255 255 255 / .12); color: #fff; }
 .fb-btns button:active { transform: scale(0.94); }
 /* Small covers: the card is taller than Cover Flow's space, which grows to hold it (so all of it can be tapped). */
-.flow-stage { transition: height 0.35s ease, --fe 0.13s linear; }
+.flow-stage { transition: height 0.35s ease; }
 .flow.has-flip .flow-stage { height: max(calc(var(--cf) * 1.45), calc(var(--cf) * 0.07 + 190px)); }
 .flow.nocap.has-flip .flow-stage { height: max(calc(var(--cf) * 1.22), calc(var(--cf) * 0.07 + 190px)); }
 @media (prefers-reduced-motion: reduce) { .flow-card { transition-duration: 0.01s; } }
