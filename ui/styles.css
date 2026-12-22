@@ -2606,3 +2606,92 @@ body.hb-on:not(.hb-solid) .topbar .dk-find { filter: none; background: rgb(16 16
 .dk-mark.zone { border-radius: 12px; background: var(--blue-soft); box-shadow: inset 0 0 0 2px var(--blue); }
 .desk .dk-edit .hs-foot, .desk .dk-edit .hbanner .hb-over { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .dk-size::after, .nw-top .iconbtn { transition: none; } }
+
+/* ---------- pop-ups in a look and layout of your own (popDress; Customize › Navigation) ---------- */
+.pop { --pg: linear-gradient(#27272b, #161618); color: #fff; }
+.pop.pop-clear, .pop.pop-color { background: linear-gradient(rgb(255 255 255 / .12), rgb(255 255 255 / .03)) border-box, rgb(12 12 15 / .46); -webkit-backdrop-filter: blur(24px) saturate(170%) brightness(.7); backdrop-filter: blur(24px) saturate(170%) brightness(.7); border: 1px solid rgb(255 255 255 / .17); box-shadow: inset 0 1px 0 rgb(255 255 255 / .17), 0 16px 40px #000a; }
+.pop.pop-color { background: linear-gradient(rgb(255 255 255 / .11), rgb(255 255 255 / .02)) border-box, hsl(var(--ph, 240) var(--ps, 5%) 22% / .74); }
+.ctx-menu.pop { border-radius: 18px; }
+.ctx-menu.pop button { gap: 14px; }
+.ctx-menu.pop button svg.i { color: rgb(255 255 255 / .8); flex: none; }
+.ctx-menu.pop button:hover, .ctx-menu.pop button:focus { background: rgb(255 255 255 / .1); }
+.android .ctx-menu.pop button:hover:not(:focus-visible) { background: none; }
+.ctx-menu.pop button:active, .android .ctx-menu.pop button:active { background: rgb(255 255 255 / .16); }
+.ctx-menu.pop button.on, .android .ctx-menu.pop button.on:hover:not(:focus-visible) { background: rgb(255 255 255 / .13); }
+.ctx-menu.pop hr { border-color: rgb(255 255 255 / .13); }
+.ctx-menu.pop .ctx-head { color: rgb(255 255 255 / .62); font-size: 13px; }
+.ctx-menu.pop .ctx-two { flex: 1; }
+.ctx-menu.pop .ctx-two small { color: rgb(255 255 255 / .64); max-width: none; }
+.ctx-menu.pop button svg.pop-tick { color: #fff; }
+.pop-pic { flex: none; width: 38px; height: 38px; border-radius: 7px; overflow: hidden; background: rgb(255 255 255 / .1); display: grid; place-items: center; }
+.pop-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.modal.pop .modal-foot { border-color: rgb(255 255 255 / .13); }
+.modal.pop .cast-row > svg.i, .modal.pop .cast-row.on > svg.i, .modal.pop .cast-check { color: #fff; }
+.modal.pop .cast-row.on { background: rgb(255 255 255 / .14); }
+.modal.pop .cast-two small { color: rgb(255 255 255 / .64); }
+/* Song on top. */
+.pop-song { touch-action: none; cursor: grab; }
+.pop-song u { display: block; width: 40px; height: 5px; border-radius: 3px; background: rgb(255 255 255 / .34); margin: 5px auto 9px; }
+.pop-song > div { display: flex; align-items: center; gap: 13px; padding: 2px 12px 12px; border-bottom: 1px solid rgb(255 255 255 / .13); margin-bottom: 6px; }
+.pop-song img { width: 54px; height: 54px; border-radius: 9px; object-fit: cover; flex: none; pointer-events: none; }
+.pop-song span { min-width: 0; display: grid; }
+.pop-song b { font: 700 17px/1.3 var(--font-display); }
+.pop-song small { color: rgb(255 255 255 / .66); font-size: 13.5px; }
+.modal.popl-song .modal-head { padding-top: 6px; padding-bottom: 10px; }
+.modal.pop .pop-song > div { padding: 2px 20px 12px; margin-bottom: 0; }
+/* Tiles. */
+.ctx-menu.popl-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; padding: 12px; align-content: start; }
+.ctx-menu.popl-tiles .ctx-head, .ctx-menu.popl-tiles .ctx-own, .ctx-menu.popl-tiles hr { grid-column: 1 / -1; }
+.ctx-menu.popl-tiles .ctx-head { padding: 2px 6px 0; }
+.ctx-menu.popl-tiles hr { display: none; }
+.ctx-menu.popl-tiles button, .android .ctx-menu.popl-tiles button:hover:not(:focus-visible) { background: rgb(255 255 255 / .09); }
+.ctx-menu.popl-tiles button { box-sizing: border-box; width: auto; min-height: 92px; flex-direction: column; justify-content: center; text-align: center; gap: 7px; padding: 11px 7px; border-radius: 16px; font-size: 13.5px; font-weight: 500; }
+.ctx-menu.popl-tiles button:active { background: rgb(255 255 255 / .2); }
+.ctx-menu.popl-tiles button svg.i { width: 25px; height: 25px; }
+.ctx-menu.popl-tiles .ctx-two { flex: none; width: 100%; }
+.ctx-menu.popl-tiles .ctx-two > span { line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ctx-menu.popl-tiles .ctx-two small { font-size: 11px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ctx-menu.popl-tiles .pop-tick, .modal.popl-tiles .cast-check { display: none !important; }
+.ctx-menu.popl-tiles button.on, .android .ctx-menu.popl-tiles button.on, .android .ctx-menu.popl-tiles button.on:hover:not(:focus-visible), .modal.popl-tiles .cast-row.on { background: #fff; color: #111; }
+.ctx-menu.popl-tiles button.on svg.i, .modal.popl-tiles .cast-row.on > svg.i { color: #111 !important; }
+.ctx-menu.popl-tiles button.on small, .modal.popl-tiles .cast-row.on small { color: #000a !important; }
+.ctx-menu.popl-tiles button:has(.pop-pic) { justify-content: start; padding: 7px 7px 9px; }
+.popl-tiles .pop-pic { width: 100%; height: auto; aspect-ratio: 1; border-radius: 11px; }
+.ctx-menu.popl-tiles .pop-pic svg.i { width: 34%; height: 34%; }
+.modal.popl-tiles .cast-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.modal.popl-tiles .cast-list > :not(.cast-row) { grid-column: 1 / -1; }
+.modal.popl-tiles .cast-row { flex-direction: column; justify-content: center; text-align: center; gap: 8px; min-height: 108px; padding: 12px 8px; border-radius: 16px; background: rgb(255 255 255 / .09); }
+.modal.popl-tiles .cast-two { width: 100%; min-width: 0; }
+.modal.popl-tiles .cast-two b { font-size: 13.5px; overflow-wrap: anywhere; }
+.modal.popl-tiles .cast-two small { font-size: 11px; }
+/* Bubble: small, by what was tapped (popPlace), growing out of it. */
+.pop.popl-bubble { position: fixed; left: var(--bx) !important; right: auto !important; top: var(--bt) !important; bottom: var(--bb) !important; width: var(--bw); min-width: 0; max-height: var(--bh) !important; box-sizing: border-box; transform: none; border-radius: 18px; transform-origin: var(--bo); animation: pop-bub .22s cubic-bezier(.2, 1.2, .4, 1); }
+@keyframes pop-bub { from { transform: scale(.55); opacity: 0; } }
+.ctx-menu.popl-bubble { padding: 5px; }
+.ctx-menu.popl-bubble button { padding: 9px 11px; width: calc(100% - 22px); gap: 12px; font-size: 14.5px; border-radius: 12px; }
+.ctx-menu.popl-bubble .pop-pic { width: 30px; height: 30px; }
+.ctx-menu.popl-bubble .ctx-own { padding: 9px 11px; flex-wrap: wrap; }
+.modal.popl-bubble .modal-head { padding: 12px 14px 6px; }
+.modal.popl-bubble .modal-body { padding: 0 8px 8px; }
+.modal.popl-bubble .modal-foot { padding: 8px; }
+.modal.popl-bubble .cast-row { min-height: 48px; padding: 8px 10px; gap: 12px; width: 100%; }
+/* Wheel. */
+.pop-wheel { position: relative; height: 290px; margin: 4px 6px; }
+.pop-wheel > i { position: absolute; left: 0; right: 0; top: 116px; height: 58px; border-radius: 16px; background: rgb(255 255 255 / .13); border: 1px solid rgb(255 255 255 / .16); box-sizing: border-box; }
+.pop-turn { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; scrollbar-width: none; padding: 116px 0; -webkit-mask: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
+.pop-turn::-webkit-scrollbar { display: none; }
+.pop-w { height: 58px; scroll-snap-align: center; view-timeline: --pw block; }
+.pop-turn .pop-w > button { box-sizing: border-box; width: 100%; height: 58px; min-height: 0; padding: 4px 18px; margin: 0; display: flex; align-items: center; animation: pop-turn linear both; animation-timeline: --pw; }
+.ctx-menu .pop-turn .pop-w > button, .android .ctx-menu .pop-turn .pop-w > button:hover, .modal.pop .pop-turn .cast-row.on { background: none !important; }
+@keyframes pop-turn { 0% { transform: perspective(600px) rotateX(-62.0deg) scale(0.830); opacity: 0.25; } 6.25% { transform: perspective(600px) rotateX(-54.3deg) scale(0.858); opacity: 0.34; } 12.5% { transform: perspective(600px) rotateX(-46.5deg) scale(0.885); opacity: 0.44; } 18.75% { transform: perspective(600px) rotateX(-38.8deg) scale(0.913); opacity: 0.53; } 25% { transform: perspective(600px) rotateX(-31.0deg) scale(0.940); opacity: 0.63; } 31.25% { transform: perspective(600px) rotateX(-23.3deg) scale(0.968); opacity: 0.72; } 37.5% { transform: perspective(600px) rotateX(-15.5deg) scale(0.995); opacity: 0.81; } 43.75% { transform: perspective(600px) rotateX(-7.8deg) scale(1.022); opacity: 0.91; } 50% { transform: perspective(600px) rotateX(0.0deg) scale(1.050); opacity: 1.00; } 56.25% { transform: perspective(600px) rotateX(7.8deg) scale(1.022); opacity: 0.91; } 62.5% { transform: perspective(600px) rotateX(15.5deg) scale(0.995); opacity: 0.81; } 68.75% { transform: perspective(600px) rotateX(23.3deg) scale(0.968); opacity: 0.72; } 75% { transform: perspective(600px) rotateX(31.0deg) scale(0.940); opacity: 0.63; } 81.25% { transform: perspective(600px) rotateX(38.8deg) scale(0.913); opacity: 0.53; } 87.5% { transform: perspective(600px) rotateX(46.5deg) scale(0.885); opacity: 0.44; } 93.75% { transform: perspective(600px) rotateX(54.3deg) scale(0.858); opacity: 0.34; } 100% { transform: perspective(600px) rotateX(62.0deg) scale(0.830); opacity: 0.25; } }
+.pop .pop-turn .ctx-two small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pop-go, .ctx-menu.pop .pop-go, .android .ctx-menu.pop .pop-go:hover:not(:focus-visible) { all: unset; box-sizing: border-box; display: block; width: calc(100% - 12px); margin: 8px 6px 6px; padding: 13px; border-radius: 24px; background: #fff; color: #111; font-weight: 700; font-size: 15px; text-align: center; cursor: pointer; }
+.pop .pop-go:active { transform: scale(.98); background: #ddd !important; }
+.pop-more { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 6px 8px; }
+.ctx-menu.pop .pop-more button { width: auto; padding: 8px 13px; font-size: 13px; border-radius: 16px; background: rgb(255 255 255 / .09); }
+.ctx-menu.pop .pop-more button.on { background: #fff; color: #111; }
+.pop-more .pop-tick { display: none; }
+.modal.popl-wheel .modal-foot .primary { display: none; }
+@media (max-width: 760px) { .modal.pop { top: auto; bottom: calc(8px + var(--sab)); left: calc(8px + var(--sal)); right: calc(8px + var(--sar)); width: auto; transform: none; border-radius: 18px; } }
+@media (min-width: 761px) { .android .ctx-menu.pop:not(.popl-bubble) { max-height: 74vh; } .ctx-menu.popl-tiles, .ctx-menu.popl-wheel, .ctx-menu.popl-song { width: 390px; } }
+@media (prefers-reduced-motion: reduce) { .pop.popl-bubble { animation: none; } }

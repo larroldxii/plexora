@@ -49,6 +49,12 @@ const CU_SECTIONS = [
 ];
 const onCustomize = () => routeHead(S.route) === 'customize';
 const cuSection = () => secNow('customize', CU_SECTIONS);
+// A pop-up to look at (Pop-ups › Show me one): its choices do nothing.
+const cuPopShow = (b) => npMenuAt(b, [
+  { head: 'A pop-up' },
+  { icon: 'next', label: 'Play next', run: () => {} }, { icon: 'queue', label: 'Add to queue', run: () => {} }, { icon: 'moon', label: 'Sleep timer', hint: 'Off', run: () => {} },
+  { icon: 'check', alt: 'dj', label: 'Guest DJ', hint: 'On', run: () => {} }, { icon: 'share', label: 'Share', run: () => {} }, { icon: 'album', label: 'Go to album', run: () => {} },
+]);
 function viewCustomize() {
   const at = CU_SECTIONS.find(([id]) => S.route === `customize:${id}`);
   topbar({ icon: at ? at[1] : 'palette', parent: at ? 'Customize' : '', title: at ? at[2] : 'Customize',
@@ -136,6 +142,10 @@ function drawCustomize() {
         <div style="margin-top:10px">${seg('miniTap', [['open', 'Tap opens the player'], ['play', 'Tap plays or pauses']], c.miniTap)}</div>
         <label class="check" style="margin-top:12px"><input type="checkbox" id="cuMiniCast" ${c.miniCast ? 'checked' : ''}> Cast button (play on another Plex player)</label>
         <div class="hint">The player above the bottom bar (and at the foot of a phone's screen). ${c.miniTap === 'play' ? 'A tap plays or pauses, holding it stops the music and puts it away, and swiping it up opens the full-screen player.' : 'A tap opens the full-screen player; holding the play button stops the music and puts it away.'} Swiping it sideways skips, and down puts it away.</div></div></div>
+      <div class="prow"><span class="k">Pop-ups</span><div>${seg('popLook', [['dark', 'Dark'], ['clear', 'Clear glass'], ['color', 'Album colour']], c.popLook)}
+        <div style="margin-top:10px">${seg('popLayout', [['list', 'List'], ['song', 'Song on top'], ['tiles', 'Tiles'], ['bubble', 'Bubble'], ['wheel', 'Wheel']], c.popLayout)}</div>
+        <button class="btn sm" id="cuPop" style="margin-top:12px">Show me one</button>
+        <div class="hint">The menus behind ⋮ and holding, Guest DJ, Add to playlist and Play on. Song on top: what it's about, which you can drag down to close. Bubble: small, by the button you tapped. Wheel: turn it to a choice.${IS_ANDROID ? '' : ' The layouts are for a phone or a narrow window.'}</div></div></div>
       <div class="prow"><span class="k">Play button</span><div>${seg('playBtn', [['round', 'Circle'], ['plain', 'Like Next']], c.playBtn)}
         <div class="hint">The player bar's play and pause button: a white circle, or an outline like the Next button beside it.</div></div></div>
       ${c.navStyle === 'bar' ? `
@@ -193,6 +203,8 @@ function drawCustomize() {
     const to = e.target.closest('.sec-nav [data-sec]');
     if (to) { secOpen('customize', to.dataset.sec); return; }
     if (dkClick(e)) return;
+    const pop = e.target.closest('#cuPop');
+    if (pop) { cuPopShow(pop); return; }
     const sw = e.target.closest('[data-accent]');
     if (sw) { setCustom((x) => { x.accent = sw.dataset.accent; }, `[data-accent="${sw.dataset.accent}"]`); return; }
     const pg = e.target.closest('[data-plglass]');

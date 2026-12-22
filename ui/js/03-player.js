@@ -430,6 +430,7 @@ function djSet(mode, every = DJ.every) {
   }
   djRefresh();
 }
+const DJ_ICONS = { twin: 'levels', bridge: 'shuffle', era: 'clock', artist: 'artist', favorites: 'star', rediscover: 'history' }; // (beside them in a pop-up look of your own)
 function djMenu(anchor) {
   const r = anchor.getBoundingClientRect();
   const mark = (on) => (on ? 'check' : '');
@@ -437,8 +438,8 @@ function djMenu(anchor) {
   const inPlayer = !!anchor.closest('.np');
   contextMenu(inPlayer ? r.left : r.left - 200, inPlayer ? r.bottom + 6 : r.top - 8, [
     { head: 'Guest DJ' },
-    { icon: mark(DJ.mode === 'off'), label: 'Off', current: DJ.mode === 'off', run: () => djSet('off') },
-    ...DJ_MODES.map(([k, label, hint]) => ({ icon: mark(DJ.mode === k), label, hint, current: DJ.mode === k, run: () => djSet(k) })),
+    { icon: mark(DJ.mode === 'off'), alt: 'x', label: 'Off', current: DJ.mode === 'off', run: () => djSet('off') },
+    ...DJ_MODES.map(([k, label, hint]) => ({ icon: mark(DJ.mode === k), alt: DJ_ICONS[k] || 'dj', label, hint, current: DJ.mode === k, run: () => djSet(k) })),
     '-',
     { head: 'How often' },
     ...[[1, 'After each of your songs'], [2, 'Every 2 songs'], [3, 'Every 3 songs']].map(([n, label]) => ({ icon: mark(DJ.every === n), label, run: () => djSet(DJ.mode, n) })),
@@ -1158,6 +1159,7 @@ function castPanel() {
   const m = modal('Play on', '<div class="cast-list" id="castList"></div>', '<button class="btn ghost" id="castFind">Look again</button><button class="btn primary" data-close>Done</button>');
   m.classList.add('cast-panel');
   CAST.panel = m;
+  if (popRich()) { S.modal[0].classList.add('clear'); popDress(m); popPlace(m); }
   $('#castFind', m).onclick = () => castFind(true);
   const list = $('#castList', m);
   list.onclick = (e) => {
@@ -1202,6 +1204,7 @@ function castPanelRedraw() {
     ${CAST.findError ? `<p class="small cast-note bad">Couldn't ask Plex for your players. ${esc(CAST.findError)}</p>` : ''}
     ${none ? '<p class="muted small cast-note">No other Plex players found. Plexamp, Plexora on a computer (Settings → Remote control) and Plex apps on TVs show up here while they\'re on and signed in to your Plex account.</p>' : ''}
     ${CAST.on ? `<label class="cast-vol">${ic('volume')}<span class="sr">Volume on ${esc(CAST.player.name)}</span><input type="range" id="castVol" min="0" max="1" step="0.01" value="${CAST.audio.volume}"></label>` : ''}`;
+  if (popLayout() === 'wheel') popWheel($$('.cast-row', m));
 }
 
 // The keyboard's media keys and Windows' media controls (handled by the app, see main.rs).

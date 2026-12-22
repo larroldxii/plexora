@@ -56,6 +56,11 @@ const CUSTOM_DEFAULTS = {
   miniBtns: 'next',
   miniTap: 'open',
   miniCast: false, // a cast button on it too
+  // Pop-ups (menus, and Play on): their look, 'dark', 'clear' glass or 'color' (glass in the cover's
+  // colour); and, on a phone, their layout: 'list', 'song' (what it's about on top), 'tiles',
+  // 'bubble' (small, by the button) or 'wheel'.
+  popLook: 'dark',
+  popLayout: 'list',
   // The bottom bar and the player above it: 'round' (pill-shaped) or 'soft' (rounded squares).
   barShape: 'round',
   // The library pages (Library, Albums, Artists, genres...): 'covers' (a grid) or 'list' (rows).
@@ -115,7 +120,7 @@ const CUSTOM_DEFAULTS = {
 };
 const DESK_W = { side: [200, 420], panel: [280, 560] }; // how narrow and wide the menu and panel go
 const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'bar', 'card', 'text']; // (bar: the bottom bar)
-const CUSTOM_CHOICES = { base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
+const CUSTOM_CHOICES = { popLook: ['dark', 'clear', 'color'], popLayout: ['list', 'song', 'tiles', 'bubble', 'wheel'], base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
 function savedCustom() {
   try { return JSON.parse(localStorage.getItem('mh-custom') || '{}') || {}; } catch { return {}; }
@@ -683,14 +688,20 @@ function contextMenu(x, y, items, onClose) {
   // Items: '-' a line, { head } a small heading, { icon, label, hint?, run } a choice (hint: a
   // second, smaller line saying what it does), { own } a line of its own making, such as a slider
   // (the menu stays open while it's used).
+  // (Pop-ups in a look or layout of your own: a playlist's cover, or a picture of its own beside a
+  // choice that's ticked (alt), and the tick at the end.)
+  const rich = popRich();
+  const icon = (it) => (!rich ? ic(it.icon) : it.pic !== undefined ? `<span class="pop-pic">${it.pic ? `<img src="${esc(it.pic)}" alt="" loading="lazy">` : ic(it.icon)}</span>` : it.alt ? ic(it.alt) : it.icon && it.icon !== 'check' ? ic(it.icon) : '');
   el.innerHTML = items.map((it, i) => (it === '-' ? '<hr>' : it.own ? `<div class="ctx-own">${it.own}</div>` : it.head ? `<div class="ctx-head">${esc(it.head)}</div>`
-    : `<button role="menuitem" data-i="${i}">${ic(it.icon)}${it.hint ? `<span class="ctx-two"><span>${esc(it.label)}</span><small>${esc(it.hint)}</small></span>` : esc(it.label)}</button>`)).join('');
+    : `<button role="menuitem" data-i="${i}"${rich && it.icon === 'check' ? ' class="on"' : ''}>${icon(it)}${it.hint ? `<span class="ctx-two"><span>${esc(it.label)}</span><small>${esc(it.hint)}</small></span>` : rich ? `<span class="ctx-two"><span>${esc(it.label)}</span></span>` : esc(it.label)}${rich && it.icon === 'check' ? ic('check').replace('class="', 'class="pop-tick ') : ''}</button>`)).join('');
   document.body.append(el);
+  if (rich) popDress(el);
   const r = el.getBoundingClientRect();
   el.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
   el.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
-  $$('button', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; closeMenu(); it.run(); }));
+  $$('button[data-i]', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; closeMenu(); it.run(); }));
   S.menu = { el, onClose };
+  if (rich) popPlace(el);
   // Focus starts on the item marked current (e.g. the chosen setting), else the first. (Not on a
   // touch screen, where the focused item would look already chosen.)
   const cur = items.findIndex((it) => it.current);

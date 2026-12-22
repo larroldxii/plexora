@@ -1005,7 +1005,9 @@ async function npAddToPlaylist(anchor, t = curTrack()) {
     ...(lists.length ? ['-'] : []),
     ...lists.map((p) => ({
       icon: 'playlist',
+      pic: p.art_url || '',
       label: p.title,
+      ...(popRich() && p.count ? { hint: plural(p.count, 'song') } : {}),
       run: async () => {
         try { await call('plex_playlist_add', { key: p.key, trackKey: t.key }); } catch { return; }
         toast(`Added "${t.title}" to ${p.title}.`, 'ok');
@@ -1709,6 +1711,129 @@ function npHint() {
 }
 // A menu opening from a full-screen player button: below it, its right edge at the button's (it's
 // the last in the row), or above it when there's no room below.
+/* ---------- pop-ups in a look and layout of your own (Customize › Navigation › Pop-ups) ----------
+   contextMenu's menus and Play on. The look: clear glass, or glass in the colour of the cover it's
+   about. The layout, on a phone: a list; the song (or album…) on top, dragged down to close; tiles;
+   a small bubble by what was tapped; or a wheel turned to a choice. */
+const popLayout = () => (IS_ANDROID || NARROW() ? CUSTOM.popLayout : 'list');
+const popRich = () => CUSTOM.popLook !== 'dark' || popLayout() !== 'list';
+// What was tapped last, outside a pop-up (one opened from another's choice stays by the same button).
+const POP = { el: null, x: 0, y: 0, r: null };
+document.addEventListener('pointerdown', (e) => {
+  if (e.target.closest?.('.ctx-menu, .modal, .scrim')) return;
+  const el = e.target.closest?.('button, [role=button]') || e.target;
+  Object.assign(POP, { el, x: e.clientX, y: e.clientY, r: el.matches?.('button, [role=button]') ? el.getBoundingClientRect() : null });
+}, true);
+// What the pop-up is about: the song playing, or the row, card or page it was opened from.
+function popAbout() {
+  const el = POP.el;
+  const song = () => { const t = curTrack(); return t && { pic: t.art_url || '', title: t.title, sub: t.artist || '' }; };
+  if (NP.open || el?.closest?.('.dock')) return song();
+  const row = el?.closest?.('.trow, .tr-row, .ar-song, .hs-song, .album, .hcard, .mx-card, .li');
+  const text = (q, r = row) => $(q, r)?.textContent.trim() || '';
+  if (row) return { pic: $('img', row)?.src || '', title: text('.t, .mx-name, b'), sub: text('.a, small, .mx-artists, span.ellipsis') };
+  const page = $('.pl-page, .ar-hero', view());
+  if (page) return { pic: $('.pl-art img, .al-art img, .ar-art img, img', page)?.src || '', title: text('h1', page), sub: text('.al-artist, .pl-meta', page) };
+  return null;
+}
+function popDress(el) {
+  const lay = popLayout();
+  const about = popAbout();
+  el.classList.add('pop', `pop-${CUSTOM.popLook}`, `popl-${lay}`);
+  if (CUSTOM.popLook === 'color') {
+    const pic = about?.pic || curTrack()?.art_url || '';
+    const tint = (c) => {
+      if (!c || c.failed) return;
+      const [h, s] = c.auto[1] < 25 && c.more[0] ? c.more[0] : c.auto;
+      el.style.setProperty('--ph', String(h));
+      el.style.setProperty('--ps', `${s}%`);
+    };
+    if (pic) tint(npFound(pic, tint));
+  }
+  if (lay === 'song') {
+    const head = document.createElement('div');
+    head.className = 'pop-song';
+    const title = about?.title || '';
+    const first = $('.ctx-head', el); // (Play on keeps its own title, under this)
+    const say = first && first.textContent !== title ? first.textContent : about?.sub || '';
+    head.innerHTML = `<u></u>${title ? `<div>${about.pic ? `<img src="${esc(about.pic)}" alt="">` : ''}<span><b class="ellipsis">${esc(title)}</b><small class="ellipsis">${esc(say)}</small></span></div>` : ''}`;
+    if (title && el.matches('.ctx-menu') && first === el.firstElementChild) first.remove();
+    el.prepend(head);
+    popDrag(el, head);
+  }
+  if (lay === 'wheel' && el.matches('.ctx-menu')) {
+    // The first choices on the wheel; any under a second heading (how often, for the DJ) below it.
+    const kids = [...el.children];
+    const second = kids.findIndex((k, i) => i > 0 && k.matches('.ctx-head') && kids.slice(0, i).some((x) => x.matches('button')));
+    popWheel(kids.slice(0, second < 0 ? kids.length : second).filter((k) => k.matches('button')));
+    if (second >= 0) { const more = document.createElement('div'); more.className = 'pop-more'; kids[second].after(more); more.append(...kids.slice(second + 1).filter((k) => k.matches('button'))); }
+    $$(':scope > hr', el).forEach((h) => h.remove());
+  }
+}
+// Choices put on a wheel: turn it, then tap the one in the middle (or Choose). Fewer than three: as they are.
+function popWheel(btns) {
+  if (btns.length < 3) return;
+  const H = 58;
+  const box = document.createElement('div');
+  box.className = 'pop-wheel';
+  box.innerHTML = '<i></i><div class="pop-turn"></div>';
+  const go = document.createElement('button');
+  go.className = 'pop-go';
+  go.type = 'button';
+  go.textContent = 'Choose';
+  btns[0].before(box);
+  box.after(go);
+  const turn = box.lastElementChild;
+  btns.forEach((b) => { const w = document.createElement('div'); w.className = 'pop-w'; w.append(b); turn.append(w); });
+  const at = () => Math.max(0, Math.min(btns.length - 1, Math.round(turn.scrollTop / H)));
+  let last = btns.findIndex((b) => b.classList.contains('on')); // it starts on the one chosen now (or a little way in, with some either side)
+  if (last < 0) last = Math.min(2, btns.length - 2);
+  requestAnimationFrame(() => { turn.scrollTop = last * H; });
+  turn.onscroll = () => { const i = at(); if (i !== last) { last = i; navigator.vibrate?.(3); } };
+  turn.addEventListener('click', (e) => {
+    const i = btns.findIndex((b) => b.contains(e.target));
+    if (i < 0 || i === at()) return;
+    e.stopPropagation();
+    turn.scrollTo({ top: i * H, behavior: 'smooth' });
+  }, true);
+  go.onclick = (e) => { e.stopPropagation(); btns[at()].click(); };
+}
+// Dragged down by its top: it follows, and closes when let go far enough down (or flicked).
+function popDrag(el, grip) {
+  let y0 = 0, t0 = 0, dy = 0;
+  grip.onpointerdown = (e) => {
+    y0 = e.clientY; t0 = e.timeStamp; dy = 0;
+    grip.setPointerCapture(e.pointerId);
+    el.style.transition = 'none';
+    grip.onpointermove = (m) => { dy = Math.max(0, m.clientY - y0); el.style.translate = `0 ${dy}px`; };
+    grip.onpointerup = grip.onpointercancel = (u) => {
+      grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+      el.style.transition = 'translate .2s ease-out';
+      const away = u.type === 'pointerup' && (dy > 90 || (dy > 24 && dy / Math.max(1, u.timeStamp - t0) > 0.5));
+      if (!away) { el.style.translate = ''; return; }
+      el.style.translate = '0 110%';
+      setTimeout(() => { if (S.menu?.el === el) closeMenu(); else if (S.modal?.[1] === el) closeModal(); }, 190);
+    };
+  };
+}
+// The bubble's place: above what was tapped, or below it where there's more room, its point at it.
+function popPlace(el) {
+  if (popLayout() !== 'bubble') return;
+  const bar = (v) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(v)) || 0;
+  const top = 8 + bar('--sat'), bottom = innerHeight - 8 - bar('--sab');
+  const r = POP.r || { left: POP.x, right: POP.x, top: POP.y - 8, bottom: POP.y + 8 };
+  const cx = Math.max(24, Math.min(innerWidth - 24, (r.left + r.right) / 2));
+  const up = r.top - top > bottom - r.bottom;
+  const w = Math.min(280, innerWidth - 24);
+  const x = Math.max(12, Math.min(innerWidth - 12 - w, cx - w / 2));
+  const set = (k, v) => el.style.setProperty(k, v);
+  set('--bw', `${w}px`);
+  set('--bx', `${x}px`);
+  set('--bt', up ? 'auto' : `${Math.max(top, r.bottom + 12)}px`);
+  set('--bb', up ? `${Math.max(8, innerHeight - r.top + 12)}px` : 'auto');
+  set('--bh', `${Math.max(160, up ? r.top - 12 - top : bottom - r.bottom - 12)}px`);
+  set('--bo', `${Math.max(18, Math.min(w - 18, cx - x))}px ${up ? '100%' : '0'}`);
+}
 function npMenuAt(anchor, items) {
   const r = anchor.getBoundingClientRect();
   contextMenu(r.right, r.bottom + 6, items);
