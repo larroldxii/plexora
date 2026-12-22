@@ -2639,31 +2639,6 @@ body.hb-on:not(.hb-solid) .topbar .dk-find { filter: none; background: rgb(16 16
 .pop-song small { color: rgb(255 255 255 / .66); font-size: 13.5px; }
 .modal.popl-song .modal-head { padding-top: 6px; padding-bottom: 10px; }
 .modal.pop .pop-song > div { padding: 2px 20px 12px; margin-bottom: 0; }
-/* Tiles. */
-.ctx-menu.popl-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; padding: 12px; align-content: start; }
-.ctx-menu.popl-tiles .ctx-head, .ctx-menu.popl-tiles .ctx-own, .ctx-menu.popl-tiles hr { grid-column: 1 / -1; }
-.ctx-menu.popl-tiles .ctx-head { padding: 2px 6px 0; }
-.ctx-menu.popl-tiles hr { display: none; }
-.ctx-menu.popl-tiles button, .android .ctx-menu.popl-tiles button:hover:not(:focus-visible) { background: rgb(255 255 255 / .09); }
-.ctx-menu.popl-tiles button { box-sizing: border-box; width: auto; min-height: 92px; flex-direction: column; justify-content: center; text-align: center; gap: 7px; padding: 11px 7px; border-radius: 16px; font-size: 13.5px; font-weight: 500; }
-.ctx-menu.popl-tiles button:active { background: rgb(255 255 255 / .2); }
-.ctx-menu.popl-tiles button svg.i { width: 25px; height: 25px; }
-.ctx-menu.popl-tiles .ctx-two { flex: none; width: 100%; }
-.ctx-menu.popl-tiles .ctx-two > span { line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ctx-menu.popl-tiles .ctx-two small { font-size: 11px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.ctx-menu.popl-tiles .pop-tick, .modal.popl-tiles .cast-check { display: none !important; }
-.ctx-menu.popl-tiles button.on, .android .ctx-menu.popl-tiles button.on, .android .ctx-menu.popl-tiles button.on:hover:not(:focus-visible), .modal.popl-tiles .cast-row.on { background: #fff; color: #111; }
-.ctx-menu.popl-tiles button.on svg.i, .modal.popl-tiles .cast-row.on > svg.i { color: #111 !important; }
-.ctx-menu.popl-tiles button.on small, .modal.popl-tiles .cast-row.on small { color: #000a !important; }
-.ctx-menu.popl-tiles button:has(.pop-pic) { justify-content: start; padding: 7px 7px 9px; }
-.popl-tiles .pop-pic { width: 100%; height: auto; aspect-ratio: 1; border-radius: 11px; }
-.ctx-menu.popl-tiles .pop-pic svg.i { width: 34%; height: 34%; }
-.modal.popl-tiles .cast-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.modal.popl-tiles .cast-list > :not(.cast-row) { grid-column: 1 / -1; }
-.modal.popl-tiles .cast-row { flex-direction: column; justify-content: center; text-align: center; gap: 8px; min-height: 108px; padding: 12px 8px; border-radius: 16px; background: rgb(255 255 255 / .09); }
-.modal.popl-tiles .cast-two { width: 100%; min-width: 0; }
-.modal.popl-tiles .cast-two b { font-size: 13.5px; overflow-wrap: anywhere; }
-.modal.popl-tiles .cast-two small { font-size: 11px; }
 /* Bubble: small, in the middle of the screen, and always the same size: longer menus scroll in it. */
 .pop.popl-bubble { position: fixed; inset: calc(12px + var(--sat)) 0 calc(12px + var(--sab)) !important; margin: auto !important; width: min(300px, calc(100vw - 24px)) !important; min-width: 0; height: 284px; max-height: calc(100vh - 24px - var(--sat) - var(--sab)) !important; box-sizing: border-box; transform: none; border-radius: 18px; }
 .ctx-menu.popl-bubble { padding: 5px; display: flex; flex-direction: column; justify-content: safe center; scrollbar-width: none; }
@@ -2690,7 +2665,7 @@ body.hb-on:not(.hb-solid) .topbar .dk-find { filter: none; background: rgb(16 16
 .ctx-menu.pop .pop-more button.on { background: #fff; color: #111; }
 .pop-more .pop-tick { display: none; }
 @media (max-width: 760px) { .modal.pop { top: auto; bottom: calc(8px + var(--sab)); left: calc(8px + var(--sal)); right: calc(8px + var(--sar)); width: auto; transform: none; border-radius: 18px; } }
-@media (min-width: 761px) { .android .ctx-menu.pop:not(.popl-bubble) { max-height: 74vh; } .ctx-menu.popl-tiles, .ctx-menu.popl-song { width: 390px; } }
+@media (min-width: 761px) { .android .ctx-menu.pop:not(.popl-bubble) { max-height: 74vh; } .ctx-menu.popl-song { width: 390px; } }
 
 .pop.pop-black { background: linear-gradient(rgb(255 255 255 / .055), transparent 55%) border-box, rgb(0 0 0 / .74); border-color: rgb(255 255 255 / .12); }
 /* Quick row. */
@@ -2705,7 +2680,7 @@ body.hb-on:not(.hb-solid) .topbar .dk-find { filter: none; background: rgb(16 16
 .ctx-menu.pop .pop-quick .ctx-two { flex: none; width: 100%; }
 .pop-quick .ctx-two > span { line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ctx-menu.pop .pop-quick .ctx-two small { font-size: 11px; font-weight: 400; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.popl-quick .pop-quick .pop-pic { width: 58px; height: 58px; border-radius: 11px; }
+.pop.popl-quick .pop-quick .pop-pic { width: 58px; height: 58px; border-radius: 11px; }
 .pops-s .pop-quick button, .ctx-menu.pop.pops-s .pop-quick button { min-height: 82px; font-size: 12.5px; padding: 9px 5px; gap: 6px; }
 .ctx-menu.pop.pops-s .pop-quick button svg.i { width: 22px; height: 22px; }
 .ctx-menu.pop.pops-l .pop-quick button { min-height: 126px; font-size: 16.5px; }
@@ -2772,17 +2747,11 @@ body.hb-on:not(.hb-solid) .topbar .dk-find { filter: none; background: rgb(16 16
 .ctx-menu.pop.pops-s > button { padding-top: 7px; padding-bottom: 7px; font-size: 13.5px; }
 .ctx-menu.pop.pops-s .ctx-two small { font-size: 11px; }
 .ctx-menu.pop.pops-s button svg.i { width: 15px; height: 15px; }
-.pops-s:not(.popl-tiles) .pop-pic { width: 28px; height: 28px; }
+.pop.pops-s .pop-pic { width: 28px; height: 28px; }
 .ctx-menu.pop.pops-l > button { padding-top: 16px; padding-bottom: 16px; font-size: 17.5px; }
 .ctx-menu.pop.pops-l .ctx-two small { font-size: 14px; }
 .ctx-menu.pop.pops-l button svg.i { width: 23px; height: 23px; }
-.pops-l:not(.popl-tiles) .pop-pic { width: 50px; height: 50px; }
-.ctx-menu.pop.pops-s.popl-tiles { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
-.ctx-menu.pop.pops-s.popl-tiles > button { min-height: 72px; font-size: 12px; padding: 7px 5px; }
-.ctx-menu.pop.pops-s.popl-tiles button svg.i { width: 20px; height: 20px; }
-.ctx-menu.pop.pops-l.popl-tiles { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
-.ctx-menu.pop.pops-l.popl-tiles > button { min-height: 120px; font-size: 15.5px; padding: 12px 8px; }
-.ctx-menu.pop.pops-l.popl-tiles button svg.i { width: 32px; height: 32px; }
+.pop.pops-l .pop-pic { width: 50px; height: 50px; }
 .modal.pop.pops-s .cast-row { min-height: 44px; padding: 7px 12px; font-size: 13.5px; }
 .modal.pop.pops-l .cast-row { min-height: 70px; font-size: 17.5px; }
 .pops-s .pop-w > button { font-size: 14px; }
@@ -2797,3 +2766,6 @@ body.hb-on:not(.hb-solid) .topbar .dk-find { filter: none; background: rgb(16 16
 .popi-color > button:nth-of-type(6n), .popi-color .pop-w:nth-child(6n), .popi-color .cast-row:nth-child(6n) { --pc: #2b9553; }
 .cu-try .btn { margin: 0 4px 6px 0; }
 @media (prefers-reduced-motion: reduce) { .pop, .pop-behind { animation: none !important; } }
+/* The longer choices on the Pop-ups page: whole names, on another line where they don't fit. */
+[data-seg^="pop"] { flex-wrap: wrap; max-width: 100%; }
+[data-seg^="pop"] button { white-space: nowrap; }

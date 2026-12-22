@@ -1714,7 +1714,7 @@ function npHint() {
 // the last in the row), or above it when there's no room below.
 /* ---------- pop-ups in a look and layout of your own (Customize › Pop-ups) ----------
    contextMenu's menus and Play on. The look: clear or black glass, or glass in the colour of the
-   cover it's about. The layout, on a phone: a list; the song (or album…) on top, dragged down to close; tiles;
+   cover it's about. The layout, on a phone: a list; the song (or album…) on top, dragged down to close;
    a small bubble in the middle of the screen; two columns; a strip of icons; or the three used most on top. */
 const POP_OWN = { dj: 'popDj', pl: 'popPl', cast: 'popCast' }; // which have a layout of their own (POP.kind, set by who opens one)
 const popLayout = () => {
@@ -1762,11 +1762,10 @@ function popGroups(el) {
 }
 function popDress(el, items) {
   let lay = popLayout();
-  // A strip of icons is for a short menu whose choices all have one: else two columns, or tiles.
+  // A strip of icons is for a short menu whose choices all have one: else two columns.
   if (lay === 'strip' && el.matches('.ctx-menu')) {
     const [first] = popGroups(el);
-    if (first.length > 10) lay = 'tiles';
-    else if (first.length < 3 || first.some((b) => !$('svg.i:not(.pop-tick), .pop-pic', b))) lay = 'two';
+    if (first.length > 10 || first.length < 3 || first.some((b) => !$('svg.i:not(.pop-tick), .pop-pic', b))) lay = 'two';
   }
   if (lay === 'quick' && items && popGroups(el)[0].length < 3) lay = 'list';
   const about = popAbout();

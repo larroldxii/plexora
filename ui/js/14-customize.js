@@ -162,20 +162,20 @@ function drawCustomize() {
     ${c.navStyle === 'bar' ? grp('Bottom bar buttons', `The pages on the bar, left to right. Now: ${barNames}.`, `<div class="cu-list">${barRows}</div>`) : ''}
     ${grp('Menu', 'The pages listed in the menu. Hidden ones are still there from Home and their buttons.', `<div class="cu-list">${nav}</div>`)}`,
     popups: () => {
-      const lays = [['list', 'List'], ['quick', 'Quick row'], ['two', 'Two columns'], ['song', 'Song on top'], ['tiles', 'Tiles'], ['bubble', 'Bubble'], ['strip', 'Icon strip']];
+      const lays = [['list', 'List'], ['quick', 'Quick row'], ['two', 'Two columns'], ['song', 'Song on top'], ['bubble', 'Bubble'], ['strip', 'Icon strip']];
       const own = (key, label) => `<div class="prow"><span class="k">${label}</span><div>${seg(key, [['same', 'Same'], ...lays], c[key])}</div></div>`;
       const row = (k, body, hint = '') => `<div class="prow"><span class="k">${k}</span><div>${body}${hint ? `<div class="hint">${hint}</div>` : ''}</div></div>`;
       return `
     ${grp('Pop-ups', 'The menus behind ⋮ and holding, Guest DJ, Add to playlist and Play on. Mix these any way you like, and try them here.', `
       <div class="prow cu-try"><span class="k">Try it</span><div><button class="btn sm cu-pop">A menu</button> <button class="btn sm cu-pop" data-kind="dj">Guest DJ</button> <button class="btn sm cu-pop" data-kind="pl">Add to playlist</button></div></div>
       ${row('Look', seg('popLook', [['dark', 'Dark'], ['clear', 'Clear glass'], ['black', 'Black glass'], ['color', 'Album colour']], c.popLook), 'Album colour: from the cover of the song playing, or of what the menu is about.')}
-      ${row('Layout', seg('popLayout', lays, c.popLayout), `Quick row: the three choices you use most on top, learnt as you go. Song on top: what it's about, which you can drag down to close. Bubble: small, in the middle of the screen. Icon strip: slide along the icons, then tap the name (long menus, such as many playlists, show as tiles).${IS_ANDROID ? '' : ' Layouts are for a phone or a narrow window; everything else here works in any window.'}`)}
+      ${row('Layout', seg('popLayout', lays, c.popLayout), `Quick row: the three choices you use most on top, learnt as you go. Song on top: what it's about, which you can drag down to close. Bubble: small, in the middle of the screen. Icon strip: slide along the icons, then tap the name (long menus, such as many playlists, show in two columns).${IS_ANDROID ? '' : ' Layouts are for a phone or a narrow window; everything else here works in any window.'}`)}
       ${row('Size', seg('popSize', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], c.popSize))}
       ${row('Corners', seg('popRound', [['soft', 'Slight'], ['round', 'Round'], ['extra', 'Extra round']], c.popRound))}
       ${row('Icons', seg('popIcons', [['plain', 'Plain'], ['color', 'Coloured'], ['none', 'None']], c.popIcons))}
       ${row('Behind it', seg('popBehind', [['clear', 'As it is'], ['dim', 'Darker'], ['blur', 'Blurred']], c.popBehind))}
       ${row('Opens', seg('popOpen', [['auto', 'Usual'], ['slide', 'Slides up'], ['pop', 'Pops out'], ['fade', 'Fades in'], ['unfold', 'Unfolds']], c.popOpen))}`)}
-    ${grp('A layout of its own', 'These can each have another layout than the rest, such as Tiles for your playlists\' covers.', `
+    ${grp('A layout of its own', 'These can each have another layout than the rest, such as Quick row for your playlists.', `
       ${own('popDj', 'Guest DJ')}${own('popPl', 'Add to playlist')}${own('popCast', 'Play on')}`)}
     <button class="btn ghost" id="cuPopReset">Usual pop-ups</button>`;
     },
