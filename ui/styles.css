@@ -2026,20 +2026,26 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
   .eq-knob { left: 3px; }
   .eq-axis { width: 28px; }
 }
-/* Mixes for you: the artist's photo, the mix's name on it, and a wave into a panel in the photo's
-   colour (--mh, --ms) listing the other artists. About two to a phone's width. */
+/* Mixes for you: the artist's photo, the mix's name on it, and over its bottom a pane of glass with a
+   wavy edge, in the photo's colour (--mh, --ms), listing the other artists. About two to a phone's width. */
 .hs-row.hs-mixes:not(.hs-fix) { grid-auto-columns: 300px; }
 .mx-card { --mx-panel: hsl(var(--mh, 35) var(--ms, 26%) 29%); position: relative; display: flex; flex-direction: column; min-width: 0; border-radius: 22px; overflow: hidden; background: var(--mx-panel); cursor: pointer; outline: none; transition: background .5s; }
 .mx-card:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-@media (hover: hover) { .mx-card:hover .mx-pic img { filter: brightness(1.06); } }
-.mx-pic { position: relative; aspect-ratio: 1 / .68; overflow: hidden; background: #0004; }
-.mx-pic > img, .mx-fill img { width: 100%; height: 100%; object-fit: cover; display: block; }
+@media (hover: hover) { .mx-card:hover .mx-photo img { filter: brightness(1.06); } }
+.mx-photo { position: absolute; inset: 0; background: #0004; }
+.mx-pic { position: relative; z-index: 2; aspect-ratio: 1 / .68; } /* (the part of the photo left clear, with the name) */
+.mx-photo > img, .mx-fill img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 35%; display: block; }
+.mx-card { --wh: calc(26px * var(--k, 1)); } /* (the wave's height) */
+.mx-foot { position: relative; }
+/* The glass: cut to the wave along its top. */
+.mx-glass { position: absolute; left: 0; right: 0; bottom: 0; top: calc(var(--wh) * -1); background: linear-gradient(rgb(255 255 255 / .16), rgb(255 255 255 / .03)), hsl(var(--mh, 35) var(--ms, 26%) 22% / .46); -webkit-backdrop-filter: blur(12px) saturate(165%) brightness(.78); backdrop-filter: blur(12px) saturate(165%) brightness(.78);
+  --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 40' preserveAspectRatio='none'%3E%3Cpath d='M0 26 C50 12 110 40 160 24 C176 18 190 15 200 15 L200 40 L0 40Z'/%3E%3C/svg%3E") 0 0 / 100% var(--wh) no-repeat, linear-gradient(#000, #000) 0 calc(var(--wh) - .5px) / 100% calc(100% - var(--wh) + .5px) no-repeat; -webkit-mask: var(--m); mask: var(--m); }
 .mx-fill { position: absolute; inset: 0; display: grid; place-items: center; color: #ffffff59; }
 .mx-fill .ph { display: grid; place-items: center; }
 .mx-fill svg.i { width: 34%; height: 34%; }
-.mx-wave { position: absolute; left: 0; right: 0; bottom: -1px; width: 100%; height: 38%; color: var(--mx-panel); transition: color .5s; }
-.mx-wave .w1 { fill: currentColor; opacity: .5; }
-.mx-wave .w2 { fill: currentColor; }
+.mx-wave { position: absolute; left: 0; top: calc(var(--wh) * -1); width: 100%; height: var(--wh); overflow: visible; pointer-events: none; }
+.mx-wave .w1 { fill: rgb(255 255 255 / .13); } /* (a thinner swell behind it) */
+.mx-wave .w2 { fill: none; stroke: rgb(255 255 255 / .5); stroke-width: 1; vector-effect: non-scaling-stroke; } /* (light along its edge) */
 .mx-name { position: absolute; left: 14px; right: 12px; bottom: 6px; font: 800 20px/1.15 var(--font-display); color: #fff; text-shadow: 0 1px 10px #0009; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mx-artists { padding: 6px 14px 16px; min-height: 2.7em; font-size: 14px; line-height: 1.35; color: #ffffffcc; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media (max-width: 760px) {
@@ -2100,10 +2106,11 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 }
 /* A mix's other artists: one line, cut short with … */
 .mx-artists { display: block; min-height: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: none; }
-/* Mix cards: a smaller name, and the wave lower down the picture. */
-.mx-wave { height: 15%; }
-.mx-name { bottom: 4px; font-size: calc(16px * clamp(.8, var(--k, 1), 1.4)); }
+/* Mix cards: a smaller name. */
+.mx-artists { position: relative; color: #ffffffe0; text-shadow: 0 1px 6px #0006; }
+.mx-name { bottom: calc(var(--wh) * .62 + 2px); text-shadow: 0 1px 3px #000a, 0 0 12px #0009; font-size: calc(16px * clamp(.8, var(--k, 1), 1.4)); }
 @media (max-width: 760px) {
+  .mx-card { --wh: calc(17px * var(--k, 1)); }
   .mx-name { font-size: calc(14px * clamp(.8, var(--k, 1), 1.4)); }
 }
 /* ---------- the list beside a page (a Fold open in landscape: railShow) ----------

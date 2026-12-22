@@ -41,16 +41,17 @@ try {
 function mixesSave() {
   try { localStorage.setItem('mh-mixes', JSON.stringify({ v: MIXES_V, list: MIXES.list, day: MIXES.day, server: MIXES.server, reroll: MIXES.reroll })); } catch { /* this session only */ }
 }
-// A mix's card: its artist's photo, its name on it, and a wave into a panel in the photo's colour
-// with the other artists in it.
+// A mix's card: its artist's photo, its name on it, and over the bottom of it a pane of glass with a
+// wavy edge, in the photo's colour, with the other artists on it.
 function mixCard(m) {
   const pic = m.photo ? `<img src="${esc(m.photo)}" alt="" loading="lazy" decoding="async">` : hsPic('mx-fill', m.covers[0] || '', '', 'album');
   const col = m.hue != null ? ` style="--mh:${m.hue};--ms:${m.sat}%"` : '';
   return `<div class="mx-card" data-route="mix:${esc(m.id)}" data-mix="${esc(m.id)}" tabindex="0"${col}>
-    <div class="mx-pic">${pic}
-      <svg class="mx-wave" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path class="w1" d="M0 14 C45 0 95 30 140 18 S190 4 200 8 L200 40 L0 40Z"></path><path class="w2" d="M0 26 C50 12 110 40 160 24 S195 16 200 18 L200 40 L0 40Z"></path></svg>
-      <b class="mx-name">${esc(m.title)}</b></div>
-    <div class="mx-artists">${esc(m.sub)}</div></div>`;
+    <div class="mx-photo">${pic}</div>
+    <div class="mx-pic"><b class="mx-name">${esc(m.title)}</b></div>
+    <div class="mx-foot"><i class="mx-glass" aria-hidden="true"></i>
+      <svg class="mx-wave" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path class="w1" d="M0 14 C45 0 95 30 140 18 C162 12 185 6 200 8 L200 15 C190 15 176 18 160 24 C110 40 50 12 0 26Z"></path><path class="w2" d="M0 26 C50 12 110 40 160 24 C176 18 190 15 200 15"></path></svg>
+      <div class="mx-artists">${esc(m.sub)}</div></div></div>`;
 }
 // The cards' colours, from their pictures (kept with the mix once found). An artist photo Plex
 // can't send (it has none): an album cover instead, from then on.
@@ -58,7 +59,7 @@ function mixTint(root) {
   $$('.mx-card[data-mix]', root).forEach((card) => {
     const m = (MIXES.list || []).find((x) => x.id === card.dataset.mix);
     if (!m) return;
-    const img = $('.mx-pic > img', card);
+    const img = $('.mx-photo > img', card);
     if (img && m.photo) {
       const fail = () => {
         if (!img.isConnected || !m.photo) return;
