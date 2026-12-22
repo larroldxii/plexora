@@ -56,6 +56,7 @@ const CUSTOM_DEFAULTS = {
   miniBtns: 'next',
   miniTap: 'open',
   miniCast: false, // a cast button on it too
+  miniSleep: false, // and a sleep timer button
   // Pop-ups (menus, and Play on): their look, 'dark', 'clear' or 'black' glass or 'color' (glass in the
   // cover's colour); and, on a phone, their layout: 'list', 'song' (what it's about on top),
   // 'bubble' (small, in the middle of the screen), 'two' (columns), 'strip' (a row of icons) or
@@ -150,6 +151,7 @@ function loadCustom(saved = savedCustom()) {
   if (typeof saved.npTabs === 'boolean') c.npTabs = saved.npTabs;
   if (typeof saved.barLabels === 'boolean') c.barLabels = saved.barLabels;
   if (typeof saved.miniCast === 'boolean') c.miniCast = saved.miniCast;
+  if (typeof saved.miniSleep === 'boolean') c.miniSleep = saved.miniSleep;
   if (saved.glassTint === true) c.glassTint = 'all'; // (0.3.45 had it on or off, for every bar)
   if (typeof saved.banner === 'boolean') c.banner = saved.banner;
   if (Number.isFinite(saved.bannerH)) c.bannerH = Math.round(Math.min(BANNER_H.max, Math.max(BANNER_H.min, saved.bannerH)));
@@ -396,6 +398,7 @@ function applyCustom() {
   r.classList.toggle('mini-nobtns', CUSTOM.miniBtns === 'none');
   r.classList.toggle('mini-playonly', CUSTOM.miniBtns === 'play');
   r.classList.toggle('mini-cast', CUSTOM.miniCast);
+  r.classList.toggle('mini-sleep', CUSTOM.miniSleep);
 }
 applyCustom();
 // The top bar's, player bar's and bottom bar's heights (--tb-h, --dock-h, --bar-h): with glass the

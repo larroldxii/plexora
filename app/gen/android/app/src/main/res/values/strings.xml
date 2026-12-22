@@ -3,4 +3,5 @@
     <string name="main_activity_title">"Plexora"</string>
     <string name="widget_description">What\'s playing, with play, pause and skip. Works on the home screen and on the lock screen (Good Lock: LockStar).</string>
     <string name="widget_idle">Nothing playing</string>
+    <string name="find_shared">Find in Plexora</string>
 </resources>

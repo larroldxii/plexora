@@ -1951,9 +1951,11 @@ const shareItem = (t, friend = true) => (t?.title ? [{ icon: 'share', label: 'Sh
 
 // sample: only to look at (Customize › Pop-ups › Try it): nothing is looked up or sent.
 // friend: offer a friend in Plex too (shareSong), for a song in the Plex library.
+// An album: { kind: 'album', title, artist, art_url, tracks (how many) }, friend: what shareWithFriend takes.
 function shareSheet(t, { sample = false, friend = true } = {}) {
-  friend = friend && (sample || canShare(t));
-  const song = { title: t.title, artist: t.artist || '', album: t.album || '', duration: t.duration || 0 };
+  const what = t.kind === 'album' ? 'album' : 'song';
+  if (!sample && what === 'song' && !canShare(t)) friend = false;
+  const song = { kind: what, tracks: t.tracks || 0, title: t.title, artist: t.artist || '', album: t.album || '', duration: t.duration || 0 };
   const q = encodeURIComponent(`${t.artist || ''} ${t.title}`.trim().replace(/[‘’]/g, "'").replace(/[“”"]/g, '')); // (plain quotes: a shorter link)
   const pic = t.art_url || S.art.get(t.album_id) || '';
   // Each service: page (undefined while it's looked up, '' not there, null couldn't ask).
@@ -1961,7 +1963,7 @@ function shareSheet(t, { sample = false, friend = true } = {}) {
   const asked = {};
   const find = (s) => {
     if (sample) { page[s.id] = s.search(q); return null; }
-    const key = JSON.stringify([s.id, song.artist, song.title, song.album]);
+    const key = JSON.stringify([s.id, what, song.artist, song.title, song.album]);
     if (SHARE_FOUND.has(key)) { page[s.id] = SHARE_FOUND.get(key); return null; }
     const ask = invoke('share_find', { service: s.id, song }).then((u) => {
       // (nothing from Spotify may only mean it isn't connected: ask again next time)
@@ -1973,7 +1975,7 @@ function shareSheet(t, { sample = false, friend = true } = {}) {
   for (const s of SHARE_ON) if (s.find) asked[s.id] = find(s);
   const looking = (s) => s.find && page[s.id] === undefined;
 
-  const m = modal('Share song', '<div class="shr-list"></div>');
+  const m = modal(`Share ${what}`, '<div class="shr-list"></div>');
   m.classList.add('cast-panel', 'shr', `shr-${CUSTOM.popShare}`); // (its icons: Customize › Pop-ups)
   if (popRich()) popPlain(m, pic);
   const list = $('.shr-list', m);
@@ -1987,20 +1989,20 @@ function shareSheet(t, { sample = false, friend = true } = {}) {
     const none = !page.spotify && page.apple === '' && page.deezer === '';
     list.innerHTML = `<div class="shr-song">${pic ? `<img src="${esc(pic)}" alt="">` : ''}<span><b>${esc(t.title)}</b><small>${esc([t.artist, t.album].filter(Boolean).join(' · '))}</small></span><button class="iconbtn shr-copy" title="Copy the title and artist" aria-label="Copy the title and artist">${ic(copied ? 'check' : 'copy')}</button></div>
       ${friend ? row('friend', `<span class="shr-m">${ic('users')}</span>`, 'Friend on Plex', 'Adds it to their Plex', { cls: 'shr-top' }) : ''}
-      ${order.map((s) => row(s.id, `<span class="shr-m shr-logo"><svg viewBox="${s.box}" width="${s.w}" height="${s.h}" aria-hidden="true"><path d="${s.logo}"/></svg></span>`, s.name, looking(s) ? 'Looking…' : page[s.id] ? 'Straight to the song' : 'Opens a search for it', { busy: sending === s.id, fav: s.id === fav })).join('')}
+      ${order.map((s) => row(s.id, `<span class="shr-m shr-logo"><svg viewBox="${s.box}" width="${s.w}" height="${s.h}" aria-hidden="true"><path d="${s.logo}"/></svg></span>`, s.name, looking(s) ? 'Looking…' : page[s.id] ? `Straight to the ${what}` : 'Opens a search for it', { busy: sending === s.id, fav: s.id === fav })).join('')}
       <p class="muted small shr-note">${none ? 'Not found on Apple Music or Deezer. ' : ''}${matchMedia('(hover: none)').matches ? 'Hold' : 'Right-click'} a service to keep it at the top.</p>`;
     if (had) $(`[data-share="${had}"]`, list)?.focus();
   }
   const send = async (id) => {
     if (sample) { closeModal(); return; }
     if (sending) return;
-    if (id === 'friend') { closeModal(); shareSong(t); return; }
+    if (id === 'friend') { closeModal(); if (friend === true) shareSong(t); else shareWithFriend(friend); return; }
     sending = id;
     const s = SHARE_ON.find((x) => x.id === id);
     if (looking(s)) { draw(); await asked[id]; }
     if (S.modal?.[1] !== m) return; // closed meanwhile
     closeModal();
-    shareSend(t, s.name, page[id] || s.search(q));
+    shareSend(page[id] || s.search(q), `the ${s.name} link for “${t.title}”`);
   };
   const favour = (id) => {
     if (sample || !SHARE_ON.some((s) => s.id === id)) return;
@@ -2031,7 +2033,7 @@ function shareSheet(t, { sample = false, friend = true } = {}) {
     if (held) { held = false; return; }
     if (e.target.closest('.shr-copy')) {
       copyText(shareText(t)).then((ok) => {
-        if (!ok) { toast("Couldn't copy the song's name.", 'error'); return; }
+        if (!ok) { toast(`Couldn't copy the ${what}'s name.`, 'error'); return; }
         copied = true;
         draw();
         toast(`Copied ${shareText(t)}`, 'ok', 2500);
@@ -2044,19 +2046,126 @@ function shareSheet(t, { sample = false, friend = true } = {}) {
   };
   draw();
 }
-// A service's link, on its own, to another app (chats show it with a cover of their own).
-async function shareSend(t, service, url) {
-  if (IS_ANDROID && window.PlexHubShare) { window.PlexHubShare.share(url, ''); return; }
+// A service's link, on its own (chats show it with a cover of their own), or a list, to another app.
+// `name`: what it is, for the note when it's copied instead.
+async function shareSend(text, name) {
+  if (IS_ANDROID && window.PlexHubShare) { window.PlexHubShare.share(text, ''); return; }
   if (navigator.share) {
     try {
-      await navigator.share({ text: url });
+      await navigator.share({ text });
       return;
     } catch (e) {
       if (e?.name === 'AbortError') return; // closed without sharing
     }
   }
-  if (await copyText(url)) toast(`Copied the ${service} link for “${t.title}”.`, 'ok', 4000);
-  else toast("Couldn't share or copy the link.", 'error');
+  if (await copyText(text)) toast(`Copied ${name}.`, 'ok', 4000);
+  else toast("Couldn't share or copy that.", 'error');
+}
+// An album. songs: its songs (or a promise of them), for a friend on Plex.
+function shareAlbum(a, songs) {
+  shareSheet({ kind: 'album', title: a.album, artist: a.artist, art_url: S.art.get(a.id) || '', tracks: a.tracks || 0 },
+    { friend: { title: a.album, keys: async () => ((await songs()) || []).map((t) => t.key) } });
+}
+// A playlist or a mix has no page on the services: its songs as a list of names, or for a friend on Plex.
+const SHARE_LIST_MAX = 1000; // (more is too much for other apps to take)
+function shareList({ kind, title, pic = '', count = 0, songs, keys }) {
+  const m = modal(`Share ${kind}`, '<div class="shr-list"></div>');
+  m.classList.add('cast-panel', 'shr');
+  if (popRich()) popPlain(m, pic);
+  const list = $('.shr-list', m);
+  let copied = false, busy = false;
+  const row = (id, icon, name, hint, cls = '') => `<button class="cast-row ${cls}" data-share="${id}"><span class="shr-m">${ic(icon)}</span><span class="cast-two"><b>${name}</b><small>${hint}</small></span>${busy && id === 'text' ? '<span class="spinner sm" aria-hidden="true"></span>' : ''}</button>`;
+  const draw = () => {
+    if (S.modal?.[1] !== m) return;
+    list.innerHTML = `<div class="shr-song">${pic ? `<img src="${esc(pic)}" alt="">` : ''}<span><b>${esc(title)}</b><small>${count ? plural(count, 'song') : ''}</small></span><button class="iconbtn shr-copy" title="Copy the song list" aria-label="Copy the song list">${ic(copied ? 'check' : 'copy')}</button></div>
+      ${row('friend', 'users', 'Friend on Plex', 'A new playlist in their Plex', 'shr-top')}
+      ${row('text', 'share', 'Send the song list', 'Titles and artists, as text')}`;
+  };
+  const text = async () => {
+    if (busy) return '';
+    busy = true;
+    draw();
+    const all = await Promise.resolve().then(songs).catch(() => null);
+    busy = false;
+    draw();
+    if (S.modal?.[1] !== m) return ''; // closed meanwhile
+    if (!all?.length) { toast(all ? 'There are no songs in it.' : "Couldn't get its songs. Try again in a moment.", 'warn'); return ''; }
+    const more = all.length - SHARE_LIST_MAX;
+    return [title, '', ...all.slice(0, SHARE_LIST_MAX).map((t, i) => `${i + 1}. ${shareText(t)}`), ...(more > 0 ? [`…and ${more} more`] : [])].join('\n');
+  };
+  list.onclick = async (e) => {
+    if (e.target.closest('.shr-copy')) {
+      const x = await text();
+      if (!x) return;
+      if (!(await copyText(x))) { toast("Couldn't copy the song list.", 'error'); return; }
+      copied = true;
+      draw();
+      toast(`Copied the songs of “${title}”`, 'ok', 2500);
+      setTimeout(() => { copied = false; draw(); }, 2000);
+      return;
+    }
+    const id = e.target.closest('[data-share]')?.dataset.share;
+    if (id === 'friend') { closeModal(); shareWithFriend({ title, keys }); }
+    if (id === 'text') {
+      const x = await text();
+      if (!x) return;
+      closeModal();
+      shareSend(x, `the songs of “${title}”`);
+    }
+  };
+  draw();
+}
+
+/* A link a friend sent: shared to Plexora from another app on the phone (MainActivity.kt), it's read
+   and looked for in the library (share_open in core/src/share.rs), to play from there. */
+window.plexHubShared = () => {
+  if (!LINK.ready) return; // (still starting: init asks when the library's there)
+  const text = window.PlexHubShare?.taken?.() || '';
+  if (text) linkSheet(text);
+};
+const LINK = { ready: false };
+function linkSheet(text) {
+  const url = (text.match(/https?:\/\/[^\s<>"]+/) || [''])[0].replace(/[).,!?]+$/, '');
+  if (!url) { toast('There\'s no link in what was shared. Share a song or an album from a music app.', 'warn', 7000); return; }
+  if (needLibrary()) return;
+  if (NP.open) closeNowPlaying();
+  const m = modal('Find in your library', '<div class="shr-list"><p class="muted shr-wait"><span class="spinner sm"></span>Reading the link…</p></div>');
+  m.classList.add('cast-panel', 'shr', 'lnk');
+  if (popRich()) popPlain(m, '');
+  const list = $('.shr-list', m);
+  const here = () => S.modal?.[1] === m;
+  const row = (go, icon, name, hint, cls = '') => `<button class="cast-row ${cls}" data-go="${go}"><span class="shr-m">${ic(icon)}</span><span class="cast-two"><b>${esc(name)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span></button>`;
+  invoke('share_open', { link: url }).then((x) => {
+    if (!here()) return;
+    const album = x.kind === 'album';
+    const own = album ? x.albums.map((id) => S.albumById.get(id)).filter(Boolean) : x.songs;
+    const first = own[0];
+    const pic = (first && S.art.get(album ? first.id : first.album_id)) || x.cover;
+    const from = SHARE_ON.find((s) => s.id === x.service)?.name || '';
+    const songHint = (t) => [t.album, t.duration ? fmtDur(t.duration) : ''].filter(Boolean).join(' · ');
+    list.innerHTML = `<div class="shr-song">${pic ? `<img src="${esc(pic)}" alt="">` : ''}<span><b>${esc(first ? (album ? first.album : first.title) : x.title)}</b><small>${esc([first?.artist || x.artist, album ? '' : first?.album || x.album].filter(Boolean).join(' · '))}</small></span></div>
+      <p class="shr-verdict" role="status">${first ? `You have this ${album ? 'album' : 'song'}` : `This ${album ? 'album' : 'song'} isn't in your library`}</p>
+      ${first ? `${row('play', 'play', 'Play', '', 'shr-top')}${row('next', 'next', 'Play next')}${row('queue', 'queue', 'Add to queue')}${row('album', 'album', album ? 'Open album' : 'Go to album', album ? '' : first.album)}` : ''}
+      ${!first && x.others?.length ? `<p class="shr-sub">Other versions you have</p>${x.others.map((t, i) => row(`o${i}`, 'play', t.title, songHint(t))).join('')}` : ''}
+      ${!first && x.library_artist ? row('artist', 'artist', `More by ${x.library_artist}`, 'In your library') : ''}
+      ${!first ? row('open', 'globe', from ? `Open in ${from}` : 'Open the link', '') : ''}`;
+    const one = (t, mode) => playAlbum(t.album_id, mode, mode === 'play' ? { startPath: t.path } : { onlyPath: t.path });
+    list.onclick = (e) => {
+      const go2 = e.target.closest('[data-go]')?.dataset.go;
+      if (!go2) return;
+      closeModal();
+      if (go2 === 'open') invoke('open_path', { path: url }).catch((e2) => toast(String(e2), 'error', 7000));
+      else if (go2 === 'artist') go(`artist:${x.library_artist}`);
+      else if (go2 === 'album') openAlbum(album ? first.id : first.album_id);
+      else if (/^o\d/.test(go2)) one(x.others[+go2.slice(1)], 'play');
+      else if (album) playAlbum(first.id, go2);
+      else one(first, go2);
+    };
+  }, (e) => {
+    if (!here()) return;
+    const why = String(e).replace(/^Error: /, '');
+    list.innerHTML = `<p class="shr-verdict" role="status">${esc(why)}${/[.?!]$/.test(why) ? '' : '.'}</p>${/your library/.test(why) ? '' : '<p class="muted small shr-note">Links to songs and albums on Spotify, Apple Music, Deezer, YouTube Music and Tidal work.</p>'}`;
+  });
 }
 /* The full-screen player's buttons. The Customize page puts each one in the row beside the controls,
    as a tab along the bottom (those with a `tab` name), or hides it (CUSTOM.np). `run` is what a tap

@@ -1045,6 +1045,9 @@ button.fr-row:disabled { cursor: default; }
 .shr-copy:hover, .android .shr-copy:hover { background: rgb(255 255 255 / .16); color: #fff; }
 .shr-copy svg.i { width: 20px; height: 20px; }
 .shr-note { margin: 8px 12px 0; }
+.shr-wait { display: flex; align-items: center; gap: 10px; padding: 6px 12px 14px; margin: 0; }
+.shr-verdict { margin: 0 12px 10px; font-weight: 600; }
+.shr-sub { margin: 14px 12px 4px; font-size: 13px; color: var(--text-2); }
 .shr-grid .shr-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .shr-grid .shr-song, .shr-grid .shr-top, .shr-grid .shr-note { grid-column: 1 / -1; margin-top: 0; margin-bottom: 0; }
 .shr-grid .shr-song { padding-bottom: 6px; }
@@ -1400,9 +1403,10 @@ button.fr-row:disabled { cursor: default; }
   .mini-prev .dock .mid .btns > #pPrev { display: grid !important; }
   .mini-nobtns .dock .mid .btns { display: none; }
   .mini-playonly .dock .mid .btns > #pNext { display: none; }
-  .mini-cast .dock { grid-template-columns: minmax(0, 1fr) auto auto; }
-  .mini-cast .dock .right { display: flex !important; gap: 0; }
-  .mini-cast .dock .right > :not(#pCast) { display: none !important; }
+  :is(.mini-cast, .mini-sleep) .dock { grid-template-columns: minmax(0, 1fr) auto auto; }
+  :is(.mini-cast, .mini-sleep) .dock .right { display: flex !important; gap: 0; }
+  :is(.mini-cast, .mini-sleep) .dock .right > * { display: none !important; }
+  .mini-cast .dock .right > #pCast, .mini-sleep .dock .right > #pSleep { display: grid !important; }
   .dock .round { width: 44px; height: 44px; }
   .dock .ctl { width: 44px; height: 44px; }
   .dock .prog { position: absolute; top: -1px; left: 0; right: 0; max-width: none; display: block; }
@@ -1611,10 +1615,17 @@ button.fr-row:disabled { cursor: default; }
 .mini-nobtns.nav-bar .dock .mid .btns { display: none; }
 .mini-playonly.nav-bar .dock .mid .btns > #pNext { display: none; }
 /* And a cast button after them: the right-hand buttons back, with only the cast one showing. */
-.mini-cast.nav-bar .dock { grid-template-columns: minmax(0, 1fr) auto auto; }
-.mini-cast.nav-bar .dock .right { display: flex !important; gap: 0; }
-.mini-cast.nav-bar .dock .right > :not(#pCast) { display: none !important; }
-.mini-cast.nav-bar .dock #pCast { width: 44px; height: 44px; }
+:is(.mini-cast, .mini-sleep).nav-bar .dock { grid-template-columns: minmax(0, 1fr) auto auto; }
+:is(.mini-cast, .mini-sleep).nav-bar .dock .right { display: flex !important; gap: 0; }
+:is(.mini-cast, .mini-sleep).nav-bar .dock .right > * { display: none !important; }
+.mini-cast.nav-bar .dock .right > #pCast, .mini-sleep.nav-bar .dock .right > #pSleep { display: grid !important; }
+:is(.mini-cast, .mini-sleep).nav-bar .dock :is(#pCast, #pSleep) { width: 44px; height: 44px; }
+/* The sleep timer's (only there): the moon, and the time left under it while it's set. */
+#pSleep { display: none; align-content: center; justify-items: center; gap: 1px; }
+#pSleep span { font: 600 10.5px/1 var(--font); font-variant-numeric: tabular-nums; }
+#pSleep span:empty { display: none; }
+#pSleep.on::after { display: none; } /* (the time says it's on) */
+#pSleep:has(span:not(:empty)) svg.i { width: 17px; height: 17px; }
 .nav-bar .dock .round, .nav-bar .dock .ctl { width: 44px; height: 44px; }
 .nav-bar .dock .prog { position: absolute; top: 0; left: 0; right: 0; max-width: none; display: block; }
 .nav-bar .dock .prog > span { display: none; }

@@ -439,7 +439,8 @@ function renderDock() {
       <div class="right">
         <button class="ctl ${DJ.mode !== 'off' ? 'on' : ''}" id="pDj" title="Guest DJ: ${esc(djName())}" aria-label="Guest DJ">${ic('dj')}</button>
         <button class="ctl" id="pQueue" title="Queue" aria-label="Queue">${ic('queue')}</button>
-        <button class="ctl ${CAST.on ? 'on' : ''}" id="pCast" title="${CAST.on ? `Playing on ${esc(CAST.player.name)}` : 'Play on another Plex player'}" aria-label="Play on another player">${ic('cast')}</button>
+        <button class="ctl ${sleepOn() ? 'on' : ''}" id="pSleep" title="Sleep timer" aria-label="Sleep timer">${ic('moon')}<span>${sleepShort()}</span></button>
+        <button class="ctl ${CAST.on ? 'on' : ''}" id="pCast" title="${CAST.on ? `Playing on ${esc(CAST.player.name)}. Hold to bring it back` : 'Play on another Plex player'}" aria-label="Play on another player">${ic('cast')}</button>
         <button class="ctl desktop-only ${OUT.id ? 'on' : ''}" id="pOut" title="Output: ${esc(OUT.label || 'System default')}" aria-label="Choose audio output">${ic('output')}</button>
         <span class="vol">${ic('volume')}<input type="range" id="pVol" min="0" max="1" step="0.01" value="${P.audio.volume}" aria-label="Volume"></span>
         <button class="ctl" id="pLyr" title="Lyrics" aria-label="Lyrics">${ic('lyrics')}</button>
@@ -455,6 +456,7 @@ function renderDock() {
     $('#pDj').onclick = (e) => djMenu(e.currentTarget);
     $('#pOut').onclick = (e) => outputMenu(e.currentTarget);
     $('#pCast').onclick = castPanel;
+    $('#pSleep').onclick = (e) => sleepMenu(e.currentTarget);
     $('#pVol').oninput = (e) => setVolume(e.target.value);
     if ($('#pLike')) $('#pLike').onclick = toggleLike;
     $('#pFull').onclick = openNowPlaying;

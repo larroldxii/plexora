@@ -1,6 +1,7 @@
 package com.musichub.app
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -44,7 +45,25 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     window.decorView.setBackgroundColor(BG)
     if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+    // (not again when Android makes the activity anew)
+    if (savedInstanceState == null) takeShared(intent)
   }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (takeShared(intent)) web?.evaluateJavascript("window.plexHubShared && window.plexHubShared()", null)
+  }
+
+  /** Text shared to Plexora from another app (a song's link), until the page takes it (Share.taken). */
+  @Volatile private var shared = ""
+
+  private fun takeShared(i: Intent?): Boolean {
+    if (i?.action != Intent.ACTION_SEND || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+    shared = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(4000) ?: ""
+    return shared.isNotEmpty()
+  }
+
+  fun sharedText(): String = shared.also { shared = "" }
 
   override fun onResume() {
     super.onResume()
@@ -168,6 +187,10 @@ class Net(private val activity: MainActivity) {
  * song's name, with its cover as a picture when the page could read it (a JPEG, base64).
  */
 class Share(private val activity: MainActivity) {
+  /** What another app shared to Plexora (once; empty: nothing). The page is told by window.plexHubShared. */
+  @JavascriptInterface
+  fun taken(): String = activity.sharedText()
+
   @JavascriptInterface
   fun share(text: String, jpegBase64: String) {
     val cover = if (jpegBase64.isEmpty()) null else try {
@@ -192,7 +215,10 @@ class Share(private val activity: MainActivity) {
         }
       }
       try {
-        activity.startActivity(Intent.createChooser(send, null))
+        // (Plexora takes shared links too: not its own)
+        activity.startActivity(Intent.createChooser(send, null).apply {
+          putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(activity, MainActivity::class.java)))
+        })
       } catch (e: Exception) {
         // No app takes it: nothing to do.
       }

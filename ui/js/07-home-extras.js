@@ -291,7 +291,7 @@ async function viewMix(id) {
     toast('New mixes are ready.', 'ok');
   };
   let tracks = null;
-  bindArTop(() => shareWithFriend({ title: m.title, keys: async () => m.keys }));
+  bindArTop(() => shareList({ kind: 'mix', title: m.title, pic: m.photo || S.art.get(m.covers[0]) || '', count: m.keys.length, songs: () => tracks, keys: async () => m.keys }));
   $('#plMore').onclick = (e) => npMenuAt(e.currentTarget, [
     ...(tracks?.length ? [
       { icon: 'next', label: 'Play next', run: () => enqueue(tracks.map((t) => ({ ...t })), true) },

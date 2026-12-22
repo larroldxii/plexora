@@ -166,7 +166,8 @@ async function viewPlaylist(key) {
   let tracks = null;
   // No server, but downloaded: the songs as they were saved, played from this device.
   let offline = false;
-  bindArTop(() => shareWithFriend({ title: p.title, keys: async () => (tracks || await call('plex_playlist_tracks', { key })).map((t) => t.key) }));
+  const songs = async () => tracks || call('plex_playlist_tracks', { key });
+  bindArTop(() => shareList({ kind: 'playlist', title: p.title, pic: p.art_url || '', count: tracks?.length || p.count || 0, songs, keys: async () => (await songs()).map((t) => t.key) }));
   // CSVs go to a file and devices are synced from Windows: Windows only.
   $('#plMore').onclick = (e) => npMenuAt(e.currentTarget, [
     ...(tracks?.length ? [

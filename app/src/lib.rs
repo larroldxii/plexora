@@ -963,10 +963,16 @@ async fn playlist_export_csv(app: AppHandle, state: State<'_, AppState>, key: St
     work(&state, move |c| c.playlist_export_csv(&key, &name, &path, &emit)).await
 }
 
-/// A song's page on a streaming service, for Share (None: no sure match there).
+/// A song's or album's page on a streaming service, for Share (None: no sure match there).
 #[tauri::command]
 async fn share_find(state: State<'_, AppState>, service: String, song: mh::share::ShareSong) -> Res<Option<String>> {
     work(&state, move |c| c.share_find(&service, &song)).await
+}
+
+/// What a link from a streaming service is of, and the library's copies of it.
+#[tauri::command]
+async fn share_open(state: State<'_, AppState>, link: String) -> Res<mh::share::Linked> {
+    work(&state, move |c| c.share_open(&link)).await
 }
 
 #[tauri::command]
@@ -1322,6 +1328,7 @@ pub fn run() {
             plex_account,
             playlist_export_csv,
             share_find,
+            share_open,
             spotify_status,
             spotify_connect,
             spotify_disconnect,

@@ -398,6 +398,11 @@ impl Core {
         }
     }
 
+    pub(crate) fn spotify_search_albums(&self, q: String, limit: u32) -> Result<Vec<Value>> {
+        let v = self.spotify_call(Method::GET, "/search", &[("q", q), ("type", "album".into()), ("limit", limit.to_string())], None)?;
+        Ok(v["albums"]["items"].as_array().cloned().unwrap_or_default())
+    }
+
     /// Find a song on Spotify: by ISRC when the file has one, else by title and artist.
     /// Returns its Spotify URI and whether the ISRC found it.
     fn spotify_find(&self, t: &ExportTrack) -> Result<Option<(String, bool)>> {

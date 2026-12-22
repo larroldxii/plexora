@@ -35,6 +35,13 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- A link from a streaming service, shared to Plexora: looked for in the library
+                 (MainActivity, takeShared). -->
+            <intent-filter android:label="@string/find_shared">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <service

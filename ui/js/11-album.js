@@ -154,7 +154,7 @@ function viewAlbum(id) {
     const t = list?.find((x) => same(x, tracks[i]));
     if (t) enqueue([{ ...t }], next); else if (list) toast(`Plex doesn't have "${tracks[i].title}" yet. Try a Plex scan.`, 'warn', 8000);
   };
-  bindArTop(() => shareWithFriend({ title: a.album, keys: async () => (local ? await fromPlex : tracks || await fromPlex).map((t) => t.key) }));
+  bindArTop(() => shareAlbum({ ...a, id, tracks: tracks?.length || a.tracks }, async () => (local ? fromPlex : tracks || fromPlex)));
   let info = ALBUM_INFO.get(id) || null;
   const meta = () => {
     const genre = info?.genres?.slice(0, 2).join(', ') || a.genre;

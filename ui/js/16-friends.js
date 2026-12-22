@@ -322,10 +322,10 @@ function drawFriends() {
 }
 
 /* ---------- the top bar of a playlist's, album's or artist's page ----------
-   Back on the left (on a phone too), and on the right Share (with a friend). (Casting is from the
+   Back on the left (on a phone too), and on the right Share. (Casting is from the
    cast button in the full-screen player, and the player bar on Windows.) */
 function arTopActions(share = true) {
-  return share ? `<button class="iconbtn tb-round" id="tbShare" title="Share with a friend" aria-label="Share with a friend">${ic('share')}</button>` : '';
+  return share ? `<button class="iconbtn tb-round" id="tbShare" title="Share" aria-label="Share">${ic('share')}</button>` : '';
 }
 function bindArTop(onShare) {
   const s = $('#tbShare');
@@ -368,6 +368,9 @@ async function init() {
   home.then((moved) => { if (moved) plexFollow(); });
   renderDock();
   go(CUSTOM.start); // the start page picked on the Customize page (Home unless changed)
+  // A link shared to Plexora that started it.
+  LINK.ready = true;
+  window.plexHubShared();
   // Android 17: ask once for the home network (the user can allow it later on the Plex page).
   if (S.settings?.plex?.token && S.settings.plex.connect !== 'remote' && lanState() === 'ask') {
     let shown = false;

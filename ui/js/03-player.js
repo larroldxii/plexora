@@ -804,6 +804,14 @@ const SLEEP_TIMES = [[15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'],
 const sleepOn = () => SLEEP.end || SLEEP.until > 0;
 const sleepLeft = () => Math.max(0, Math.ceil((SLEEP.until - Date.now()) / 1000));
 const sleepLabel = () => (SLEEP.end ? 'End of song' : fmtDur(sleepLeft()));
+// On the mini player's button: minutes, or seconds in the last one.
+const sleepShort = () => (SLEEP.end ? 'End' : !SLEEP.until ? '' : sleepLeft() > 60 ? `${Math.ceil(sleepLeft() / 60)}m` : `${sleepLeft()}s`);
+function sleepDock() {
+  const b = $('#pSleep');
+  if (!b) return;
+  b.classList.toggle('on', sleepOn());
+  b.lastElementChild.textContent = sleepShort();
+}
 // `how`: minutes, 'end' (the end of the song playing) or 0 (off).
 async function sleepSet(how) {
   const wasEnd = SLEEP.end;
@@ -816,6 +824,7 @@ async function sleepSet(how) {
   clearInterval(SLEEP.tick);
   SLEEP.tick = SLEEP.until ? setInterval(sleepCount, 1000) : 0;
   if (SLEEP.end !== wasEnd) planNext();
+  sleepDock();
   if (NP.open) renderNowPlaying();
   try { SLEEP.id = await invoke('sleep_timer', { secs, fade: SLEEP.end ? 0 : SLEEP_FADE }); } catch { SLEEP.id = 0; }
 }
@@ -824,12 +833,19 @@ function sleepClear() {
   SLEEP.end = false;
   clearInterval(SLEEP.tick);
   SLEEP.tick = 0;
+  sleepDock();
   if (NP.open) renderNowPlaying();
 }
 // The countdown in the full-screen player.
 function sleepCount() {
   const el = $('#npSleepLeft');
   if (el) el.textContent = sleepLabel();
+  sleepDock();
+}
+// Set for the end of the song, on another player: skipped, paused or moved along there, that's another time.
+function sleepCastEnd() {
+  const left = trackDuration() - (P.audio.currentTime || 0) - 1;
+  if (SLEEP.end && SLEEP.until && trackDuration() > 0 && left > 1 && Math.abs(Date.now() + left * 1000 - SLEEP.until) > 4000) sleepSet('end');
 }
 // The song ended with the timer set for its end: the next one waits, paused.
 function sleepSongEnded() {
@@ -1141,6 +1157,7 @@ listen('cast', (e) => {
     renderDock(); markPlaying(); saveQueue(); histNote(); trackDetails(curTrack());
   }
   CAST.audio.status(st);
+  sleepCastEnd();
 });
 // Stops casting. stopPlayer: the player stops too (else it carries on by itself); resume: the music
 // carries on here, from where it was (else it waits here, paused); at: from there instead.
@@ -1159,6 +1176,39 @@ function castEnd(stopPlayer, resume, at = null) {
   castPanelRedraw();
   if (SLEEP.end) sleepSet('end'); // the engine stops at the end of the song by itself
 }
+// The music back here, and the player stopped.
+function castHome() {
+  if (!CAST.on) return;
+  const name = CAST.player.name;
+  castEnd(true, true);
+  toast(`Playing on ${HERE.toLowerCase()}. ${name} stopped.`, 'ok', 4000);
+}
+/* Holding a cast button (the player bar's, the mini player's, the full-screen player's) while casting
+   brings the music back here; a tap opens the list. Listened for on the page, as the buttons are
+   drawn anew with every song. */
+const CAST_HOLD = { timer: 0, from: null, held: false };
+const castBtn = (e) => e.target.closest?.('#pCast, [data-np="cast"]');
+document.addEventListener('pointerdown', (e) => {
+  clearTimeout(CAST_HOLD.timer);
+  CAST_HOLD.held = false;
+  if (!CAST.on || e.button || !castBtn(e)) return;
+  CAST_HOLD.from = [e.clientX, e.clientY];
+  CAST_HOLD.timer = setTimeout(() => {
+    CAST_HOLD.held = true;
+    navigator.vibrate?.(20);
+    castHome();
+  }, 500);
+}, true);
+document.addEventListener('pointermove', (e) => {
+  if (CAST_HOLD.from && Math.hypot(e.clientX - CAST_HOLD.from[0], e.clientY - CAST_HOLD.from[1]) > 12) clearTimeout(CAST_HOLD.timer);
+}, true);
+for (const up of ['pointerup', 'pointercancel']) document.addEventListener(up, () => {
+  clearTimeout(CAST_HOLD.timer);
+  CAST_HOLD.from = null;
+  if (CAST_HOLD.held) setTimeout(() => { CAST_HOLD.held = false; }, 400);
+}, true);
+document.addEventListener('click', (e) => { if (CAST_HOLD.held) { CAST_HOLD.held = false; e.preventDefault(); e.stopPropagation(); } }, true); // (the lifted finger isn't a tap)
+document.addEventListener('contextmenu', (e) => { if (CAST.on && castBtn(e)) e.preventDefault(); }, true);
 // The cast button: where the music plays. The players come from plex.tv (asked again after a minute).
 function castPanel() {
   const m = modal('Play on', '<div class="cast-list" id="castList"></div>', '<button class="btn ghost" id="castFind">Look again</button><button class="btn primary" data-close>Done</button>');
@@ -1179,7 +1229,7 @@ function castPanel() {
     if (!b) return;
     const id = b.dataset.cast;
     if (!id) {
-      if (CAST.on) { const name = CAST.player.name; castEnd(true, true); toast(`Playing on ${HERE.toLowerCase()}. ${name} stopped.`, 'ok', 4000); }
+      castHome();
       return;
     }
     const p = (CAST.players || []).find((x) => x.id === id) || (CAST.player?.id === id ? CAST.player : null);
@@ -1210,7 +1260,7 @@ function castPanelRedraw() {
   const hint = (p) => [p.product, on(p) ? 'Playing now' : CAST.busy === p.id ? 'Connecting…' : !p.uris?.length ? 'Can\'t be reached from here' : !p.online ? 'May be off' : ''].filter(Boolean).join(' · ');
   const none = !CAST.finding && !CAST.findError && CAST.players && !players.length;
   $('#castList', m).innerHTML = `
-    ${row('', IS_ANDROID ? 'phone' : 'output', HERE, CAST.on ? 'Bring the music back here' : '', !CAST.on, false, false)}
+    ${row('', IS_ANDROID ? 'phone' : 'output', HERE, CAST.on ? 'Bring the music back here (or hold the cast button)' : '', !CAST.on, false, false)}
     ${players.map((p) => row(p.id, p.product === 'Plexamp' || p.platform === 'speaker' ? 'speaker' : 'cast', p.name || p.product || 'Plex player', hint(p), on(p), CAST.busy === p.id, !p.uris?.length)).join('')}
     ${CAST.finding ? '<p class="muted small cast-note"><span class="spinner sm"></span>Looking for your Plex players…</p>' : ''}
     ${CAST.findError ? `<p class="small cast-note bad">Couldn't ask Plex for your players. ${esc(CAST.findError)}</p>` : ''}
