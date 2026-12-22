@@ -1000,6 +1000,7 @@ async function npAddToPlaylist(anchor, t = curTrack()) {
   if (!S.plexPlaylists) await loadPlaylists();
   const lists = (S.plexPlaylists || []).filter((p) => !p.smart);
   const r = anchor.getBoundingClientRect();
+  POP.kind = 'pl';
   contextMenu(r.left, r.bottom + 6, [ // below the button (or as high as fits, for a tab at the bottom)
     { icon: 'plus', label: 'New playlist…', run: () => npNewPlaylist(t) },
     ...(lists.length ? ['-'] : []),
@@ -1711,14 +1712,19 @@ function npHint() {
 }
 // A menu opening from a full-screen player button: below it, its right edge at the button's (it's
 // the last in the row), or above it when there's no room below.
-/* ---------- pop-ups in a look and layout of your own (Customize › Navigation › Pop-ups) ----------
-   contextMenu's menus and Play on. The look: clear glass, or glass in the colour of the cover it's
-   about. The layout, on a phone: a list; the song (or album…) on top, dragged down to close; tiles;
+/* ---------- pop-ups in a look and layout of your own (Customize › Pop-ups) ----------
+   contextMenu's menus and Play on. The look: clear or black glass, or glass in the colour of the
+   cover it's about. The layout, on a phone: a list; the song (or album…) on top, dragged down to close; tiles;
    a small bubble by what was tapped; or a wheel turned to a choice. */
-const popLayout = () => (IS_ANDROID || NARROW() ? CUSTOM.popLayout : 'list');
-const popRich = () => CUSTOM.popLook !== 'dark' || popLayout() !== 'list';
+const POP_OWN = { dj: 'popDj', pl: 'popPl', cast: 'popCast' }; // which have a layout of their own (POP.kind, set by who opens one)
+const popLayout = () => {
+  if (!IS_ANDROID && !NARROW()) return 'list';
+  const own = POP_OWN[POP.kind] && CUSTOM[POP_OWN[POP.kind]];
+  return own && own !== 'same' ? own : CUSTOM.popLayout;
+};
+const popRich = () => popLayout() !== 'list' || ['popLook', 'popSize', 'popRound', 'popIcons', 'popBehind', 'popOpen'].some((k) => CUSTOM[k] !== CUSTOM_DEFAULTS[k]);
 // What was tapped last, outside a pop-up (one opened from another's choice stays by the same button).
-const POP = { el: null, x: 0, y: 0, r: null };
+const POP = { el: null, x: 0, y: 0, r: null, kind: '' };
 document.addEventListener('pointerdown', (e) => {
   if (e.target.closest?.('.ctx-menu, .modal, .scrim')) return;
   const el = e.target.closest?.('button, [role=button]') || e.target;
@@ -1739,7 +1745,10 @@ function popAbout() {
 function popDress(el) {
   const lay = popLayout();
   const about = popAbout();
-  el.classList.add('pop', `pop-${CUSTOM.popLook}`, `popl-${lay}`);
+  el.classList.add('pop', `pop-${CUSTOM.popLook}`, `popl-${lay}`, `pops-${CUSTOM.popSize}`, `popr-${CUSTOM.popRound}`, `popi-${CUSTOM.popIcons}`);
+  // (how it opens: once it's in its place, which is measured first)
+  const open = CUSTOM.popOpen === 'auto' ? (lay === 'bubble' ? 'pop' : '') : CUSTOM.popOpen;
+  if (open) requestAnimationFrame(() => el.classList.add(`popo-${open}`));
   if (CUSTOM.popLook === 'color') {
     const pic = about?.pic || curTrack()?.art_url || '';
     const tint = (c) => {
@@ -1769,6 +1778,14 @@ function popDress(el) {
     if (second >= 0) { const more = document.createElement('div'); more.className = 'pop-more'; kids[second].after(more); more.append(...kids.slice(second + 1).filter((k) => k.matches('button'))); }
     $$(':scope > hr', el).forEach((h) => h.remove());
   }
+}
+// What's behind a menu: darkened or blurred, till it closes. (A tap there only closes it.)
+function popBehind(el) {
+  if (CUSTOM.popBehind === 'clear') return null;
+  const b = document.createElement('div');
+  b.className = `pop-behind ${CUSTOM.popBehind}`;
+  el.before(b);
+  return b;
 }
 // Choices put on a wheel: turn it, then tap the one in the middle (or Choose). Fewer than three: as they are.
 function popWheel(btns) {

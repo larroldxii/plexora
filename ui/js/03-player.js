@@ -436,6 +436,7 @@ function djMenu(anchor) {
   const mark = (on) => (on ? 'check' : '');
   // Below the full-screen player's button; above and to the left of the player bar's.
   const inPlayer = !!anchor.closest('.np');
+  POP.kind = 'dj';
   contextMenu(inPlayer ? r.left : r.left - 200, inPlayer ? r.bottom + 6 : r.top - 8, [
     { head: 'Guest DJ' },
     { icon: mark(DJ.mode === 'off'), alt: 'x', label: 'Off', current: DJ.mode === 'off', run: () => djSet('off') },
@@ -1159,7 +1160,14 @@ function castPanel() {
   const m = modal('Play on', '<div class="cast-list" id="castList"></div>', '<button class="btn ghost" id="castFind">Look again</button><button class="btn primary" data-close>Done</button>');
   m.classList.add('cast-panel');
   CAST.panel = m;
-  if (popRich()) { S.modal[0].classList.add('clear'); popDress(m); popPlace(m); }
+  POP.kind = 'cast';
+  if (popRich()) {
+    S.modal[0].classList.toggle('clear', CUSTOM.popBehind === 'clear');
+    S.modal[0].classList.toggle('pop-blur', CUSTOM.popBehind === 'blur');
+    popDress(m);
+    popPlace(m);
+  }
+  POP.kind = '';
   $('#castFind', m).onclick = () => castFind(true);
   const list = $('#castList', m);
   list.onclick = (e) => {
@@ -1204,7 +1212,7 @@ function castPanelRedraw() {
     ${CAST.findError ? `<p class="small cast-note bad">Couldn't ask Plex for your players. ${esc(CAST.findError)}</p>` : ''}
     ${none ? '<p class="muted small cast-note">No other Plex players found. Plexamp, Plexora on a computer (Settings → Remote control) and Plex apps on TVs show up here while they\'re on and signed in to your Plex account.</p>' : ''}
     ${CAST.on ? `<label class="cast-vol">${ic('volume')}<span class="sr">Volume on ${esc(CAST.player.name)}</span><input type="range" id="castVol" min="0" max="1" step="0.01" value="${CAST.audio.volume}"></label>` : ''}`;
-  if (popLayout() === 'wheel') popWheel($$('.cast-row', m));
+  if (m.classList.contains('popl-wheel')) popWheel($$('.cast-row', m));
 }
 
 // The keyboard's media keys and Windows' media controls (handled by the app, see main.rs).

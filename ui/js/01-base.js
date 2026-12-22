@@ -56,11 +56,21 @@ const CUSTOM_DEFAULTS = {
   miniBtns: 'next',
   miniTap: 'open',
   miniCast: false, // a cast button on it too
-  // Pop-ups (menus, and Play on): their look, 'dark', 'clear' glass or 'color' (glass in the cover's
-  // colour); and, on a phone, their layout: 'list', 'song' (what it's about on top), 'tiles',
-  // 'bubble' (small, by the button) or 'wheel'.
+  // Pop-ups (menus, and Play on): their look, 'dark', 'clear' or 'black' glass or 'color' (glass in the
+  // cover's colour); and, on a phone, their layout: 'list', 'song' (what it's about on top), 'tiles',
+  // 'bubble' (small, by the button) or 'wheel', which Guest DJ, Add to playlist and Play on can have
+  // of their own ('same': the others'). Their size, corners, icons ('plain', 'color' or 'none'), what
+  // happens to what's behind, and how they open ('auto': at once, or the bubble's own pop).
   popLook: 'dark',
   popLayout: 'list',
+  popDj: 'same',
+  popPl: 'same',
+  popCast: 'same',
+  popSize: 'm',
+  popRound: 'round',
+  popIcons: 'plain',
+  popBehind: 'clear',
+  popOpen: 'auto',
   // The bottom bar and the player above it: 'round' (pill-shaped) or 'soft' (rounded squares).
   barShape: 'round',
   // The library pages (Library, Albums, Artists, genres...): 'covers' (a grid) or 'list' (rows).
@@ -120,7 +130,8 @@ const CUSTOM_DEFAULTS = {
 };
 const DESK_W = { side: [200, 420], panel: [280, 560] }; // how narrow and wide the menu and panel go
 const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'bar', 'card', 'text']; // (bar: the bottom bar)
-const CUSTOM_CHOICES = { popLook: ['dark', 'clear', 'color'], popLayout: ['list', 'song', 'tiles', 'bubble', 'wheel'], base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
+const CUSTOM_CHOICES = { popLook: ['dark', 'clear', 'black', 'color'], popLayout: ['list', 'song', 'tiles', 'bubble', 'wheel'], popDj: ['same', 'list', 'song', 'tiles', 'bubble', 'wheel'], popPl: ['same', 'list', 'song', 'tiles', 'bubble', 'wheel'], popCast: ['same', 'list', 'song', 'tiles', 'bubble', 'wheel'],
+  popSize: ['s', 'm', 'l'], popRound: ['soft', 'round', 'extra'], popIcons: ['plain', 'color', 'none'], popBehind: ['clear', 'dim', 'blur'], popOpen: ['auto', 'slide', 'pop', 'fade', 'unfold'], base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
 function savedCustom() {
   try { return JSON.parse(localStorage.getItem('mh-custom') || '{}') || {}; } catch { return {}; }
@@ -677,7 +688,7 @@ function drawer(html) {
   return d;
 }
 function closeMenu() {
-  if (S.menu) { S.menu.el.remove(); S.menu.onClose?.(); S.menu = null; }
+  if (S.menu) { S.menu.el.remove(); S.menu.behind?.remove(); S.menu.onClose?.(); S.menu = null; }
 }
 /* items: [{icon, label, run}] or '-' for a divider */
 function contextMenu(x, y, items, onClose) {
@@ -701,7 +712,8 @@ function contextMenu(x, y, items, onClose) {
   el.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
   $$('button[data-i]', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; closeMenu(); it.run(); }));
   S.menu = { el, onClose };
-  if (rich) popPlace(el);
+  if (rich) { popPlace(el); S.menu.behind = popBehind(el); }
+  POP.kind = '';
   // Focus starts on the item marked current (e.g. the chosen setting), else the first. (Not on a
   // touch screen, where the focused item would look already chosen.)
   const cur = items.findIndex((it) => it.current);

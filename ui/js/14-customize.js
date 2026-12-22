@@ -42,6 +42,7 @@ const CU_SECTIONS = [
   ['buttons', 'play', 'Player buttons', 'Where each one goes, and their order'],
   ['navigation', 'menu', 'Navigation', 'Sidebar or bottom bar, glass, and the start page'],
   ['bars', 'grid', 'Bottom bar and menu', 'The pages in each, and their order'],
+  ['popups', 'levels', 'Pop-ups', 'How menus, Guest DJ, Add to playlist and Play on look and open'],
   ['banner', 'image', 'Home banner', 'Your own picture or video, and its height'],
   ['home', 'home', 'Home sections', 'What shows on Home, its order and layout'],
   ['library', 'library', 'Library', 'Cover size, and the Library page\'s tiles'],
@@ -49,12 +50,18 @@ const CU_SECTIONS = [
 ];
 const onCustomize = () => routeHead(S.route) === 'customize';
 const cuSection = () => secNow('customize', CU_SECTIONS);
-// A pop-up to look at (Pop-ups › Show me one): its choices do nothing.
-const cuPopShow = (b) => npMenuAt(b, [
-  { head: 'A pop-up' },
+// A pop-up to look at (Pop-ups › Try it): its choices do nothing.
+const cuPopShow = (b) => {
+  const none = () => {};
+  POP.kind = b.dataset.kind || '';
+  if (POP.kind === 'dj') { npMenuAt(b, [{ head: 'Guest DJ' }, { icon: 'check', alt: 'x', label: 'Off', current: true, run: none }, ...DJ_MODES.map(([k, label, hint]) => ({ icon: '', alt: DJ_ICONS[k] || 'dj', label, hint, run: none }))]); return; }
+  if (POP.kind === 'pl') { npMenuAt(b, [{ icon: 'plus', label: 'New playlist…', run: none }, '-', ...(S.plexPlaylists || []).slice(0, 12).map((p) => ({ icon: 'playlist', pic: p.art_url || '', label: p.title, ...(popRich() && p.count ? { hint: plural(p.count, 'song') } : {}), run: none }))]); return; }
+  npMenuAt(b, [
+  { head: 'A menu' },
   { icon: 'next', label: 'Play next', run: () => {} }, { icon: 'queue', label: 'Add to queue', run: () => {} }, { icon: 'moon', label: 'Sleep timer', hint: 'Off', run: () => {} },
   { icon: 'check', alt: 'dj', label: 'Guest DJ', hint: 'On', run: () => {} }, { icon: 'share', label: 'Share', run: () => {} }, { icon: 'album', label: 'Go to album', run: () => {} },
-]);
+  ]);
+};
 function viewCustomize() {
   const at = CU_SECTIONS.find(([id]) => S.route === `customize:${id}`);
   topbar({ icon: at ? at[1] : 'palette', parent: at ? 'Customize' : '', title: at ? at[2] : 'Customize',
@@ -142,10 +149,6 @@ function drawCustomize() {
         <div style="margin-top:10px">${seg('miniTap', [['open', 'Tap opens the player'], ['play', 'Tap plays or pauses']], c.miniTap)}</div>
         <label class="check" style="margin-top:12px"><input type="checkbox" id="cuMiniCast" ${c.miniCast ? 'checked' : ''}> Cast button (play on another Plex player)</label>
         <div class="hint">The player above the bottom bar (and at the foot of a phone's screen). ${c.miniTap === 'play' ? 'A tap plays or pauses, holding it stops the music and puts it away, and swiping it up opens the full-screen player.' : 'A tap opens the full-screen player; holding the play button stops the music and puts it away.'} Swiping it sideways skips, and down puts it away.</div></div></div>
-      <div class="prow"><span class="k">Pop-ups</span><div>${seg('popLook', [['dark', 'Dark'], ['clear', 'Clear glass'], ['color', 'Album colour']], c.popLook)}
-        <div style="margin-top:10px">${seg('popLayout', [['list', 'List'], ['song', 'Song on top'], ['tiles', 'Tiles'], ['bubble', 'Bubble'], ['wheel', 'Wheel']], c.popLayout)}</div>
-        <button class="btn sm" id="cuPop" style="margin-top:12px">Show me one</button>
-        <div class="hint">The menus behind ⋮ and holding, Guest DJ, Add to playlist and Play on. Song on top: what it's about, which you can drag down to close. Bubble: small, by the button you tapped. Wheel: turn it to a choice.${IS_ANDROID ? '' : ' The layouts are for a phone or a narrow window.'}</div></div></div>
       <div class="prow"><span class="k">Play button</span><div>${seg('playBtn', [['round', 'Circle'], ['plain', 'Like Next']], c.playBtn)}
         <div class="hint">The player bar's play and pause button: a white circle, or an outline like the Next button beside it.</div></div></div>
       ${c.navStyle === 'bar' ? `
@@ -157,6 +160,24 @@ function drawCustomize() {
     bars: () => `
     ${c.navStyle === 'bar' ? grp('Bottom bar buttons', `The pages on the bar, left to right. Now: ${barNames}.`, `<div class="cu-list">${barRows}</div>`) : ''}
     ${grp('Menu', 'The pages listed in the menu. Hidden ones are still there from Home and their buttons.', `<div class="cu-list">${nav}</div>`)}`,
+    popups: () => {
+      const lays = [['list', 'List'], ['song', 'Song on top'], ['tiles', 'Tiles'], ['bubble', 'Bubble'], ['wheel', 'Wheel']];
+      const own = (key, label) => `<div class="prow"><span class="k">${label}</span><div>${seg(key, [['same', 'Same'], ...lays], c[key])}</div></div>`;
+      const row = (k, body, hint = '') => `<div class="prow"><span class="k">${k}</span><div>${body}${hint ? `<div class="hint">${hint}</div>` : ''}</div></div>`;
+      return `
+    ${grp('Pop-ups', 'The menus behind ⋮ and holding, Guest DJ, Add to playlist and Play on. Mix these any way you like, and try them here.', `
+      <div class="prow cu-try"><span class="k">Try it</span><div><button class="btn sm cu-pop">A menu</button> <button class="btn sm cu-pop" data-kind="dj">Guest DJ</button> <button class="btn sm cu-pop" data-kind="pl">Add to playlist</button></div></div>
+      ${row('Look', seg('popLook', [['dark', 'Dark'], ['clear', 'Clear glass'], ['black', 'Black glass'], ['color', 'Album colour']], c.popLook), 'Album colour: from the cover of the song playing, or of what the menu is about.')}
+      ${row('Layout', seg('popLayout', lays, c.popLayout), `Song on top: what it's about, which you can drag down to close. Bubble: small, by the button you tapped. Wheel: turn it to a choice.${IS_ANDROID ? '' : ' Layouts are for a phone or a narrow window; everything else here works in any window.'}`)}
+      ${row('Size', seg('popSize', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], c.popSize))}
+      ${row('Corners', seg('popRound', [['soft', 'Slight'], ['round', 'Round'], ['extra', 'Extra round']], c.popRound))}
+      ${row('Icons', seg('popIcons', [['plain', 'Plain'], ['color', 'Coloured'], ['none', 'None']], c.popIcons))}
+      ${row('Behind it', seg('popBehind', [['clear', 'As it is'], ['dim', 'Darker'], ['blur', 'Blurred']], c.popBehind))}
+      ${row('Opens', seg('popOpen', [['auto', 'Usual'], ['slide', 'Slides up'], ['pop', 'Pops out'], ['fade', 'Fades in'], ['unfold', 'Unfolds']], c.popOpen))}`)}
+    ${grp('A layout of its own', 'These can each have another layout than the rest, such as Tiles for your playlists\' covers.', `
+      ${own('popDj', 'Guest DJ')}${own('popPl', 'Add to playlist')}${own('popCast', 'Play on')}`)}
+    <button class="btn ghost" id="cuPopReset">Usual pop-ups</button>`;
+    },
     banner: () => `
     ${grp('Home banner', 'Across the top of Home, with your picture, your name and your server\'s highlights on it.', `
       <div class="prow"><span class="k">Banner</span><div>
@@ -203,8 +224,9 @@ function drawCustomize() {
     const to = e.target.closest('.sec-nav [data-sec]');
     if (to) { secOpen('customize', to.dataset.sec); return; }
     if (dkClick(e)) return;
-    const pop = e.target.closest('#cuPop');
+    const pop = e.target.closest('.cu-pop');
     if (pop) { cuPopShow(pop); return; }
+    if (e.target.closest('#cuPopReset')) { setCustom((x) => { for (const k of Object.keys(CUSTOM_DEFAULTS)) if (/^pop[A-Z]/.test(k)) x[k] = CUSTOM_DEFAULTS[k]; }); return; }
     const sw = e.target.closest('[data-accent]');
     if (sw) { setCustom((x) => { x.accent = sw.dataset.accent; }, `[data-accent="${sw.dataset.accent}"]`); return; }
     const pg = e.target.closest('[data-plglass]');
