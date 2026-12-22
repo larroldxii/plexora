@@ -1715,7 +1715,7 @@ function npHint() {
 /* ---------- pop-ups in a look and layout of your own (Customize › Pop-ups) ----------
    contextMenu's menus and Play on. The look: clear or black glass, or glass in the colour of the
    cover it's about. The layout, on a phone: a list; the song (or album…) on top, dragged down to close; tiles;
-   a small bubble by what was tapped; or a wheel turned to a choice. */
+   a small bubble in the middle of the screen; two columns; a strip of icons; or the three used most on top. */
 const POP_OWN = { dj: 'popDj', pl: 'popPl', cast: 'popCast' }; // which have a layout of their own (POP.kind, set by who opens one)
 const popLayout = () => {
   if (!IS_ANDROID && !NARROW()) return 'list';
@@ -1724,7 +1724,7 @@ const popLayout = () => {
 };
 const popRich = () => popLayout() !== 'list' || ['popLook', 'popSize', 'popRound', 'popIcons', 'popBehind', 'popOpen'].some((k) => CUSTOM[k] !== CUSTOM_DEFAULTS[k]);
 // What was tapped last, outside a pop-up (one opened from another's choice stays by the same button).
-const POP = { el: null, x: 0, y: 0, r: null, kind: '', sample: false };
+const POP = { el: null, kind: '', sample: false };
 // How often each choice has been picked (Quick row shows the ones used most): by its name, apart for
 // Guest DJ and Add to playlist. Kept on this device. (Counted in every layout, so it's known already.)
 const POP_USES = (() => { try { return JSON.parse(localStorage.getItem('mh-pop-uses') || '{}') || {}; } catch { return {}; } })();
@@ -1739,8 +1739,7 @@ function popUsed(kind, it) {
 }
 document.addEventListener('pointerdown', (e) => {
   if (e.target.closest?.('.ctx-menu, .modal, .scrim')) return;
-  const el = e.target.closest?.('button, [role=button]') || e.target;
-  Object.assign(POP, { el, x: e.clientX, y: e.clientY, r: el.matches?.('button, [role=button]') ? el.getBoundingClientRect() : null });
+  POP.el = e.target.closest?.('button, [role=button]') || e.target;
 }, true);
 // What the pop-up is about: the song playing, or the row, card or page it was opened from.
 function popAbout() {
@@ -1797,10 +1796,12 @@ function popDress(el, items) {
     popDrag(el, head);
   }
   if (lay === 'quick' && items) popQuick(el, items);
-  if ((lay === 'wheel' || lay === 'strip') && el.matches('.ctx-menu')) {
-    // The first choices on the wheel or strip; any under a second heading below it.
+  // (the bubble is always one size, so what's chosen now may need scrolling to)
+  if (lay === 'bubble') requestAnimationFrame(() => $('button.on', el)?.scrollIntoView({ block: 'nearest' }));
+  if (lay === 'strip' && el.matches('.ctx-menu')) {
+    // The first choices on the strip; any under a second heading below it.
     const [first, rest, head] = popGroups(el);
-    popWheel(first, lay === 'strip');
+    popStrip(first);
     if (head) { const more = document.createElement('div'); more.className = 'pop-more'; head.after(more); more.append(...rest); }
     $$(':scope > hr', el).forEach((h) => h.remove());
   }
@@ -1830,41 +1831,43 @@ function popQuick(el, items) {
   // (a line left with nothing between it and another, or at the end, goes)
   [...el.children].forEach((k) => { if (k.matches('hr') && (!k.nextElementSibling || k.nextElementSibling.matches('hr'))) k.remove(); });
 }
-// Choices put on a wheel: turn it, then tap the one in the middle (or Choose). Fewer than three: as they
-// are. strip: a row of their icons instead, slid sideways, with the name of the middle one (tapped to
-// choose it) under them.
-function popWheel(btns, strip = false) {
+// Icon strip: the choices as a row of their icons, slid sideways, with the name of the middle one (tapped
+// to choose it) under them. Fewer than three: as they are.
+function popStrip(btns) {
   if (btns.length < 3) return;
-  const H = strip ? 62 : 58;
-  const pos = strip ? 'scrollLeft' : 'scrollTop';
+  const W = 62;
   const box = document.createElement('div');
-  box.className = strip ? 'pop-strip' : 'pop-wheel';
+  box.className = 'pop-strip';
   box.innerHTML = '<i></i><div class="pop-turn"></div>';
   const go = document.createElement('button');
-  go.className = strip ? 'pop-name' : 'pop-go';
+  go.className = 'pop-name';
   go.type = 'button';
-  if (!strip) go.textContent = 'Choose';
-  // (the name and the line under it, of the one in the middle)
-  const name = (i) => { if (!strip) return; const b = btns[i]; const [n, sub] = [$('.ctx-two > span, .cast-two > b', b), $('small', b)]; go.innerHTML = `<b>${esc(n?.textContent || b.textContent)}</b><small>${esc(sub?.textContent || (b.classList.contains('on') ? 'Chosen now' : ''))}</small>`; };
-  if (strip) btns.forEach((b) => b.setAttribute('aria-label', b.textContent.trim()));
-  // (as tall as the longest of them needs, so it holds still as they change)
-  if (strip) requestAnimationFrame(() => { let h = 0; btns.forEach((b, i) => { name(i); h = Math.max(h, go.offsetHeight); }); name(at()); go.style.minHeight = `${h + 1}px`; });
   btns[0].before(box);
   box.after(go);
   const turn = box.lastElementChild;
-  btns.forEach((b) => { const w = document.createElement('div'); w.className = 'pop-w'; w.append(b); turn.append(w); });
-  const at = () => Math.max(0, Math.min(btns.length - 1, Math.round(turn[pos] / H)));
-  let last = btns.findIndex((b) => b.classList.contains('on')); // it starts on the one chosen now (or a little way in, with some either side)
-  if (last < 0) last = strip ? Math.floor((btns.length - 1) / 2) : Math.min(2, btns.length - 2);
+  btns.forEach((b) => { const w = document.createElement('div'); w.className = 'pop-w'; b.setAttribute('aria-label', b.textContent.trim()); w.append(b); turn.append(w); });
+  const at = () => Math.max(0, Math.min(btns.length - 1, Math.round(turn.scrollLeft / W)));
+  // (the name and the line under it, of the one in the middle)
+  const name = (i) => { const b = btns[i]; const [n, sub] = [$('.ctx-two > span, .cast-two > b', b), $('small', b)]; go.innerHTML = `<b>${esc(n?.textContent || b.textContent)}</b><small>${esc(sub?.textContent || (b.classList.contains('on') ? 'Chosen now' : ''))}</small>`; };
+  let last = btns.findIndex((b) => b.classList.contains('on')); // it starts on the one chosen now, or the middle
+  if (last < 0) last = Math.floor((btns.length - 1) / 2);
   name(last);
-  requestAnimationFrame(() => { turn[pos] = last * H; });
+  requestAnimationFrame(() => {
+    turn.scrollLeft = last * W;
+    // As tall as the longest name needs, so it holds still as they change.
+    let h = 0;
+    btns.forEach((b, i) => { name(i); h = Math.max(h, go.offsetHeight); });
+    name(last);
+    go.style.minHeight = `${h + 1}px`;
+  });
+  const to = (i) => turn.scrollTo({ left: i * W, behavior: 'smooth' });
   turn.onscroll = () => { const i = at(); if (i !== last) { last = i; name(i); navigator.vibrate?.(3); } };
-  if (strip) turn.addEventListener('wheel', (e) => { if (!e.deltaX) { e.preventDefault(); turn.scrollTo({ left: (at() + Math.sign(e.deltaY)) * H, behavior: 'smooth' }); } }, { passive: false });
+  turn.addEventListener('wheel', (e) => { if (!e.deltaX) { e.preventDefault(); to(at() + Math.sign(e.deltaY)); } }, { passive: false });
   turn.addEventListener('click', (e) => {
     const i = btns.findIndex((b) => b.contains(e.target));
     if (i < 0 || i === at()) return;
     e.stopPropagation();
-    turn.scrollTo({ [strip ? 'left' : 'top']: i * H, behavior: 'smooth' });
+    to(i);
   }, true);
   go.onclick = (e) => { e.stopPropagation(); btns[at()].click(); };
 }
@@ -1885,24 +1888,6 @@ function popDrag(el, grip) {
       setTimeout(() => { if (S.menu?.el === el) closeMenu(); else if (S.modal?.[1] === el) closeModal(); }, 190);
     };
   };
-}
-// The bubble's place: above what was tapped, or below it where there's more room, its point at it.
-function popPlace(el) {
-  if (popLayout() !== 'bubble') return;
-  const bar = (v) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(v)) || 0;
-  const top = 8 + bar('--sat'), bottom = innerHeight - 8 - bar('--sab');
-  const r = POP.r || { left: POP.x, right: POP.x, top: POP.y - 8, bottom: POP.y + 8 };
-  const cx = Math.max(24, Math.min(innerWidth - 24, (r.left + r.right) / 2));
-  const up = r.top - top > bottom - r.bottom;
-  const w = Math.min(280, innerWidth - 24);
-  const x = Math.max(12, Math.min(innerWidth - 12 - w, cx - w / 2));
-  const set = (k, v) => el.style.setProperty(k, v);
-  set('--bw', `${w}px`);
-  set('--bx', `${x}px`);
-  set('--bt', up ? 'auto' : `${Math.max(top, r.bottom + 12)}px`);
-  set('--bb', up ? `${Math.max(8, innerHeight - r.top + 12)}px` : 'auto');
-  set('--bh', `${Math.max(160, up ? r.top - 12 - top : bottom - r.bottom - 12)}px`);
-  set('--bo', `${Math.max(18, Math.min(w - 18, cx - x))}px ${up ? '100%' : '0'}`);
 }
 function npMenuAt(anchor, items) {
   const r = anchor.getBoundingClientRect();

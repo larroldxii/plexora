@@ -58,7 +58,7 @@ const CUSTOM_DEFAULTS = {
   miniCast: false, // a cast button on it too
   // Pop-ups (menus, and Play on): their look, 'dark', 'clear' or 'black' glass or 'color' (glass in the
   // cover's colour); and, on a phone, their layout: 'list', 'song' (what it's about on top), 'tiles',
-  // 'bubble' (small, by the button), 'wheel', 'two' (columns), 'strip' (a row of icons) or
+  // 'bubble' (small, in the middle of the screen), 'two' (columns), 'strip' (a row of icons) or
   // 'quick' (the three used most on top), which Guest DJ, Add to playlist and Play on can have
   // of their own ('same': the others'). Their size, corners, icons ('plain', 'color' or 'none'), what
   // happens to what's behind, and how they open ('auto': at once, or the bubble's own pop).
@@ -131,7 +131,7 @@ const CUSTOM_DEFAULTS = {
 };
 const DESK_W = { side: [200, 420], panel: [280, 560] }; // how narrow and wide the menu and panel go
 const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'bar', 'card', 'text']; // (bar: the bottom bar)
-const CUSTOM_CHOICES = { popLook: ['dark', 'clear', 'black', 'color'], popLayout: ['list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip', 'wheel'], popDj: ['same', 'list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip', 'wheel'], popPl: ['same', 'list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip', 'wheel'], popCast: ['same', 'list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip', 'wheel'],
+const CUSTOM_CHOICES = { popLook: ['dark', 'clear', 'black', 'color'], popLayout: ['list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip'], popDj: ['same', 'list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip'], popPl: ['same', 'list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip'], popCast: ['same', 'list', 'quick', 'two', 'song', 'tiles', 'bubble', 'strip'],
   popSize: ['s', 'm', 'l'], popRound: ['soft', 'round', 'extra'], popIcons: ['plain', 'color', 'none'], popBehind: ['clear', 'dim', 'blur'], popOpen: ['auto', 'slide', 'pop', 'fade', 'unfold'], base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
 function savedCustom() {
@@ -715,7 +715,7 @@ function contextMenu(x, y, items, onClose) {
   el.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
   $$('button[data-i]', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; if (!sample) popUsed(kind, it); closeMenu(); it.run(); }));
   S.menu = { el, onClose };
-  if (rich) { popPlace(el); S.menu.behind = popBehind(el); }
+  if (rich) S.menu.behind = popBehind(el);
   POP.kind = '';
   // Focus starts on the item marked current (e.g. the chosen setting), else the first. (Not on a
   // touch screen, where the focused item would look already chosen.)
