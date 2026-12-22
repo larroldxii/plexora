@@ -1298,6 +1298,111 @@ async function flowPlayList(p, shuffle = false) {
   if (tracks?.length) playTracks(tracks, 0, shuffle, { from: `pl:${p.key}` });
   else toast(`Couldn't get the songs of ${p.title}.`, 'warn');
 }
+/* ---------- Scroll styles (a row's cards move as it's scrolled: its Size and layout) ----------
+   Each card goes in a wrapper (.mv-i), which scrolls and snaps; the card in it moves by where the
+   wrapper is across the row. That's CSS alone (styles.css: view timelines, so it keeps up with the
+   finger), but for Elastic, which goes by how fast it's scrolled. */
+const MOVES = [['none', 'None'], ['spot', 'Spotlight'], ['deck', 'Deck'], ['curve', 'Curved wall'], ['ferris', 'Ferris wheel'], ['window', 'Window'], ['fold', 'Folding doors'],
+  ['wave', 'Wave'], ['focus', 'Focus'], ['rise', 'Rise'], ['elastic', 'Elastic'], ['zip', 'Zipper'], ['vinyl', 'Vinyl']];
+const MOVE_MID = ['spot', 'focus', 'vinyl']; // the card in the middle stands out: every card can get there
+function moveInit(sec) {
+  const L = hsLook(CUSTOM.home.find((x) => x.id === sec.dataset.sec) || {});
+  const box = $('.hs-row, .hs-hrow', sec);
+  if (!box || L.look !== 'row' || !L.move || box.children.length < 2) return;
+  const was = box.scrollLeft;
+  const rows = L.rows && box.classList.contains('hs-row') ? L.rows : 1;
+  const cards = [...box.children];
+  cards.forEach((card, i) => {
+    const w = document.createElement('div');
+    const col = Math.floor(i / rows);
+    w.className = 'mv-i';
+    w.style.setProperty('--zs', col % 2 ? '1' : '-1');
+    if (L.move === 'vinyl') w.style.zIndex = String(cards.length - i); // (its record slides out over the next card)
+    card.classList.add('mv-c');
+    card.before(w);
+    w.append(card);
+  });
+  box.classList.add('mv', `mv-${L.move}`);
+  if (L.move === 'vinyl') moveVinyl(box);
+  if (L.move === 'elastic') moveElastic(box);
+  if (!MOVE_MID.includes(L.move)) return;
+  // Room at both ends, so the first and last cards reach the middle too. (The columns are set in px
+  // meanwhile: some are a share of the row, which the room would make narrower.)
+  const fit = box.moveFit = () => {
+    if (!box.isConnected) return;
+    const at = box.scrollLeft;
+    box.style.paddingInline = '';
+    box.style.gridAutoColumns = '';
+    const w = box.firstElementChild.getBoundingClientRect().width;
+    if (!w || box.scrollWidth <= box.clientWidth + 1) return; // (they all fit: nothing scrolls)
+    box.style.gridAutoColumns = `${w}px`;
+    box.style.paddingInline = `${Math.max(0, (box.clientWidth - w) / 2)}px`;
+    box.scrollLeft = at;
+  };
+  fit();
+  // It starts with cards on both sides of the middle one: on the second, or further along a wide row.
+  const by = (box.children[rows]?.offsetLeft || 0) - box.children[0].offsetLeft;
+  if (by > 0) box.scrollLeft = was || by * Math.max(1, Math.floor(box.clientWidth / 2 / by));
+}
+// Vinyl: a record behind each card's picture, with the picture on its label.
+function moveVinyl(box) {
+  const pic = (card) => $('.cover, .tile, .hs-sart, .mx-photo, .bg', card);
+  const place = () => box.childNodes.forEach((w) => {
+    const p = pic(w);
+    if (!p) return;
+    let d = $('.mv-disc', w);
+    if (!d) { d = document.createElement('i'); d.className = 'mv-disc'; d.setAttribute('aria-hidden', 'true'); d.innerHTML = '<i></i>'; w.prepend(d); }
+    // (offsets, not getBoundingClientRect: they don't count how the card is moved)
+    let x = 0, y = 0;
+    for (let e = p; e && e !== w; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; }
+    const s = Math.min(p.offsetWidth, p.offsetHeight);
+    d.style.cssText = `width:${s * 0.94}px;height:${s * 0.94}px;left:${x + p.offsetWidth - s * 0.97}px;top:${y + p.offsetHeight / 2 - s * 0.47}px`;
+    const src = $('img', p)?.currentSrc || $('img', p)?.src;
+    if (src) d.firstElementChild.style.backgroundImage = `url("${src.replace(/"/g, '%22')}")`;
+  });
+  place();
+  box.addEventListener('load', debounce(place, 60), true); // (pictures fetched as they come into view)
+  const ro = new ResizeObserver(() => { if (box.isConnected) place(); else ro.disconnect(); });
+  ro.observe(box.firstElementChild);
+}
+// Elastic: the cards lean by how fast the row goes, and spring back.
+function moveElastic(box) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  let x = box.scrollLeft, t = 0, lean = 0, speed = 0, on = 0; // (x: where it was at the last frame)
+  const step = (now) => {
+    const dt = Math.max(1, now - t);
+    const nx = box.scrollLeft;
+    const v = (nx - x) / dt; // px per ms
+    x = nx; t = now;
+    // A spring towards the lean this speed gives.
+    const k = Math.min(2, dt / 16.7);
+    speed = (speed + (Math.max(-11, Math.min(11, v * 7)) - lean) * 0.16 * k) * 0.74 ** k;
+    lean += speed * k;
+    const rest = Math.abs(v) < 0.005 && Math.abs(lean) < 0.05 && Math.abs(speed) < 0.05;
+    if (rest) lean = speed = 0;
+    box.style.setProperty('--lean', lean.toFixed(2));
+    on = !rest && box.isConnected ? requestAnimationFrame(step) : 0;
+  };
+  box.addEventListener('scroll', () => { if (!on) { t = performance.now() - 16; on = requestAnimationFrame(step); } }, { passive: true });
+}
+// A style just chosen: the row scrolls along and back, to show it.
+function moveShow(id) {
+  const box = $(`.hs[data-sec="${id}"] .mv`, view());
+  if (!box || box.scrollWidth <= box.clientWidth + 4) return;
+  const at = box.scrollLeft;
+  const far = Math.min(box.scrollWidth - box.clientWidth, at + box.clientWidth * 0.9);
+  const t0 = performance.now();
+  let stop = false;
+  box.addEventListener('pointerdown', () => { stop = true; box.style.scrollSnapType = ''; }, { once: true });
+  box.style.scrollSnapType = 'none';
+  const step = (now) => {
+    if (stop || !box.isConnected) return;
+    const k = Math.min(1, Math.max(0, now - t0 - 250) / 2200);
+    box.scrollLeft = at + (far - at) * (1 - Math.cos(k * 2 * Math.PI)) / 2;
+    if (k < 1) requestAnimationFrame(step); else box.style.scrollSnapType = '';
+  };
+  requestAnimationFrame(step);
+}
 // Where Cover Flow was left (this session), when nothing in it is playing.
 const FLOW = { at: new Map(), mark: null };
 // The playing marker, on whichever cover is playing now (markPlaying calls this on every song).

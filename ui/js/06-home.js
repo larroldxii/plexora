@@ -1001,6 +1001,7 @@ function hsAfter(sec) {
   if (id === 'mixes') mixTint(sec);
   if (id === 'favArtists' || id === 'pinned') hsArtistPhotos(sec);
   if (id === 'flow') flowInit(sec);
+  else moveInit(sec);
 }
 // Favourite artists: their photos from Plex, one at a time (an album cover until then).
 async function hsArtistPhotos(sec) {
@@ -1171,7 +1172,8 @@ function hsEdit(id, back) {
       ${can.includes('card') ? row('Show as', seg('card', [['cover', 'Covers'], ['list', 'List']], L.card)) : ''}
       ${can.includes('rows') ? row('Rows', seg('rows', HS_ROWS.map((n) => [n, String(n)]), L.rows)) : ''}
       ${can.includes('cols') ? row(L.look === 'row' ? 'Across the screen' : 'Columns', seg('cols', [[0, 'Auto'], ...(def.kind === 'hero' ? [1, 2, 3] : HS_ROWS).map((n) => [n, String(n)])], L.cols)) : ''}
-      <p class="hint">${hint}${def.kind === 'flow' ? '' : id === 'mixes' ? ` Height makes the cards taller or shorter; Width makes them wider or narrower${L.cols ? `, and sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.` : ` Size makes its cards bigger or smaller; Width makes them wider or narrower, as tall as before${L.cols ? `. Changing either sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.`}</p>`;
+      ${def.kind === 'flow' ? '' : row('Scroll style', seg('move', MOVES, (L.look === 'row' && L.move) || 'none'))}
+      <p class="hint">${def.kind === 'flow' ? '' : `Scroll style: how the cards move as the row is scrolled${L.look === 'row' ? '' : ' (choosing one makes this a Row, as a Grid doesn’t scroll sideways)'}. `}${hint}${def.kind === 'flow' ? '' : id === 'mixes' ? ` Height makes the cards taller or shorter; Width makes them wider or narrower${L.cols ? `, and sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.` : ` Size makes its cards bigger or smaller; Width makes them wider or narrower, as tall as before${L.cols ? `. Changing either sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.`}</p>`;
   };
   const m = modal(entry().title || def.name, draw(), `<button class="btn ghost" id="hsReset">Usual layout</button><button class="btn primary" id="hsDone">Done</button>`);
   m.classList.add('np-colpanel', 'hs-sheet');
@@ -1194,7 +1196,8 @@ function hsEdit(id, back) {
     if (!b) return;
     const key = b.parentElement.dataset.hsk;
     const val = key === 'rows' || key === 'cols' ? +b.dataset.v : b.dataset.v;
-    set((x) => { x[key] = val; });
+    set((x) => { x[key] = val; if (key === 'move') { if (val === 'none') delete x.move; else x.look = 'row'; } });
+    if (key === 'move' && val !== 'none') moveShow(id);
   };
   // The name: shown on Home as it's typed ('' for the usual one).
   const named = debounce((e) => {
@@ -1214,9 +1217,10 @@ function hsEdit(id, back) {
     const box = sec && $('.hs-body, .heroes, .flow', sec);
     if (box && key === 'tall') box.style.setProperty('--h', String(v));
     else if (box && !box.classList.contains('hs-fix') && !box.classList.contains('hs-grid')) box.style.setProperty(key === 'size' ? '--k' : '--w', String(v));
+    box?.moveFit?.();
   };
   body.onchange = (e) => { const key = e.target.dataset.dim; if (key) setDim(key, +e.target.value); };
-  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide', 'tall', 'src', 'pick', 'cap', 'head', 'sub', 'tap', 'glass']) delete x[k]; });
+  $('#hsReset', m).onclick = () => set((x) => { for (const k of ['look', 'card', 'rows', 'cols', 'title', 'size', 'wide', 'tall', 'move', 'src', 'pick', 'cap', 'head', 'sub', 'tap', 'glass']) delete x[k]; });
   $('#hsDone', m).onclick = () => { closeModal(); back?.(); };
 }
 // The sections and their layouts (Customize › Home, and Edit Home at the bottom of Home).

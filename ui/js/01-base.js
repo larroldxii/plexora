@@ -182,6 +182,7 @@ function homeLookClean(x) {
   if (Number.isFinite(x.size) && x.size >= 0.3 && x.size <= 2 && Math.abs(x.size - 1) > 0.001) o.size = Math.round(x.size * 100) / 100;
   if (Number.isFinite(x.wide) && x.wide >= 0.5 && x.wide <= 2.5 && Math.abs(x.wide - 1) > 0.001) o.wide = Math.round(x.wide * 100) / 100;
   if (Number.isFinite(x.tall) && x.tall >= 0.3 && x.tall <= 2.5 && Math.abs(x.tall - 1) > 0.001) o.tall = Math.round(x.tall * 100) / 100; // (mixes: how tall their photos are)
+  if (['spot', 'deck', 'curve', 'ferris', 'window', 'fold', 'wave', 'focus', 'rise', 'elastic', 'zip', 'vinyl'].includes(x.move)) o.move = x.move; // (a row's scroll style)
   if ([2, 3, 4].includes(x.span)) o.span = x.span;
   if (['pl', 'ar', 'al'].includes(x.src)) o.src = x.src; // (Cover Flow: what it shows)
   if (['fav', 'all'].includes(x.pick)) o.pick = x.pick; // (… favourites or all of them)
