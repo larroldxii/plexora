@@ -546,8 +546,8 @@ async fn track_art_hd(state: State<'_, AppState>, path: String) -> Res<Option<St
 }
 
 #[tauri::command]
-async fn cover_sample(state: State<'_, AppState>, url: String, size: Option<u32>) -> Res<String> {
-    work(&state, move |c| c.cover_sample(&url, size)).await
+async fn cover_sample(state: State<'_, AppState>, url: String) -> Res<String> {
+    work(&state, move |c| c.cover_sample(&url)).await
 }
 
 #[tauri::command]
