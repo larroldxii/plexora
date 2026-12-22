@@ -727,6 +727,7 @@ function viewArtist(name) {
         { icon: 'play', label: 'Play', run: () => playTracks(a.top, i, false) },
         { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
         { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
+        ...shareItem(t),
         ...(album ? ['-', { icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
       ]);
     };

@@ -116,13 +116,13 @@ struct StoreAlbum {
 }
 
 /// Apple allows about 20 searches a minute; Deezer 50 requests in 5 seconds.
-const ITUNES_GAP: Duration = Duration::from_millis(3100);
-const DEEZER_GAP: Duration = Duration::from_millis(150);
+pub(crate) const ITUNES_GAP: Duration = Duration::from_millis(3100);
+pub(crate) const DEEZER_GAP: Duration = Duration::from_millis(150);
 /// Store covers bigger than this are shrunk to it (Apple's go up to 3000 px, several MB each).
 const MAX_SAVED: u32 = 2000;
 
 /// Wait until `gate` (the time the next request may go) allows another request, then book the next.
-fn wait_turn(gate: &Mutex<Instant>, gap: Duration) {
+pub(crate) fn wait_turn(gate: &Mutex<Instant>, gap: Duration) {
     let mut next = util::lock(gate);
     let now = Instant::now();
     if *next > now {

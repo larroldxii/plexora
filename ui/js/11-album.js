@@ -230,7 +230,8 @@ function viewAlbum(id) {
       { icon: 'next', label: 'Play next', run: () => addOne(i, true) },
       { icon: 'queue', label: 'Add to queue', run: () => addOne(i, false) },
       ...(t.key ? [{ icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.ar-song[data-i="${i}"]`, $('#alSongs')), t) }] : []),
-      ...(canShare(t) ? [{ icon: 'share', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
+      ...shareItem(t),
+      ...(canShare(t) ? [{ icon: 'users', label: 'Share with a friend…', run: () => shareSong(t) }] : []),
     ]);
   };
   $('#alMore').onclick = (e) => {

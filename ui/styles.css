@@ -1018,6 +1018,41 @@ button.fr-row:disabled { cursor: default; }
 @media (max-width: 760px) {
   .modal.cast-panel { top: auto; bottom: calc(8px + var(--sab)); left: calc(8px + var(--sal)); right: calc(8px + var(--sar)); width: auto; transform: none; max-height: 76vh; }
 }
+/* Share (shareSheet): the streaming services to send a song's link for. */
+.modal.shr { max-height: calc(100vh - 24px - var(--sat) - var(--sab)); }
+.shr-list { display: flex; flex-direction: column; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.shr .modal-body { padding: 0 12px 12px; }
+.shr .cast-row { min-height: 54px; padding: 7px 12px; flex: none; }
+.shr .cast-two small { color: var(--text-2); }
+.shr-song { display: flex; align-items: center; gap: 14px; padding: 2px 12px 14px; }
+.shr-song img { width: 58px; height: 58px; border-radius: 9px; object-fit: cover; flex: none; pointer-events: none; }
+.shr-song span { min-width: 0; display: grid; gap: 2px; }
+.shr-song b { font: 700 16px/1.3 var(--font-display); overflow-wrap: anywhere; }
+.shr-song small { color: var(--text-2); font-size: 13px; }
+.shr-m { flex: none; width: 40px; height: 40px; margin: 0 -3px; border-radius: 50%; display: grid; place-items: center; background: rgb(255 255 255 / .14); color: #fff; }
+.shr-m svg.i { width: 19px; height: 19px; }
+.shr-logo svg { display: block; fill: currentColor; fill-rule: evenodd; }
+.shr-glass .shr-logo { background: linear-gradient(rgb(255 255 255 / .2), rgb(255 255 255 / .07)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .28), inset 0 0 0 1px rgb(255 255 255 / .08); }
+.shr-tiles .shr-m { border-radius: 11px; }
+.shr-tiles .shr-logo { background: linear-gradient(#fff, #d9d9de); color: #111; }
+.shr-plain .shr-m { background: none; }
+.shr-plain .shr-logo svg { transform: scale(1.15); }
+.shr-star { flex: none; width: 19px; height: 19px; }
+.shr .shr-top { background: rgb(255 255 255 / .11); margin-bottom: 6px; }
+.shr .shr-top:hover { background: rgb(255 255 255 / .16); }
+.shr-end { margin-top: 6px; }
+.shr-note { margin: 8px 12px 0; }
+.shr-grid .shr-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.shr-grid .shr-song, .shr-grid .shr-top, .shr-grid .shr-end, .shr-grid .shr-note { grid-column: 1 / -1; margin-top: 0; margin-bottom: 0; }
+.shr-grid .shr-song { padding-bottom: 6px; }
+.shr-grid .cast-row:has(.shr-logo) { position: relative; flex-direction: column; justify-content: center; gap: 7px; min-height: 112px; padding: 12px 4px 11px; text-align: center; border-radius: 16px; background: linear-gradient(rgb(255 255 255 / .12), rgb(255 255 255 / .05)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .14); }
+.shr-grid .cast-row:has(.shr-logo):hover { background: linear-gradient(rgb(255 255 255 / .18), rgb(255 255 255 / .1)); }
+.shr-grid .cast-row:has(.shr-logo) .cast-two { flex: none; width: 100%; }
+.shr-grid .cast-row:has(.shr-logo) b { font-size: 13.5px; }
+.shr-grid .cast-row:has(.shr-logo) small { font-size: 11.5px; }
+.shr-grid .shr-logo { background: none; }
+.shr-grid .shr-logo svg { transform: scale(1.35); }
+.shr-grid .cast-row:has(.shr-logo) :is(.shr-star, .spinner) { position: absolute; top: 8px; right: 8px; width: 15px; height: 15px; }
 /* The full-screen player's colour panel (npColorPanel): beside the player, not over it, with no dark
    scrim, so a picked colour shows behind it straight away. A sheet along the bottom on a phone. */
 .modal-scrim.clear { background: transparent; }

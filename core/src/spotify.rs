@@ -155,7 +155,7 @@ fn clean_title(s: &str) -> String {
 }
 
 /// The first credited artist ("A, B" / "A & B" / "A feat. B" -> "A"), for the search.
-fn first_artist(s: &str) -> String {
+pub(crate) fn first_artist(s: &str) -> String {
     let lower = s.to_lowercase();
     let mut end = s.len();
     if lower.len() == s.len() {
@@ -169,7 +169,7 @@ fn first_artist(s: &str) -> String {
 }
 
 /// Search words without the characters Spotify's search treats as syntax.
-fn search_words(s: &str) -> String {
+pub(crate) fn search_words(s: &str) -> String {
     s.chars().map(|c| if matches!(c, ':' | '"') { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -390,7 +390,7 @@ impl Core {
     }
 
     /// Search Spotify; a query it rejects counts as no results.
-    fn spotify_search(&self, q: String, limit: u32) -> Result<Vec<Value>> {
+    pub(crate) fn spotify_search(&self, q: String, limit: u32) -> Result<Vec<Value>> {
         match self.spotify_call(Method::GET, "/search", &[("q", q), ("type", "track".into()), ("limit", limit.to_string())], None) {
             Ok(v) => Ok(v["tracks"]["items"].as_array().cloned().unwrap_or_default()),
             Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.status == 400) => Ok(Vec::new()),
