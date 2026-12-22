@@ -1932,8 +1932,7 @@ function npMoreMenu(anchor) {
 // Share the song: its name, and its cover as a picture. Android's share sheet; on Windows, the
 // system's share window where the web view has one, else the name is copied.
 /* Share: the song's page on the streaming services, looked up while the sheet is open (share.rs), then
-   sent with its name and cover. Where there's no sure match (or no way to ask) the link opens a
-   search for it. Holding a service (or a right-click) keeps it at the top.
+   sent. Where there's no sure match (or no way to ask) the link opens a search for it. Holding a service (or a right-click) keeps it at the top.
    The logos are from Simple Icons (simpleicons.org, CC0); the names and marks are their owners'. */
 const SHARE_ON = [
   { id: 'spotify', name: 'Spotify', find: true, search: (q) => `https://open.spotify.com/search/${q}`, logo: 'M17.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z', box: '2.6 5.4 18 13.2', w: 24, h: 18 },
@@ -1945,7 +1944,7 @@ const SHARE_ON = [
 ];
 const SHARE_FOUND = new Map(); // song and service → its page, or '' when it surely isn't there
 const shareFav = () => { const f = localStorage.getItem('mh-share-fav'); return SHARE_ON.some((s) => s.id === f) ? f : 'spotify'; };
-const shareText = (t) => `“${t.title}”${t.artist ? ` by ${t.artist}` : ''}${t.album && t.album !== t.title ? `, from ${t.album}` : ''}`;
+const shareText = (t) => `“${t.title}”${t.artist ? ` by ${t.artist}` : ''}`;
 const canLookUp = (t) => !!(t?.title && t?.artist);
 // For a song's menu.
 const shareItem = (t) => (t?.title ? [{ icon: 'share', label: 'Share', run: () => shareSheet(t) }] : []);
@@ -1954,7 +1953,7 @@ const shareItem = (t) => (t?.title ? [{ icon: 'share', label: 'Share', run: () =
 function shareSheet(t, sample = false) {
   if (!canLookUp(t) && !sample) { shareSend(t, []); return; }
   const song = { title: t.title, artist: t.artist, album: t.album || '', duration: t.duration || 0 };
-  const q = encodeURIComponent(`${t.artist} ${t.title}`);
+  const q = encodeURIComponent(`${t.artist} ${t.title}`.replace(/[‘’]/g, "'").replace(/[“”"]/g, '')); // (plain quotes: a shorter link)
   const pic = t.art_url || S.art.get(t.album_id) || '';
   const cover = sample ? null : sharePic(t); // (read now, so sharing opens at once)
   // Each service: page (undefined while it's looked up, '' not there, null couldn't ask).
@@ -1972,7 +1971,7 @@ function shareSheet(t, sample = false) {
   });
   const all = Promise.all(waits);
   const looking = (s) => s.find && page[s.id] === undefined;
-  const link = (s) => ({ name: page[s.id] ? s.name : `${s.name} (search)`, url: page[s.id] || s.search(q) });
+  const link = (s) => ({ name: s.name, url: page[s.id] || s.search(q) });
   const nowhere = () => !page.spotify && page.apple === '' && page.deezer === '';
 
   const m = modal('Share song', '<div class="shr-list"></div>');
@@ -2006,7 +2005,7 @@ function shareSheet(t, sample = false) {
     // All links: the straight ones, with YouTube Music, Spotify and the favourite even as a search.
     const some = SHARE_ON.filter((x) => page[x.id] || ['spotify', 'youtube', shareFav()].includes(x.id));
     const links = id === 'none' || (id === 'all' && nowhere()) ? [] : s ? [link(s)] : some.map(link);
-    const jpeg = await cover;
+    const jpeg = links.length ? '' : await cover;
     if (S.modal?.[1] !== m) return;
     closeModal();
     shareSend(t, links, jpeg);
@@ -2045,10 +2044,12 @@ function shareSheet(t, sample = false) {
 }
 // A song's cover as a JPEG: its own, or its album's from the library folder.
 const sharePic = async (t) => coverJpeg(t.art_url || (t.album_id && (await invoke('album_art', { id: t.album_id, size: 1000 }).catch(() => ''))) || S.art.get(t.album_id) || '');
-// To another app: the song's name, the links, and its cover as a picture.
+// To another app. One service: only its link, which chats show with a cover of their own. All links:
+// the song's name and a line for each. No links: the name, with the cover as a picture.
 async function shareSend(t, links, jpeg) {
-  const text = [shareText(t), ...links.map((l) => `${l.name}: ${l.url}`)].join('\n');
-  if (jpeg === undefined) jpeg = await sharePic(t);
+  const text = links.length === 1 ? links[0].url : [shareText(t), ...links.map((l) => `${l.name}: ${l.url}`)].join('\n');
+  if (links.length) jpeg = '';
+  else if (jpeg === undefined) jpeg = await sharePic(t);
   if (IS_ANDROID && window.PlexHubShare) {
     window.PlexHubShare.share(text, jpeg ? jpeg.split(',')[1] : '');
     return;
@@ -2066,15 +2067,16 @@ async function shareSend(t, links, jpeg) {
       if (e?.name === 'AbortError') return; // closed without sharing
     }
   }
-  if (await copyText(text)) toast(`Copied ${shareText(t)}${links.length ? ` with ${links.length === 1 ? 'its link' : `${links.length} links`}` : ''} to the clipboard.`, 'ok', 4000);
+  if (await copyText(text)) toast(`Copied ${links.length === 1 ? `the ${links[0].name} link for “${t.title}”` : `${shareText(t)}${links.length ? ` with ${links.length} links` : ''}`} to the clipboard.`, 'ok', 4000);
   else toast("Couldn't share or copy the song.", 'error');
 }
-// A cover as a JPEG data URL (at most 1000 pixels across), or '' when it can't be read.
-function coverJpeg(url) {
-  if (!url) return Promise.resolve('');
-  return new Promise((done) => {
+// A cover as a JPEG data URL (at most 1000 pixels across), or '' when it can't be read: asked for
+// anew (a copy the page already shows can't be read), else through the app.
+async function coverJpeg(url) {
+  if (!url) return '';
+  const read = (src) => new Promise((done) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous'; // Plex allows it, so the pixels can be read
+    img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
         const k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
@@ -2086,9 +2088,13 @@ function coverJpeg(url) {
       } catch { done(''); }
     };
     img.onerror = () => done('');
-    setTimeout(() => done(''), 8000);
-    img.src = url;
+    setTimeout(() => done(''), 6000);
+    img.src = src;
   });
+  const got = await read(corsUrl(url));
+  if (got || !/^https?:/i.test(url)) return got;
+  const viaApp = await invoke('cover_sample', { url, size: 1000 }).catch(() => '');
+  return viaApp ? read(viaApp) : '';
 }
 /* The full-screen player's buttons. The Customize page puts each one in the row beside the controls,
    as a tab along the bottom (those with a `tab` name), or hides it (CUSTOM.np). `run` is what a tap

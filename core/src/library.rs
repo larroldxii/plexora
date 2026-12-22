@@ -741,14 +741,17 @@ impl Core {
 
     /// A cover from the web (a Plex server's), as a small data URL the page can read the colours of:
     /// a server that doesn't let the page read its pixels (no CORS for the app's origin) still
-    /// gives them to the app. Only http(s) links, and only pictures.
-    pub fn cover_sample(&self, url: &str) -> Result<String> {
+    /// gives them to the app. `size`: the whole cover instead, at most that big (Share). Only http(s) links, and only pictures.
+    pub fn cover_sample(&self, url: &str, size: Option<u32>) -> Result<String> {
         let u = url.trim();
         if !(u.starts_with("http://") || u.starts_with("https://")) {
             bail!("not a web link");
         }
         let bytes = self.http.get(u).timeout(std::time::Duration::from_secs(15)).send()?.error_for_status()?.bytes()?;
-        let jpg = art::square_jpeg(&bytes, 32, 90)?;
+        let jpg = match size {
+            Some(max) => art::fit_jpeg(&bytes, max.clamp(32, 2000), 90)?,
+            None => art::square_jpeg(&bytes, 32, 90)?,
+        };
         Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg)))
     }
 
