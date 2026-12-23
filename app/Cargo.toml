@@ -1,6 +1,6 @@
 [package]
 name = "music-hub"
-version = "0.4.45"
+version = "0.4.46"
 edition = "2021"
 license = "MIT"
 description = "Music library manager, Plex tools and device sync"
