@@ -12,8 +12,8 @@
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use jni::objects::{JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jint, jlong, JNI_FALSE};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE};
 use jni::{JNIEnv, JavaVM};
 use musichub_core::cast::Cast;
 use musichub_core::player::Player;
@@ -23,6 +23,8 @@ use tauri::{AppHandle, Emitter};
 const BRIDGE: &str = "com.musichub.app.PlaybackBridge";
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
+/// Java's side for work Android starts itself, maybe with the app closed (see [`aside`]).
+static ASIDE: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
 /// The engine, for ducking (`nativeDuck`), which goes straight to it rather than through the UI.
 static PLAYER: OnceLock<Arc<Player>> = OnceLock::new();
 /// Volumes for the player being cast to, from the phone's volume buttons (`nativeCastVolume`).
@@ -75,11 +77,17 @@ fn with_bridge<R>(f: impl FnOnce(&mut JNIEnv, &JClass, &JObject) -> jni::errors:
 /// Runs `f` with a JNI environment, the Kotlin class `class` and the app's Context. The class is
 /// looked up through the app's class loader: threads Rust starts only see Android's own classes.
 fn with_class<R>(class: &str, f: impl FnOnce(&mut JNIEnv, &JClass, &JObject) -> jni::errors::Result<R>) -> Option<R> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+    // Asked by Android with the app closed ([`aside`]), or in the app (Tauri's activity sets it up;
+    // the Application object, a global reference, never freed).
+    let (vm, app) = match ASIDE.get() {
+        Some((vm, app)) => (unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()) }.ok()?, app.as_raw()),
+        None => {
+            let ctx = ndk_context::android_context();
+            (unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?, ctx.context().cast())
+        }
+    };
     let mut env = vm.attach_current_thread_permanently().ok()?;
-    // The Application object (set up by Tauri's activity); a global reference, never freed.
-    let app = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let app = unsafe { JObject::from_raw(app) };
     let result = (|| {
         let loader = env.call_method(&app, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
         let name = env.new_string(class)?;
@@ -156,9 +164,9 @@ fn send(np: &NowPlaying) {
 /// Mirrors the engine into the media notification (like the Windows media controls in lib.rs):
 /// on a new song, a play/pause change, or a jump in position (a seek).
 ///
-/// While a speaker plays instead (casting to a WiiM, say), it mirrors that: this app walks it through
-/// the queue, so it has to stay awake, which the notification's service sees to. (A Plex player
-/// goes on by itself.) The phone isn't the one playing then, so calls and headphones don't pause it.
+/// While another player plays instead, it mirrors that: this app walks a speaker (a WiiM, say)
+/// through the queue, so it has to stay awake, which the notification's service sees to, and with
+/// it the volume buttons work on the player with the screen off. The phone isn't the one playing then, so calls and headphones don't pause it.
 pub fn start_media_controls(player: Arc<Player>, cast: Arc<Cast>) {
     let _ = PLAYER.set(player.clone());
     let (tx, rx) = std::sync::mpsc::channel::<u32>();
@@ -190,7 +198,7 @@ pub fn start_media_controls(player: Arc<Player>, cast: Arc<Cast>) {
                     Ok(())
                 });
             }
-            let speaker = cast.speaker_now();
+            let speaker = cast.now();
             if speaker.is_some() != away {
                 away = speaker.is_some();
                 with_bridge(|env, cls, _| {
@@ -280,4 +288,71 @@ pub extern "system" fn Java_com_musichub_app_PlaybackBridge_nativeCastVolume(_en
     if let Some(app) = APP.get() {
         let _ = app.emit("cast-volume", serde_json::json!({ "volume": v, "show": show != JNI_FALSE }));
     }
+}
+
+// ---------- with the app closed: the wishlist check (WishJob.kt) ----------
+
+/// A core of its own, on the app's settings (`dir`, its data folder). The app may be running or not.
+fn aside(env: &mut JNIEnv, ctx: &JObject, dir: &str, name: &str) -> anyhow::Result<musichub_core::Core> {
+    if ASIDE.get().is_none() {
+        let _ = ASIDE.set((env.get_java_vm()?, env.new_global_ref(ctx)?));
+    }
+    musichub_core::secrets::set_secret_box(Box::new(Keystore));
+    let dir = std::path::Path::new(dir);
+    musichub_core::Core::open_aside(dir, dir.join("cache").join(name))
+}
+
+fn string(env: &mut JNIEnv, s: &JString) -> String {
+    env.get_string(s).map(Into::into).unwrap_or_default()
+}
+
+fn give(env: &mut JNIEnv, s: &str) -> jstring {
+    env.new_string(s).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+fn note(what: &str, e: &anyhow::Error) {
+    musichub_core::log::add("note", &format!("{what}: {e:#}"));
+}
+
+/// The titles of what's new in the library from the wishlist (a JSON list), each told once. "" when
+/// the library couldn't be asked.
+#[no_mangle]
+pub extern "system" fn Java_com_musichub_app_Aside_wishCheck(mut env: JNIEnv, _class: JClass, ctx: JObject, dir: JString) -> jstring {
+    let dir = string(&mut env, &dir);
+    let r = aside(&mut env, &ctx, &dir, "wish").and_then(|c| wish_check(&c, std::path::Path::new(&dir)));
+    match r {
+        Ok(v) => give(&mut env, &serde_json::to_string(&v).unwrap_or_default()),
+        Err(e) => {
+            note("Wishlist check", &e);
+            give(&mut env, "")
+        }
+    }
+}
+
+fn wish_check(core: &musichub_core::Core, dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    let read = |name: &str| std::fs::read(dir.join(name)).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
+    let list = read("wish.json");
+    let items = list.as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<String> = items.iter().map(|i| i["id"].as_str().unwrap_or("").to_string()).collect();
+    let mut state = read("wish-told.json");
+    // (a changed list is looked through whole)
+    let mark = if state["ids"] == serde_json::json!(ids) { state["mark"].as_str().unwrap_or("").to_string() } else { String::new() };
+    let mut told: Vec<String> = state["told"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)).filter(|t| ids.contains(t)).collect();
+    let songs: Vec<musichub_core::share::ShareSong> = items.iter().map(|i| serde_json::from_value(i.clone()).unwrap_or_default()).collect();
+    let Some((mark, have)) = core.wish_news(&songs, &mark).or_else(|e| if core.plex_prefer_best().unwrap_or(false) { core.wish_news(&songs, &mark) } else { Err(e) })? else {
+        return Ok(Vec::new());
+    };
+    let mut news = Vec::new();
+    for ((h, song), id) in have.iter().zip(&songs).zip(&ids) {
+        if (h.song.is_some() || !h.album.is_empty()) && !told.contains(id) {
+            told.push(id.clone());
+            news.push(song.title.clone());
+        }
+    }
+    state = serde_json::json!({ "ids": ids, "mark": mark, "told": told });
+    std::fs::write(dir.join("wish-told.json"), serde_json::to_vec(&state)?)?;
+    Ok(news)
 }

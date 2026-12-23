@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Holding the app's icon. The page opens what `page` names (MainActivity, Go). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="shuffle" android:icon="@drawable/sc_shuffle" android:shortcutShortLabel="@string/sc_shuffle" android:shortcutLongLabel="@string/sc_shuffle_long">
+        <intent android:action="com.musichub.app.GO" android:targetPackage="com.musichub.app" android:targetClass="com.musichub.app.MainActivity">
+            <extra android:name="page" android:value="shuffle" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="search" android:icon="@drawable/sc_search" android:shortcutShortLabel="@string/sc_search">
+        <intent android:action="com.musichub.app.GO" android:targetPackage="com.musichub.app" android:targetClass="com.musichub.app.MainActivity">
+            <extra android:name="page" android:value="search" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="downloads" android:icon="@drawable/sc_downloads" android:shortcutShortLabel="@string/sc_downloads">
+        <intent android:action="com.musichub.app.GO" android:targetPackage="com.musichub.app" android:targetClass="com.musichub.app.MainActivity">
+            <extra android:name="page" android:value="downloads" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="wishlist" android:icon="@drawable/sc_wishlist" android:shortcutShortLabel="@string/sc_wishlist">
+        <intent android:action="com.musichub.app.GO" android:targetPackage="com.musichub.app" android:targetClass="com.musichub.app.MainActivity">
+            <extra android:name="page" android:value="wishlist" />
+        </intent>
+    </shortcut>
+</shortcuts>

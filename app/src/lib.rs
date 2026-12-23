@@ -981,6 +981,18 @@ async fn share_have(state: State<'_, AppState>, items: Vec<mh::share::ShareSong>
     work(&state, move |c| c.share_have(&items)).await
 }
 
+/// Songs and albums by name, for the wishlist.
+#[tauri::command]
+async fn share_search(state: State<'_, AppState>, q: String) -> Res<Vec<mh::share::Found>> {
+    work(&state, move |c| c.share_search(&q)).await
+}
+
+/// The wishlist as the page has it, for Android's check while the app is closed (android.rs).
+#[tauri::command]
+async fn wish_watch(state: State<'_, AppState>, list: serde_json::Value) -> Res<()> {
+    work(&state, move |c| Ok(std::fs::write(c.data_dir.join("wish.json"), serde_json::to_vec(&list)?)?)).await
+}
+
 #[tauri::command]
 async fn spotify_status(state: State<'_, AppState>) -> Res<SpotifyStatus> {
     work(&state, |c| Ok(c.spotify_status())).await
@@ -1335,6 +1347,8 @@ pub fn run() {
             playlist_export_csv,
             share_find,
             share_open,
+            share_search,
+            wish_watch,
             share_have,
             spotify_status,
             spotify_connect,

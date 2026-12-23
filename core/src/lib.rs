@@ -132,6 +132,23 @@ impl Core {
         }
         s.save(&settings_path)?;
         log::set_secrets(s.sign_ins());
+        Core::with(data_dir, s)
+    }
+
+    /// The same settings, for a short job beside the app or without it (Android's wishlist
+    /// check): nothing in the app's own folder is written, what it saves goes to `aside`.
+    pub fn open_aside(data_dir: &std::path::Path, aside: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&aside)?;
+        // The library as it is now, not as the last such job saw it.
+        let _ = std::fs::remove_file(aside.join(plexlib::CACHE_FILE));
+        let s = Settings::load(&data_dir.join("settings.json"));
+        if s.plex.token.is_empty() {
+            anyhow::bail!("Not signed in to Plex");
+        }
+        Core::with(aside, s)
+    }
+
+    fn with(data_dir: PathBuf, s: Settings) -> Result<Self> {
         let lib = library::Library::load(&data_dir.join("library.json"));
         let http = reqwest::blocking::Client::builder()
             .user_agent(format!("Plexora/{}", version()))

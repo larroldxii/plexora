@@ -1,5 +1,6 @@
 package com.musichub.app
 
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
@@ -47,11 +48,15 @@ class MainActivity : TauriActivity() {
     window.decorView.setBackgroundColor(BG)
     if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     // (not again when Android makes the activity anew)
-    if (savedInstanceState == null) takeShared(intent)
+    if (savedInstanceState == null) {
+      takeShared(intent)
+      takePage(intent)
+    }
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    if (takePage(intent)) web?.evaluateJavascript("window.plexHubGo && window.plexHubGo()", null)
     if (takeShared(intent)) web?.evaluateJavascript("window.plexHubShared && window.plexHubShared()", null)
   }
 
@@ -76,12 +81,40 @@ class MainActivity : TauriActivity() {
     return shared.isNotEmpty()
   }
 
+  /** What a shortcut or one of our notifications opens, until the page takes it (Go.taken). */
+  @Volatile private var page = ""
+
+  private fun takePage(i: Intent?): Boolean {
+    if (i?.action != GO || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+    page = i.getStringExtra("page") ?: ""
+    return page.isNotEmpty()
+  }
+
+  fun pageWanted(): String = page.also { page = "" }
+
+  private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { tellNotify() }
+
+  private fun tellNotify() {
+    web?.evaluateJavascript("window.plexHubNotify && window.plexHubNotify('${Notify.state(this)}')", null)
+  }
+
+  /** Ask to show notifications, or (Android won't ask again) open the app's settings for them. */
+  fun askNotifications() {
+    if (Notify.state(this) == "blocked") {
+      startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+      return
+    }
+    getSharedPreferences(LocalNetwork.PREFS, Context.MODE_PRIVATE).edit().putBoolean("asked-notify", true).apply()
+    askNotify.launch(Notify.PERMISSION)
+  }
+
   fun sharedText(): String = shared.also { shared = "" }
 
   override fun onResume() {
     super.onResume()
     // Back from the phone's settings, where local network access may have been switched.
     tellLocalNetwork(always = false)
+    tellNotify()
   }
 
   /** Ask for local network access, or (Android won't ask again) open the app's settings page. */
@@ -111,6 +144,8 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(Share(this), "PlexHubShare")
     webView.addJavascriptInterface(Net(this), "PlexHubNet")
     webView.addJavascriptInterface(Look(this), "PlexHubLook")
+    webView.addJavascriptInterface(Go(this), "PlexHubGo")
+    webView.addJavascriptInterface(Notify(this), "PlexHubNotify")
     // The page keeps its controls clear of the status and navigation bars and a camera cutout
     // itself, from their sizes (SystemBars), and draws its own colours under them. The view is
     // padded only for the keyboard, which covers the bottom bar.
@@ -139,6 +174,9 @@ class MainActivity : TauriActivity() {
   }
 
   companion object {
+    /** Opens the page named by the extra "page" (res/xml/shortcuts.xml, notifications). */
+    const val GO = "com.musichub.app.GO"
+
     /** The app's near-black (--bg in ui/styles.css), shown before the page has drawn. */
     val BG = Color.rgb(0x0b, 0x0b, 0x0c)
   }
@@ -169,6 +207,42 @@ class LocalNetwork(private val activity: MainActivity) {
       Build.VERSION.SDK_INT < 37 -> "na"
       ContextCompat.checkSelfPermission(a, PERMISSION) == PackageManager.PERMISSION_GRANTED -> "granted"
       !a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("asked", false) -> "ask"
+      a.shouldShowRequestPermissionRationale(PERMISSION) -> "ask"
+      else -> "blocked"
+    }
+  }
+}
+
+/** What a shortcut (holding the app's icon) or a notification wants opened, once (window.PlexHubGo). */
+class Go(private val activity: MainActivity) {
+  @JavascriptInterface
+  fun taken(): String = activity.pageWanted()
+}
+
+/**
+ * Notifications, for the Wishlist (window.PlexHubNotify): may they show, and the Wishlist's
+ * check while the app is closed. The page hears back through window.plexHubNotify(state).
+ */
+class Notify(private val activity: MainActivity) {
+  /** "granted", "ask" (can ask) or "blocked" (Android won't ask again, or they were turned off). */
+  @JavascriptInterface
+  fun state(): String = state(activity)
+
+  @JavascriptInterface
+  fun ask() {
+    activity.runOnUiThread { activity.askNotifications() }
+  }
+
+  @JavascriptInterface
+  fun wish(on: Boolean) = WishJob.set(activity.applicationContext, on)
+
+  companion object {
+    const val PERMISSION = "android.permission.POST_NOTIFICATIONS"
+
+    fun state(a: MainActivity): String = when {
+      a.getSystemService(NotificationManager::class.java).areNotificationsEnabled() -> "granted"
+      Build.VERSION.SDK_INT < 33 -> "blocked"
+      !a.getSharedPreferences(LocalNetwork.PREFS, Context.MODE_PRIVATE).getBoolean("asked-notify", false) -> "ask"
       a.shouldShowRequestPermissionRationale(PERMISSION) -> "ask"
       else -> "blocked"
     }

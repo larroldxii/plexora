@@ -18,7 +18,7 @@ use std::time::Instant;
 /// Album ids of the Plex-browsed library start with this.
 pub const PREFIX: &str = "plex:";
 
-const CACHE_FILE: &str = "plex_library.json";
+pub(crate) const CACHE_FILE: &str = "plex_library.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibrarySource {

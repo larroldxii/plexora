@@ -303,6 +303,68 @@ impl Core {
             .collect())
     }
 
+    /// Songs and albums by these words, from a music service's catalogue, to put on the wishlist:
+    /// albums first, each with where the library has it (nowhere, if Plex isn't answering).
+    pub fn share_search(&self, q: &str) -> Result<Vec<Found>> {
+        let q = q.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out = match self.search_deezer(q) {
+            Ok(v) if !v.is_empty() => v,
+            r => match self.search_apple(q) {
+                Ok(v) => v,
+                Err(e) => return r.map_err(|_| e),
+            },
+        };
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|f| !f.title.is_empty() && seen.insert(format!("{}|{}|{}", f.kind, f.title.to_lowercase(), f.artist.to_lowercase())));
+        let asked: Vec<ShareSong> = out
+            .iter()
+            .map(|f| ShareSong { kind: f.kind.clone(), title: f.title.clone(), artist: f.artist.clone(), album: f.album.clone(), duration: f.duration, tracks: f.tracks })
+            .collect();
+        if let Ok(have) = self.share_have(&asked) {
+            for (f, h) in out.iter_mut().zip(have) {
+                f.have = h;
+            }
+        }
+        Ok(out)
+    }
+
+    fn search_deezer(&self, q: &str) -> Result<Vec<Found>> {
+        let rows = |v: Value| v["data"].as_array().cloned().unwrap_or_default();
+        let mut out: Vec<Found> = rows(self.deezer("search/album", &[("q", q), ("limit", "8")])?)
+            .iter()
+            .map(|r| Found::of("album", deezer_album(r), text(&r["cover_medium"])))
+            .collect();
+        out.extend(rows(self.deezer("search/track", &[("q", q), ("limit", "25")])?).iter().map(|r| Found::of("song", deezer_hit(r), text(&r["album"]["cover_medium"]))));
+        Ok(out)
+    }
+
+    fn search_apple(&self, q: &str) -> Result<Vec<Found>> {
+        let cover = |r: &Value| text(&r["artworkUrl100"]).replace("100x100", "300x300");
+        let find = |entity: &str, limit: &str| self.itunes("search", &[("term", q), ("media", "music"), ("entity", entity), ("limit", limit)]);
+        let mut out: Vec<Found> = find("album", "8")?.iter().map(|r| Found::of("album", apple_album(r), cover(r))).collect();
+        out.extend(find("song", "25")?.iter().map(|r| Found::of("song", apple_hit(r), cover(r))));
+        Ok(out)
+    }
+
+    /// What of a wishlist the library has, if anything was added to it since `mark` (the newest song
+    /// then; None: nothing was). With it, the mark for next time.
+    pub fn wish_news(&self, items: &[ShareSong], mark: &str) -> Result<Option<(String, Vec<Have>)>> {
+        let key = self.section_key()?;
+        let v = self.plex_get(
+            &format!("/library/sections/{key}/all"),
+            &[("type", "10".into()), ("sort", "addedAt:desc".into()), ("X-Plex-Container-Start", "0".into()), ("X-Plex-Container-Size", "1".into())],
+        )?;
+        let t = &v["MediaContainer"]["Metadata"][0];
+        let now = format!("{key}/{}/{}/{}", v["MediaContainer"]["totalSize"].as_u64().unwrap_or(0), text(&t["ratingKey"]), t["addedAt"].as_u64().unwrap_or(0));
+        if now == mark {
+            return Ok(None);
+        }
+        Ok(Some((now, self.share_have(items)?)))
+    }
+
     fn link_read(&self, link: &str) -> Result<Linked> {
         let mut url = Url::parse(link).context("That isn't a link")?;
         let service = service_of(&url)?;
@@ -458,6 +520,37 @@ pub struct ListItem {
 impl ListItem {
     fn of(h: Hit, cover: String) -> ListItem {
         ListItem { title: h.title, artist: h.artists.join(", "), album: h.album, duration: h.secs, url: h.url, cover, song: None }
+    }
+}
+
+/// A song or an album a search found.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Found {
+    /// "song" or "album".
+    pub kind: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration: f64,
+    pub tracks: u32,
+    pub cover: String,
+    pub url: String,
+    pub have: Have,
+}
+
+impl Found {
+    fn of(kind: &str, h: Hit, cover: String) -> Found {
+        Found {
+            kind: kind.into(),
+            title: h.title,
+            artist: h.artists.join(", "),
+            album: h.album,
+            duration: h.secs,
+            tracks: h.tracks,
+            url: h.url,
+            cover: if cover.starts_with("https://") { cover } else { String::new() },
+            have: Have::default(),
+        }
     }
 }
 

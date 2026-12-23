@@ -28,3 +28,4 @@
 -keepclassmembers class com.musichub.app.SystemBars {
    @android.webkit.JavascriptInterface <methods>;
 }
+-keep class com.musichub.app.Aside { *; }

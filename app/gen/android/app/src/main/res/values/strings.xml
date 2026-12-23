@@ -4,4 +4,9 @@
     <string name="widget_description">What\'s playing, with play, pause and skip. Works on the home screen and on the lock screen (Good Lock: LockStar).</string>
     <string name="widget_idle">Nothing playing</string>
     <string name="find_shared">Find in Plexora</string>
+    <string name="sc_shuffle">Shuffle</string>
+    <string name="sc_shuffle_long">Shuffle my library</string>
+    <string name="sc_search">Search</string>
+    <string name="sc_downloads">Downloads</string>
+    <string name="sc_wishlist">Wishlist</string>
 </resources>

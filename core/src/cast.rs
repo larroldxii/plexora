@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::player::EmitFn;
-use crate::plex::{s, xml_attr, PlexPlayQueue, PRODUCT};
+use crate::plex::{s, xml_attr, PlexPlayQueue, PlexTrack, PRODUCT};
 use crate::nowplaying::{Report, PAUSED_EVERY, PLAYING_EVERY};
 use crate::speakers::{is_speaker, CastNow, Look, Speaker};
 use crate::{version, Core};
@@ -129,6 +129,16 @@ pub struct Cast {
     /// The player's volume (0 to 100, once it has said), and when it was last set from here: what it
     /// says just after may be from before.
     volume: Mutex<(Option<u32>, Option<Instant>)>,
+    /// What a Plex player last said it's playing, and when (for [`Cast::now`]), with the songs of
+    /// its queue seen so far.
+    heard: Mutex<Heard>,
+}
+
+#[derive(Default)]
+struct Heard {
+    session: u64,
+    at: Option<(Timeline, Instant)>,
+    songs: std::collections::HashMap<String, PlexTrack>,
 }
 
 /// Commands the UI may send to the player.
@@ -220,7 +230,7 @@ impl Core {
 
 impl Cast {
     pub fn new(core: Arc<Core>, emit: EmitFn) -> Arc<Cast> {
-        Arc::new(Cast { core, emit, target: Mutex::new(None), sessions: AtomicU64::new(0), command: AtomicU64::new(0), volume: Mutex::new((None, None)) })
+        Arc::new(Cast { core, emit, target: Mutex::new(None), sessions: AtomicU64::new(0), command: AtomicU64::new(0), volume: Mutex::new((None, None)), heard: Mutex::default() })
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Target>> {
@@ -319,6 +329,7 @@ impl Cast {
     fn begin(self: &Arc<Self>, player: CastPlayer, uri: String, queue: PlexPlayQueue, speaker: Option<Arc<Speaker>>) -> Result<CastSession> {
         let session = self.sessions.fetch_add(1, Ordering::SeqCst) + 1;
         let on_speaker = speaker.is_some();
+        *crate::util::lock(&self.heard) = Heard { session, at: None, songs: queue.tracks.iter().map(|t| (t.key.clone(), t.clone())).collect() };
         *crate::util::lock(&self.volume) = (None, None);
         let before = self.lock().replace(Target { session, player: player.clone(), uri, queue_id: queue.id.clone(), speaker });
         // Moved over from another player: that one stops.
@@ -340,10 +351,45 @@ impl Cast {
         }
     }
 
-    /// What a speaker is playing (None with a Plex player, or nothing cast).
-    pub fn speaker_now(&self) -> Option<CastNow> {
-        let s = self.lock().as_ref().and_then(|t| t.speaker.clone())?;
-        Some(s.now())
+    /// What the player cast to is playing (None: nothing cast).
+    pub fn now(&self) -> Option<CastNow> {
+        let t = self.lock().clone()?;
+        if let Some(s) = t.speaker {
+            return Some(s.now());
+        }
+        let h = crate::util::lock(&self.heard);
+        // (just sent over: it hasn't said yet)
+        let Some((tl, at)) = h.at.as_ref().filter(|_| h.session == t.session) else {
+            return Some(CastNow { title: t.player.name, state: "paused".into(), ..Default::default() });
+        };
+        let song = h.songs.get(&tl.key);
+        let playing = tl.state == "playing";
+        Some(CastNow {
+            title: song.map_or_else(|| t.player.name.clone(), |s| s.title.clone()),
+            artist: song.map(|s| s.artist.clone()).unwrap_or_default(),
+            album: song.map(|s| s.album.clone()).unwrap_or_default(),
+            art_url: song.map(|s| s.art_url.clone()).unwrap_or_default(),
+            state: if playing { "playing" } else { "paused" }.into(),
+            pos: tl.time as f64 / 1000.0 + if playing { at.elapsed().as_secs_f64() } else { 0.0 },
+            dur: tl.duration as f64 / 1000.0,
+        })
+    }
+
+    /// Notes what a Plex player says, looking up a song that wasn't in the queue sent to it.
+    fn hear(&self, session: u64, tl: &Timeline) {
+        let known = {
+            let mut h = crate::util::lock(&self.heard);
+            if h.session != session {
+                return;
+            }
+            h.at = Some((tl.clone(), Instant::now()));
+            tl.key.is_empty() || h.songs.contains_key(&tl.key)
+        };
+        if !known {
+            let song = self.core.plex_tracks(std::slice::from_ref(&tl.key)).ok().and_then(|v| v.into_iter().next());
+            // (kept when it isn't found too, so it isn't asked for each time)
+            crate::util::lock(&self.heard).songs.insert(tl.key.clone(), song.unwrap_or_default());
+        }
     }
 
     /// The volume of the player cast to, 0 to 100 (None: not casting, or it hasn't said).
@@ -518,6 +564,7 @@ impl Cast {
                     let mut v = serde_json::to_value(&tl).unwrap_or_default();
                     v["session"] = json!(session);
                     self.heard_volume(tl.volume);
+                    self.hear(session, &tl);
                     (self.emit)("cast", v);
                     last = tl;
                     // Players that answer at once instead of waiting: not more than once a second.

@@ -341,6 +341,20 @@ const VIEWS = {
   customize: viewCustomize, search: viewSearch, friends: viewFriends, stats: viewStats, recap: viewRecap, eq: viewEq, mix: viewMix, wishlist: viewWish,
 };
 
+// A shortcut (holding the app's icon) or one of Plexora's notifications: the page it's for.
+window.plexHubGo = () => {
+  if (!LINK.ready) return; // (still starting: init asks)
+  const page = window.PlexHubGo?.taken?.() || '';
+  if (!page) return;
+  closeMenu();
+  closeModal();
+  if (NP.open) closeNowPlaying();
+  if (page === 'shuffle') shuffleLibrary();
+  else if (page === 'search') { go('search'); setTimeout(() => $('#tbSearch')?.focus(), 60); }
+  else if (page === 'downloads') go('browse:downloaded');
+  else if (page === 'wishlist') go('wishlist');
+};
+
 async function init() {
   try {
     S.settings = await call('get_settings');
@@ -371,6 +385,8 @@ async function init() {
   // A link shared to Plexora that started it.
   LINK.ready = true;
   window.plexHubShared();
+  window.plexHubGo();
+  wishWatch();
   // Android 17: ask once for the home network (the user can allow it later on the Plex page).
   if (S.settings?.plex?.token && S.settings.plex.connect !== 'remote' && lanState() === 'ask') {
     let shown = false;

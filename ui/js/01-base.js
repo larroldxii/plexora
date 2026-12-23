@@ -607,6 +607,7 @@ const ICONS = {
   sync: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
+  bell: '<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500a2.200 2.200 0 0 0 4 0"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   up: '<path d="m6 15 6-6 6 6"/>',
   play: '<path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/>',
@@ -756,6 +757,7 @@ window.plexHubBack = () => {
   else if (S.drawer) closeDrawer();
   else if (NP.open) { if ($('#npScroll')?.scrollTop > 40) npShowQueue(false); else closeNowPlaying(); }
   else if (S.route === 'wishlist' && WISH.sel) wishSelect(null);
+  else if (S.route === 'wishlist' && WISH.hits) wishFindEnd();
   else if (R.idx > 0) back();
   else return false;
   return true;

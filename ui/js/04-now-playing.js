@@ -2068,7 +2068,8 @@ function shareAlbum(a, songs) {
 }
 // A playlist or a mix has no page on the services: its songs as a list of names, or for a friend on Plex.
 const SHARE_LIST_MAX = 1000; // (more is too much for other apps to take)
-function shareList({ kind, title, pic = '', count = 0, songs, keys }) {
+// `keys`: the songs' Plex keys, for a friend on Plex (none: it isn't offered). `sub`: what's in it.
+function shareList({ kind, title, pic = '', count = 0, sub = '', songs, keys }) {
   const m = modal(`Share ${kind}`, '<div class="shr-list"></div>');
   m.classList.add('cast-panel', 'shr');
   if (popRich()) popPlain(m, pic);
@@ -2077,9 +2078,9 @@ function shareList({ kind, title, pic = '', count = 0, songs, keys }) {
   const row = (id, icon, name, hint, cls = '') => `<button class="cast-row ${cls}" data-share="${id}"><span class="shr-m">${ic(icon)}</span><span class="cast-two"><b>${name}</b><small>${hint}</small></span>${busy && id === 'text' ? '<span class="spinner sm" aria-hidden="true"></span>' : ''}</button>`;
   const draw = () => {
     if (S.modal?.[1] !== m) return;
-    list.innerHTML = `<div class="shr-song">${pic ? `<img src="${esc(pic)}" alt="">` : ''}<span><b>${esc(title)}</b><small>${count ? plural(count, 'song') : ''}</small></span><button class="iconbtn shr-copy" title="Copy the song list" aria-label="Copy the song list">${ic(copied ? 'check' : 'copy')}</button></div>
-      ${row('friend', 'users', 'Friend on Plex', 'A new playlist in their Plex', 'shr-top')}
-      ${row('text', 'share', 'Send the song list', 'Titles and artists, as text')}`;
+    list.innerHTML = `<div class="shr-song">${pic ? `<img src="${esc(pic)}" alt="">` : ''}<span><b>${esc(title)}</b><small>${esc(sub || (count ? plural(count, 'song') : ''))}</small></span><button class="iconbtn shr-copy" title="Copy the song list" aria-label="Copy the song list">${ic(copied ? 'check' : 'copy')}</button></div>
+      ${keys ? row('friend', 'users', 'Friend on Plex', 'A new playlist in their Plex', 'shr-top') : ''}
+      ${row('text', 'share', keys ? 'Send the song list' : 'Send the list', 'Titles and artists, as text', keys ? '' : 'shr-top')}`;
   };
   const text = async () => {
     if (busy) return '';
@@ -2227,7 +2228,7 @@ function linkList(m, list, x, url) {
    now ({ song } or { album }), looked up at start, when the library changes and on the page. */
 const wishId = (w) => [w.kind === 'album' ? 'album' : 'song', w.title, w.artist].map((x) => String(x || '').trim().toLowerCase()).join('|');
 // sel: the ids picked while selecting (null: not selecting). drag: a row is being swiped.
-const WISH = { list: [], busy: false, again: false, sel: null, drag: false, touchAt: 0, quiet: 0 };
+const WISH = { list: [], busy: false, again: false, sel: null, drag: false, touchAt: 0, quiet: 0, q: '', hits: null, seq: 0, asked: false };
 try {
   const p = JSON.parse(localStorage.getItem('mh-wish') || '[]');
   if (Array.isArray(p)) WISH.list = p.filter((w) => w && typeof w.title === 'string' && w.title).map((w) => ({ ...w, id: wishId(w) }));
@@ -2235,6 +2236,48 @@ try {
 const isWish = (w) => { const id = wishId(w); return WISH.list.some((x) => x.id === id); };
 function wishSave() {
   try { localStorage.setItem('mh-wish', JSON.stringify(WISH.list)); } catch { toast('There\'s no room left to keep your Wishlist on this device.', 'warn', 7000); }
+  wishWatch();
+}
+/* Told by a notification when something turns up (Android, with Plexora closed too): WishJob.kt looks
+   every few hours, by the list kept for it here. Off until the bell on the page is tapped. */
+const canWishTell = () => IS_ANDROID && !!window.PlexHubNotify;
+const wishTell = () => { try { return canWishTell() && localStorage.getItem('mh-wish-tell') === '1'; } catch { return false; } };
+const wishTelling = () => wishTell() && window.PlexHubNotify.state() === 'granted';
+function wishWatch() {
+  if (!wishTell()) return;
+  const wait = WISH.list.filter((w) => !w.have).map((w) => ({ id: w.id, kind: w.kind, title: w.title, artist: w.artist || '', album: w.album || '', duration: +w.duration || 0, tracks: +w.tracks || 0 }));
+  invoke('wish_watch', { list: wait }).catch(() => {});
+  window.PlexHubNotify.wish(wait.length > 0);
+}
+function wishTellSet(on) {
+  try { localStorage.setItem('mh-wish-tell', on ? '1' : '0'); } catch { return; }
+  if (!on) window.PlexHubNotify.wish(false);
+  else wishWatch();
+  wishBell();
+}
+function wishBellTap() {
+  if (wishTelling()) { wishTellSet(false); toast('No more notifications about your Wishlist.', 'ok', 4000); return; }
+  wishTellSet(true);
+  if (window.PlexHubNotify.state() === 'granted') wishTold();
+  else { WISH.asked = true; window.PlexHubNotify.ask(); }
+}
+const wishTold = () => toast('You get a notification when something on your Wishlist is in your library. Plexora looks every few hours.', 'ok', 6000);
+// Android's answer, or notifications switched in the phone's settings (MainActivity.kt).
+window.plexHubNotify = (state) => {
+  if (WISH.asked) {
+    WISH.asked = false;
+    if (state === 'granted') wishTold();
+    else { wishTellSet(false); toast('Android isn\'t letting Plexora show notifications. Tap the bell again to open its settings.', 'warn', 7000); }
+  }
+  wishBell();
+};
+function wishBell() {
+  const b = $('#wfBell');
+  if (!b) return;
+  const on = wishTelling();
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', on);
+  b.title = on ? 'Notifications are on' : 'Tell me when something turns up';
 }
 function wishAdd(items, quiet = false) {
   const fresh = [];
@@ -2287,10 +2330,92 @@ async function wishCheck() {
 function viewWish() {
   WISH.sel = null;
   WISH.drag = false;
-  view().innerHTML = '<div id="wish"></div>';
+  WISH.q = '';
+  WISH.hits = null;
+  WISH.seq++;
+  view().innerHTML = `<div class="wish-find" id="wishFind"><label class="wf-box">${ic('search')}<input type="search" id="wfQ" placeholder="Find music to save" aria-label="Find music to save" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
+      ${canWishTell() ? `<button class="iconbtn wf-bell" id="wfBell" aria-label="Notifications">${ic('bell')}</button>` : ''}</div>
+    <div id="wishHits" aria-live="polite"></div><div id="wish"></div>`;
+  let wait = 0;
+  const q = $('#wfQ');
+  q.oninput = () => { clearTimeout(wait); WISH.q = q.value.trim(); if (!WISH.q) wishFind(); else wait = setTimeout(wishFind, 450); };
+  q.onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(wait); q.blur(); wishFind(); } };
+  if ($('#wfBell')) $('#wfBell').onclick = wishBellTap;
+  wishBell();
   wishSwipe($('#wish'));
   wishDraw();
   wishCheck();
+}
+// Looks up what's typed in a music service's catalogue (share_search in core/src/share.rs), to save.
+async function wishFind() {
+  const q = WISH.q;
+  const my = ++WISH.seq;
+  if (/^https?:\/\//.test(q)) { wishFindEnd(); linkSheet(q); return; } // a link pasted there
+  WISH.hits = q ? { q, busy: true, list: WISH.hits?.list || [] } : null;
+  wishHits();
+  if (!q) return;
+  let next;
+  try { next = { q, list: await invoke('share_search', { q }) || [] }; } catch (e) { next = { q, list: [], error: String(e).replace(/^Error: /, '') }; }
+  if (my !== WISH.seq || S.route !== 'wishlist') return;
+  WISH.hits = next;
+  wishHits();
+}
+// Back to the list.
+function wishFindEnd() {
+  WISH.seq++;
+  WISH.q = '';
+  WISH.hits = null;
+  if ($('#wfQ')) $('#wfQ').value = '';
+  wishHits();
+}
+function wishHits() {
+  const box = $('#wishHits');
+  if (!box) return;
+  const h = WISH.hits;
+  $('#wish').hidden = !!h;
+  if (!h) { box.innerHTML = ''; wishDraw(); return; }
+  if (!h.list.length) {
+    box.innerHTML = h.busy ? '<p class="muted wf-note"><span class="spinner sm"></span>Looking…</p>'
+      : `<p class="muted wf-note">${h.error ? `Couldn't look that up. ${esc(h.error)}` : `Nothing found for "${esc(h.q)}".`}</p>`;
+    return;
+  }
+  const row = (f, i) => {
+    const have = f.have?.album || f.have?.song;
+    const on = !have && isWish(f);
+    const sub = [f.kind === 'song' ? f.album : f.tracks ? plural(f.tracks, 'song') : '', f.duration ? fmtDur(f.duration) : ''].filter(Boolean).join(' · ');
+    return `<div class="sr-song" data-h="${i}" tabindex="0" role="button" aria-label="${esc(`${f.title}, ${f.artist}. ${have ? 'In your library' : on ? 'On your Wishlist' : 'Save'}`)}"><div class="cover">${f.cover ? `<img src="${esc(f.cover)}" alt="" loading="lazy">` : `<span class="ph">${ic('tracks')}</span>`}</div>
+      <div class="sr-t"><b class="ellipsis">${esc(f.title)}</b><small class="ellipsis">${esc([f.artist, sub].filter(Boolean).join(' · '))}</small></div>
+      ${have ? '<span class="wf-have">In your library</span>' : `<span class="wf-save ${on ? 'on' : ''}">${ic(on ? 'check' : 'plus')}</span>`}</div>`;
+  };
+  const part = (kind, name) => { const l = h.list.map((f, i) => [f, i]).filter(([f]) => f.kind === kind); return l.length ? `<div class="wish-h"><h2>${name}</h2></div><div class="sr-songs">${l.map(([f, i]) => row(f, i)).join('')}</div>` : ''; };
+  box.innerHTML = part('album', 'Albums') + part('song', 'Songs');
+  box.classList.toggle('busy', !!h.busy);
+  $$('.cover img', box).forEach((i) => { i.onerror = () => { i.outerHTML = `<span class="ph">${ic('tracks')}</span>`; }; });
+  box.onclick = (e) => {
+    const f = h.list[+e.target.closest('[data-h]')?.dataset.h];
+    if (!f) return;
+    if (f.have?.album) { openAlbum(f.have.album); return; }
+    if (f.have?.song) { openAlbum(f.have.song.album_id); return; }
+    if (isWish(f)) wishDrop([wishId(f)]);
+    else wishAdd([{ kind: f.kind, title: f.title, artist: f.artist, album: f.album, duration: f.duration, tracks: f.tracks, cover: f.cover, url: f.url }], true);
+    const y = $('#main').scrollTop;
+    wishTop();
+    wishHits();
+    $('#main').scrollTop = y;
+    $(`[data-h="${h.list.indexOf(f)}"]`, box)?.focus({ preventScroll: true });
+  };
+  box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('.sr-song')) { e.preventDefault(); e.stopPropagation(); e.target.click(); } };
+}
+// The list as text: what isn't in the library yet (or all of it, when it all is).
+function wishShare() {
+  const wait = WISH.list.filter((w) => !w.have);
+  const list = wait.length ? wait : WISH.list;
+  const albums = list.filter((w) => w.kind === 'album').length;
+  shareList({
+    kind: 'Wishlist', title: 'My Wishlist', pic: list.find((w) => w.cover)?.cover || '',
+    sub: [albums && plural(albums, 'album'), list.length - albums && plural(list.length - albums, 'song')].filter(Boolean).join(', '),
+    songs: () => list.map((w) => ({ title: w.title, artist: `${w.artist || ''}${w.kind === 'album' ? ' (album)' : ''}`.trim() })),
+  });
 }
 // The top bar: Select and Clear all, or what's picked and what to do with it.
 function wishTop() {
@@ -2298,10 +2423,12 @@ function wishTop() {
   const all = n === WISH.list.length;
   const actions = !WISH.list.length ? ''
     : WISH.sel ? `<button class="btn ws-b" id="wsAll">${all ? 'None' : 'All'}</button><button class="btn primary" id="wsDrop" ${n ? '' : 'disabled'}>Remove${n ? ` ${n}` : ''}</button><button class="iconbtn" id="wsEnd" title="Stop selecting" aria-label="Stop selecting">${ic('x')}</button>`
-      : '<button class="btn ws-b" id="wsSel">Select</button><button class="btn ws-b" id="wsClear">Clear all</button>';
+      : `<button class="iconbtn" id="wsShare" title="Share your Wishlist" aria-label="Share your Wishlist">${ic('share')}</button><button class="btn ws-b" id="wsSel">Select</button><button class="btn ws-b" id="wsClear">Clear all</button>`;
   topbar({ icon: 'bookmark', title: WISH.sel ? `${n} selected` : 'Wishlist', actions }).classList.add('tb-big'); // (its name shows with the bottom bar too)
   const on = (id, f) => { const b = $(`#${id}`); if (b) b.onclick = f; };
-  on('wsSel', () => wishSelect([]));
+  if ($('#wishFind')) $('#wishFind').hidden = !!WISH.sel;
+  on('wsShare', wishShare);
+  on('wsSel', () => { if (WISH.hits) wishFindEnd(); wishSelect([]); });
   on('wsEnd', () => wishSelect(null));
   on('wsAll', () => wishSelect(all ? [] : WISH.list.map((w) => w.id)));
   on('wsDrop', () => { const ids = [...WISH.sel]; WISH.sel = null; wishDrop(ids, true); wishDraw(); });
@@ -2393,7 +2520,7 @@ function wishDraw() {
   if (WISH.sel) WISH.sel = new Set([...WISH.sel].filter((id) => WISH.list.some((w) => w.id === id)));
   wishTop();
   if (!WISH.list.length) {
-    box.innerHTML = `<div class="empty"><div class="art">${ic('bookmark')}</div><h2>Nothing on your Wishlist</h2><p>${IS_ANDROID ? 'Share a song, album or playlist from a music app to Plexora. If it isn\'t in your library, choose Save for later and it\'s kept here.' : 'Music saved for later from a friend\'s link is kept here.'}</p></div>`;
+    box.innerHTML = `<div class="empty"><div class="art">${ic('bookmark')}</div><h2>Nothing on your Wishlist</h2><p>Look up a song or an album above and save it. ${IS_ANDROID ? 'You can also share a song, album or playlist from a music app to Plexora. If it isn\'t in your library, choose Save for later and it\'s kept here.' : 'Music saved for later from a friend\'s link is kept here.'}</p></div>`;
     return;
   }
   const have = WISH.list.filter((w) => w.have);
