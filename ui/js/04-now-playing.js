@@ -1010,12 +1010,45 @@ async function npAddToPlaylist(anchor, t = curTrack()) {
       label: p.title,
       ...(popRich() && p.count ? { hint: plural(p.count, 'song') } : {}),
       run: async () => {
-        try { await call('plex_playlist_add', { key: p.key, trackKey: t.key }); } catch { return; }
-        toast(`Added "${t.title}" to ${p.title}.`, 'ok');
-        loadPlaylists().then(renderNav).catch(() => {});
+        // (when that can't be found out, it's just added)
+        if (await invoke('plex_playlist_has', { key: p.key, trackKey: t.key }).catch(() => false)) npAlreadyIn(p, t);
+        else npAddTo(p, t);
       },
     })),
   ]);
+}
+async function npAddTo(p, t) {
+  try { await call('plex_playlist_add', { key: p.key, trackKey: t.key }); } catch { return; }
+  toast(`Added "${t.title}" to ${p.title}.`, 'ok');
+  loadPlaylists().then(renderNav).catch(() => {});
+}
+// The song is in that playlist already: it's only added a second time when that's what's wanted. In a
+// layout and look of its own (Customize › Pop-ups); `again` is what Add it again does.
+function npAlreadyIn(p, t, again = () => npAddTo(p, t)) {
+  const lay = CUSTOM.popDup;
+  const pic = t.art_url || '';
+  const cover = `<span class="dup-pic">${pic ? `<img src="${esc(pic)}" alt="">` : ic('tracks')}</span>`;
+  const song = esc([t.title, t.artist].filter(Boolean).join(' · '));
+  const look = (el) => { el.classList.add('pop', `pop-${CUSTOM.popDupLook}`, 'dup', `dup-${lay}`); popTint(el, pic, CUSTOM.popDupLook); };
+  $('.dup-note')?.remove();
+  if (lay === 'note') {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'status');
+    el.innerHTML = `${cover}<div class="dup-txt"><b>Already in ${esc(p.title)}</b><small class="ellipsis">${esc(t.title)}</small></div><button class="btn dup-again">Add again</button>`;
+    look(el);
+    document.body.append(el);
+    setTimeout(() => el.remove(), 7000);
+    el.onclick = (e) => { el.remove(); if (e.target.closest('.dup-again')) again(); };
+    return;
+  }
+  const body = lay === 'plain' ? `<b>Already in this playlist</b><p>"${esc(t.title)}" is already in ${esc(p.title)}.</p>`
+    : `${lay === 'sheet' ? '<i class="dup-grip"></i>' : ''}<div class="dup-song">${cover}<div class="dup-txt"><b>${lay === 'sheet' ? 'This song is already' : 'Already'} in ${esc(p.title)}</b><small>${song}</small></div></div>`;
+  const m = modal('Already in this playlist', body, '<button class="btn dup-again">Add it again</button><button class="btn primary" data-close>Don\'t add</button>');
+  m.setAttribute('aria-label', 'Already in this playlist');
+  look(m);
+  S.modal[0].classList.add('dup-behind');
+  if (lay === 'sheet') popDrag(m, $('.modal-body', m));
+  $('.dup-again', m).onclick = () => { closeModal(); again(); };
 }
 function npNewPlaylist(t) {
   const m = modal('New playlist', `<p class="muted" style="margin-top:0">A new Plex playlist starting with "${esc(t.title)}".</p><input type="text" id="npNewPl" placeholder="Playlist name" style="width:100%">`,
@@ -1762,8 +1795,8 @@ function popGroups(el) {
   return second < 0 ? [btns(kids), [], null] : [btns(kids.slice(0, second)), btns(kids.slice(second)), kids[second]];
 }
 // The cover's colour, for the look that takes it.
-function popTint(el, pic) {
-  if (CUSTOM.popLook !== 'color' || !pic) return;
+function popTint(el, pic, look = CUSTOM.popLook) {
+  if (look !== 'color' || !pic) return;
   const tint = (c) => {
     if (!c || c.failed) return;
     const [h, s] = c.auto[1] < 25 && c.more[0] ? c.more[0] : c.auto;

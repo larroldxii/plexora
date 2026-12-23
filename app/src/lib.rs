@@ -769,6 +769,11 @@ async fn plex_playlist_restore(state: State<'_, AppState>, key: String, track_ke
 }
 
 #[tauri::command]
+async fn plex_playlist_has(state: State<'_, AppState>, key: String, track_key: String) -> Res<bool> {
+    work(&state, move |c| c.plex_playlist_has(&key, &track_key)).await
+}
+
+#[tauri::command]
 async fn plex_playlist_add(state: State<'_, AppState>, key: String, track_key: String) -> Res<()> {
     work(&state, move |c| c.plex_playlist_add(&key, &track_key)).await
 }
@@ -1352,6 +1357,7 @@ pub fn run() {
             plex_playlist_remove,
             plex_playlist_move,
             plex_playlist_restore,
+            plex_playlist_has,
             plex_playlist_add,
             plex_playlist_new,
             plex_smart_count,

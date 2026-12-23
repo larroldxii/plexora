@@ -1005,6 +1005,11 @@ impl Core {
         Ok(format!("server://{mid}/com.plexapp.plugins.library/library/metadata/{track_key}"))
     }
 
+    /// Whether a song is in a playlist already.
+    pub fn plex_playlist_has(&self, key: &str, track_key: &str) -> Result<bool> {
+        Ok(self.plex_paged(&format!("/playlists/{key}/items"), &[])?.iter().any(|t| s(&t["ratingKey"]) == track_key))
+    }
+
     /// Add a song to the end of a playlist.
     pub fn plex_playlist_add(&self, key: &str, track_key: &str) -> Result<()> {
         let uri = self.track_uri(track_key)?;
@@ -1886,6 +1891,19 @@ mod tests {
         assert_eq!(loudness_of(&only(serde_json::json!({ "streamType": 2, "gain": -3.0 }))).unwrap().gain, Some(-3.0));
         assert!(loudness_of(&only(serde_json::json!({ "streamType": 2, "startRamp": "-50 0;", "endRamp": "-50 0;" }))).is_some());
         assert!(loudness_of(&only(serde_json::json!({ "streamType": 2, "codec": "flac" }))).is_none());
+    }
+
+    #[test]
+    fn knows_a_song_is_in_a_playlist() {
+        let (bx, _) = crate::testkit::plex("pl-has", |a| {
+            (a.path == "/playlists/9/items").then(|| {
+                serde_json::json!({ "MediaContainer": { "totalSize": 2, "Metadata": [{ "ratingKey": "31", "playlistItemID": 1 }, { "ratingKey": "412", "playlistItemID": 41 }] } }).to_string()
+            })
+        });
+        let core = bx.core();
+        assert!(core.plex_playlist_has("9", "412").unwrap());
+        assert!(!core.plex_playlist_has("9", "41").unwrap());
+        assert!(core.plex_playlist_has("8", "412").is_err());
     }
 
     #[test]
