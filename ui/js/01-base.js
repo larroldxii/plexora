@@ -742,6 +742,7 @@ document.addEventListener('keydown', (e) => {
   else if (S.modal) closeModal();
   else if (S.drawer) closeDrawer();
   else if (NP.open) { if ($('#npScroll')?.scrollTop > 40) npShowQueue(false); else closeNowPlaying(); }
+  else if ($('.ps-top [data-ps=end]')) $('.ps-top [data-ps=end]').click();
   else if (DK.on) dkClose();
 });
 window.addEventListener('blur', closeMenu);
@@ -831,6 +832,7 @@ window.plexHubBack = () => {
   else if (document.body.classList.contains('nav-open')) toggleNav(false);
   else if (S.drawer) closeDrawer();
   else if (NP.open) { if ($('#npScroll')?.scrollTop > 40) npShowQueue(false); else closeNowPlaying(); }
+  else if ($('.ps-top [data-ps=end]')) $('.ps-top [data-ps=end]').click();
   else if (S.route === 'wishlist' && WISH.sel) wishSelect(null);
   else if (S.route === 'wishlist' && WISH.hits) wishFindEnd();
   else if (R.idx > 0) back();

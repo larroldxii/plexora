@@ -764,6 +764,21 @@ async fn plex_playlist_move(state: State<'_, AppState>, key: String, item_id: St
 }
 
 #[tauri::command]
+async fn plex_playlist_add_many(state: State<'_, AppState>, key: String, keys: Vec<String>) -> Res<usize> {
+    work(&state, move |c| c.plex_playlist_add_many(&key, &keys)).await
+}
+
+#[tauri::command]
+async fn plex_playlist_remove_many(state: State<'_, AppState>, key: String, item_ids: Vec<String>) -> Res<Vec<String>> {
+    work(&state, move |c| c.plex_playlist_remove_many(&key, &item_ids)).await
+}
+
+#[tauri::command]
+async fn plex_playlist_put_back(state: State<'_, AppState>, key: String, songs: Vec<mh::plex::PlaylistEntry>) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_put_back(&key, &songs)).await
+}
+
+#[tauri::command]
 async fn plex_playlist_restore(state: State<'_, AppState>, key: String, track_key: String, after: Option<String>) -> Res<String> {
     work(&state, move |c| c.plex_playlist_restore(&key, &track_key, after.as_deref())).await
 }
@@ -1358,6 +1373,9 @@ pub fn run() {
             plex_playlist_move,
             plex_playlist_restore,
             plex_playlist_has,
+            plex_playlist_add_many,
+            plex_playlist_remove_many,
+            plex_playlist_put_back,
             plex_playlist_add,
             plex_playlist_new,
             plex_smart_count,

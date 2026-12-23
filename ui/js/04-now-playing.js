@@ -995,14 +995,15 @@ async function npLoadRelated(t) {
 }
 // "Add to playlist" at the bottom of the player (and an album page's songs): the Plex playlists to
 // add the song (the current one) to.
-async function npAddToPlaylist(anchor, t = curTrack()) {
-  if (!t) return;
+// `t` can be a list of songs too; `done` is told once they're in.
+async function npAddToPlaylist(anchor, t = curTrack(), done = null) {
+  if (!t || (Array.isArray(t) && !t.length)) return;
   if (!S.plexPlaylists) await loadPlaylists();
   const lists = (S.plexPlaylists || []).filter((p) => !p.smart);
   const r = anchor.getBoundingClientRect();
   POP.kind = 'pl';
   contextMenu(r.left, r.bottom + 6, [ // below the button (or as high as fits, for a tab at the bottom)
-    { icon: 'plus', label: 'New playlist…', run: () => npNewPlaylist(t) },
+    { icon: 'plus', label: 'New playlist…', run: () => npNewPlaylist(t, done) },
     ...(lists.length ? ['-'] : []),
     ...lists.map((p) => ({
       icon: 'playlist',
@@ -1010,6 +1011,16 @@ async function npAddToPlaylist(anchor, t = curTrack()) {
       label: p.title,
       ...(popRich() && p.count ? { hint: plural(p.count, 'song') } : {}),
       run: async () => {
+        if (Array.isArray(t)) {
+          let n;
+          try { n = await call('plex_playlist_add_many', { key: p.key, keys: t.map((x) => x.key) }); } catch { return; }
+          const had = t.length - n;
+          if (!n) toast(t.length === 1 ? `"${t[0].title}" is already in ${p.title}.` : `All ${t.length.toLocaleString()} songs are already in ${p.title}.`);
+          else toast(`Added ${plural(n, 'song')} to ${p.title}.${had ? ` ${had.toLocaleString()} ${had === 1 ? 'was' : 'were'} already in it.` : ''}`, 'ok');
+          if (n) loadPlaylists().then(renderNav).catch(() => {});
+          done?.();
+          return;
+        }
         // (when that can't be found out, it's just added)
         if (await invoke('plex_playlist_has', { key: p.key, trackKey: t.key }).catch(() => false)) { npAlreadyIn(p, t); return; }
         try { await call('plex_playlist_add', { key: p.key, trackKey: t.key }); } catch { return; }
@@ -1050,17 +1061,22 @@ function npAlreadyIn(p, t) {
   m.onclick = shut;
   setTimeout(shut, DUP_MS);
 }
-function npNewPlaylist(t) {
-  const m = modal('New playlist', `<p class="muted" style="margin-top:0">A new Plex playlist starting with "${esc(t.title)}".</p><input type="text" id="npNewPl" placeholder="Playlist name" style="width:100%">`,
+function npNewPlaylist(t, done = null) {
+  const list = Array.isArray(t) ? t : null;
+  const m = modal(list ? 'Save as a playlist' : 'New playlist', `<p class="muted" style="margin-top:0">A new Plex playlist ${list ? `with ${list.length === 1 ? `"${esc(list[0].title)}"` : `these ${plural(list.length, 'song')}`}` : `starting with "${esc(t.title)}"`}.</p><input type="text" id="npNewPl" placeholder="Playlist name" style="width:100%">`,
     '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="npNewGo">Create playlist</button>');
   const input = $('#npNewPl', m);
   input.focus();
   const create = async () => {
     const title = input.value.trim();
     if (!title) { input.focus(); return; }
-    try { await call('plex_playlist_new', { title, trackKey: t.key }); } catch { return; }
-    closeModal();
-    toast(`Made the playlist "${title}" with "${t.title}" in it.`, 'ok');
+    const b = $('#npNewGo', m);
+    if (b.disabled) return;
+    b.disabled = true;
+    try { await (list ? call('plex_playlist_from', { title, keys: list.map((x) => x.key) }) : call('plex_playlist_new', { title, trackKey: t.key })); } catch { b.disabled = false; return; }
+    if (S.modal?.[1] === m) closeModal();
+    toast(`Made the playlist "${title}" with ${list ? plural(list.length, 'song') : `"${t.title}"`} in it.`, 'ok');
+    done?.();
     loadPlaylists().then(renderNav).catch(() => {});
   };
   $('#npNewGo', m).onclick = create;
@@ -1227,9 +1243,25 @@ function npRowClick(e, redraw) {
     toast('History cleared.', 'ok', 8000, { label: 'Undo', run: () => { Object.assign(HIST, before); histSave(); redraw(); } });
     return;
   }
+  if (e.target.closest('[data-qsave]')) { npNewPlaylist(npQueueSongs()); return; }
   const row = e.target.closest('[data-qi]');
   if (row && +row.dataset.qi !== P.idx) pickTrack(+row.dataset.qi);
 }
+// Play order after the current track: with shuffle on, the shuffle order. (Casting, the other
+// player shuffles, so then it's just the rest of the queue.) `wrap`: repeating, then from the start.
+function npUpNext() {
+  const next = [];
+  const wrap = [];
+  if (P.shuffle && !CAST.on && P.queue.length > 1) next.push(...shuffleUpcoming());
+  else if (P.shuffle) P.queue.forEach((_, i) => { if (i !== P.idx) next.push(i); });
+  else {
+    for (let i = P.idx + 1; i < P.queue.length; i++) next.push(i);
+    if (P.repeat === 'all') for (let i = 0; i < P.idx; i++) wrap.push(i);
+  }
+  return { next, wrap };
+}
+// The song playing and all that's to come, to save as a playlist (the ones Plex has).
+const npQueueSongs = () => { const u = npUpNext(); return [P.idx, ...u.next, ...u.wrap].map((i) => P.queue[i]).filter((t) => /^\d+$/.test(t?.key || '')); };
 // The queue below the full-screen player: the current track, then what plays after it. Each song:
 // its title, then the artist with its rating, and its length. Swiped sideways it comes out of the
 // queue; pressed and held it can be moved (npQueueGestures).
@@ -1243,17 +1275,8 @@ function npQueueHtml(beside = false) {
       ${npSongText(q)}
       <span class="qd">${fmtDur(q.duration)}</span></div>`;
   };
-  // Play order after the current track: with shuffle on, the shuffle order. (Casting, the other
-  // player shuffles, so then it's just the rest of the queue.)
-  const next = [];
-  const wrap = [];
+  const { next, wrap } = npUpNext();
   const ours = P.shuffle && !CAST.on && P.queue.length > 1;
-  if (ours) next.push(...shuffleUpcoming());
-  else if (P.shuffle) P.queue.forEach((_, i) => { if (i !== P.idx) next.push(i); });
-  else {
-    for (let i = P.idx + 1; i < P.queue.length; i++) next.push(i);
-    if (P.repeat === 'all') for (let i = 0; i < P.idx; i++) wrap.push(i);
-  }
   const total = next.length + wrap.length;
   const secs = [...next, ...wrap].reduce((n, i) => n + (P.queue[i].duration || 0), 0);
   const LIMIT = 300; // long playlists: enough to see what's coming without building thousands of rows
@@ -1266,6 +1289,7 @@ function npQueueHtml(beside = false) {
   try { hint = total > 0 && !localStorage.getItem('mh-qhint'); } catch { /* no hint */ }
   return `
       <p class="np-qnote">${total ? `${plural(total, 'track')} after this one • ${fmtLong(secs)}` : 'Nothing queued after this track'}</p>
+      ${total ? `<button class="np-qsave" data-qsave>${ic('playlistAdd')}Save as a playlist</button>` : ''}
       ${hint ? `<p class="np-qnote">${CAST.on ? 'Swipe a song sideways to take it out.' : beside ? 'Drag a song sideways to take it out, or hold it and drag up or down to move it.' : 'Swipe a song sideways to take it out, or press and hold one to move it.'}</p>` : ''}
       ${beside ? '' : `<div class="np-qlabel">Now playing</div>${row(P.idx)}`}
       ${note ? `<p class="np-qnote">${note}</p>` : ''}

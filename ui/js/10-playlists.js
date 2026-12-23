@@ -94,6 +94,21 @@ function plPlaceBtns() {
 }
 NARROW_MQ.addEventListener('change', plPlaceBtns);
 
+// How each playlist's songs are listed, while the app is open: only here, Plex keeps its own order.
+const PL_SORT = new Map();
+const PL_SORTS = [['', 'My order', 'playlist'], ['title', 'Title', 'tracks'], ['artist', 'Artist', 'artist'], ['album', 'Album', 'album'], ['new', 'Newest added', 'plus']];
+const plSortFn = (by) => {
+  const name = (x) => String(x || '').replace(/^(the|an|a) /i, '');
+  const album = (a, b) => trCmp(a.album, b.album) || (a.disc || 0) - (b.disc || 0) || (a.track || 0) - (b.track || 0);
+  return {
+    title: (a, b) => trCmp(a.title, b.title),
+    artist: (a, b) => trCmp(name(a.artist), name(b.artist)) || album(a, b),
+    album,
+    new: (a, b) => (+b.item_id || 0) - (+a.item_id || 0), // (Plex numbers a playlist's entries as they're added)
+  }[by];
+};
+const plPlain = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
 async function viewPlaylist(key) {
   const kept = offlineOf(key);
   const p = (S.plexPlaylists || []).find((x) => x.key === key)
@@ -121,6 +136,10 @@ async function viewPlaylist(key) {
       <button class="pl-gbtn" id="plMore" title="More" aria-label="More" aria-haspopup="menu">${ic('moreV')}</button>
     </div>
     <div class="pl-notes" id="plNotes"></div>
+    <div class="pl-tools" id="plTools" hidden>
+      <label class="pl-find">${ic('search')}<input type="search" id="plFind" placeholder="Find in this playlist" aria-label="Find in this playlist" autocomplete="off" enterkeyhint="search"></label>
+      <button class="pl-sort" id="plSort" aria-haspopup="menu"></button>
+    </div>
     <div class="ar-songs pl-songs" id="plSongs">${'<div class="ar-song pl-song wait"><span class="ar-sart"></span><span class="ar-st"><b></b><small></small></span></div>'.repeat(Math.max(1, Math.min(p.count || 6, 12)))}</div>
   </div>`;
   plPlaceBtns();
@@ -173,6 +192,8 @@ async function viewPlaylist(key) {
     ...(tracks?.length ? [
       { icon: 'next', label: 'Play next', run: () => enqueue(tracks.map((t) => ({ ...t })), true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue(tracks.map((t) => ({ ...t }))) },
+      { icon: 'check', label: 'Select songs', run: () => pick([]) },
+      ...(!p.smart && !offline ? [{ icon: 'cleanup', label: 'Find duplicates…', run: () => findDups() }] : []),
       '-',
     ] : []),
     pinItem({ t: 'playlist', id: key, name: p.title }),
@@ -202,11 +223,23 @@ async function viewPlaylist(key) {
   if (!stillHere()) return;
   const play = $('#plPlay');
   const shuf = $('#plShuf');
-  play.onclick = () => playTracks(tracks, 0, false, { from: `pl:${key}` });
+  play.onclick = () => playTracks(sorted(), 0, false, { from: `pl:${key}` });
   shuf.onclick = () => playTracks(tracks, 0, true, { from: `pl:${key}` });
   // Songs can be reordered and removed, except in smart playlists (Plex fills those from rules).
   // Each change shows at once and is sent to Plex in order; if Plex refuses, it's put back.
   const editable = !p.smart && !offline;
+  // The songs as they're listed: sorted, and only the ones looked for. Playing one goes on through
+  // the whole playlist from there, in the order listed.
+  let find = '';
+  let sel = null; // the songs picked, while picking
+  const sortBy = () => PL_SORT.get(key) || '';
+  const plain = () => !sortBy() && !find.trim(); // (only then can they be moved)
+  const sorted = () => (sortBy() ? [...tracks].sort(plSortFn(sortBy())) : tracks);
+  const shown = () => {
+    const words = plPlain(find).split(/\s+/).filter(Boolean);
+    return words.length ? sorted().filter((t) => { const s = plPlain(`${t.title} ${t.artist} ${t.album}`); return words.every((w) => s.includes(w)); }) : sorted();
+  };
+  const playFrom = (t) => { const l = sorted(); playTracks(l, l.indexOf(t), false); };
   let chain = Promise.resolve();
   const send = (fn) => (chain = chain.then(fn, fn));
   const refreshMeta = () => loadPlaylists().then(renderNav).catch(() => {});
@@ -223,21 +256,118 @@ async function viewPlaylist(key) {
     $('#plMeta').innerHTML = metaOf(tracks.length, tracks.reduce((n, t) => n + (t.duration || 0), 0));
     $('#plKind').textContent = offline ? 'Downloaded playlist' : p.smart ? 'Smart playlist' : 'Playlist';
     play.disabled = shuf.disabled = !tracks.length;
+    $('#plTools').hidden = tracks.length < 2;
+    $('#plSort').innerHTML = `${ic('down')}<span>${PL_SORTS.find(([v]) => v === sortBy())[1]}</span>`;
     const missing = local ? tracks.filter((t) => !t.in_library).length : 0;
     const hint = offline ? 'Offline: the downloaded songs, played from this device.'
-      : p.smart ? 'Plex picks a smart playlist\'s songs, so they can\'t be moved or removed here.' : !editable || tracks.length < 2 ? '' : drag ? 'Drag songs to reorder them.' : 'Hold a song, then drag it up or down to move it.';
+      : p.smart ? 'Plex picks a smart playlist\'s songs, so they can\'t be moved or removed here.' : !editable || tracks.length < 2 || !plain() || sel ? '' : drag ? 'Drag songs to reorder them.' : 'Hold a song, then drag it up or down to move it.';
     $('#plNotes').innerHTML = `${hint ? `<p class="pl-hint">${hint}</p>` : ''}${missing ? `<div class="note">${missing === 1 ? "1 song isn't in your scanned library, so it won't sync to devices (it still plays)" : `${missing.toLocaleString()} songs aren't in your scanned library, so they won't sync to devices (they still play)`}. Rescan the library, or check the path mapping on the Plex page.</div>` : ''}`;
-    box.innerHTML = tracks.slice(0, 3000).map((t, i) => {
+    box.classList.toggle('picking', !!sel);
+    const at = new Map(tracks.map((t, i) => [t, i]));
+    box.innerHTML = shown().slice(0, 3000).map((t) => {
+      const i = at.get(t);
       const gone = local && !t.in_library;
-      return `<div class="ar-song pl-song${gone ? ' missing' : ''}" data-i="${i}" data-key="${esc(t.key)}" tabindex="0"${drag ? ' draggable="true"' : ''}${gone ? ' title="Not in your scanned library, so it won\'t sync. It can still play."' : ''}>
-        <span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy" decoding="async" draggable="false">` : ic('tracks')}</span>
+      return `<div class="ar-song pl-song${gone ? ' missing' : ''}" data-i="${i}" data-key="${esc(t.key)}" tabindex="0"${sel ? ` role="checkbox" aria-checked="${sel.has(t)}"` : ''}${drag && plain() && !sel ? ' draggable="true"' : ''}${gone ? ' title="Not in your scanned library, so it won\'t sync. It can still play."' : ''}>
+        ${sel ? `<span class="pl-ck">${ic('check')}</span>` : ''}<span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy" decoding="async" draggable="false">` : ic('tracks')}</span>
         <span class="ar-st"><b>${OFF.files.has(t.key) ? `<span class="dl-mark" title="On this device">${ic('download')}</span>` : ''}${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist)}</span>${stars && t.key && ratingOf(t) ? starsHtml(t.key, ratingOf(t), true) : ''}</small></span>
         <span class="ar-al">${esc(t.album || '')}</span>
         <span class="d">${fmtDur(t.duration)}</span>
         <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
-    }).join('') || '<p class="muted">This playlist has no songs.</p>';
+    }).join('') || (tracks.length ? `<p class="muted pl-none">No songs here match "${esc(find.trim())}".</p>` : '<p class="muted">This playlist has no songs.</p>');
     markPlaying();
+    pickBar();
   };
+  // The songs again, as Plex has them now.
+  const reload = async () => {
+    const l = await call('plex_playlist_tracks', { key }, { quiet: true }).catch(() => null);
+    if (l) { tracks = l; sel = null; draw(); }
+    refreshMeta();
+  };
+  /* Picking several songs: ticks beside them, how many over the top bar, and what to do with them
+     along the bottom (where the player is). */
+  const pick = (list) => { sel = list && new Set(list); draw(); };
+  const picked = () => sorted().filter((t) => sel?.has(t)); // (in the order listed)
+  const pickBar = () => {
+    $('.ps-top')?.remove();
+    $('.ps-bar')?.remove();
+    if (!sel) return;
+    const n = sel.size;
+    const all = shown();
+    const every = all.length > 0 && all.every((t) => sel.has(t));
+    const top = document.createElement('div');
+    top.className = 'ps-top';
+    top.innerHTML = `<button class="iconbtn" data-ps="end" title="Done" aria-label="Done picking">${ic('x')}</button><b aria-live="polite">${n.toLocaleString()} selected</b><button class="ps-all" data-ps="all">${every ? 'Select none' : 'Select all'}</button>`;
+    $('#topbar').append(top);
+    const bar = document.createElement('div');
+    bar.className = 'ps-bar';
+    bar.setAttribute('role', 'toolbar');
+    bar.innerHTML = [...(offline ? [] : [['list', 'playlistAdd', 'Playlist', 'Add to playlist']]), ['next', 'next', 'Play next'], ['queue', 'queue', 'Queue', 'Add to queue'], ...(editable ? [['drop', 'trash', 'Remove', 'Remove from playlist']] : [])]
+      .map(([k, icon, label, title]) => `<button data-ps="${k}" title="${title || label}" aria-label="${title || label}" ${n ? '' : 'disabled'}>${ic(icon)}<span>${label}</span></button>`).join('');
+    $('#plPage').append(bar);
+    top.onclick = bar.onclick = (e) => {
+      const b = e.target.closest('[data-ps]');
+      if (!b) return;
+      const songs = picked();
+      const copies = () => songs.map((t) => ({ ...t }));
+      const does = {
+        end: () => pick(null),
+        all: () => { const s = new Set(sel); all.forEach((t) => (every ? s.delete(t) : s.add(t))); pick(s); },
+        list: () => npAddToPlaylist(b, songs, () => { if (stillHere()) pick(null); }),
+        next: () => { enqueue(copies(), true); pick(null); },
+        queue: () => { enqueue(copies()); pick(null); },
+        drop: () => { if (songs.length > 20) sureDrop(songs); else dropMany(songs); },
+      };
+      does[b.dataset.ps]();
+    };
+  };
+  const toggle = (t, row) => {
+    if (!sel.delete(t)) sel.add(t);
+    row.setAttribute('aria-checked', String(sel.has(t)));
+    pickBar();
+  };
+  const sureDrop = (songs) => {
+    const m = modal(`Remove ${plural(songs.length, 'song')}?`, `<p style="margin:0">They come out of ${esc(p.title)}. They stay in your library.</p>`, `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="psSure">Remove ${songs.length.toLocaleString()}</button>`);
+    $('#psSure', m).onclick = () => { closeModal(); dropMany(songs); };
+  };
+  // Songs (entries of `tracks`) out of the playlist: at once here, then in Plex; Undo puts them back.
+  const dropMany = (songs, what = plural(songs.length, 'song')) => {
+    const out = new Set(songs);
+    const back = tracks.flatMap((t, i) => (out.has(t) ? [{ track_key: t.key, item_id: t.item_id, after: tracks[i - 1]?.item_id || null }] : []));
+    if (!back.length) return;
+    tracks = tracks.filter((t) => !out.has(t));
+    sel = null;
+    draw();
+    send(async () => {
+      let gone;
+      try { gone = new Set(await call('plex_playlist_remove_many', { key, itemIds: back.map((x) => x.item_id) })); } catch { await reload(); return; }
+      const did = back.filter((x) => gone.has(x.item_id));
+      const undo = { label: 'Undo', run: () => send(async () => { try { await call('plex_playlist_put_back', { key, songs: did }); } catch { /* it's been said */ } await reload(); }) };
+      if (did.length < back.length) {
+        await reload();
+        toast(`Plex removed only ${did.length.toLocaleString()} of the ${back.length.toLocaleString()} songs. Try the rest again.`, 'warn', 10000, undo);
+      } else {
+        refreshMeta();
+        toast(`Removed ${what} from ${p.title}.`, 'ok', 10000, undo);
+      }
+    });
+  };
+  // Songs that are in the playlist more than once: the first of each stays.
+  const findDups = () => {
+    const by = new Map();
+    for (const t of tracks) if (t.key) by.set(t.key, [...(by.get(t.key) || []), t]);
+    const twice = [...by.values()].filter((l) => l.length > 1);
+    if (!twice.length) { toast(`No song is in ${p.title} more than once.`, 'ok'); return; }
+    const extras = twice.flatMap((l) => l.slice(1));
+    const m = modal('In here more than once', `<div class="pl-dups">${twice.slice(0, 200).map((l) => `<div class="pl-dup"><span class="ar-sart">${l[0].art_url ? `<img src="${esc(l[0].art_url)}" alt="" loading="lazy">` : ic('tracks')}</span><span class="ar-st"><b>${esc(l[0].title)}</b><small>${esc(l[0].artist)}</small></span><em>${l.length === 2 ? 'Twice' : `${l.length} times`}</em></div>`).join('')}</div>
+      <p class="muted" style="margin:12px 0 0">Keeps the first of each and removes the ${extras.length === 1 ? 'other' : `other ${extras.length.toLocaleString()}`}. You can undo it.</p>`,
+    `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="plDupGo">Remove ${extras.length === 1 ? 'the extra' : `${extras.length.toLocaleString()} extras`}</button>`);
+    if (popRich()) popPlain(m, '');
+    $('#plDupGo', m).onclick = () => { closeModal(); dropMany(extras, extras.length === 1 ? 'the extra' : `${extras.length.toLocaleString()} extras`); };
+  };
+  const finder = $('#plFind');
+  finder.oninput = () => { find = finder.value; draw(); };
+  finder.onkeydown = (e) => { if (e.key === 'Enter') finder.blur(); };
+  $('#plSort').onclick = (e) => npMenuAt(e.currentTarget, [{ head: 'Sort by' }, ...PL_SORTS.map(([v, label, icon]) => ({ icon, label, current: v === sortBy(), run: () => { PL_SORT.set(key, v); draw(); } }))]);
   const moveTo = (from, to) => {
     if (from === to || to < 0 || to >= tracks.length) return;
     const [t] = tracks.splice(from, 1);
@@ -272,15 +402,16 @@ async function viewPlaylist(key) {
     if (!t) return;
     const album = albumIdOf(t);
     const items = [
-      { icon: 'play', label: 'Play from here', run: () => playTracks(tracks, i, false) },
+      { icon: 'play', label: 'Play from here', run: () => playFrom(t) },
       { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
       ...(offline ? [] : [{ icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.pl-song[data-i="${i}"]`, box), t) }]),
       ...shareItem(t, !offline),
       ...(album ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
+      { icon: 'check', label: 'Select', run: () => pick([t]) },
       ...(editable ? ['-',
-        { icon: 'up', label: 'Move to top', run: () => moveTo(i, 0) },
-        { icon: 'down', label: 'Move to bottom', run: () => moveTo(i, tracks.length - 1) },
+        ...(!plain() ? [] : [{ icon: 'up', label: 'Move to top', run: () => moveTo(i, 0) },
+        { icon: 'down', label: 'Move to bottom', run: () => moveTo(i, tracks.length - 1) }]),
         { icon: 'stop', label: 'Remove from playlist', run: () => removeAt(i) },
       ] : []),
     ];
@@ -293,14 +424,15 @@ async function viewPlaylist(key) {
     const dots = e.target.closest('[data-more]');
     if (dots) { songMenu(+dots.dataset.more, dots); return; }
     const row = e.target.closest('.pl-song[data-i]');
-    if (row) playTracks(tracks, +row.dataset.i, false); // the playlist, from this song
+    if (row && sel) toggle(tracks[+row.dataset.i], row);
+    else if (row) playFrom(tracks[+row.dataset.i]); // the playlist, from this song
   };
-  box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.i) playTracks(tracks, +e.target.dataset.i, false); };
+  box.onkeydown = (e) => { if ((e.key === 'Enter' || (sel && e.key === ' ')) && e.target.dataset.i) { e.preventDefault(); e.stopPropagation(); e.target.click(); } };
   box.oncontextmenu = (e) => {
     const row = e.target.closest('.pl-song[data-i]');
     if (!row) return;
     e.preventDefault();
-    songMenu(+row.dataset.i, null, e.clientX, e.clientY);
+    if (!sel) songMenu(+row.dataset.i, null, e.clientX, e.clientY);
   };
   if (drag) {
     // Drag and drop: a line shows where the song will land.
@@ -342,8 +474,8 @@ async function viewPlaylist(key) {
     box.ondragend = () => { from = -1; clear(); $$('.dragging', box).forEach((x) => x.classList.remove('dragging')); };
   }
   const playNext = (i) => { const t = tracks[i]; if (t) enqueue([{ ...t }], true); };
-  if (editable) plTouchDrag(box, moveTo, (i, row) => songMenu(i, $('[data-more]', row)), playNext);
-  else songDrag(box, '.pl-song[data-i]', (row) => playNext(+row.dataset.i), (row) => songMenu(+row.dataset.i, $('[data-more]', row)));
+  if (editable) plTouchDrag(box, moveTo, (i, row) => songMenu(i, $('[data-more]', row)), playNext, plain);
+  else songDrag(box, '.pl-songs:not(.picking) > .pl-song[data-i]', (row) => playNext(+row.dataset.i), (row) => songMenu(+row.dataset.i, $('[data-more]', row)));
   draw();
 }
 
@@ -352,11 +484,12 @@ async function viewPlaylist(key) {
    its menu opens instead. Near the top or bottom of the screen the page scrolls. (As the Library
    page's tiles move: libDrag.) */
 // `onNext(i)`: the song held was dropped on the player (songDrag's drop), to play next.
-function plTouchDrag(box, onMove, onMenu, onNext) {
+// `movable()`: false while the list is sorted or searched (it can still be dropped on the player).
+function plTouchDrag(box, onMove, onMenu, onNext, movable = () => true) {
   const G = { g: null, touchAt: 0, quiet: 0 };
   const main = $('#main');
   const start = (x, y, target) => {
-    if (G.g || target.closest('[data-more]')) return;
+    if (G.g || target.closest('[data-more]') || box.classList.contains('picking')) return;
     const row = target.closest('.pl-song[data-i]');
     if (!row) return;
     const g = { row, x0: x, y0: y, x, y, mode: 'wait' };
@@ -381,6 +514,7 @@ function plTouchDrag(box, onMove, onMenu, onNext) {
   const place = (g) => {
     const dy = g.y - g.y0 + (main.scrollTop - g.top0);
     g.row.style.transform = `translateY(${dy}px) scale(1.02)`;
+    if (!movable()) return;
     const mid = g.mids[g.from] + dy;
     let to = g.from;
     while (to + 1 < g.mids.length && mid > g.mids[to + 1]) to++;

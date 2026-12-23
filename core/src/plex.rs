@@ -139,6 +139,14 @@ pub struct PlexTrack {
     pub art_hd_url: String,
 }
 
+/// A song taken out of a playlist: its entry, and the entry it came after (none: it was the first).
+#[derive(Deserialize, Clone, Debug)]
+pub struct PlaylistEntry {
+    pub track_key: String,
+    pub item_id: String,
+    pub after: Option<String>,
+}
+
 pub(crate) struct StreamCtx {
     base: String,
     token: String,
@@ -1014,6 +1022,72 @@ impl Core {
     pub fn plex_playlist_add(&self, key: &str, track_key: &str) -> Result<()> {
         let uri = self.track_uri(track_key)?;
         self.plex_call(Method::PUT, &format!("/playlists/{key}/items"), &[("uri", uri)])?;
+        Ok(())
+    }
+
+    /// Add songs to the end of a playlist, in this order, leaving out the ones it has already.
+    /// Returns how many were added.
+    pub fn plex_playlist_add_many(&self, key: &str, keys: &[String]) -> Result<usize> {
+        let mut has: std::collections::HashSet<String> = self.plex_paged(&format!("/playlists/{key}/items"), &[])?.iter().map(|t| s(&t["ratingKey"])).collect();
+        let new: Vec<String> = keys.iter().filter(|k| has.insert(k.to_string())).cloned().collect();
+        self.playlist_append(key, &new)?;
+        Ok(new.len())
+    }
+
+    /// Songs at the end of a playlist, a part at a time: a long list doesn't fit in one address. No
+    /// song is twice in a part, as Plex would take it once.
+    fn playlist_append(&self, key: &str, keys: &[String]) -> Result<()> {
+        let mut parts: Vec<Vec<String>> = Vec::new();
+        for k in keys {
+            match parts.last_mut() {
+                Some(p) if p.len() < 150 && !p.contains(k) => p.push(k.clone()),
+                _ => parts.push(vec![k.clone()]),
+            }
+        }
+        for p in parts {
+            self.plex_call(Method::PUT, &format!("/playlists/{key}/items"), &[("uri", self.songs_uri(&p)?)])?;
+        }
+        Ok(())
+    }
+
+    /// Take several entries out of a playlist (Plex takes them one by one). Returns the ones that
+    /// are out: fewer than asked when Plex stopped answering on the way.
+    pub fn plex_playlist_remove_many(&self, key: &str, item_ids: &[String]) -> Result<Vec<String>> {
+        // (an empty one would make this the address of the whole list)
+        if item_ids.iter().any(|i| i.is_empty() || !i.bytes().all(|b| b.is_ascii_digit())) {
+            bail!("Those songs can't be removed. Open the playlist again.");
+        }
+        let mut out = Vec::new();
+        for id in item_ids {
+            match self.plex_playlist_remove(key, id) {
+                Ok(()) => out.push(id.clone()),
+                Err(e) if out.is_empty() => return Err(e),
+                Err(_) => break,
+            }
+        }
+        Ok(out)
+    }
+
+    /// Put songs that were taken out back where they were (undo). They're added at the end, then
+    /// each is moved to after the entry it followed, which can be one of the others put back.
+    pub fn plex_playlist_put_back(&self, key: &str, songs: &[PlaylistEntry]) -> Result<()> {
+        let path = format!("/playlists/{key}/items");
+        let before: std::collections::HashSet<String> = self.plex_paged(&path, &[])?.iter().map(|t| s(&t["playlistItemID"])).collect();
+        self.playlist_append(key, &songs.iter().map(|x| x.track_key.clone()).collect::<Vec<_>>())?;
+        let mut new: Vec<(String, String)> = self
+            .plex_paged(&path, &[])?
+            .iter()
+            .map(|t| (s(&t["ratingKey"]), s(&t["playlistItemID"])))
+            .filter(|(_, id)| !before.contains(id))
+            .collect();
+        let mut now = std::collections::HashMap::new(); // the entry it was -> the one it is now
+        for x in songs {
+            let at = new.iter().position(|(k, _)| *k == x.track_key).context("Plex didn't add all the songs back")?;
+            let id = new.remove(at).1;
+            let after = x.after.as_ref().map(|a| now.get(a).unwrap_or(a).clone());
+            self.plex_playlist_move(key, &id, after.as_deref())?;
+            now.insert(x.item_id.clone(), id);
+        }
         Ok(())
     }
 
@@ -1904,6 +1978,83 @@ mod tests {
         assert!(core.plex_playlist_has("9", "412").unwrap());
         assert!(!core.plex_playlist_has("9", "41").unwrap());
         assert!(core.plex_playlist_has("8", "412").is_err());
+    }
+
+    type Entries = std::sync::Arc<std::sync::Mutex<Vec<(u32, u32)>>>;
+    // A playlist that keeps what's done to it, as Plex would: (entry, song).
+    fn playlist(name: &str, songs: &[u32]) -> (crate::testkit::Sandbox, Entries) {
+        let list: Entries = std::sync::Arc::new(std::sync::Mutex::new(songs.iter().enumerate().map(|(i, k)| (i as u32 + 1, *k)).collect()));
+        let l = list.clone();
+        let next = std::cell::Cell::new(100u32);
+        let (bx, _) = crate::testkit::plex(name, move |a| {
+            let mut l = l.lock().unwrap();
+            let p: Vec<&str> = a.path.trim_start_matches('/').split('/').collect();
+            match (a.method.as_str(), p.as_slice()) {
+                ("GET", ["playlists", "9", "items"]) => {
+                    let start: usize = a.get("X-Plex-Container-Start").and_then(|x| x.parse().ok()).unwrap_or(0);
+                    let m: Vec<_> = l.iter().skip(start).take(500).map(|(i, k)| serde_json::json!({ "ratingKey": k.to_string(), "playlistItemID": i })).collect();
+                    return Some(serde_json::json!({ "MediaContainer": { "totalSize": l.len(), "Metadata": m } }).to_string());
+                }
+                ("PUT", ["playlists", "9", "items"]) => {
+                    let uri = a.get("uri")?;
+                    for k in uri.rsplit('/').next()?.split(',') {
+                        next.set(next.get() + 1);
+                        l.push((next.get(), k.parse().ok()?));
+                    }
+                }
+                ("PUT", ["playlists", "9", "items", id, "move"]) => {
+                    let at = l.iter().position(|(i, _)| i.to_string() == *id)?;
+                    let x = l.remove(at);
+                    let to = match a.get("after") {
+                        Some(after) => l.iter().position(|(i, _)| i.to_string() == after)? + 1,
+                        None => 0,
+                    };
+                    l.insert(to, x);
+                }
+                ("DELETE", ["playlists", "9", "items", id]) => {
+                    let at = l.iter().position(|(i, _)| i.to_string() == *id)?;
+                    l.remove(at);
+                }
+                ("GET", _) => return Some(serde_json::json!({ "MediaContainer": { "machineIdentifier": "m1" } }).to_string()),
+                _ => return None,
+            }
+            Some(String::new())
+        });
+        (bx, list)
+    }
+
+    #[test]
+    fn takes_songs_out_of_a_playlist_and_puts_them_back() {
+        let songs = [5, 6, 5, 5, 7, 8];
+        let (bx, list) = playlist("pl-many", &songs);
+        let core = bx.core();
+        let order = || list.lock().unwrap().iter().map(|(_, k)| *k).collect::<Vec<_>>();
+        // The first, two in a row of the same song, and the last.
+        let e = |k: &str, i: &str, a: Option<&str>| PlaylistEntry { track_key: k.into(), item_id: i.into(), after: a.map(Into::into) };
+        let out = [e("5", "1", None), e("5", "3", Some("2")), e("5", "4", Some("3")), e("8", "6", Some("5"))];
+        let ids: Vec<String> = out.iter().map(|x| x.item_id.clone()).collect();
+        assert_eq!(core.plex_playlist_remove_many("9", &ids).unwrap(), ids);
+        assert_eq!(order(), [6, 7]);
+        core.plex_playlist_put_back("9", &out).unwrap();
+        assert_eq!(order(), songs);
+        // One that isn't there stops it, and says what's out; a bad one touches nothing.
+        assert_eq!(core.plex_playlist_remove_many("9", &["2".into(), "999".into(), "5".into()]).unwrap(), ["2"]);
+        assert!(core.plex_playlist_remove_many("9", &["5".into(), String::new()]).is_err());
+        assert_eq!(order(), [5, 5, 5, 7, 8]);
+    }
+
+    #[test]
+    fn adds_songs_a_playlist_doesnt_have() {
+        let (bx, list) = playlist("pl-add", &[5, 6]);
+        let core = bx.core();
+        let keys = |l: &[u32]| l.iter().map(u32::to_string).collect::<Vec<_>>();
+        assert_eq!(core.plex_playlist_add_many("9", &keys(&[7, 6, 7, 8])).unwrap(), 2);
+        assert_eq!(core.plex_playlist_add_many("9", &keys(&[5, 6])).unwrap(), 0);
+        let many: Vec<u32> = (1000..1400).collect();
+        assert_eq!(core.plex_playlist_add_many("9", &keys(&many)).unwrap(), 400);
+        let now: Vec<u32> = list.lock().unwrap().iter().map(|(_, k)| *k).collect();
+        assert_eq!(now[..4], [5, 6, 7, 8]);
+        assert_eq!(now[4..], many[..]);
     }
 
     #[test]
