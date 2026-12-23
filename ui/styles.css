@@ -2888,38 +2888,29 @@ body.hb-on:not(.hb-solid) .topbar .dk-find { filter: none; background: rgb(16 16
 .modal.dup { width: min(420px, calc(100vw - 28px)); border-radius: 24px; }
 .modal.pop.dup-plain, .modal.pop.dup-card, html:not(.android) .modal.pop.dup-sheet { top: calc(50% + (var(--sat) - var(--sab)) / 2); left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); }
 .dup .modal-head { display: none; }
-.modal.dup .modal-body { padding: 24px 22px 20px; }
-.modal.dup .modal-foot { padding: 0 22px 22px; border: 0; gap: 10px; flex-wrap: nowrap; }
+.modal.dup .modal-body { padding: 24px 22px; }
 .dup b { display: block; font: 700 19px/1.3 var(--font-display); overflow-wrap: anywhere; }
 .dup p { margin: 10px 0 0; line-height: 1.45; overflow-wrap: anywhere; }
 .dup small { display: block; margin-top: 4px; font-size: 14px; line-height: 1.4; color: rgb(255 255 255 / .76); overflow-wrap: anywhere; }
-.dup .btn { min-height: 46px; padding: 0 20px; border-radius: 99px; justify-content: center; font-size: 15px; font-weight: 600; }
-.dup .btn.dup-again { background: rgb(255 255 255 / .14); border: 1px solid rgb(255 255 255 / .16); color: #fff; }
-.dup .btn.primary { background: #fff; border-color: #fff; color: #111; }
 .dup-pic { flex: none; display: grid; place-items: center; overflow: hidden; background: rgb(255 255 255 / .1); }
 .dup-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .dup-txt { min-width: 0; }
 .modal.dup-card { width: min(330px, calc(100vw - 40px)); border-radius: 28px; text-align: center; }
 .dup-card .dup-pic { width: 136px; height: 136px; border-radius: 16px; margin: 4px auto 18px; }
-.modal.dup-card .modal-foot { flex-direction: column-reverse; }
-.dup-card .btn { width: 100%; }
 .dup-sheet .dup-song { display: flex; align-items: center; gap: 14px; }
 .dup-sheet .dup-pic { width: 64px; height: 64px; border-radius: 12px; }
-.dup-sheet .modal-foot .btn { flex: 1 1 0; }
 .dup-grip { display: none; }
 .dup-note { position: fixed; z-index: 70; left: 50%; bottom: calc(120px + var(--sab)); translate: -50% 0; box-sizing: border-box; width: min(440px, calc(100vw - 24px)); display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 18px; animation: dupUp .22s ease-out; }
 .dup-note .dup-pic { width: 44px; height: 44px; border-radius: 9px; }
 .dup-note .dup-txt { flex: 1; }
 .dup-note b { font-size: 15px; }
 .dup-note small { margin-top: 1px; font-size: 13px; }
-.dup-note .btn { flex: none; min-height: 44px; padding: 0 16px; font-size: 14px; }
 .nav-bar .dup-note { bottom: calc(var(--sab) + var(--bar-h, 64px) + var(--dock-h, 64px) + 36px); }
 body:has(#np) .dup-note { bottom: calc(16px + var(--sab)); }
 @keyframes dupUp { from { transform: translateY(40px); opacity: 0; } }
 @keyframes dupSheet { from { transform: translateY(100%); } }
 /* From the bottom on a phone (folded or not); in the middle on a PC. */
 .android .modal.dup-sheet { top: auto; bottom: 0; left: 0; right: 0; margin: 0 auto; width: min(560px, 100vw); transform: none; border-radius: 26px 26px 0 0; border-width: 1px 0 0; animation: dupSheet .24s cubic-bezier(.2, .8, .2, 1); }
-.android .modal.dup-sheet .modal-body { padding-top: 34px; touch-action: none; }
-.android .modal.dup-sheet .modal-foot { padding-bottom: calc(22px + var(--sab)); }
+.android .modal.dup-sheet .modal-body { padding: 34px 22px calc(28px + var(--sab)); touch-action: none; }
 .android .dup-grip { display: block; position: absolute; top: 12px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 9px; background: rgb(255 255 255 / .4); }
 @media (prefers-reduced-motion: reduce) { .dup-note, .android .modal.dup-sheet { animation: none; } }

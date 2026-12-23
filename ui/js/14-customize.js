@@ -54,7 +54,7 @@ const cuSection = () => secNow('customize', CU_SECTIONS);
 const cuPopShow = (b) => {
   if (b.dataset.kind === 'share') { const t = curTrack(); shareSheet(t?.title ? t : { title: 'A song', artist: 'Its artist', album: 'Its album' }, { sample: true }); return; }
   const none = () => {};
-  if (b.dataset.kind === 'dup') { npAlreadyIn({ title: S.plexPlaylists?.[0]?.title || 'My playlist' }, curTrack() || { title: 'A song', artist: 'Its artist' }, none); return; }
+  if (b.dataset.kind === 'dup') { npAlreadyIn({ title: S.plexPlaylists?.[0]?.title || 'My playlist' }, curTrack() || { title: 'A song', artist: 'Its artist' }); return; }
   POP.kind = b.dataset.kind || '';
   POP.sample = true; // (not counted as used)
   if (POP.kind === 'dj') { npMenuAt(b, [{ head: 'Guest DJ' }, { icon: 'check', alt: 'x', label: 'Off', current: true, run: none }, ...DJ_MODES.map(([k, label, hint]) => ({ icon: '', alt: DJ_ICONS[k] || 'dj', label, hint, run: none }))]); return; }
@@ -183,7 +183,7 @@ function drawCustomize() {
       ${own('popDj', 'Guest DJ')}${own('popPl', 'Add to playlist')}${own('popCast', 'Play on')}`)}
     ${grp('Already in this playlist', 'What shows when you add a song to a playlist that has it already.', `
       <div class="prow cu-try"><span class="k">Try it</span><div><button class="btn sm cu-pop" data-kind="dup">Show it</button></div></div>
-      ${row('Style', seg('popDup', [['plain', 'Plain'], ['card', 'Card with cover'], ['sheet', 'From the bottom'], ['note', 'Small notice']], c.popDup), 'Small notice: goes away by itself after a few seconds, without adding the song.')}
+      ${row('Style', seg('popDup', [['plain', 'Plain'], ['card', 'Card with cover'], ['sheet', 'From the bottom'], ['note', 'Small notice']], c.popDup), 'The song isn\'t added a second time. Tap it to close it, or it goes away by itself after a few seconds.')}
       ${row('Look', seg('popDupLook', [['color', 'From the artwork'], ['black', 'Black glass'], ['clear', 'Clear glass']], c.popDupLook))}`)}
     <button class="btn ghost" id="cuPopReset">Usual pop-ups</button>`;
     },

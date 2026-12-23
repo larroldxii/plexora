@@ -74,7 +74,7 @@ const CUSTOM_DEFAULTS = {
   popBehind: 'clear',
   popOpen: 'auto',
   // "Already in this playlist" (npAlreadyIn): 'plain' (a box), 'card' (the cover on top), 'sheet' (from the
-  // bottom) or 'note' (a small notice that goes by itself); in 'clear' or 'black' glass, or the cover's colour.
+  // bottom) or 'note' (a small notice); in 'clear' or 'black' glass, or the cover's colour.
   popDup: 'card',
   popDupLook: 'color',
   // Share's services: 'grid' (big icons, three across), or a list with 'glass' circles, white 'tiles'
