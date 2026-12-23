@@ -42,6 +42,9 @@ pub struct TrackReq {
     pub url: String,
     /// Plex's conversion to MP3, for files the engine can't decode.
     pub fallback_url: String,
+    /// The conversion is wanted, at this many kbps, to use less data (Settings > Playback): it's
+    /// played first, and the original only if Plex can't make it. 0: the original first.
+    pub kbps: u32,
     /// Plex ratingKey: its loudness analysis shapes sweet fades.
     pub key: String,
     /// Plex album: consecutive songs of one album always play gaplessly.
@@ -75,6 +78,8 @@ pub struct Status {
     pub converted: bool,
     /// Why the original wasn't played (when `converted`).
     pub converted_why: String,
+    /// The conversion was asked for, at this many kbps (0: not asked for).
+    pub kbps: u32,
     /// Two songs overlap right now.
     pub fading: bool,
     pub output: String,
@@ -505,7 +510,7 @@ fn url_ext(url: &str) -> String {
 }
 
 /// Opens a song: the original file, or Plex's MP3 conversion if that fails (or can't be decoded),
-/// with why the original wasn't played.
+/// with why the original wasn't played. The other way round when the conversion is what's wanted.
 fn open_track(client: &Client, req: &TrackReq, start: f64, rate: u32, ch: usize) -> Result<(Voice, Option<String>), String> {
     let open = |url: &str, seek: f64, starts_at: f64| -> anyhow::Result<Voice> {
         let ext = url_ext(url);
@@ -516,6 +521,18 @@ fn open_track(client: &Client, req: &TrackReq, start: f64, rate: u32, ch: usize)
         };
         Voice::open(src, &ext, seek, starts_at, rate, ch)
     };
+    if req.kbps > 0 && !req.fallback_url.is_empty() {
+        // (a song Plexora can't play itself has nothing after this: its own error is the one to show)
+        let small = TrackReq { url: String::new(), kbps: 0, ..req.clone() };
+        match open_track(client, &small, start, rate, ch) {
+            Ok((mut v, _)) => {
+                v.desc = format!("MP3 {}", req.kbps);
+                return Ok((v, Some(String::new())));
+            }
+            Err(e) if req.url.is_empty() => return Err(e),
+            Err(_) => return open_track(client, &TrackReq { fallback_url: String::new(), kbps: 0, ..req.clone() }, start, rate, ch),
+        }
+    }
     let mut err = String::new();
     if !req.url.is_empty() {
         match open(&req.url, start, 0.0) {
@@ -923,6 +940,7 @@ impl Engine {
             s.format = i.format.clone();
             s.converted = i.converted.is_some();
             s.converted_why = i.converted.clone().unwrap_or_default();
+            s.kbps = if s.converted { i.req.kbps } else { 0 };
             s.title = i.req.title.clone();
             s.artist = i.req.artist.clone();
             s.album = i.req.album.clone();

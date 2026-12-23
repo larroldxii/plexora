@@ -299,9 +299,17 @@ function renderNav() {
   const nav = $('#nav');
   nav.innerHTML = h;
   $$('[data-route]', nav).forEach((b) => (b.onclick = () => go(b.dataset.route)));
-  if ($('#navPlAdd')) $('#navPlAdd').onclick = newPlaylistHint;
+  if ($('#navPlAdd')) $('#navPlAdd').onclick = newPlaylist;
   if ($('#navDevAdd')) $('#navDevAdd').onclick = addFolderTarget;
   renderBar();
+}
+function newPlaylist(e) {
+  const b = e?.currentTarget;
+  if (!b || !S.settings?.plex?.server_url) { newPlaylistHint(); return; }
+  npMenuAt(b, [
+    { icon: 'sparkle', label: 'Smart playlist…', hint: 'Set the rules, Plex keeps it filled', run: smartNew },
+    { icon: 'album', label: 'From albums…', hint: 'Pick them on the Albums page', run: newPlaylistHint },
+  ]);
 }
 function newPlaylistHint() {
   go('albums');
@@ -420,7 +428,7 @@ function renderDock() {
   d.classList.toggle('away', !curTrack() && (MINI.away || (IS_ANDROID && miniOn())));
   const t = curTrack();
   if (t) {
-    const fmt = P.fallback ? 'MP3 320 (converted by Plex)' : fmtFormat(t);
+    const fmt = P.fallback ? convName() : fmtFormat(t);
     const liked = ratingOf(t) >= 9;
     const stars = starsOn() && t.key;
     d.innerHTML = `

@@ -762,6 +762,31 @@ async fn plex_playlist_new(state: State<'_, AppState>, title: String, track_key:
 }
 
 #[tauri::command]
+async fn plex_smart_count(state: State<'_, AppState>, rules: mh::smart::SmartRules) -> Res<u64> {
+    work(&state, move |c| c.plex_smart_count(&rules)).await
+}
+
+#[tauri::command]
+async fn plex_smart_new(state: State<'_, AppState>, title: String, rules: mh::smart::SmartRules) -> Res<String> {
+    work(&state, move |c| c.plex_smart_new(&title, &rules)).await
+}
+
+#[tauri::command]
+async fn wish_box_read(state: State<'_, AppState>) -> Res<Option<String>> {
+    work(&state, |c| c.wish_box_read()).await
+}
+
+#[tauri::command]
+async fn wish_box_write(state: State<'_, AppState>, list: String, create: bool) -> Res<bool> {
+    work(&state, move |c| c.wish_box_write(&list, create)).await
+}
+
+#[tauri::command]
+async fn wish_box_end(state: State<'_, AppState>) -> Res<()> {
+    work(&state, |c| c.wish_box_end()).await
+}
+
+#[tauri::command]
 async fn plex_related(state: State<'_, AppState>, key: String) -> Res<Vec<PlexTrack>> {
     work(&state, move |c| c.plex_related(&key)).await
 }
@@ -1309,6 +1334,11 @@ pub fn run() {
             plex_playlist_restore,
             plex_playlist_add,
             plex_playlist_new,
+            plex_smart_count,
+            plex_smart_new,
+            wish_box_read,
+            wish_box_write,
+            wish_box_end,
             plex_related,
             plex_artist,
             plex_album_info,

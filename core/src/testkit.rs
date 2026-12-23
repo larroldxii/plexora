@@ -4,7 +4,10 @@
 use crate::library::Track;
 use crate::{util, Core};
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 /// A folder of its own under the system's temp folder, removed when the test ends (pass or fail).
 /// Inside: `music` (the library), `data` (Plexora's settings and index), and anything else a test
@@ -137,4 +140,54 @@ pub fn tree(dir: &Path) -> Vec<String> {
 /// An event sink that ignores everything.
 pub fn quiet() -> impl Fn(&str, serde_json::Value) + Send + Sync {
     |_: &str, _: serde_json::Value| {}
+}
+
+/// A request a pretend Plex server got.
+#[derive(Clone, Debug)]
+pub struct Asked {
+    pub method: String,
+    pub path: String,
+    pub query: Vec<(String, String)>,
+}
+
+impl Asked {
+    pub fn get(&self, key: &str) -> Option<String> {
+        self.query.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+}
+
+/// A Plexora signed in to a pretend Plex server (music section "1") that answers with `body` (404
+/// when that's None), and what the server was asked.
+pub fn plex(name: &str, body: impl Fn(&Asked) -> Option<String> + Send + 'static) -> (Sandbox, Arc<Mutex<Vec<Asked>>>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = format!("http://{}", l.local_addr().unwrap());
+    let log: Arc<Mutex<Vec<Asked>>> = Arc::default();
+    let asked = log.clone();
+    std::thread::spawn(move || {
+        for mut stream in l.incoming().flatten() {
+            let mut r = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            let _ = r.read_line(&mut line);
+            let mut h = String::new();
+            while r.read_line(&mut h).unwrap_or(0) > 2 {
+                h.clear();
+            }
+            let mut parts = line.split_whitespace();
+            let method = parts.next().unwrap_or("").to_string();
+            let Ok(url) = reqwest::Url::parse(&format!("http://x{}", parts.next().unwrap_or("/"))) else { continue };
+            let a = Asked { method, path: url.path().to_string(), query: url.query_pairs().into_owned().collect() };
+            log.lock().unwrap().push(a.clone());
+            let (status, text) = body(&a).map_or(("404 Not Found", String::new()), |b| ("200 OK", b));
+            let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+        }
+    });
+    let bx = Sandbox::new(name);
+    bx.core()
+        .update_settings(|s| {
+            s.plex.token = "tok".into();
+            s.plex.server_url = addr;
+            s.plex.section_key = "1".into();
+        })
+        .unwrap();
+    (bx, asked)
 }

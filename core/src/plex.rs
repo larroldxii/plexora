@@ -960,6 +960,7 @@ impl Core {
             .cloned()
             .unwrap_or_default()
             .iter()
+            .filter(|p| !crate::wishbox::is_box(&s(&p["title"]), &s(&p["summary"])))
             .map(|p| {
                 let poster = s(&p["thumb"]);
                 let art = if poster.is_empty() { s(&p["composite"]) } else { poster };

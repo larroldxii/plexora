@@ -83,15 +83,32 @@ function inAlbumRun(t) {
   const same = (q) => q?.album_key === t.album_key;
   return i >= 0 && (same(P.queue[i - 1]) || same(P.queue[i + 1]));
 }
+/* Streaming quality (Settings > Playback): the original, or Plex's MP3 conversion at a chosen kbps,
+   apart for Wi-Fi and mobile data. A song that's already that small is sent as it is, and downloaded
+   songs play from this device. It's settled as each song is asked for, so a change (or leaving
+   Wi-Fi) counts from the next one. */
+const STREAM_Q = [[0, 'Original'], [320, 'MP3 320'], [192, 'MP3 192'], [128, 'MP3 128']];
+const onMobile = () => netKind() === 'metered';
+const streamQ = () => +(onMobile() ? PLAYBACK.qMobile : PLAYBACK.qWifi) || 0;
+const LOSSY = ['mp3', 'aac', 'vorbis', 'opus', 'wma', 'wmav2', 'ac3', 'eac3'];
+function streamKbps(t) {
+  const q = streamQ();
+  if (!q || !t.transcode_url) return 0;
+  return LOSSY.includes((t.codec || '').toLowerCase()) && t.bitrate > 0 && t.bitrate <= q * 1.1 ? 0 : q;
+}
+// What the format shows for Plex's conversion: the quality chosen, or that it's standing in.
+const convName = () => (P.audio.s.kbps ? `MP3 ${P.audio.s.kbps}` : 'MP3 320 (converted by Plex)');
 // What the engine needs to play a song.
 function trackReq(t, id) {
   const own = t.stream_url && ENGINE_CODECS.includes((t.codec || '').toLowerCase());
   // A song of a downloaded playlist plays from its saved file, not streamed.
   const saved = t.key ? OFF.files.get(t.key) : '';
+  const kbps = saved ? 0 : streamKbps(t);
   return {
     id,
     url: saved || (own ? t.stream_url : ''),
-    fallback_url: t.transcode_url || '',
+    fallback_url: kbps ? t.transcode_url.replace(/([?&]musicBitrate=)\d+/, `$1${kbps}`) : t.transcode_url || '',
+    kbps,
     key: t.key || '',
     album_key: t.album_key || '',
     in_album: inAlbumRun(t),
@@ -171,7 +188,7 @@ function computeNext() {
     P.next = null;
     return { changed: had, req: null };
   }
-  const key = `${P.idx}|${P.queue.length}|${P.shuffle}|${P.repeat}|${P.fwd.length}|${P.curId}`;
+  const key = `${P.idx}|${P.queue.length}|${P.shuffle}|${P.repeat}|${P.fwd.length}|${P.curId}|${streamQ()}`;
   if (P.next && P.next.key === key && (!P.next.track || P.queue[P.next.idx] === P.next.track)) return { changed: false, req: null };
   const u = upcoming(true);
   const t = u ? P.queue[u.idx] : null;
@@ -665,7 +682,7 @@ async function plexFollow() {
   P.next = null;
   const via = S.settings.plex.server_via;
   // A converted song playing as the server comes back home: it can switch to the original.
-  const swap = via === 'home' && P.fallback && !P.idle && curTrack();
+  const swap = via === 'home' && P.fallback && !P.audio.s.kbps && !P.idle && curTrack();
   if (P.idle && curTrack()) loadTrack(false, SAVED.time); else saveQueue();
   if (via === 'home') toast('Back on your Plex server\'s home address: songs play the original files.', 'ok', 6000, swap ? { label: 'Play original', run: () => loadTrack(!P.audio.paused, P.audio.currentTime || 0) } : null);
   else if (via === 'relay') toast('Away from home: reaching your Plex server through Plex\'s relay, so songs play as Plex\'s MP3 conversion.', 'warn', 6000, { label: 'Details', run: () => go('plex') });
@@ -689,6 +706,10 @@ async function plexCheckAddress(now = false) {
 const plexRecheck = debounce(() => plexCheckAddress(), 2500);
 window.addEventListener('online', plexRecheck);
 try { navigator.connection?.addEventListener('change', plexRecheck); } catch { /* ignore */ }
+// On to mobile data, or back on Wi-Fi: the next song in the quality for it.
+const streamRecheck = debounce(() => { if (curTrack() && !P.idle) planNext(); }, 1500);
+window.addEventListener('online', streamRecheck);
+try { navigator.connection?.addEventListener('change', streamRecheck); } catch { /* ignore */ }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') plexRecheck(); });
 
 /* ---------- the home network on Android 17 ----------
@@ -882,12 +903,16 @@ function sleepMenu(anchor) {
 onAudio('loadedmetadata', () => {
   const conv = !!P.audio.s.converted && P.audio.s.id === P.curId;
   if (conv !== P.fallback) { P.fallback = conv; renderDock(); }
-  if (conv) convertedWhy(P.audio.s.converted_why || '');
+  if (conv && !P.audio.s.kbps) convertedWhy(P.audio.s.converted_why || '');
 });
 // Playing Plex's MP3 conversion instead of the original: say why (once a session for each reason,
 // and again on a tap on the format), with the server address in use, so it can be put right.
 const CONV_TOLD = new Set();
 function convertedWhy(why, always = false) {
+  if (P.audio.s.kbps) {
+    toast(`Streaming as MP3 ${P.audio.s.kbps} to use less data, as set in Settings.`, 'info', 6000, { label: 'Change', run: () => go('settings:playback') });
+    return;
+  }
   if (!always && CONV_TOLD.has(why)) return;
   CONV_TOLD.add(why);
   const url = S.settings?.plex?.server_url || '';
@@ -1326,7 +1351,7 @@ function restoreOutput() {
 }
 
 /* ---------- between songs: sweet fades, crossfade or gapless (Settings > Playback) ---------- */
-const PLAYBACK = { transition: 'sweet', secs: 8, ratings: 'like', level: 'auto' };
+const PLAYBACK = { transition: 'sweet', secs: 8, ratings: 'like', level: 'auto', qWifi: 0, qMobile: 0 };
 try { Object.assign(PLAYBACK, JSON.parse(localStorage.getItem('mh-playback') || '{}')); } catch { /* ignore */ }
 function applyPlayback(save = false) {
   invoke('player_options', { transition: PLAYBACK.transition, secs: +PLAYBACK.secs || 8 }).catch(() => {});

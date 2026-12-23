@@ -590,12 +590,13 @@ async function statsPlay(keys, at = 0) {
   playTracks(tracks, Math.max(0, tracks.findIndex((t) => t.key === keys[at])), false);
 }
 function viewStats() {
-  topbar({ icon: 'chart', title: 'Your stats', actions: `<button class="iconbtn tb-round" id="tbRecap" title="Your ${YEAR()} recap" aria-label="Your ${YEAR()} recap">${ic('sparkle')}</button>` });
+  topbar({ icon: 'chart', title: 'Your stats', actions: `<button class="iconbtn tb-round" id="tbStShare" title="Share these as a picture" aria-label="Share these as a picture" hidden>${ic('share')}</button><button class="iconbtn tb-round" id="tbRecap" title="Your ${YEAR()} recap" aria-label="Your ${YEAR()} recap">${ic('sparkle')}</button>` });
   $('#tbRecap').onclick = () => go('recap');
   if (S.source !== 'plex') { emptyState('chart', 'Stats come from Plex', 'Your stats are read from your Plex server\'s play history. Connect Plex to see them.', 'Connect Plex', () => go('plex')); return; }
   const route = S.route;
   const draw = async () => {
     const period = STATS.period;
+    $('#tbStShare').hidden = true;
     const seg = `<div class="st-seg" role="group" aria-label="Period">${[['week', 'Week'], ['month', 'Month'], ['year', String(YEAR())], ['all', 'All time']].map(([v, l]) => `<button data-period="${v}" class="${v === period ? 'on' : ''}" aria-pressed="${v === period}">${l}</button>`).join('')}</div>`;
     view().innerHTML = `${seg}<div class="st-body"><div class="spinner"></div></div>`;
     view().onclick = (e) => {
@@ -637,6 +638,9 @@ function viewStats() {
         <span class="st-st"><span class="st-l1"><b>${esc(e.p.title)}</b><span>${plural(e.n, 'play')}</span></span><small>${esc(e.p.artist)}</small><span class="st-meter"><span style="width:${Math.round((e.n / most) * 100)}%"></span></span></span></div>`).join('')}</div>
       <h2 class="sec-title">Top albums</h2>
       <div class="st-albums">${st.albums.slice(0, 6).map((e) => `<button class="st-album" data-alkey="${esc(e.p.album_key)}"><span class="st-cov">${e.p.art_url ? `<img src="${esc(e.p.art_url)}" alt="" loading="lazy">` : ic('album')}</span><b>${esc(e.p.album)}</b><small>${esc(e.p.artist)} · ${plural(e.n, 'play')}</small></button>`).join('')}</div>`;
+    const sh = $('#tbStShare');
+    sh.hidden = !st.artists.length;
+    sh.onclick = () => statsShare(period, st);
     $('#stRecap').onclick = (e) => { e.preventDefault(); go('recap'); };
     body.onclick = (e) => {
       const ar = e.target.closest('[data-artist]');
@@ -651,6 +655,40 @@ function viewStats() {
   draw();
   // Listening time needs the songs' lengths: again once they're in.
   if (!S.tracks) libSongs().then(() => { if (S.route === route) draw(); });
+}
+
+// The page's numbers as a picture, in the recap's look: shown first, then shared (or saved).
+async function statsShare(period, st) {
+  const y = YEAR();
+  const [kicker, big, words] = {
+    week: ['MY MUSIC IN THE LAST', '7 days', 'My last 7 days'], month: ['MY MUSIC IN THE LAST', '30 days', 'My last 30 days'],
+    year: ['', String(y), `My ${y}`], all: ['MY MUSIC', 'All time', 'All my listening'],
+  }[period];
+  const r = { y, kicker, big, secs: st.secs, songsN: st.songs.length, artist: st.artists[0], songs: st.songs.slice(0, 4).map((e) => e.p) };
+  const m = modal('Share your stats', '<div class="st-shot"><div class="spinner"></div></div>',
+    `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="stShot" disabled>${ic(IS_ANDROID ? 'share' : 'download')}${IS_ANDROID ? 'Share picture' : 'Save picture'}</button>`);
+  let jpeg;
+  try { jpeg = await recapImage(r); } catch { if (m.isConnected) closeModal(); toast('Couldn\'t make the picture.', 'error'); return; }
+  if (!m.isConnected) return;
+  const text = `${words} in music: ${fmtHours(r.secs)}, and ${r.artist.p.artist} most of all.`;
+  $('.st-shot', m).innerHTML = `<img src="${jpeg}" alt="${esc(text)}">`;
+  const b = $('#stShot', m);
+  b.disabled = false;
+  b.onclick = () => { closeModal(); pictureOut(jpeg, text, `${words} in music`); };
+}
+// A picture (a JPEG data: link) to Android's share sheet, or the PC's Downloads.
+function pictureOut(jpeg, text, name) {
+  if (IS_ANDROID && window.PlexHubShare) { window.PlexHubShare.share(text, jpeg.split(',')[1]); return; }
+  saveAs(jpeg, `${name}.jpg`);
+  toast('Saved the picture to your Downloads folder.', 'ok');
+}
+function saveAs(url, name) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
 }
 
 // The recap's year: this one, or last year's in the first fortnight of January.
@@ -703,26 +741,17 @@ async function viewRecap() {
     b.disabled = true;
     try {
       const jpeg = await recapImage(r);
-      const text = `My ${y} in music: ${fmtHours(r.secs)}, and ${r.artist.p.artist} most of all.`;
-      if (IS_ANDROID && window.PlexHubShare) window.PlexHubShare.share(text, jpeg.split(',')[1]);
-      else {
-        const a = document.createElement('a');
-        a.href = jpeg;
-        a.download = `My ${y} in music.jpg`;
-        document.body.append(a);
-        a.click();
-        a.remove();
-        toast('Saved the picture to your Downloads folder.', 'ok');
-      }
+      pictureOut(jpeg, `My ${y} in music: ${fmtHours(r.secs)}, and ${r.artist.p.artist} most of all.`, `My ${y} in music`);
     } catch { toast('Couldn\'t make the picture.', 'error'); }
     b.disabled = false;
   };
 }
-// The recap card as a picture (1080 px wide), drawn the way the page shows it.
+// The recap card as a picture (1080 px wide), drawn the way the page shows it. For other times than
+// a year (statsShare): `big` in the year's place, and `kicker` over it.
 async function recapImage(r) {
   const W = 1080;
   const k = W / 404;
-  const H = Math.round(690 * k);
+  const H = Math.round(716 * k);
   const font = getComputedStyle(document.body).fontFamily;
   const img = (url) => new Promise((done) => {
     if (!url) { done(null); return; }
@@ -766,8 +795,8 @@ async function recapImage(r) {
       g.restore();
     }
     const so = r.y === YEAR() && new Date().getMonth() < 11 ? ' SO FAR' : '';
-    text(`MY YEAR IN MUSIC${so}`, 24, 44, 13, 800, '#c4d6ff');
-    text(String(r.y), 22, 118, 76, 900, '#ffffff');
+    text(r.kicker || `MY YEAR IN MUSIC${so}`, 24, 44, 13, 800, '#c4d6ff');
+    text(r.big || String(r.y), 22, 118, 76, 900, '#ffffff', 370);
     text('TOP ARTIST', 24, 314, 12.5, 800, '#c4d6ff');
     text(r.artist.p.artist, 24, 350, 30, 900, '#ffffff', 356);
     text(plural(r.artist.n, 'play'), 24, 374, 14, 400, 'rgba(255,255,255,.85)');
@@ -786,7 +815,7 @@ async function recapImage(r) {
       if (withPics && pics[i]) { g.save(); rr(52, y + 3, 34, 34, 6); g.clip(); fit(pics[i], 52 * k, (y + 3) * k, 34 * k, 34 * k); g.restore(); }
       text(`${p.title} · ${p.artist}`, 96, y + 25, 14, 700, '#ffffff', 284);
     });
-    text('♪ Plexora', 24, 674, 12, 700, 'rgba(255,255,255,.75)');
+    text('♪ Plexora', 24, 698, 12, 700, 'rgba(255,255,255,.75)');
     return c.toDataURL('image/jpeg', 0.92);
   };
   try { return draw(true); } catch { return draw(false); } // (a cover that couldn't be read: none)
@@ -1604,12 +1633,12 @@ function flowInit(sec) {
 // Every Plex playlist (the bottom bar's Playlists; the sidebar lists them itself).
 function viewPlaylists() {
   topbar({ icon: 'playlist', title: 'Playlists', actions: `<button class="btn" id="plNew">${ic('plus')}New playlist</button>` });
-  $('#plNew').onclick = newPlaylistHint;
+  $('#plNew').onclick = newPlaylist;
   // No server: the downloaded ones.
   const offline = !S.plexPlaylists?.length && OFF.playlists.length > 0;
   const pls = offline ? OFF.playlists : S.plexPlaylists || [];
   if (!pls.length) {
-    if (S.settings?.plex?.server_url) emptyState('playlist', 'No playlists yet', 'Playlists you make in Plex, or here from albums, show up here.', 'New playlist', newPlaylistHint);
+    if (S.settings?.plex?.server_url) emptyState('playlist', 'No playlists yet', 'Playlists you make in Plex, or here from albums, show up here.', 'New playlist', newPlaylist);
     else emptyState('plex', 'Connect Plex', 'Your playlists come from your Plex server.', 'Connect Plex', () => go('plex'));
     return;
   }

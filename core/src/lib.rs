@@ -29,6 +29,7 @@ pub mod secrets;
 pub mod settings;
 pub mod share;
 pub mod sleep;
+pub mod smart;
 pub mod speakers;
 pub mod spotify;
 pub mod sync;
@@ -36,6 +37,7 @@ pub mod tags;
 pub mod together;
 pub mod update;
 pub mod util;
+pub mod wishbox;
 #[cfg(test)]
 mod testkit;
 

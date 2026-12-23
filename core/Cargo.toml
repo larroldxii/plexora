@@ -18,6 +18,8 @@ tungstenite = { version = "0.24", default-features = false, features = ["handsha
 rayon = "1"
 sha1_smol = "1"
 base64 = "0.22"
+# The shared Wishlist, packed small (wishbox.rs).
+flate2 = "1"
 # Spotify sign-in (PKCE): a SHA-256 code challenge from a random verifier.
 sha2 = "0.10"
 getrandom = "0.3"

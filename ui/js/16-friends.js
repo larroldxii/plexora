@@ -401,6 +401,7 @@ async function init() {
   setTimeout(autoDlTick, 8000);
   // Something on the wishlist that has turned up.
   setTimeout(wishCheck, 6000);
+  setTimeout(wishSyncStart, 4000);
   // A newer Plexora (at most one look a day; Settings → Updates).
   setTimeout(updTick, 15000);
   // Just updated: what's new in this version (once).

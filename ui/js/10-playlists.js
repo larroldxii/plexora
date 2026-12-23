@@ -498,6 +498,83 @@ async function changePlaylistCover(p) {
 }
 // Deletes a playlist from Plex, once that's been confirmed (Plex can't bring it back), and what's kept
 // of it here: its download, its ♥, its pin and its place in the recent searches.
+/* ---------- a new smart playlist ----------
+   Rules, with how many songs fit them as they're set (core/src/smart.rs). Plex keeps the playlist
+   filled by itself, in every Plex app. */
+function smartNew() {
+  const sel = (id, opts) => `<select id="${id}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
+  const row = (id, name, html) => `<div class="prow"><label for="${id}">${name}</label><div class="ctl">${html}</div></div>`;
+  const m = modal('New smart playlist', `<p class="desc" style="margin-top:0">Set the rules. Plex puts in every song that fits and keeps it up to date.</p>
+    ${row('smRate', 'Rating', sel('smRate', [[0, 'Any'], [5, '5 stars'], [4, '4 stars and up'], [3, '3 stars and up']]))}
+    ${row('smPlayed', 'Played', sel('smPlayed', [['', 'Any'], ['never', 'Never'], ['idle:30', 'Not in the last month'], ['idle:90', 'Not in the last 3 months'], ['idle:180', 'Not in the last 6 months'], ['idle:365', 'Not in the last year'], ['lately:7', 'In the last week'], ['lately:30', 'In the last month'], ['often:5', '5 times or more'], ['often:10', '10 times or more'], ['often:25', '25 times or more']]))}
+    ${row('smGenre', 'Genre', sel('smGenre', [['', 'Any']]))}
+    ${row('smFrom', 'Years', '<input type="number" class="narrow" id="smFrom" placeholder="From" min="1900" max="2100" inputmode="numeric" aria-label="From year"><span class="muted">to</span><input type="number" class="narrow" id="smTo" placeholder="To" min="1900" max="2100" inputmode="numeric" aria-label="To year">')}
+    ${row('smAdded', 'Added', sel('smAdded', [[0, 'Any time'], [30, 'In the last month'], [90, 'In the last 3 months'], [365, 'In the last year']]))}
+    ${row('smLimit', 'Songs', `${sel('smLimit', [[25, '25'], [50, '50'], [100, '100'], [200, '200'], [0, 'All of them']])}${sel('smOrder', [['random', 'Shuffled'], ['rating', 'Highest rated first'], ['plays', 'Most played first'], ['oldest', 'Longest since played first'], ['added', 'Newest first']])}`)}
+    ${row('smName', 'Name', '<input type="text" id="smName" maxlength="100" autocomplete="off">')}`,
+  '<span class="muted sm-count" id="smCount" aria-live="polite"></span><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="smGo" disabled>Create playlist</button>');
+  const g = (id) => $(`#${id}`, m);
+  g('smLimit').value = '100';
+  g('smOrder').setAttribute('aria-label', 'Order');
+  const year = (id) => { const y = parseInt(g(id).value, 10); return y >= 1900 && y <= 2100 ? y : 0; };
+  const rules = () => {
+    const [played, n] = g('smPlayed').value.split(':');
+    return {
+      stars: +g('smRate').value, genre: g('smGenre').value, year_from: year('smFrom'), year_to: year('smTo'),
+      played, played_days: played === 'often' ? 0 : +n || 0, plays: played === 'often' ? +n : 0,
+      added_days: +g('smAdded').value, order: g('smOrder').value, limit: +g('smLimit').value,
+    };
+  };
+  // A name from the rules, until one is typed.
+  const named = (r) => [
+    r.genre ? g('smGenre').selectedOptions[0].textContent : '',
+    r.year_from && r.year_to ? (r.year_from === r.year_to ? String(r.year_from) : `${r.year_from} to ${r.year_to}`) : r.year_from ? `${r.year_from} on` : r.year_to ? `Up to ${r.year_to}` : '',
+    r.stars ? (r.stars === 5 ? '5 stars' : `${r.stars} stars and up`) : '',
+    { never: 'Never played', idle: 'Not played lately', lately: 'Played lately', often: 'Most played' }[r.played] || '',
+    r.added_days ? 'Added lately' : '',
+  ].filter(Boolean).join(', ') || 'Shuffled library';
+  let seq = 0;
+  const count = async () => {
+    const my = ++seq;
+    const r = rules();
+    g('smName').placeholder = named(r);
+    let n;
+    try { n = await invoke('plex_smart_count', { rules: r }); } catch (e) { n = String(e).replace(/^Error: /, ''); }
+    if (my !== seq || !m.isConnected) return;
+    const good = typeof n === 'number';
+    g('smCount').textContent = !good ? n : !n ? 'No songs fit these rules right now.' : `${plural(n, 'song')} ${n === 1 ? 'fits' : 'fit'}${r.limit && n > r.limit ? `; the playlist holds ${r.limit}` : ''}.`;
+    g('smGo').disabled = !good || !n;
+  };
+  const recount = debounce(count, 350);
+  $('.modal-body', m).addEventListener('input', (e) => {
+    if (e.target.id === 'smName') return;
+    // (nothing is made from rules that haven't been counted)
+    seq++;
+    g('smGo').disabled = true;
+    g('smCount').textContent = 'Counting…';
+    recount();
+  });
+  g('smCount').textContent = 'Counting…';
+  count();
+  (async () => {
+    if (!BROWSE.values.genre?.length) {
+      try { BROWSE.values.genre = await invoke('plex_browse_values', { field: 'genre' }); } catch { return; }
+    }
+    if (m.isConnected) g('smGenre').insertAdjacentHTML('beforeend', BROWSE.values.genre.map((x) => `<option value="${esc(x.key)}">${esc(x.title)}</option>`).join(''));
+  })();
+  g('smGo').onclick = async () => {
+    const r = rules();
+    const title = g('smName').value.trim() || named(r);
+    g('smGo').disabled = true;
+    let key;
+    try { key = await call('plex_smart_new', { title, rules: r }); } catch { g('smGo').disabled = false; return; }
+    closeModal();
+    toast(`Made the smart playlist "${title}".`, 'ok');
+    await loadPlaylists();
+    renderNav();
+    go(`playlist:${key}`);
+  };
+}
 function deletePlaylist(p) {
   const m = modal('Delete playlist?', `<p style="margin-top:0"><b>${esc(p.title)}</b>${p.count ? ` (${plural(p.count, 'song')})` : ''} will be deleted from Plex, on all your devices. This can't be undone.</p>
     <p class="muted" style="margin-bottom:0">The songs stay in your library.${offlineOf(p.key) ? ' Its download on this device is removed too.' : ''}</p>`,

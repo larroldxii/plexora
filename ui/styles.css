@@ -1072,6 +1072,9 @@ button.lnk-t:hover { background: var(--hover); }
 .wf-box input[type=search] { flex: 1; min-width: 0; height: auto; padding: 0; border: 0; background: none; box-shadow: none; outline: none; font-size: 16px; color: var(--text); }
 .wf-bell { flex: none; width: 46px; height: 46px; border-radius: 50%; color: var(--text-2); }
 .wf-bell.on, .android .wf-bell.on:hover { background: #fff; color: #111; }
+.sm-count { flex: 1 1 150px; align-self: center; min-height: 1.4em; font-size: 13px; }
+.st-shot { display: grid; place-items: center; min-height: 200px; }
+.st-shot img { display: block; max-width: 100%; max-height: 58vh; border-radius: 18px; }
 .wf-note { display: flex; align-items: center; gap: 10px; padding: 14px 4px; margin: 0; }
 #wishHits.busy { opacity: .55; }
 .wf-have { flex: none; font-size: 12.5px; color: var(--text-2); padding: 0 8px; }

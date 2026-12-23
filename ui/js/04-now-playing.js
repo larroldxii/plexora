@@ -2224,7 +2224,8 @@ function linkList(m, list, x, url) {
 
 /* ---------- the wishlist ----------
    Songs and albums from friends' links that aren't in the library, kept on this device: { id, kind,
-   title, artist, album, duration, tracks, cover, url, at, have }. `have` is where the library has it
+   title, artist, album, duration, tracks, cover, url, at, on, have }. `at` orders them, `on` is when
+   it was last put on, `have` is where the library has it
    now ({ song } or { album }), looked up at start, when the library changes and on the page. */
 const wishId = (w) => [w.kind === 'album' ? 'album' : 'song', w.title, w.artist].map((x) => String(x || '').trim().toLowerCase()).join('|');
 // sel: the ids picked while selecting (null: not selecting). drag: a row is being swiped.
@@ -2237,6 +2238,147 @@ const isWish = (w) => { const id = wishId(w); return WISH.list.some((x) => x.id 
 function wishSave() {
   try { localStorage.setItem('mh-wish', JSON.stringify(WISH.list)); } catch { toast('There\'s no room left to keep your Wishlist on this device.', 'warn', 7000); }
   wishWatch();
+  wishPush();
+}
+/* The same list on your other devices (off until turned on): kept in your Plex account too
+   (core/src/wishbox.rs). Every device puts its own list and the kept one together, whichever was
+   changed last counting for each thing on it, and writes back what that makes. What's taken off is
+   remembered for a while (WSYNC.gone: id -> when), so it comes off the others as well. */
+const WSYNC = { gone: {}, set: '', busy: false, again: false, last: '' };
+try {
+  WSYNC.set = localStorage.getItem('mh-wish-sync') || ''; // '1' on, '0' turned off here, '' not chosen
+  WSYNC.gone = JSON.parse(localStorage.getItem('mh-wish-gone') || '{}') || {};
+} catch { /* off */ }
+const WISH_GONE_FOR = 180 * 864e5;
+const wishOn = (w) => +w.on || +w.at || 0;
+function wishSyncSet(v) {
+  WSYNC.set = v;
+  if (v !== '1') WSYNC.gone = {};
+  WSYNC.last = '';
+  try { localStorage.setItem('mh-wish-sync', v); localStorage.setItem('mh-wish-gone', JSON.stringify(WSYNC.gone)); } catch { /* this session */ }
+  wishBell();
+}
+// This device's list as it's kept, always written the same way so two that match compare equal.
+// `lean`: without covers and links, for a list too long to keep with them.
+function wishPack(lean) {
+  const w = [...WISH.list].sort((a, b) => (a.id < b.id ? -1 : 1)).map((x) => [x.kind === 'album' ? 1 : 0, x.title, x.artist || '', x.album || '', Math.round(+x.duration || 0), +x.tracks || 0, +x.at || 0, wishOn(x), ...(lean ? [] : [x.cover || '', x.url || ''])]);
+  const g = Object.fromEntries(Object.entries(WSYNC.gone).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return JSON.stringify({ v: 1, lean: lean ? 1 : 0, w, g });
+}
+// Puts the kept list into this one. True when that changed anything here.
+function wishMerge(kept) {
+  const web = (u) => (/^https?:\/\//.test(u || '') ? String(u) : '');
+  const now = Date.now();
+  let changed = false;
+  for (const [id, at] of Object.entries(kept?.g || {})) if (+at > (WSYNC.gone[id] || 0)) WSYNC.gone[id] = +at;
+  const mine = new Map(WISH.list.map((w) => [w.id, w]));
+  for (const x of Array.isArray(kept?.w) ? kept.w : []) {
+    if (!Array.isArray(x) || typeof x[1] !== 'string' || !x[1]) continue;
+    const w = { kind: x[0] ? 'album' : 'song', title: x[1], artist: String(x[2] || ''), album: String(x[3] || ''), duration: +x[4] || 0, tracks: +x[5] || 0, at: +x[6] || now, on: +x[7] || 0, cover: web(x[8]), url: web(x[9]), have: null };
+    w.id = wishId(w);
+    const had = mine.get(w.id);
+    if (!had) { mine.set(w.id, w); changed = true; continue; }
+    had.on = Math.max(wishOn(had), w.on);
+    had.at = Math.max(had.at || 0, w.at);
+    for (const k of ['cover', 'url', 'album', 'duration', 'tracks']) if (!had[k] && w[k]) { had[k] = w[k]; changed = true; }
+  }
+  for (const [id, at] of Object.entries(WSYNC.gone)) {
+    const w = mine.get(id);
+    if (w && wishOn(w) > at) delete WSYNC.gone[id];
+    else if (w) { mine.delete(id); changed = true; }
+    if (at < now - WISH_GONE_FOR) delete WSYNC.gone[id];
+  }
+  WISH.list = [...mine.values()].sort((a, b) => (b.at || 0) - (a.at || 0));
+  return changed;
+}
+// Reads the kept list, puts them together and writes it back. `create`: starts keeping it. True when done.
+async function wishSync(create = false) {
+  if ((WSYNC.set !== '1' && !create) || !S.settings?.plex?.server_url) return false;
+  if (WSYNC.busy) { WSYNC.again = true; return false; }
+  WSYNC.busy = true;
+  try {
+    const got = await invoke('wish_box_read');
+    if (WSYNC.set !== '1' && !create) return false; // turned off meanwhile
+    if (got == null && !create) {
+      wishSyncSet('');
+      toast('Your Wishlist isn\'t shared between your devices any more: its playlist was deleted from Plex. The list stays here.', 'info', 9000);
+      return false;
+    }
+    let kept = null;
+    try { kept = got == null ? null : JSON.parse(got); } catch { /* unreadable: this device's list instead */ }
+    if (kept?.v > 1) throw new Error('It was changed by a newer Plexora. Update this one.');
+    if (WISH.drag) { WSYNC.again = true; return false; }
+    const changed = wishMerge(kept);
+    try {
+      localStorage.setItem('mh-wish', JSON.stringify(WISH.list));
+      localStorage.setItem('mh-wish-gone', JSON.stringify(WSYNC.gone));
+    } catch { /* this session */ }
+    if (changed) { wishWatch(); wishDraw(); wishCheck(); }
+    const lean = !!kept?.lean;
+    let mine = wishPack(lean);
+    if (mine !== got) {
+      const put = (list) => invoke('wish_box_write', { list, create });
+      let there;
+      try { there = await put(mine); } catch (e) {
+        if (lean) throw e;
+        mine = wishPack(true);
+        there = await put(mine);
+      }
+      if (!there) { wishSyncSet(''); return false; }
+    }
+    WSYNC.last = mine;
+    return true;
+  } finally {
+    WSYNC.busy = false;
+    if (WSYNC.again) { WSYNC.again = false; setTimeout(wishSyncQuiet, 1500); }
+  }
+}
+// (a server that doesn't answer: it's tried again at the next change, or when Plexora is next opened)
+const wishSyncQuiet = () => wishSync().catch(() => false);
+const wishPush = debounce(() => {
+  if (WSYNC.set === '1' && wishPack(false) !== WSYNC.last && wishPack(true) !== WSYNC.last) wishSyncQuiet();
+}, 1500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wishSyncQuiet(); });
+// At start: another of your devices has turned it on, and nothing was chosen here yet.
+async function wishSyncStart() {
+  if (WSYNC.set === '1') { wishSyncQuiet(); return; }
+  if (WSYNC.set || !S.settings?.plex?.server_url) return;
+  try {
+    if (await invoke('wish_box_read') == null) return;
+    wishSyncSet('1');
+    if (await wishSync()) toast('Your Wishlist is now the same here as on your other devices.', 'ok', 7000, { label: 'See', run: () => go('wishlist') });
+  } catch { /* next start */ }
+}
+function wishSyncTap() {
+  if (WSYNC.set === '1') {
+    const m = modal('Same Wishlist everywhere', `<p style="margin-top:0">It's on. This Wishlist is kept the same on every device where you use Plexora with this Plex account.</p>
+      <p class="muted" style="margin-bottom:0">Turning it off everywhere deletes the "Plexora Wishlist" playlist from Plex. Each device keeps the list it has now.</p>`,
+    '<button class="btn ghost" id="wsyAll">Turn off everywhere</button><button class="btn ghost" id="wsyHere">Turn off here</button><button class="btn primary" data-close>Done</button>');
+    $('#wsyHere', m).onclick = () => { wishSyncSet('0'); closeModal(); toast('This device keeps its own Wishlist now.', 'ok', 4000); };
+    $('#wsyAll', m).onclick = async () => {
+      try { await call('wish_box_end'); } catch { return; }
+      wishSyncSet('');
+      closeModal();
+      toast('Every device keeps its own Wishlist now.', 'ok', 5000);
+    };
+    return;
+  }
+  const m = modal('Same Wishlist everywhere?', `<p style="margin-top:0">What you save or take off on one device changes on the others too. They join in by themselves the next time Plexora is opened there.</p>
+    <p class="muted" style="margin-bottom:0">Your list is kept in your own Plex, in a playlist named "Plexora Wishlist". Plexora hides it, but you will see it in Plexamp and other Plex apps, with one song in it. Leave it there: deleting it turns this off.</p>`,
+  '<button class="btn ghost" data-close>Not now</button><button class="btn primary" id="wsyOn">Turn on</button>');
+  $('#wsyOn', m).onclick = async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      if (!await wishSync(true)) throw new Error('Try again in a moment.');
+      wishSyncSet('1');
+      closeModal();
+      toast('Your Wishlist is kept the same on all your devices.', 'ok', 5000);
+    } catch (err) {
+      b.disabled = false;
+      toast(`Couldn't share your Wishlist. ${String(err).replace(/^Error: /, '')}`, 'error', 9000);
+    }
+  };
 }
 /* Told by a notification when something turns up (Android, with Plexora closed too): WishJob.kt looks
    every few hours, by the list kept for it here. Off until the bell on the page is tapped. */
@@ -2272,6 +2414,12 @@ window.plexHubNotify = (state) => {
   wishBell();
 };
 function wishBell() {
+  const y = $('#wfSync');
+  if (y) {
+    y.classList.toggle('on', WSYNC.set === '1');
+    y.setAttribute('aria-pressed', WSYNC.set === '1');
+    y.title = WSYNC.set === '1' ? 'The same on all your devices' : 'Keep it the same on all your devices';
+  }
   const b = $('#wfBell');
   if (!b) return;
   const on = wishTelling();
@@ -2279,9 +2427,11 @@ function wishBell() {
   b.setAttribute('aria-pressed', on);
   b.title = on ? 'Notifications are on' : 'Tell me when something turns up';
 }
+// When something is put on: now, and in any case after it was last taken off (clocks differ).
+const wishStamp = (id) => Math.max(Date.now(), (WSYNC.gone[id] || 0) + 1);
 function wishAdd(items, quiet = false) {
   const fresh = [];
-  for (const w of items) if (!isWish(w) && !fresh.some((x) => x.id === wishId(w))) fresh.push({ ...w, id: wishId(w), at: Date.now(), have: null });
+  for (const w of items) if (!isWish(w) && !fresh.some((x) => x.id === wishId(w))) fresh.push({ ...w, id: wishId(w), at: Date.now(), on: wishStamp(wishId(w)), have: null });
   if (!fresh.length) return;
   WISH.list = [...fresh, ...WISH.list];
   wishSave();
@@ -2291,10 +2441,14 @@ function wishDrop(ids, undo = false) {
   const before = WISH.list;
   const gone = before.filter((w) => ids.includes(w.id));
   WISH.list = before.filter((w) => !ids.includes(w.id));
+  if (WSYNC.set === '1') {
+    for (const w of gone) WSYNC.gone[w.id] = Math.max(Date.now(), wishOn(w) + 1);
+    try { localStorage.setItem('mh-wish-gone', JSON.stringify(WSYNC.gone)); } catch { /* this session */ }
+  }
   wishSave();
   if (undo && gone.length) {
     toast(gone.length === 1 ? `"${gone[0].title}" is off your Wishlist.` : `${gone.length} are off your Wishlist.`, 'ok', 6000, { label: 'Undo', run: () => {
-      WISH.list = [...WISH.list, ...gone.filter((g) => !WISH.list.some((w) => w.id === g.id))].sort((a, b) => b.at - a.at);
+      WISH.list = [...WISH.list, ...gone.filter((g) => !WISH.list.some((w) => w.id === g.id)).map((g) => ({ ...g, on: wishStamp(g.id) }))].sort((a, b) => b.at - a.at);
       wishSave();
       wishDraw();
     } });
@@ -2334,6 +2488,7 @@ function viewWish() {
   WISH.hits = null;
   WISH.seq++;
   view().innerHTML = `<div class="wish-find" id="wishFind"><label class="wf-box">${ic('search')}<input type="search" id="wfQ" placeholder="Find music to save" aria-label="Find music to save" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
+      ${S.settings?.plex?.server_url ? `<button class="iconbtn wf-bell" id="wfSync" aria-label="Same on all your devices">${ic('sync')}</button>` : ''}
       ${canWishTell() ? `<button class="iconbtn wf-bell" id="wfBell" aria-label="Notifications">${ic('bell')}</button>` : ''}</div>
     <div id="wishHits" aria-live="polite"></div><div id="wish"></div>`;
   let wait = 0;
@@ -2341,6 +2496,8 @@ function viewWish() {
   q.oninput = () => { clearTimeout(wait); WISH.q = q.value.trim(); if (!WISH.q) wishFind(); else wait = setTimeout(wishFind, 450); };
   q.onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(wait); q.blur(); wishFind(); } };
   if ($('#wfBell')) $('#wfBell').onclick = wishBellTap;
+  if ($('#wfSync')) $('#wfSync').onclick = wishSyncTap;
+  wishSyncQuiet();
   wishBell();
   wishSwipe($('#wish'));
   wishDraw();
@@ -2598,10 +2755,10 @@ const NP_ITEMS = {
       : { icon: 'heart', label: ratingOf(t) >= 9 ? 'Unlike' : 'Like', run: toggleLike }),
   },
   format: { label: 'Format', icon: 'tracks', bar: true, html: (t) => (P.fallback
-    ? `<button class="np-pill np-fmt" id="npFmtWhy" title="Why it's converted">MP3 320 (converted by Plex)</button>`
+    ? `<button class="np-pill np-fmt" id="npFmtWhy" title="Why it's converted">${convName()}</button>`
     : `<span class="np-pill np-fmt ${isHires(t) ? 'hr' : ''}" title="Format">${esc(fmtFormat(t))}</span>`),
     corner: (t) => NP_ITEMS.format.html(t),
-    menu: (t) => (P.fallback ? { icon: 'tracks', label: 'Format', hint: 'MP3 320 (converted by Plex)', run: () => convertedWhy(P.audio.s.converted_why || '', true) }
+    menu: (t) => (P.fallback ? { icon: 'tracks', label: 'Format', hint: convName(), run: () => convertedWhy(P.audio.s.converted_why || '', true) }
       : { own: `${ic('tracks')}<span>Format</span><b>${esc(fmtFormat(t))}</b>` }) },
   // Playing elsewhere: the player's name on the button.
   cast: {

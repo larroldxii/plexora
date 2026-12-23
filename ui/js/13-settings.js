@@ -55,6 +55,101 @@ async function updTick() {
   if (u.newer) toast(`Plexora ${u.latest} is out.`, 'ok', 15000, { label: 'Download', run: () => updGet(u) });
 }
 
+/* ---------- back up and restore ----------
+   What's kept on this device that you made or chose, in one JSON file: the page's own storage (by
+   name: BACKUP_KEYS), a few of the settings kept by the core, and your own pictures. Never the
+   sign-ins: links kept in the page's storage carry a stand-in (linkTokens), put back here too. */
+const BACKUP_KEYS = ['mh-custom', 'mh-looks', 'mh-favs', 'mh-pins', 'mh-playback', 'mh-eq', 'mh-np-colors', 'mh-viz', 'mh-viz-color', 'mh-viz-last', 'mh-lyrics', 'mh-dj', 'mh-share-fav', 'mh-now-side', 'mh-now-tab', 'mh-np-tab'];
+const BACKUP_SET = ['lyrics_online', 'organize_pattern', 'custom_profiles'];
+const BACKUP_PIC = 8 * 1024 * 1024; // the biggest picture taken along, and all of them together:
+const BACKUP_PICS = 16 * 1024 * 1024;
+const hideTokens = (s) => { for (const [t, m] of linkTokens()) s = s.split(t).join(m); return s; };
+async function backupMake() {
+  const page = {};
+  for (const k of BACKUP_KEYS) { const v = localStorage.getItem(k); if (v != null) page[k] = v; }
+  const pics = [], left = [];
+  let room = BACKUP_PICS;
+  try {
+    const keys = await mediaStore('readonly', (st) => st.getAllKeys());
+    for (const k of keys || []) {
+      const rec = await mediaStore('readonly', (st) => st.get(k));
+      if (!rec?.blob) continue;
+      const type = rec.type || rec.blob.type || '';
+      if (!type.startsWith('image/') || rec.blob.size > BACKUP_PIC || rec.blob.size > room) { left.push(rec.name || 'a picture'); continue; }
+      room -= rec.blob.size;
+      const data = await new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => no(f.error); f.readAsDataURL(rec.blob); });
+      pics.push({ key: String(k), name: rec.name || '', type, data: String(data).split(',')[1] || '' });
+    }
+  } catch { /* the pictures can't be read: the rest */ }
+  const version = await invoke('app_info').then((i) => i.version, () => '');
+  const b = {
+    app: 'Plexora', backup: 1, version, made: new Date().toISOString(), from: IS_ANDROID ? 'Android' : 'Windows',
+    page, wish: WISH.list.map(({ have, ...w }) => w), settings: Object.fromEntries(BACKUP_SET.filter((k) => S.settings?.[k] !== undefined).map((k) => [k, S.settings[k]])), pics,
+  };
+  return { text: hideTokens(JSON.stringify(b)), left };
+}
+async function backupSave() {
+  let b;
+  try { b = await backupMake(); } catch (e) { toast(`Couldn't make the backup. ${e?.message || e}`, 'error', 8000); return; }
+  const d = new Date();
+  const name = `Plexora backup ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+  const note = b.left.length ? ` Not in it, as only pictures up to 8 MB are taken along: ${b.left.join(', ')}.` : '';
+  if (IS_ANDROID && window.PlexHubFile) {
+    // Android asks where to keep it, and answers here (MainActivity.kt).
+    window.plexHubFile = (r) => {
+      if (r === 'saved') toast(`Backup saved.${note}`, 'ok', note ? 9000 : 5000);
+      else toast('Couldn\'t save the backup there. Try another place.', 'error', 8000);
+    };
+    window.PlexHubFile.save(name, b.text);
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([b.text], { type: 'application/json' }));
+  saveAs(url, name);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`Saved the backup to your Downloads folder.${note}`, 'ok', note ? 9000 : 5000);
+}
+// What a backup file holds, or null when it isn't one.
+function backupRead(text) {
+  let b;
+  try { b = JSON.parse(text); } catch { return null; }
+  if (b?.app !== 'Plexora' || !(b.backup >= 1) || typeof b.page !== 'object' || !b.page) return null;
+  return b;
+}
+async function backupOpen() {
+  const f = await pickFile(IS_ANDROID ? '' : '.json');
+  if (!f) return;
+  const b = f.size < 64 * 1024 * 1024 ? backupRead(await f.text().catch(() => '')) : null;
+  if (!b) { toast(`${f.name} isn't a Plexora backup.`, 'warn', 6000); return; }
+  if (b.backup > 1) { toast('This backup is from a newer Plexora. Update this one first.', 'warn', 8000); return; }
+  const wish = Array.isArray(b.wish) ? b.wish.length : 0;
+  const pics = Array.isArray(b.pics) ? b.pics.length : 0;
+  const made = new Date(b.made);
+  const m = modal('Restore this backup?', `<p style="margin-top:0">Made ${isNaN(made) ? '' : `on ${esc(made.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }))} `}with Plexora ${esc(b.version || '')} on ${esc(b.from || 'another device')}.</p>
+    <p>Your colours, layout, saved looks, pins, favourites and player settings here are replaced by the ones in it.${wish ? ` Its Wishlist (${wish.toLocaleString()}) is added to yours.` : ''}${pics ? ` ${plural(pics, 'picture')} of your own ${pics === 1 ? 'comes' : 'come'} too.` : ''}</p>
+    <p class="muted" style="margin-bottom:0">You stay signed in. The music stops and Plexora opens again. Pins and favourite playlists need the same Plex server.</p>`,
+  '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="stBkGo">Restore</button>');
+  $('#stBkGo', m).onclick = async (e) => {
+    e.currentTarget.disabled = true;
+    try { await backupApply(b); } catch (err) { closeModal(); toast(`Couldn't restore all of it. ${err?.message || err}`, 'error', 9000); return; }
+    if (curTrack() && !CAST.on) P.audio.pause();
+    location.reload();
+  };
+}
+async function backupApply(b) {
+  const like = (a, x) => typeof a === typeof x && Array.isArray(a) === Array.isArray(x);
+  const keep = Object.fromEntries(BACKUP_SET.filter((k) => b.settings?.[k] != null && like(b.settings[k], S.settings[k])).map((k) => [k, b.settings[k]]));
+  if (Object.keys(keep).length) await saveSettings((x) => Object.assign(x, keep));
+  for (const p of Array.isArray(b.pics) ? b.pics : []) {
+    if (typeof p?.key !== 'string' || !/^(banner|avatar|lib:[\w-]+)$/.test(p.key) || !/^image\//.test(p.type || '')) continue;
+    const bytes = Uint8Array.from(atob(String(p.data || '')), (x) => x.charCodeAt(0));
+    await mediaStore('readwrite', (st) => st.put({ key: p.key, blob: new Blob([bytes], { type: p.type }), type: p.type, name: String(p.name || '') }, p.key));
+  }
+  const web = (u) => (/^https?:\/\//.test(u || '') ? String(u) : '');
+  wishAdd((Array.isArray(b.wish) ? b.wish : []).filter((w) => w && typeof w.title === 'string' && w.title).map((w) => ({ kind: w.kind === 'album' ? 'album' : 'song', title: w.title, artist: String(w.artist || ''), album: String(w.album || ''), duration: +w.duration || 0, tracks: +w.tracks || 0, cover: web(w.cover), url: web(w.url) })), true);
+  // Last, with nothing after it that could write the old ones back.
+  for (const k of BACKUP_KEYS) { if (typeof b.page[k] === 'string') localStorage.setItem(k, b.page[k]); else localStorage.removeItem(k); }
+}
+
 // The page's sections (secHtml): [id, icon, name, what's in it, Windows only].
 const ST_SECTIONS = [
   ['@customize', 'palette', 'Customize', 'Colours, the player\'s buttons, Home, the menu and more'],
@@ -64,6 +159,7 @@ const ST_SECTIONS = [
   ['spotify', 'share', 'Spotify', 'For copying Plex playlists to your Spotify'],
   ['library', 'folder', 'Library folder and imports', 'Where your music lives, file names and new albums', true],
   ['devices', 'device', 'Devices and conversion', 'What each kind of player can play, and ffmpeg', true],
+  ['backup', 'copy', 'Back up and restore', 'Your look, pins, Wishlist and settings in one file'],
   ['updates', 'download', 'Updates', 'This version, what\'s new, and new versions'],
   ['diagnostics', 'pulse', 'Diagnostics and storage', 'For when something goes wrong, and stored pictures'],
 ];
@@ -147,6 +243,9 @@ async function viewSettings() {
   const grp = (title, desc, rows, cls = '') => `<div class="group ${cls}"><h3>${title}</h3><p class="desc">${desc}</p><div class="panel">${rows}</div></div>`;
   const sections = {
     playback: () => `
+    ${grp('Streaming quality', 'What Plex sends for songs that aren\'t downloaded. Changes apply from the next song.', `
+      ${(IS_ANDROID ? [['stQWifi', 'On Wi-Fi', PLAYBACK.qWifi], ['stQMobile', 'On mobile data', PLAYBACK.qMobile]] : [['stQWifi', 'Quality', PLAYBACK.qWifi]]).map(([id, name, now]) => `<div class="prow"><label for="${id}">${name}</label><div class="ctl"><select id="${id}">${STREAM_Q.map(([k, l]) => `<option value="${k}" ${k === (+now || 0) ? 'selected' : ''}>${l}${{ 0: '', 320: ' (about 10 MB a song)', 192: ' (about 6 MB a song)', 128: ' (about 4 MB a song)' }[k]}</option>`).join('')}</select></div></div>`).join('')}
+      <div class="prow"><span class="k"></span><div class="hint" style="margin:0">A lossless original is about 30 MB a song. For MP3, your Plex server makes a smaller copy as you listen; songs that are already that small are sent as they are. ${IS_ANDROID ? 'A hotspot counts as mobile data when Android knows it is one. ' : ''}Downloads and playing on another player aren't changed.</div></div>`)}
     ${grp('Playback', 'How songs follow each other and how loud they play. Changes apply straight away.', `
       <div class="prow"><label for="stTrans">Between songs</label><div><div class="ctl"><select id="stTrans">
           <option value="sweet" ${PLAYBACK.transition === 'sweet' ? 'selected' : ''}>Sweet fades</option>
@@ -205,6 +304,12 @@ async function viewSettings() {
       <div class="panel pad"><table><thead><tr><th>Profile</th><th>Plays</th><th>Converts to</th><th></th></tr></thead><tbody>${S.profiles.map((p, i) => `
         <tr><td><b>${esc(p.name)}</b>${p.builtin ? '' : ' <span class="pill blue">Custom</span>'}</td><td class="small muted">${esc(p.formats.join(', ').toUpperCase())}</td><td class="small">${esc(p.target.toUpperCase())} ${esc(p.quality)}</td>
         <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-dup="${i}">Duplicate</button>${p.builtin ? '' : ` <button class="btn sm" data-edit="${i}">Edit</button> <button class="btn sm ghost danger" data-del="${i}">Delete</button>`}</td></tr>`).join('')}</tbody></table></div></div>`,
+    backup: () => `
+    ${grp('Back up and restore', 'One file to keep, or to set up another device the same way. It works between Android and Windows.', `
+      <div class="prow"><span class="k">Back up</span><div><div class="ctl"><button class="btn primary" id="stBkSave">${ic('download')}Save a backup</button></div>
+        <div class="hint">Colours, layout, saved looks, Home, the menu, pins, favourites, player settings, the equalizer, your Wishlist and your own pictures. Your Plex and Spotify sign-ins, downloads and queue aren't in it.</div></div></div>
+      <div class="prow"><span class="k">Restore</span><div><div class="ctl"><button class="btn" id="stBkOpen">${ic('folder')}Open a backup</button></div>
+        <div class="hint">You see what's in it before anything changes.</div></div></div>`)}`,
     updates: () => `
     ${grp('Updates', 'New versions of Plexora, from its releases page on GitHub.', `
       <div class="prow"><span class="k">This version</span><div><div class="ctl"><span>${esc(info.version || '')}</span><button class="btn sm" id="stUpd">Check for updates</button><button class="btn sm ghost" id="stNotes">What's new</button></div><div class="hint" id="stUpdHint"></div></div></div>
@@ -256,6 +361,10 @@ async function viewSettings() {
       };
       showLevel();
       $('#stLevel').onchange = () => { PLAYBACK.level = $('#stLevel').value; applyPlayback(true); showLevel(); };
+      for (const [id, k] of [['stQWifi', 'qWifi'], ['stQMobile', 'qMobile']]) {
+        const el = $(`#${id}`);
+        if (el) el.onchange = () => { PLAYBACK[k] = +el.value; applyPlayback(true); planNext(); };
+      }
       $('#stEq').onclick = () => go('eq');
       $('#stFade').oninput = showTrans;
       $('#stFade').onchange = () => { PLAYBACK.secs = +$('#stFade').value; applyPlayback(true); };
@@ -332,6 +441,10 @@ async function viewSettings() {
         S.profiles = await call('profiles');
         go(S.route, false);
       }));
+    },
+    backup: () => {
+      $('#stBkSave').onclick = async (e) => { const b = e.currentTarget; b.disabled = true; await backupSave(); b.disabled = false; };
+      $('#stBkOpen').onclick = backupOpen;
     },
     updates: () => {
       $('#stNotes').onclick = async () => {

@@ -276,3 +276,25 @@ fn songs_play_at_their_level() {
     let (out, _) = run(&mut mix);
     assert!(out.iter().all(|&x| (x - 0.25).abs() < 1e-3));
 }
+
+#[test]
+fn a_smaller_copy_is_played_when_wanted() {
+    let (orig, small) = (tmp("q-orig.wav"), tmp("q-small.wav"));
+    wav(&orig, 44_100, 44_100, |_, _| 0.25);
+    wav(&small, 44_100, 22_050, |_, _| 0.25);
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let client = Client::new();
+    let half = |v: &Voice| v.len.unwrap() == 22_050;
+    let mut req = TrackReq { url: path(&orig), fallback_url: path(&small), ..Default::default() };
+    let (v, why) = open_track(&client, &req, 0.0, 44_100, 2).unwrap();
+    assert!(!half(&v) && why.is_none(), "the original unless asked");
+    req.kbps = 192;
+    let (v, why) = open_track(&client, &req, 0.0, 44_100, 2).unwrap();
+    assert!(half(&v) && v.desc == "MP3 192" && why.as_deref() == Some(""));
+    // Plex can't make it: the original.
+    req.fallback_url = path(&tmp("q-none.wav"));
+    let (v, why) = open_track(&client, &req, 0.0, 44_100, 2).unwrap();
+    assert!(!half(&v) && why.is_none());
+    req.url.clear();
+    assert!(open_track(&client, &req, 0.0, 44_100, 2).is_err());
+}

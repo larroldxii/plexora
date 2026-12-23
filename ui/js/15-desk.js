@@ -65,7 +65,7 @@ function deskNav() {
     ${foot.length ? `<div class="dk-tools">${foot.filter((id) => id !== 'devices').map((id) => put(id, true)).join('')}</div>` : ''}`;
   $$('[data-route]', nav).forEach((b) => (b.onclick = () => { if (Date.now() > DK.quiet) go(b.dataset.route); }));
   $$('[data-nvx]', nav).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); dkSet((c) => { c.nav = [...c.nav.filter((n) => n !== b.dataset.nvx), b.dataset.nvx]; }); }));
-  if ($('#navPlAdd')) $('#navPlAdd').onclick = newPlaylistHint;
+  if ($('#navPlAdd')) $('#navPlAdd').onclick = newPlaylist;
   if ($('#navDevAdd')) $('#navDevAdd').onclick = addFolderTarget;
   if ($('.dk-pls', nav)) $('.dk-pls', nav).scrollTop = at;
 }

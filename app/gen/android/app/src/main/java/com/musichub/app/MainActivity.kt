@@ -108,6 +108,48 @@ class MainActivity : TauriActivity() {
     askNotify.launch(Notify.PERMISSION)
   }
 
+  // The backup waits in the cache folder while Android asks where to keep it (the app may be closed
+  // meanwhile).
+  private val keptBackup get() = File(cacheDir, "backup.json")
+  private val askWhere = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { to ->
+    val from = keptBackup
+    if (to == null) {
+      from.delete()
+    } else {
+      Thread {
+        val ok = try {
+          contentResolver.openOutputStream(to, "wt")!!.use { out -> from.inputStream().use { it.copyTo(out) } }
+          true
+        } catch (e: Exception) {
+          false
+        }
+        from.delete()
+        tellFile(ok)
+      }.start()
+    }
+  }
+
+  private fun tellFile(ok: Boolean) = runOnUiThread {
+    web?.evaluateJavascript("window.plexHubFile && window.plexHubFile('${if (ok) "saved" else "failed"}')", null)
+  }
+
+  /** Ask where to keep a file with this text; the page hears how it went (window.plexHubFile). */
+  fun saveText(name: String, text: String) {
+    try {
+      keptBackup.writeText(text)
+    } catch (e: Exception) {
+      tellFile(false)
+      return
+    }
+    runOnUiThread {
+      try {
+        askWhere.launch(name)
+      } catch (e: Exception) {
+        tellFile(false)
+      }
+    }
+  }
+
   fun sharedText(): String = shared.also { shared = "" }
 
   override fun onResume() {
@@ -142,6 +184,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(SystemBars, "PlexHubBars")
     webView.addJavascriptInterface(LocalNetwork(this), "PlexHubLan")
     webView.addJavascriptInterface(Share(this), "PlexHubShare")
+    webView.addJavascriptInterface(SaveFile(this), "PlexHubFile")
     webView.addJavascriptInterface(Net(this), "PlexHubNet")
     webView.addJavascriptInterface(Look(this), "PlexHubLook")
     webView.addJavascriptInterface(Go(this), "PlexHubGo")
@@ -311,6 +354,12 @@ class Share(private val activity: MainActivity) {
       }
     }
   }
+}
+
+/** A backup kept where you choose (window.PlexHubFile.save; Settings, Back up and restore). */
+class SaveFile(private val activity: MainActivity) {
+  @JavascriptInterface
+  fun save(name: String, text: String) = activity.saveText(name, text)
 }
 
 /**
