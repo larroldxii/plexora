@@ -1719,6 +1719,7 @@ function npHint() {
 const POP_OWN = { dj: 'popDj', pl: 'popPl', cast: 'popCast' }; // which have a layout of their own (POP.kind, set by who opens one)
 const popLayout = () => {
   if (!IS_ANDROID && !NARROW()) return 'list';
+  if (POP.kind === 'pick') return CUSTOM.popLayout === 'bubble' ? 'bubble' : 'list'; // a dropdown's choices (pickMenu)
   const own = POP_OWN[POP.kind] && CUSTOM[POP_OWN[POP.kind]];
   return own && own !== 'same' ? own : CUSTOM.popLayout;
 };

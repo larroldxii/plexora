@@ -1694,7 +1694,7 @@ impl Core {
 
     /// The Plex album holding a local album folder, from the cached folder map. The map is worked
     /// out again when it doesn't know the folder and is over a minute old (new albums after a scan).
-    fn plex_album_for_dir(&self, dir: &Path) -> Result<Option<String>> {
+    pub(crate) fn plex_album_for_dir(&self, dir: &Path) -> Result<Option<String>> {
         let key = util::path_key(&dir.to_string_lossy());
         if let Some((at, map)) = util::lock(&self.plex_folders).as_ref() {
             if let Some(album) = map.get(&key) {
@@ -1727,11 +1727,16 @@ impl Core {
     /// Keep an album's cover as it is when Plex refreshes the album's details (it would take the
     /// small folder.jpg again). Plex still lets you pick another one yourself.
     pub fn plex_lock_poster(&self, rating_key: &str) -> Result<()> {
+        self.plex_lock_art(rating_key, "9")
+    }
+
+    /// The same for an album ("9") or an artist's photo ("8").
+    pub(crate) fn plex_lock_art(&self, rating_key: &str, kind: &str) -> Result<()> {
         let key = self.section_key()?;
         self.plex_call(
             Method::PUT,
             &format!("/library/sections/{key}/all"),
-            &[("type", "9".into()), ("id", rating_key.to_string()), ("thumb.locked", "1".into())],
+            &[("type", kind.to_string()), ("id", rating_key.to_string()), ("thumb.locked", "1".into())],
         )?;
         Ok(())
     }

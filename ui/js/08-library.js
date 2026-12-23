@@ -524,7 +524,7 @@ function albumMenu(x, y, id) {
       { icon: 'queue', label: 'Add to queue', run: () => (many ? ids.forEach((i) => playAlbum(i, 'queue')) : playAlbum(id, 'queue')) },
       '-',
       { icon: 'playlist', label: 'New Plex playlist…', run: () => selAction('playlist', ids) },
-      ...(many ? [] : [pinItem({ t: 'album', id, name: a.album, sub: a.artist }), { icon: 'share', label: 'Share', run: () => shareAlbum(a, () => call('plex_album_tracks', { id })) }]),
+      ...(many ? [] : [pinItem({ t: 'album', id, name: a.album, sub: a.artist }), { icon: 'share', label: 'Share', run: () => shareAlbum(a, () => call('plex_album_tracks', { id })) }, artItem('album', a)]),
       '-',
       { icon: 'album', label: 'Open album', run: () => openAlbum(id) },
       { icon: 'artist', label: 'Go to artist', run: () => go(`artist:${a.artist}`) },
@@ -538,6 +538,7 @@ function albumMenu(x, y, id) {
     '-',
     { icon: 'edit', label: many ? 'Edit first album' : 'Edit tags', run: () => editAlbum(id) },
     { icon: 'globe', label: 'Find on MusicBrainz', run: () => editAlbum(id, { mb: true }) },
+    ...(many ? [] : [artItem('album', a)]),
     { icon: 'image', label: many ? `Write folder.jpg for ${ids.length} albums` : 'Write folder.jpg', run: () => selAction('folderjpg', ids) },
     '-',
     { icon: 'device', label: many ? `Put ${ids.length} albums on a device…` : 'Put on a device…', run: () => selAction('device', ids) },
@@ -614,6 +615,22 @@ function viewArtists() {
     const grid = $('#artistGrid');
     grid.onclick = (e) => { const c = e.target.closest('[data-artist]'); if (c) go(`artist:${c.dataset.artist}`); };
     grid.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.artist) go(`artist:${e.target.dataset.artist}`); };
+    grid.oncontextmenu = (e) => {
+      const c = e.target.closest('[data-artist]');
+      if (!c) return;
+      e.preventDefault();
+      const name = c.dataset.artist;
+      const ids = S.albums.filter((a) => a.artist === name).sort((a, b) => (a.year || 0) - (b.year || 0)).map((a) => a.id);
+      contextMenu(e.clientX, e.clientY, [
+        { icon: 'play', label: 'Play', run: () => playAlbums(ids) },
+        { icon: 'shuffle', label: 'Shuffle', run: () => playAlbums(ids, true) },
+        '-',
+        pinItem({ t: 'artist', id: name, name, sub: 'Artist' }),
+        artItem('artist', { artist: name, id: ids[0] }),
+        '-',
+        { icon: 'artist', label: 'Open artist', run: () => go(`artist:${name}`) },
+      ]);
+    };
     observeArt(grid);
   };
   $('#tbSearch').oninput = debounce((e) => { S.q = e.target.value; draw(); }, 150);
@@ -626,7 +643,7 @@ function viewArtists() {
    fills in when it arrives; until then, or without it, the newest album's cover stands in. */
 const ARTISTS = new Map(); // name -> what Plex said about them, this session
 function viewArtist(name) {
-  topbar({ icon: 'artist', parent: 'Artists', title: name, actions: `${S.source === 'local' ? `<button class="btn desktop-only" id="arDev">${ic('device')}Put on a device</button>` : ''}${arTopActions(false)}` });
+  topbar({ icon: 'artist', parent: 'Artists', title: name, actions: `${S.source === 'local' ? `<button class="btn desktop-only" id="arDev">${ic('device')}Put on a device</button>` : ''}${arTopActions(false)}${S.settings?.plex?.section_key ? `<button class="iconbtn tb-round" id="tbArt" title="Change photo" aria-label="Change photo">${ic('image')}</button>` : ''}` });
   bindArTop();
   if ($('#arDev')) $('#arDev').onclick = () => chooseDevice(`Put ${name} on a device`, `All of ${name}'s albums will be added to the device's sync list.`, (cfg) => {
     cfg.selection.artists = [...new Set([...(cfg.selection.artists || []), name])];
@@ -640,6 +657,7 @@ function viewArtist(name) {
   const genre = (() => { const c = new Map(); list.forEach((a) => a.genre && c.set(a.genre, (c.get(a.genre) || 0) + 1)); return [...c].sort((a, b) => b[1] - a[1])[0]?.[0] || ''; })();
   const meta = (g, n) => [g, plural(list.length, 'album'), n ? plural(n, 'song') : '', span].filter(Boolean).map(esc).join(' · ');
   const cover = list.find((a) => a.has_art) || list[0];
+  if ($('#tbArt')) $('#tbArt').onclick = () => artPicker('artist', { artist: name, id: cover?.id || '' });
   view().innerHTML = `
     <div class="ar-bg" aria-hidden="true"></div>
     <section class="ar-hero">

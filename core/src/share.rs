@@ -208,7 +208,7 @@ impl Core {
     }
 
     /// Apple's public catalogue: "search" or "lookup".
-    fn itunes(&self, what: &str, query: &[(&str, &str)]) -> Result<Vec<Value>> {
+    pub(crate) fn itunes(&self, what: &str, query: &[(&str, &str)]) -> Result<Vec<Value>> {
         wait_turn(&self.itunes_gate, ITUNES_GAP);
         let resp = self
             .http
@@ -232,7 +232,7 @@ impl Core {
         Ok(self.deezer("search/track", &[("q", q), ("limit", "25")])?["data"].as_array().into_iter().flatten().map(deezer_hit).collect())
     }
 
-    fn deezer(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
+    pub(crate) fn deezer(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
         wait_turn(&self.deezer_gate, DEEZER_GAP);
         let v: Value = self
             .http

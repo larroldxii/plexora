@@ -26,6 +26,160 @@ async function editAlbum(id, opts = {}) {
   if (opts.mb) openMB(ctx);
 }
 
+/* ---------- changing an album's cover or an artist's photo (core/src/artwork.rs) ----------
+   What Plex has for it, what's found online (each place's pictures come in as it answers), or a
+   picture of one's own. Tapping one shows it big at the top; Use this picture makes it Plex's. */
+const artItem = (kind, a) => ({ icon: 'image', label: kind === 'artist' ? 'Change photo…' : 'Change cover…', run: () => artPicker(kind, a) });
+const ART_FROM = { album: [['apple', 'Apple Music'], ['deezer', 'Deezer'], ['musicbrainz', 'MusicBrainz']], artist: [['deezer', 'Deezer'], ['wikimedia', 'Wikimedia']] };
+async function artPicker(kind, a) {
+  const person = kind === 'artist';
+  const folder = !person && !isPlexId(a.id);
+  if (!folder && needPlex()) return;
+  const start = (person ? a.artist : `${a.artist || ''} ${a.album}`).trim();
+  const now = person ? ARTISTS.get(a.artist)?.photo_url || S.art.get(a.id) || '' : S.art.get(a.id) || '';
+  const m = modal(person ? 'Change photo' : 'Change cover', `
+    <div class="ap-top"><div class="ap-now${person ? ' round' : ''}" id="apNow">${now ? `<img src="${esc(now)}" alt="">` : ic(person ? 'artist' : 'album')}</div>
+      <div class="ap-what"><b class="ellipsis">${esc(person ? a.artist : a.album)}</b><span id="apSay" aria-live="polite">Now</span>
+        <button class="btn sm" id="apOwn">${ic('image')}${IS_ANDROID ? 'From this phone' : 'Choose a file'}</button></div></div>
+    <form class="wf-box ap-find" id="apFind" role="search">${ic('search')}<input type="search" id="apQ" value="${esc(start)}" aria-label="Look for pictures of" autocomplete="off" enterkeyhint="search"></form>
+    <div id="apPlex"></div><div id="apWeb"></div>
+    ${folder ? '<label class="check ap-embed"><input type="checkbox" id="apEmbed"> Also put it in the songs\' files</label>' : ''}`,
+  `<span class="muted ap-note">${folder ? 'Replaces cover.jpg in the album\'s folder, and the cover in Plex.' : 'Changes it in Plex, for every Plex app.'}</span><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="apGo" disabled>Use this picture</button>`, true);
+  m.classList.add('ap');
+  const open = () => S.modal?.[1] === m;
+  let key = person || folder ? '' : a.id.slice(5);
+  let known = !person && !folder;
+  let pick = null; // { plex | url | data | path }
+  let seq = 0;
+  const show = (what, src, say) => {
+    pick = what;
+    $('#apNow', m).innerHTML = `<img src="${esc(src)}" alt="">`;
+    $('#apSay', m).textContent = say;
+    $('#apGo', m).disabled = !pick || !known;
+  };
+  const lists = new Map(); // data-l -> its pictures
+  const tiles = (l, list) => {
+    lists.set(l, list);
+    return list.map((c, i) => `<button class="ap-pic${c.on ? ' now' : ''}" type="button" data-l="${l}" data-i="${i}" aria-label="${esc([c.name, c.sub, c.from, c.on ? 'in use now' : ''].filter(Boolean).join(', '))}"><span><img src="${esc(c.thumb)}" alt="" loading="lazy">${c.on ? `<i>${ic('check')}</i>` : ''}</span><b class="ellipsis">${esc(c.name || c.from)}</b><small class="ellipsis">${esc(c.on ? 'In use now' : c.sub || '')}</small></button>`).join('');
+  };
+  // (a picture that isn't there, such as an edition without a cover, goes)
+  m.addEventListener('error', (e) => {
+    const t = e.target.closest?.('.ap-pic');
+    if (!t) return;
+    const box = t.closest('.ap-grid');
+    t.remove();
+    if (box && !box.children.length) { box.previousElementSibling?.remove(); box.remove(); nothing(); }
+  }, true);
+  m.addEventListener('click', (e) => {
+    const t = e.target.closest('.ap-pic');
+    if (!t) return;
+    const c = lists.get(t.dataset.l)[+t.dataset.i];
+    $$('.ap-pic.on', m).forEach((x) => x.classList.remove('on'));
+    if (c.on) { show(null, c.large, 'Now'); return; }
+    t.classList.add('on');
+    show(t.dataset.l === 'plex' ? { plex: c.id } : { url: c.id }, c.thumb, `From ${c.from === 'Added by you' ? 'your own pictures' : c.from === 'From your files' ? 'your files' : c.from}`);
+    // (the small copy till the big one is in)
+    const big = new Image();
+    big.onload = () => { if (open() && t.classList.contains('on')) $('#apNow img', m).src = c.large; };
+    big.src = c.large;
+    $('.modal-body', m).scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  let left = 0;
+  const failed = [];
+  const nothing = () => {
+    if (left || $('#apWeb .ap-grid', m) || $('#apWeb .ap-none', m)) return;
+    $('#apWeb', m).insertAdjacentHTML('beforeend', `<p class="muted ap-none">${failed.length ? `Couldn't reach ${esc(failed.join(' or '))}. Check the connection and search again.` : 'No pictures found. Try other words.'}</p>`);
+  };
+  const find = () => {
+    const q = $('#apQ', m).value.trim();
+    if (!q) return;
+    const my = ++seq;
+    const same = q === start;
+    const from = ART_FROM[kind];
+    left = from.length;
+    failed.length = 0;
+    $('#apWeb', m).innerHTML = `<div class="ap-wait"><span class="spinner sm"></span>Looking for pictures…</div>${from.map(([k]) => `<section data-from="${k}"></section>`).join('')}`;
+    for (const [k, name] of from) {
+      invoke('art_search', { kind, source: k, q, artist: same && !person ? a.artist || '' : '', album: same && !person ? a.album : '' })
+        .then((list) => { if (open() && my === seq && list.length) $(`#apWeb [data-from="${k}"]`, m).innerHTML = `<h3>${name}</h3><div class="ap-grid">${tiles(k, list)}</div>`; })
+        .catch(() => { if (my === seq) failed.push(name); })
+        .finally(() => { if (!open() || my !== seq) return; left--; if (!left) $('.ap-wait', m)?.remove(); nothing(); });
+    }
+  };
+  $('#apFind', m).onsubmit = (e) => { e.preventDefault(); $('#apQ', m).blur(); find(); };
+  $('#apOwn', m).onclick = async () => {
+    let what, src;
+    try {
+      if (IS_ANDROID) {
+        const file = await pickFile('image/*');
+        if (!file) return;
+        src = await imageDataUrl(file, 2000);
+        what = { data: src };
+      } else {
+        const path = await invoke('pick_file', { title: person ? 'Choose a photo' : 'Choose a cover', kind: 'image' });
+        if (!path) return;
+        src = await invoke('image_preview', { path });
+        what = { path };
+      }
+    } catch { toast('That image couldn\'t be read. Try a JPEG or PNG.', 'warn'); return; }
+    if (!open()) return;
+    $$('.ap-pic.on', m).forEach((x) => x.classList.remove('on'));
+    show(what, src, 'Your own picture');
+  };
+  $('#apGo', m).onclick = async () => {
+    const b = $('#apGo', m);
+    if (!pick || b.disabled) return;
+    b.disabled = true;
+    b.textContent = 'Saving…';
+    let done;
+    try { done = await call('art_set', { kind, id: a.id || '', key, pick, embed: !!$('#apEmbed', m)?.checked }); } catch { if (open()) { b.disabled = false; b.textContent = 'Use this picture'; } return; }
+    if (open()) closeModal();
+    if (done.plex_error) toast(`The cover is saved in the album's folder, but not in Plex: ${done.plex_error}`, 'warn', 9000);
+    else toast(person ? 'Photo changed.' : 'Cover changed.', 'ok');
+    artChanged(kind, a, key, done);
+  };
+  find();
+  // What Plex has.
+  try {
+    const t = await invoke('art_target', { kind, id: a.id || '', name: a.artist || '' });
+    if (!open()) return;
+    key = t.key;
+    known = folder || !!key;
+    $('#apGo', m).disabled = !pick || !known;
+    // (Plex's own is the one that counts, when nothing's been picked yet)
+    const on = t.choices.find((c) => c.on);
+    if (on && !pick && !folder && $('#apSay', m).textContent === 'Now') $('#apNow', m).innerHTML = `<img src="${esc(on.large)}" alt="">`;
+    if (t.choices.length) $('#apPlex', m).innerHTML = `<h3>In Plex</h3><div class="ap-grid">${tiles('plex', t.choices)}</div>`;
+  } catch (e) {
+    if (!open()) return;
+    if (!known) known = folder;
+    $('#apPlex', m).innerHTML = `<p class="muted">${esc(String(e))}</p>`;
+  }
+}
+// The new picture, wherever the old one shows: the page, and the songs playing and coming up.
+function artChanged(kind, a, key, done) {
+  if (kind === 'artist') {
+    const known = ARTISTS.get(a.artist);
+    if (known && done.photo_url) known.photo_url = done.photo_url;
+  } else {
+    S.art.delete(a.id);
+    if (key) S.art.delete(`plex:${key}`);
+    ARTISTS.delete(a.artist); // (its top songs' covers)
+    NP_ART.clear();
+    if (key && done.art_url) {
+      let here = false;
+      for (const t of P.queue) if (t.album_key === key) { t.art_url = done.art_url; t.art_hd_url = done.art_hd_url; here = true; }
+      if (here) {
+        saveQueue();
+        renderDock();
+        if (NP.open) renderNowPlaying();
+        renderNow();
+      }
+    }
+  }
+  go(S.route, false);
+}
+
 /* An album's page: its cover, title and artist, Shuffle and Play, Plex's review of it, then its songs
    (under a heading per disc when there are several), when it came out and on what label, and the
    artist's other albums. On Android it's laid out like an artist's (viewArtist), on a backdrop in its
@@ -244,6 +398,7 @@ function viewAlbum(id) {
       { icon: 'playlist', label: 'New Plex playlist…', run: () => selAction('playlist', [id]) },
       pinItem({ t: 'album', id, name: a.album, sub: a.artist }),
       ...(a.artist ? [{ icon: 'artist', label: 'Go to artist', run: () => go(`artist:${a.artist}`) }] : []),
+      artItem('album', { ...a, id }),
       ...(local ? ['-',
         { icon: 'edit', label: 'Edit tags and cover', run: () => editAlbum(id) },
         { icon: 'globe', label: 'Find on MusicBrainz', run: () => editAlbum(id, { mb: true }) },

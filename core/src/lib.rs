@@ -3,6 +3,7 @@
 //! Everything here is plain blocking Rust; the Tauri app calls it from worker threads.
 
 pub mod art;
+pub mod artwork;
 pub mod cast;
 pub mod cleanup;
 pub mod codec;

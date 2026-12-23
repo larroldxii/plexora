@@ -722,7 +722,7 @@ function contextMenu(x, y, items, onClose) {
   const r = el.getBoundingClientRect();
   el.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
   el.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
-  $$('button[data-i]', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; if (!sample) popUsed(kind, it); closeMenu(); it.run(); }));
+  $$('button[data-i]', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; if (!sample && kind !== 'pick') popUsed(kind, it); closeMenu(); it.run(); }));
   S.menu = { el, onClose };
   if (rich) S.menu.behind = popBehind(el);
   POP.kind = '';
@@ -741,6 +741,77 @@ document.addEventListener('keydown', (e) => {
   else if (DK.on) dkClose();
 });
 window.addEventListener('blur', closeMenu);
+
+/* Dropdowns (<select>) open the app's own menu instead of the system's list: every one, wherever it
+   is. The element stays as it was (its value, its change events); an option's data-hint is a second
+   line. */
+const PICK = { el: null, was: null };
+function pickMenu(s) {
+  const opts = [...s.options].filter((o) => !o.disabled);
+  if (s.disabled || !opts.length) return;
+  const name = (s.labels?.[0]?.textContent || s.getAttribute('aria-label') || '').trim();
+  const touch = matchMedia('(hover: none)').matches;
+  POP.kind = 'pick';
+  npMenuAt(s, [
+    ...(name ? [{ head: name }] : []),
+    ...opts.map((o) => ({
+      icon: o.selected ? 'check' : '', label: o.textContent.trim(), hint: o.dataset.hint || '', current: o.selected,
+      run: () => {
+        if (!touch) s.focus({ preventScroll: true });
+        if (o.selected) return;
+        s.value = o.value;
+        for (const t of ['input', 'change']) s.dispatchEvent(new Event(t, { bubbles: true }));
+      },
+    })),
+  ]);
+  const el = S.menu?.el;
+  if (!el) return;
+  el.classList.add('pick');
+  PICK.el = s;
+  S.menu.onClose = () => { PICK.el = null; };
+  // Under the dropdown's left edge (or over it, where there's more room), as wide as it is at least,
+  // a long list scrolling, with the choice made in view.
+  const r = s.getBoundingClientRect();
+  if (!NARROW()) {
+    el.style.minWidth = `${Math.max(180, r.width)}px`;
+    const bar = (v) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(v)) || 0;
+    const under = innerHeight - 8 - bar('--sab') - r.bottom - 6, over = r.top - 6 - 8 - bar('--sat');
+    const want = Math.min(440, el.offsetHeight);
+    const down = want <= under || under >= over;
+    el.style.maxHeight = `${Math.max(120, Math.min(440, down ? under : over))}px`;
+    el.style.left = `${Math.max(8, Math.min(r.left, innerWidth - el.offsetWidth - 8))}px`;
+    el.style.top = `${down ? r.bottom + 6 : r.top - 6 - el.offsetHeight}px`;
+  }
+  const at = $$('button[data-i]', el)[opts.findIndex((o) => o.selected)];
+  if (at) el.scrollTop = at.offsetTop - (el.clientHeight - at.offsetHeight) / 2;
+  // (one row lit at a time: the mouse moves the same mark the arrow keys do)
+  if (!touch) el.addEventListener('mousemove', (e) => { if (e.movementX || e.movementY) e.target.closest('button[data-i]')?.focus({ preventScroll: true }); });
+  el.addEventListener('keydown', (e) => {
+    const all = $$('button[data-i]', el);
+    const i = all.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    all[Math.max(0, Math.min(all.length - 1, to))]?.focus();
+  });
+}
+// (pressing it is what would open the system's list; a second press on an open one closes it)
+document.addEventListener('mousedown', (e) => {
+  PICK.was = PICK.el;
+  if (e.button === 0 && e.target.closest?.('select')) e.preventDefault();
+}, true);
+document.addEventListener('click', (e) => {
+  const s = e.target.closest?.('select');
+  if (s && PICK.was !== s) pickMenu(s);
+  PICK.was = null;
+});
+document.addEventListener('keydown', (e) => {
+  if (!e.target.matches?.('select') || !(e.key === 'Enter' || e.key === ' ' || e.key === 'F4' || (e.altKey && e.key === 'ArrowDown'))) return;
+  e.preventDefault();
+  e.stopPropagation();
+  pickMenu(e.target);
+}, true);
 
 // Phones: the sidebar slides in over the page (the ☰ button in the top bar).
 function toggleNav(open = !document.body.classList.contains('nav-open')) {

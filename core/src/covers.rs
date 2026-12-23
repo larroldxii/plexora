@@ -133,7 +133,7 @@ pub(crate) fn wait_turn(gate: &Mutex<Instant>, gap: Duration) {
 
 /// Apple Music's address for a cover at its full size (up to 3000 px, never enlarged), from the
 /// 100 px one its search returns.
-fn itunes_full_art(url: &str) -> Option<String> {
+pub(crate) fn itunes_full_art(url: &str) -> Option<String> {
     url.strip_suffix("100x100bb.jpg").map(|base| format!("{base}3000x3000bb.jpg"))
 }
 
@@ -172,7 +172,7 @@ pub(crate) fn base_title(s: &str) -> String {
 }
 
 /// Same artist, allowing extra credits on either side ("Artist" vs "Artist feat. Someone").
-fn same_artist(a: &str, b: &str) -> bool {
+pub(crate) fn same_artist(a: &str, b: &str) -> bool {
     let (a, b) = (util::norm_key(a), util::norm_key(b));
     if a.is_empty() || b.is_empty() {
         return false;
@@ -242,7 +242,7 @@ fn is_mbid(s: &str) -> bool {
 }
 
 impl Core {
-    fn cover_cache_path(&self, id: &str) -> PathBuf {
+    pub(crate) fn cover_cache_path(&self, id: &str) -> PathBuf {
         self.cache_dir("covers").join(format!("{}.img", util::sha1_hex(norm_id(id))))
     }
 

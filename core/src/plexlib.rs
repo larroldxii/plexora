@@ -420,9 +420,8 @@ impl Core {
         Ok(items.iter().map(|a| s(&a["ratingKey"])).filter(|k| !k.is_empty()).map(|k| format!("{PREFIX}{k}")).collect())
     }
 
-    /// An artist's page: what Plex knows about them and their five top songs. `album_id` is one of
-    /// their albums (a Plex album id finds them exactly; otherwise they're looked up by name).
-    pub fn plex_artist(&self, name: &str, album_id: Option<&str>) -> Result<PlexArtist> {
+    /// Plex's number for an artist (see plex_artist).
+    pub(crate) fn plex_artist_key(&self, name: &str, album_id: Option<&str>) -> Result<String> {
         let mut key = String::new();
         if let Some(rk) = album_id.and_then(|a| a.strip_prefix(PREFIX)) {
             let v = self.plex_get(&format!("/library/metadata/{rk}"), &[])?;
@@ -441,6 +440,26 @@ impl Core {
         if key.is_empty() {
             bail!("Plex doesn't know {name}.");
         }
+        Ok(key)
+    }
+
+    /// An album's new cover in Plex, for the library already read.
+    pub(crate) fn plex_lib_set_thumb(&self, rating_key: &str, thumb: &str) {
+        self.with_plex_lib(|l| {
+            l.thumbs.insert(rating_key.to_string(), thumb.to_string());
+            if let Some(a) = l.albums.iter_mut().find(|a| a.id.strip_prefix(PREFIX) == Some(rating_key)) {
+                a.has_art = true;
+            }
+            if let Ok(json) = serde_json::to_vec(l) {
+                let _ = util::write_atomic(&self.data_dir.join(CACHE_FILE), &json);
+            }
+        });
+    }
+
+    /// An artist's page: what Plex knows about them and their five top songs. `album_id` is one of
+    /// their albums (a Plex album id finds them exactly; otherwise they're looked up by name).
+    pub fn plex_artist(&self, name: &str, album_id: Option<&str>) -> Result<PlexArtist> {
+        let key = self.plex_artist_key(name, album_id)?;
         let v = self.plex_get(&format!("/library/metadata/{key}"), &[])?;
         let m = &v["MediaContainer"]["Metadata"][0];
         let tags = |k: &str| m[k].as_array().map(|a| a.iter().map(|g| s(&g["tag"])).filter(|t| !t.is_empty()).collect::<Vec<_>>()).unwrap_or_default();

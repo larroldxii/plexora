@@ -545,6 +545,23 @@ async fn track_art_hd(state: State<'_, AppState>, path: String) -> Res<Option<St
     work(&state, move |c| c.track_art_hd(&path, 2000)).await
 }
 
+/// Changing an album's cover or an artist's photo (core/src/artwork.rs).
+#[tauri::command]
+async fn art_target(state: State<'_, AppState>, kind: String, id: String, name: String) -> Res<mh::artwork::ArtTarget> {
+    work(&state, move |c| c.art_target(&kind, &id, &name)).await
+}
+
+#[tauri::command]
+async fn art_search(state: State<'_, AppState>, kind: String, source: String, q: String, artist: String, album: String) -> Res<Vec<mh::artwork::ArtChoice>> {
+    work(&state, move |c| c.art_search(&kind, &source, &q, &artist, &album)).await
+}
+
+#[tauri::command]
+async fn art_set(app: AppHandle, state: State<'_, AppState>, kind: String, id: String, key: String, pick: mh::artwork::ArtPick, embed: bool) -> Res<mh::artwork::ArtDone> {
+    let emit = emitter(&app);
+    work(&state, move |c| c.art_set(&kind, &id, &key, &pick, embed, &emit)).await
+}
+
 #[tauri::command]
 async fn cover_sample(state: State<'_, AppState>, url: String) -> Res<String> {
     work(&state, move |c| c.cover_sample(&url)).await
@@ -1297,6 +1314,9 @@ pub fn run() {
             track_art_hd,
             image_preview,
             cover_sample,
+            art_target,
+            art_search,
+            art_set,
             save_tags,
             write_folder_art,
             organize_preview,
