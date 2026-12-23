@@ -201,15 +201,15 @@ h2.sec-title:first-child { margin-top: 10px; }
 .album.sel .pick::after { content: ""; width: 9px; height: 5px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px); }
 .album .hr-badge { position: absolute; right: 8px; bottom: 8px; }
 /* Library pages as a list (the Covers / List button; CUSTOM.libView): a row per album or artist,
-   its cover small at the start. */
+   its cover small at the start. (Only there: Home's sections have layouts of their own.) */
 .lib-list .albums { display: flex; flex-direction: column; gap: 2px; }
-.lib-list .album { display: grid; grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: 1fr 1fr; column-gap: 14px; padding: 6px 8px; border-radius: 8px; }
-.lib-list .album:hover, .lib-list .album:focus-visible { background: var(--hover); }
-.lib-list .album .cover { grid-row: 1 / 3; width: 56px; }
-.lib-list .album .t { margin-top: 0; align-self: end; }
-.lib-list .album .a { align-self: start; margin-top: 2px; }
-.lib-list .album .play-btn, .lib-list .album .pick, .lib-list .album .hr-badge { display: none !important; }
-.lib-list .album.sel { background: var(--blue-soft); }
+.lib-list .albums .album { display: grid; grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: 1fr 1fr; column-gap: 14px; padding: 6px 8px; border-radius: 8px; }
+.lib-list .albums .album:hover, .lib-list .albums .album:focus-visible { background: var(--hover); }
+.lib-list .albums .album .cover { grid-row: 1 / 3; width: 56px; }
+.lib-list .albums .album .t { margin-top: 0; align-self: end; }
+.lib-list .albums .album .a { align-self: start; margin-top: 2px; }
+.lib-list .albums .album .play-btn, .lib-list .albums .album .pick, .lib-list .albums .album .hr-badge { display: none !important; }
+.lib-list .albums .album.sel { background: var(--blue-soft); }
 
 /* ---------- Library: its kinds of music, and the genres, moods, styles and years ----------
    The Library page (viewLibrary): its name (when the top bar doesn't show it), a banner, and tiles
@@ -1869,10 +1869,18 @@ body.hb-on:not(.hb-solid) .topbar .hb-tool { color: #fff; filter: drop-shadow(0 
 .hs-list.hs-row .hcard, .hs-grid.hs-list[style*="--c:2"] .hcard, .hs-grid.hs-list[style*="--c:3"] .hcard { padding: 8px; gap: 12px; }
 .hs .album .cover .dl-badge { right: 8px; bottom: 8px; }
 /* A song in a list: its cover, its name, its artist (and plays or stars), ⋮. */
-.hs-song { display: grid; grid-template-columns: 48px minmax(0, 1fr) 34px; align-items: center; gap: 12px; padding: 4px 0 4px 4px; border-radius: 8px; cursor: pointer; min-width: 0; outline: none; }
+/* (a list's names go under the picture when there's no room beside it) */
+.hs-body.hs-list .hcard { flex-wrap: wrap; align-content: center; row-gap: 8px; }
+.hs-body.hs-list .hcard > :not(.tile) { flex: 1 1 96px; }
+.hs-quick .hs-body.hs-list .hcard { flex-wrap: nowrap; }
+.hs-body.hs-list .hcard .tile, .hs-sart { max-width: 100%; aspect-ratio: 1; }
+.hs-sl { flex: 1 1 130px; min-width: 0; display: flex; align-items: center; }
+.hs-sl .hs-st { flex: 1; }
+.hs-sl .hs-dots { flex: none; }
+.hs-song { display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 8px 12px; padding: 4px 0 4px 4px; border-radius: 8px; cursor: pointer; min-width: 0; outline: none; }
 @media (hover: hover) { .hs-song:hover { background: var(--hover); } }
 .hs-song:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-.hs-sart { width: 48px; height: 48px; border-radius: 6px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
+.hs-sart { flex: none; width: 48px; height: auto; border-radius: 6px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
 .hs-sart img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .hs-sart .ph { display: grid; place-items: center; }
 .hs-sart svg.i { width: 20px; height: 20px; }
@@ -2175,9 +2183,8 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 .hs-row.hs-mixes:not(.hs-fix) { grid-auto-columns: calc(300px * var(--k, 1)); }
 .heroes.hs-hrow:not(.hs-fix) { grid-auto-columns: min(100%, calc(460px * var(--k, 1)), calc(86% * var(--k, 1))); }
 .heroes:not(.hs-hsmall) .hero { aspect-ratio: calc(2.1 / var(--k, 1)); }
-.hs-list .hcard .tile { width: calc(72px * var(--kh, 1)); height: calc(72px * var(--kh, 1)); }
-.hs-song { grid-template-columns: calc(48px * var(--kh, 1)) minmax(0, 1fr) 34px; }
-.hs-sart { width: calc(48px * var(--kh, 1)); height: calc(48px * var(--kh, 1)); }
+.hs-list .hcard .tile { width: calc(72px * var(--kh, 1)); height: auto; }
+.hs-sart { width: calc(48px * var(--kh, 1)); }
 .mx-name { font-size: calc(20px * clamp(.8, var(--k, 1), 1.4)); }
 .mx-artists { font-size: calc(14px * clamp(.85, var(--k, 1), 1.25)); }
 .hs-size { display: flex; align-items: center; gap: 6px; }
@@ -2191,7 +2198,7 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
   .hs-row.hs-list:not(.hs-fix) { grid-auto-columns: min(96%, calc(88% * var(--k, 1))); }
   .hs-row.hs-mixes:not(.hs-fix) { grid-auto-columns: min(94%, calc(46% * var(--k, 1))); }
   .heroes:not(.hs-hsmall) .hero { aspect-ratio: calc(2.6 / var(--k, 1)); }
-  .hs-list .hcard .tile { width: calc(56px * var(--kh, 1)); height: calc(56px * var(--kh, 1)); }
+  .hs-list .hcard .tile { width: calc(56px * var(--kh, 1)); height: auto; }
   .mx-name { font-size: calc(17px * clamp(.8, var(--k, 1), 1.4)); }
   .mx-artists { font-size: calc(13px * clamp(.85, var(--k, 1), 1.25)); }
 }
@@ -2205,6 +2212,8 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 .heroes.hs-hrow:not(.hs-fix) { grid-auto-columns: min(100%, calc(460px * var(--k, 1) * var(--w, 1)), calc(86% * var(--k, 1) * var(--w, 1))); }
 .hs-body .album .cover { aspect-ratio: calc(var(--w, 1) / var(--h, 1)); }
 .hs-body .album.artist .cover { aspect-ratio: 1; width: min(100%, calc(100% * var(--h, 1) / var(--w, 1))); margin: 0 auto; }
+/* So many across the screen, whatever the cards' usual width. */
+.hs-body.hs-row.hs-fix { grid-auto-columns: calc((100% - var(--g) * var(--c)) / (var(--c) + var(--peek, .3))); }
 /* Its Height (--h, 1 = the usual): its cards taller or shorter, as wide as before. (--kh: with Size.) */
 .hs-body, .heroes { --kh: calc(var(--k, 1) * var(--h, 1)); }
 .hs-body .mx-pic, .hs-body .mx-photo { aspect-ratio: auto; height: calc(204px * var(--kh, 1)); }

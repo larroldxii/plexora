@@ -870,7 +870,7 @@ function hsItems(id, kind, L, list) {
       const on = t.key && t.key === playing ? ' playing' : '';
       return L.card === 'cover'
         ? `<div class="album hs-sc${on}" data-si="${i}"${key} tabindex="0">${hsSongPic(t, 'cover')}<div class="t ellipsis">${esc(t.title)}</div><div class="a ellipsis">${esc(t.artist || '')}</div></div>`
-        : `<div class="hs-song${on}" data-si="${i}"${key} tabindex="0">${hsSongPic(t, 'hs-sart')}<span class="hs-st"><b>${esc(t.title)}</b><small>${hsSongSub(id, t)}</small></span><button class="iconbtn hs-dots" data-smore="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
+        : `<div class="hs-song${on}" data-si="${i}"${key} tabindex="0">${hsSongPic(t, 'hs-sart')}<span class="hs-sl"><span class="hs-st"><b>${esc(t.title)}</b><small>${hsSongSub(id, t)}</small></span><button class="iconbtn hs-dots" data-smore="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></span></div>`;
     });
     case 'short': return list.map((c, i) => `<div class="hcard" data-short="${i}" tabindex="0"><div class="tile">${ic(c.icon)}</div><div style="min-width:0"><b>${esc(c.b)}</b><span>${esc(c.s)}</span></div></div>`);
     case 'mix': return list.map((m, i) => (L.card === 'cover' ? mixCard(m)
@@ -1142,7 +1142,9 @@ const HS_ROWS = [1, 2, 3, 4, 5, 6];
 // 200% as tall, as wide as before). Cover Flow has a Size instead.
 const HS_DIMS = { size: { min: 0.6, max: 1.8 }, wide: { min: 0.6, max: 2.2 }, tall: { min: 0.4, max: 2 } };
 // Cover Flow can go much smaller (a strip of little covers).
-const hsDim = (key, id) => (key === 'size' && id === 'flow' ? { min: 0.3, max: 1.8 } : HS_DIMS[key]);
+// A list's small pictures can grow as big as the mixes' (and bigger).
+const hsDim = (key, s) => (key === 'size' && s.id === 'flow' ? { min: 0.3, max: 1.8 }
+  : key === 'tall' && hsLook(s).card === 'list' && hsCan(HOME_SECTIONS[s.id].kind).includes('card') ? { min: 0.4, max: 3.5 } : HS_DIMS[key]);
 // A section's layout, changed while it's seen on Home behind (on a phone, from the bottom of the
 // screen). back: what Done returns to (the list of sections, when it came from there).
 function hsEdit(id, back) {
@@ -1161,7 +1163,7 @@ function hsEdit(id, back) {
     // A slider (with − and +) for Height, Width or (Cover Flow) Size.
     const slide = (key, label, less, more) => {
       const v = L[key] || 1;
-      const r = hsDim(key, s.id);
+      const r = hsDim(key, s);
       return row(label, `<div class="hs-size"><button class="iconbtn" data-step="${key}:-0.1" aria-label="${less}" title="${less}">${ic('minus')}</button>
         <input type="range" data-dim="${key}" min="${r.min}" max="${r.max}" step="0.05" value="${v}" aria-label="${label}">
         <button class="iconbtn" data-step="${key}:0.1" aria-label="${more}" title="${more}">${ic('plus')}</button><output data-dimv="${key}">${Math.round(v * 100)}%</output></div>`);
@@ -1175,7 +1177,7 @@ function hsEdit(id, back) {
       ${can.includes('rows') ? row('Rows', seg('rows', HS_ROWS.map((n) => [n, String(n)]), L.rows)) : ''}
       ${can.includes('cols') ? row(L.look === 'row' ? 'Across the screen' : 'Columns', seg('cols', [[0, 'Auto'], ...(def.kind === 'hero' ? [1, 2, 3] : HS_ROWS).map((n) => [n, String(n)])], L.cols)) : ''}
       ${def.kind === 'flow' ? '' : row('Scroll style', seg('move', MOVES, (L.look === 'row' && L.move) || 'none'))}
-      <p class="hint">${def.kind === 'flow' ? '' : `Scroll style: how the cards move as the row is scrolled${L.look === 'row' ? '' : ' (choosing one makes this a Row, as a Grid doesn’t scroll sideways)'}. `}${hint}${def.kind === 'flow' ? '' : ` Height makes its cards taller or shorter; Width makes them wider or narrower${L.cols ? `, and sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.`}</p>`;
+      <p class="hint">${def.kind === 'flow' ? '' : `Scroll style: how the cards move as the row is scrolled${L.look === 'row' ? '' : ' (choosing one makes this a Row, as a Grid doesn’t scroll sideways)'}. `}${hint}${def.kind === 'flow' ? '' : ` ${L.card === 'list' && can.includes('card') ? 'Height makes the pictures bigger or smaller, up to as wide as their card (then make it wider); names go under them when there’s no room beside. Width makes the cards wider or narrower' : 'Height makes its cards taller or shorter; Width makes them wider or narrower'}${L.cols ? `, and sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.`}</p>`;
   };
   const m = modal(entry().title || def.name, draw(), `<button class="btn ghost" id="hsReset">Usual layout</button><button class="btn primary" id="hsDone">Done</button>`);
   m.classList.add('np-colpanel', 'hs-sheet');
@@ -1190,7 +1192,7 @@ function hsEdit(id, back) {
     if (keep) $('#hsName', body).focus();
   };
   // Size or Width: kept, and Auto columns again (the cards' size decides how many fit).
-  const setDim = (key, v) => set((x) => { x[key] = Math.max(hsDim(key, x.id).min, Math.min(hsDim(key, x.id).max, Math.round(v * 100) / 100)); if (key !== 'tall') x.cols = 0; });
+  const setDim = (key, v) => set((x) => { x[key] = Math.max(hsDim(key, x).min, Math.min(hsDim(key, x).max, Math.round(v * 100) / 100)); if (key !== 'tall') x.cols = 0; });
   body.onclick = (e) => {
     const st = e.target.closest('[data-step]');
     if (st) { const [key, d] = st.dataset.step.split(':'); setDim(key, (hsLook(entry())[key] || 1) + +d); return; }
@@ -1198,7 +1200,7 @@ function hsEdit(id, back) {
     if (!b) return;
     const key = b.parentElement.dataset.hsk;
     const val = key === 'rows' || key === 'cols' ? +b.dataset.v : b.dataset.v;
-    set((x) => { x[key] = val; if (key === 'move') { if (val === 'none') delete x.move; else x.look = 'row'; } });
+    set((x) => { x[key] = val; if (key === 'card' && x.tall) x.tall = Math.min(x.tall, hsDim('tall', x).max); if (key === 'move') { if (val === 'none') delete x.move; else x.look = 'row'; } });
     if (key === 'move' && val !== 'none') moveShow(id);
   };
   // The name: shown on Home as it's typed ('' for the usual one).
