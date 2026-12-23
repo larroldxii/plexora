@@ -896,7 +896,7 @@ function hsHeroBody(L) {
   const withArt = S.albums.filter((a) => a.has_art);
   const pickArt = (i) => (withArt.length ? withArt[(i * 7 + 3) % withArt.length].id : '');
   let cls = 'heroes';
-  let style = `--k:${L.size || 1};--w:${L.wide || 1};`;
+  let style = `--k:${L.size || 1};--w:${L.wide || 1};--h:${L.tall || 1};`;
   let count = 3;
   if (L.look === 'row') {
     cls += ' hs-hrow';
@@ -911,8 +911,10 @@ function hsHeroBody(L) {
   // On a phone, with no layout picked on the Customize page: two small cards side by side, so the
   // music starts on the first screen (stacked, they'd fill it).
   if (!L.cols && L.look !== 'row' && NARROW()) {
-    cls += ' hs-hfix hs-hsmall';
-    style += 'grid-template-columns:repeat(2,minmax(0,1fr))';
+    // (made bigger or wider: one across)
+    const one = (L.size || 1) * (L.wide || 1) >= 1.3;
+    cls += one ? ' hs-hfix' : ' hs-hfix hs-hsmall';
+    style += `grid-template-columns:repeat(${one ? 1 : 2},minmax(0,1fr))`;
     count = 2;
   }
   return `<div class="${cls}" style="${style}">${heroes.slice(0, count).map((h, i) => `<div class="hero ${i % 3 === 1 ? 'tint' : ''}" data-route="${esc(h.route)}" data-hero-art="${esc(pickArt(i))}" tabindex="0"><div class="bg"></div><div class="k">${esc(h.k)}</div><h3>${esc(h.title)}</h3><div class="s">${esc(h.sub)}</div></div>`).join('')}</div>`;
@@ -1136,8 +1138,8 @@ function hsShow(id) {
   main.scrollTo({ top: main.scrollTop + sec.getBoundingClientRect().top - top - 8, behavior: 'smooth' });
 }
 const HS_ROWS = [1, 2, 3, 4, 5, 6];
-// A section's Size (60% to 180% of the usual) and Width (its cards 60% to 220% as wide, as tall as before).
-// (Mixes have a Height instead of a Size: 40% to 200%.)
+// A section's Width (its cards 60% to 220% as wide as usual, as tall as before) and Height (40% to
+// 200% as tall, as wide as before). Cover Flow has a Size instead.
 const HS_DIMS = { size: { min: 0.6, max: 1.8 }, wide: { min: 0.6, max: 2.2 }, tall: { min: 0.4, max: 2 } };
 // Cover Flow can go much smaller (a strip of little covers).
 const hsDim = (key, id) => (key === 'size' && id === 'flow' ? { min: 0.3, max: 1.8 } : HS_DIMS[key]);
@@ -1156,7 +1158,7 @@ function hsEdit(id, back) {
     const hint = def.kind === 'flow' ? (L.src === 'al' && L.pick === 'fav' ? 'Favourite albums: the ones with ♥ on their page. ' : '') + 'Size makes the covers bigger or smaller. Shows and Which: what it flips through (All: A to Z). Heading: the row with its name and ⋮ (hidden: hold the covers for its menu). Names: the middle cover’s name under it, in place of the section’s title, or not at all. Details: the line under the name (how many songs or albums, or the artist). Swipe to flip, tap a side cover to bring it to the middle, tap the middle one to open it, play it, or flip it over (its first songs, with Play, Shuffle and Open); hold for the section’s menu. What’s playing has a marker, and Cover Flow starts on it.' : def.kind === 'hero' ? (L.look === 'row' ? 'The cards scroll sideways. Across the screen: how many show at once (Auto: one, peeking at the next).' : 'Columns: how many cards side by side (Auto: as many as suit the screen).')
       : L.look === 'row' ? 'A row scrolls sideways. Rows: how many rows it has. Across the screen: how many show before the rest scrolls on (Auto: the usual size).'
         : `A grid: ${plural(L.rows, 'row')}, ${L.cols ? `${plural(L.cols, 'column')}` : 'as many columns as fit'}, with nothing to scroll sideways.`;
-    // A slider (with − and +) for Size or Width.
+    // A slider (with − and +) for Height, Width or (Cover Flow) Size.
     const slide = (key, label, less, more) => {
       const v = L[key] || 1;
       const r = hsDim(key, s.id);
@@ -1166,14 +1168,14 @@ function hsEdit(id, back) {
     };
     return `
       ${row('Name', `<input type="text" id="hsName" maxlength="60" value="${esc(s.title || '')}" placeholder="${esc(def.name)}" autocomplete="off">`)}
-      ${id === 'mixes' ? slide('tall', 'Height', 'Shorter', 'Taller') : slide('size', 'Size', 'Smaller', 'Bigger')}
+      ${def.kind === 'flow' ? slide('size', 'Size', 'Smaller', 'Bigger') : slide('tall', 'Height', 'Shorter', 'Taller')}
       ${def.kind === 'flow' ? row('Shows', seg('src', [['pl', 'Playlists'], ['ar', 'Artists'], ['al', 'Albums']], L.src)) + row('Tap the middle cover', seg('tap', [['open', 'Opens it'], ['menu', 'Flips it over'], ['play', 'Plays it']], L.tap)) + (L.tap === 'menu' ? row('Pop-up', seg('glass', [['clear', 'Glass'], ['black', 'Black glass'], ['color', 'Cover’s colour']], L.glass)) : '') + row('Which', seg('pick', [['fav', 'Favourites'], ['all', 'All']], L.pick)) + row('Heading', seg('head', [['on', 'Show'], ['off', 'Hide']], L.head)) + row('Names', seg('cap', [['on', 'Under'], ...(L.head === 'off' ? [] : [['top', 'In the title']]), ['off', 'Hide']], L.cap === 'top' && L.head === 'off' ? 'on' : L.cap)) + (L.cap === 'on' || (L.cap === 'top' && L.head === 'off') ? row('Details', seg('sub', [['on', 'Show'], ['off', 'Hide']], L.sub)) : '') : slide('wide', 'Width', 'Narrower', 'Wider')}
       ${can.includes('look') ? row('Style', seg('look', [['row', 'Row'], ['grid', 'Grid']], L.look)) : ''}
       ${can.includes('card') ? row('Show as', seg('card', [['cover', 'Covers'], ['list', 'List']], L.card)) : ''}
       ${can.includes('rows') ? row('Rows', seg('rows', HS_ROWS.map((n) => [n, String(n)]), L.rows)) : ''}
       ${can.includes('cols') ? row(L.look === 'row' ? 'Across the screen' : 'Columns', seg('cols', [[0, 'Auto'], ...(def.kind === 'hero' ? [1, 2, 3] : HS_ROWS).map((n) => [n, String(n)])], L.cols)) : ''}
       ${def.kind === 'flow' ? '' : row('Scroll style', seg('move', MOVES, (L.look === 'row' && L.move) || 'none'))}
-      <p class="hint">${def.kind === 'flow' ? '' : `Scroll style: how the cards move as the row is scrolled${L.look === 'row' ? '' : ' (choosing one makes this a Row, as a Grid doesn’t scroll sideways)'}. `}${hint}${def.kind === 'flow' ? '' : id === 'mixes' ? ` Height makes the cards taller or shorter; Width makes them wider or narrower${L.cols ? `, and sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.` : ` Size makes its cards bigger or smaller; Width makes them wider or narrower, as tall as before${L.cols ? `. Changing either sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.`}</p>`;
+      <p class="hint">${def.kind === 'flow' ? '' : `Scroll style: how the cards move as the row is scrolled${L.look === 'row' ? '' : ' (choosing one makes this a Row, as a Grid doesn’t scroll sideways)'}. `}${hint}${def.kind === 'flow' ? '' : ` Height makes its cards taller or shorter; Width makes them wider or narrower${L.cols ? `, and sets ${L.look === 'row' ? 'Across the screen' : 'Columns'} back to Auto` : ''}.`}</p>`;
   };
   const m = modal(entry().title || def.name, draw(), `<button class="btn ghost" id="hsReset">Usual layout</button><button class="btn primary" id="hsDone">Done</button>`);
   m.classList.add('np-colpanel', 'hs-sheet');
@@ -1216,7 +1218,12 @@ function hsEdit(id, back) {
     const sec = $(`.hs[data-sec="${id}"]`, view());
     const box = sec && $('.hs-body, .heroes, .flow', sec);
     if (box && key === 'tall') box.style.setProperty('--h', String(v));
-    else if (box && !box.classList.contains('hs-fix') && !box.classList.contains('hs-grid')) box.style.setProperty(key === 'size' ? '--k' : '--w', String(v));
+    else if (box) {
+      // (as when it's let go: Auto columns)
+      box.style.setProperty(key === 'size' ? '--k' : '--w', String(v));
+      box.classList.remove('hs-fix');
+      if (box.classList.contains('hs-grid')) box.style.setProperty('--c', String(hsCols({ ...hsLook(entry()), [key]: v, cols: 0 })));
+    }
     box?.moveFit?.();
   };
   body.onchange = (e) => { const key = e.target.dataset.dim; if (key) setDim(key, +e.target.value); };

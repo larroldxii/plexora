@@ -1898,7 +1898,7 @@ body.hb-on:not(.hb-solid) .topbar .hb-tool { color: #fff; filter: drop-shadow(0 
 .heroes.hs-hrow > .hero { scroll-snap-align: start; }
 .heroes.hs-hrow.hs-fix { grid-auto-columns: calc((100% - var(--g) * var(--c)) / (var(--c) + var(--peek, .2))); }
 .heroes.hs-hrow .hero, .heroes.hs-hfix .hero { display: block; }
-.heroes.hs-hsmall .hero { aspect-ratio: 1.6 / 1; }
+.heroes.hs-hsmall .hero { aspect-ratio: calc(1.6 / var(--kh, 1)); width: 100%; min-height: 84px; }
 .heroes.hs-hsmall .hero .k { left: 12px; top: 10px; font-size: 11px; }
 .heroes.hs-hsmall .hero h3 { left: 12px; right: 12px; top: 28px; font-size: 18px; }
 .heroes.hs-hsmall .hero .s { left: 12px; right: 12px; bottom: 10px; font-size: 12px; }
@@ -2175,9 +2175,9 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 .hs-row.hs-mixes:not(.hs-fix) { grid-auto-columns: calc(300px * var(--k, 1)); }
 .heroes.hs-hrow:not(.hs-fix) { grid-auto-columns: min(100%, calc(460px * var(--k, 1)), calc(86% * var(--k, 1))); }
 .heroes:not(.hs-hsmall) .hero { aspect-ratio: calc(2.1 / var(--k, 1)); }
-.hs-list .hcard .tile { width: calc(72px * var(--k, 1)); height: calc(72px * var(--k, 1)); }
-.hs-song { grid-template-columns: calc(48px * var(--k, 1)) minmax(0, 1fr) 34px; }
-.hs-sart { width: calc(48px * var(--k, 1)); height: calc(48px * var(--k, 1)); }
+.hs-list .hcard .tile { width: calc(72px * var(--kh, 1)); height: calc(72px * var(--kh, 1)); }
+.hs-song { grid-template-columns: calc(48px * var(--kh, 1)) minmax(0, 1fr) 34px; }
+.hs-sart { width: calc(48px * var(--kh, 1)); height: calc(48px * var(--kh, 1)); }
 .mx-name { font-size: calc(20px * clamp(.8, var(--k, 1), 1.4)); }
 .mx-artists { font-size: calc(14px * clamp(.85, var(--k, 1), 1.25)); }
 .hs-size { display: flex; align-items: center; gap: 6px; }
@@ -2191,7 +2191,7 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
   .hs-row.hs-list:not(.hs-fix) { grid-auto-columns: min(96%, calc(88% * var(--k, 1))); }
   .hs-row.hs-mixes:not(.hs-fix) { grid-auto-columns: min(94%, calc(46% * var(--k, 1))); }
   .heroes:not(.hs-hsmall) .hero { aspect-ratio: calc(2.6 / var(--k, 1)); }
-  .hs-list .hcard .tile { width: calc(56px * var(--k, 1)); height: calc(56px * var(--k, 1)); }
+  .hs-list .hcard .tile { width: calc(56px * var(--kh, 1)); height: calc(56px * var(--kh, 1)); }
   .mx-name { font-size: calc(17px * clamp(.8, var(--k, 1), 1.4)); }
   .mx-artists { font-size: calc(13px * clamp(.85, var(--k, 1), 1.25)); }
 }
@@ -2203,22 +2203,23 @@ em.mx-new { flex: none; font-style: normal; font-size: 11px; font-weight: 700; p
 .hs-row.hs-list:not(.hs-fix) { grid-auto-columns: min(100%, calc(340px * var(--k, 1) * var(--w, 1))); }
 .hs-row.hs-mixes:not(.hs-fix) { grid-auto-columns: calc(300px * var(--k, 1) * var(--w, 1)); }
 .heroes.hs-hrow:not(.hs-fix) { grid-auto-columns: min(100%, calc(460px * var(--k, 1) * var(--w, 1)), calc(86% * var(--k, 1) * var(--w, 1))); }
-.hs-body .album .cover { aspect-ratio: var(--w, 1); }
-.hs-body .album.artist .cover { aspect-ratio: 1; width: min(100%, calc(100% / var(--w, 1))); margin: 0 auto; }
-/* Mixes: Height (--h) alone sets how tall the photo is; Width only how wide the cards are. */
-.hs-body .mx-pic, .hs-body .mx-photo { aspect-ratio: auto; height: calc(204px * var(--h, 1)); }
+.hs-body .album .cover { aspect-ratio: calc(var(--w, 1) / var(--h, 1)); }
+.hs-body .album.artist .cover { aspect-ratio: 1; width: min(100%, calc(100% * var(--h, 1) / var(--w, 1))); margin: 0 auto; }
+/* Its Height (--h, 1 = the usual): its cards taller or shorter, as wide as before. (--kh: with Size.) */
+.hs-body, .heroes { --kh: calc(var(--k, 1) * var(--h, 1)); }
+.hs-body .mx-pic, .hs-body .mx-photo { aspect-ratio: auto; height: calc(204px * var(--kh, 1)); }
 .hs-body .mx-photo > img, .hs-body .mx-photo .mx-fill img { object-position: 50% 25%; } /* (wide, short ones: heads rather than chests) */
-@media (max-width: 760px) { .hs-body .mx-pic, .hs-body .mx-photo { height: calc(136px * var(--h, 1)); } }
-.heroes:not(.hs-hsmall):not(.hs-hrow) .hero { aspect-ratio: calc(2.1 * var(--w, 1) / var(--k, 1)); }
-.heroes.hs-hrow:not(.hs-hsmall) .hero { aspect-ratio: calc(2.1 * var(--w, 1)); }
+@media (max-width: 760px) { .hs-body .mx-pic, .hs-body .mx-photo { height: calc(136px * var(--kh, 1)); } }
+.heroes:not(.hs-hsmall):not(.hs-hrow) .hero { aspect-ratio: calc(2.1 * var(--w, 1) / var(--kh, 1)); }
+.heroes.hs-hrow:not(.hs-hsmall) .hero { aspect-ratio: calc(2.1 * var(--w, 1) / var(--h, 1)); }
 @media (max-width: 760px) {
   .hs-row.hs-cover:not(.hs-fix) { grid-auto-columns: calc(136px * var(--k, 1) * var(--w, 1)); }
   .cov-s .hs-row.hs-cover:not(.hs-fix) { grid-auto-columns: calc(108px * var(--k, 1) * var(--w, 1)); }
   .cov-l .hs-row.hs-cover:not(.hs-fix) { grid-auto-columns: calc(200px * var(--k, 1) * var(--w, 1)); }
   .hs-row.hs-list:not(.hs-fix) { grid-auto-columns: min(96%, calc(88% * var(--k, 1) * var(--w, 1))); }
   .hs-row.hs-mixes:not(.hs-fix) { grid-auto-columns: min(96%, calc(46% * var(--k, 1) * var(--w, 1))); }
-  .heroes:not(.hs-hsmall):not(.hs-hrow) .hero { aspect-ratio: calc(2.6 * var(--w, 1) / var(--k, 1)); }
-  .heroes.hs-hrow:not(.hs-hsmall) .hero { aspect-ratio: calc(2.6 * var(--w, 1)); }
+  .heroes:not(.hs-hsmall):not(.hs-hrow) .hero { aspect-ratio: calc(2.6 * var(--w, 1) / var(--kh, 1)); }
+  .heroes.hs-hrow:not(.hs-hsmall) .hero { aspect-ratio: calc(2.6 * var(--w, 1) / var(--h, 1)); }
 }
 /* A mix's other artists: one line, cut short with … */
 .mx-artists { display: block; min-height: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: none; }
@@ -2620,10 +2621,10 @@ body.rail-on .rail { padding-bottom: calc(40px + var(--sab)); }
 @media (max-width: 760px) {
   .hs-quick .hs-body { --g: 8px; }
   .hs.hs-quick .hs-body.hs-list .hcard, .hs-quick .hs-body .hcard { gap: 10px; padding-right: 8px; border-radius: 8px; }
-  .hs-quick .hs-body .hcard .tile { width: calc(56px * var(--k, 1)); height: calc(56px * var(--k, 1)); }
+  .hs-quick .hs-body .hcard .tile { width: calc(56px * var(--kh, 1)); height: calc(56px * var(--kh, 1)); }
   .hs-quick .hcard b.ellipsis { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; line-height: 1.25; }
 }
-.hs-quick .hs-body .hcard .tile { width: calc(72px * var(--k, 1)); height: calc(72px * var(--k, 1)); border-radius: 0; }
+.hs-quick .hs-body .hcard .tile { width: calc(72px * var(--kh, 1)); height: calc(72px * var(--kh, 1)); border-radius: 0; }
 .dk-find { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: min(420px, 30vw); height: 40px; padding: 0 16px; border-radius: 20px; background: color-mix(in srgb, var(--surface-2) 82%, transparent); border: 1px solid var(--line-2); color: var(--text-2); font-size: 14px; cursor: pointer; }
 .dk-find:hover { background: var(--active); color: var(--text); }
 .dk-find:focus-visible { outline: 2px solid var(--blue); }
