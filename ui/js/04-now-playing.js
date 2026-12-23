@@ -2226,7 +2226,8 @@ function linkList(m, list, x, url) {
    title, artist, album, duration, tracks, cover, url, at, have }. `have` is where the library has it
    now ({ song } or { album }), looked up at start, when the library changes and on the page. */
 const wishId = (w) => [w.kind === 'album' ? 'album' : 'song', w.title, w.artist].map((x) => String(x || '').trim().toLowerCase()).join('|');
-const WISH = { list: [], busy: false, again: false };
+// sel: the ids picked while selecting (null: not selecting). drag: a row is being swiped.
+const WISH = { list: [], busy: false, again: false, sel: null, drag: false, touchAt: 0, quiet: 0 };
 try {
   const p = JSON.parse(localStorage.getItem('mh-wish') || '[]');
   if (Array.isArray(p)) WISH.list = p.filter((w) => w && typeof w.title === 'string' && w.title).map((w) => ({ ...w, id: wishId(w) }));
@@ -2284,14 +2285,113 @@ async function wishCheck() {
   }
 }
 function viewWish() {
-  topbar({ icon: 'bookmark', title: 'Wishlist' }).classList.add('tb-big'); // (its name shows with the bottom bar too)
+  WISH.sel = null;
+  WISH.drag = false;
   view().innerHTML = '<div id="wish"></div>';
+  wishSwipe($('#wish'));
   wishDraw();
   wishCheck();
 }
+// The top bar: Select and Clear all, or what's picked and what to do with it.
+function wishTop() {
+  const n = WISH.sel?.size || 0;
+  const all = n === WISH.list.length;
+  const actions = !WISH.list.length ? ''
+    : WISH.sel ? `<button class="btn ws-b" id="wsAll">${all ? 'None' : 'All'}</button><button class="btn primary" id="wsDrop" ${n ? '' : 'disabled'}>Remove${n ? ` ${n}` : ''}</button><button class="iconbtn" id="wsEnd" title="Stop selecting" aria-label="Stop selecting">${ic('x')}</button>`
+      : '<button class="btn ws-b" id="wsSel">Select</button><button class="btn ws-b" id="wsClear">Clear all</button>';
+  topbar({ icon: 'bookmark', title: WISH.sel ? `${n} selected` : 'Wishlist', actions }).classList.add('tb-big'); // (its name shows with the bottom bar too)
+  const on = (id, f) => { const b = $(`#${id}`); if (b) b.onclick = f; };
+  on('wsSel', () => wishSelect([]));
+  on('wsEnd', () => wishSelect(null));
+  on('wsAll', () => wishSelect(all ? [] : WISH.list.map((w) => w.id)));
+  on('wsDrop', () => { const ids = [...WISH.sel]; WISH.sel = null; wishDrop(ids, true); wishDraw(); });
+  on('wsClear', () => {
+    const m = modal('Clear your Wishlist?', `<p class="muted" style="margin:0">${WISH.list.length === 1 ? 'The one thing on it comes' : `All ${WISH.list.length.toLocaleString()} come`} off. Nothing in your library changes.</p>`,
+      '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="wsYes">Clear all</button>');
+    $('#wsYes', m).onclick = () => { closeModal(); wishDrop(WISH.list.map((w) => w.id), true); wishDraw(); };
+  });
+}
+// Starts selecting with these picked, or stops (null).
+function wishSelect(ids) {
+  WISH.sel = ids && new Set(ids);
+  wishDraw();
+}
+// A row swiped sideways comes off the list, as in Up next. A mouse drags it.
+function wishSwipe(box) {
+  let g = null;
+  const start = (x, y, target) => {
+    const row = target.closest?.('.sr-song');
+    if (g?.on) return;
+    // (a touch before may have ended unheard: holding a row draws the list again under the finger)
+    g = !row || WISH.sel ? null : { row, x0: x, y0: y, x, on: false, hist: [[performance.now(), x]] };
+  };
+  // True when the move is ours (the page mustn't scroll).
+  const move = (x, y) => {
+    if (!g) return false;
+    const dx = x - g.x0;
+    if (!g.on) {
+      if (Math.abs(dx) < 10 && Math.abs(y - g.y0) < 10) return false;
+      if (WISH.sel || Math.abs(dx) <= Math.abs(y - g.y0) * 1.2) { g = null; return false; }
+      g.on = WISH.drag = true;
+    }
+    g.x = x;
+    g.hist.push([performance.now(), x]);
+    if (g.hist.length > 5) g.hist.shift();
+    g.row.style.transform = `translateX(${dx}px)`;
+    g.row.style.opacity = String(Math.max(0.25, 1 - Math.abs(dx) / Math.max(1, g.row.offsetWidth)));
+    return true;
+  };
+  const end = (cancelled = false) => {
+    const d = g;
+    g = null;
+    if (!d?.on) return;
+    WISH.quiet = Date.now() + 400;
+    const { row } = d;
+    const dx = d.x - d.x0;
+    const [t1, x1] = d.hist[0];
+    const [t2, x2] = d.hist[d.hist.length - 1];
+    const speed = t2 > t1 ? (x2 - x1) / (t2 - t1) : 0; // px per ms
+    const out = !cancelled && (Math.abs(dx) > row.offsetWidth * 0.35 || (Math.abs(speed) > 0.6 && Math.abs(dx) > 50 && Math.sign(speed) === Math.sign(dx)));
+    row.style.transition = 'transform .18s ease-out, opacity .18s ease-out';
+    row.style.transform = out ? `translateX(${dx < 0 ? -110 : 110}%)` : '';
+    row.style.opacity = out ? '0' : '';
+    if (out) wishDrop([row.dataset.w], true);
+    setTimeout(() => {
+      if (out) {
+        row.style.overflow = 'hidden';
+        row.style.height = `${row.offsetHeight}px`;
+        void row.offsetHeight;
+        row.style.transition = 'height .16s ease, padding .16s ease';
+        row.style.height = row.style.paddingTop = row.style.paddingBottom = '0px';
+      }
+      setTimeout(() => { if (!g?.on) { WISH.drag = false; wishDraw(); } }, out ? 170 : 0);
+    }, 190);
+  };
+  box.addEventListener('touchstart', (e) => {
+    WISH.touchAt = Date.now();
+    if (e.touches.length !== 1) { end(true); return; }
+    start(e.touches[0].clientX, e.touches[0].clientY, e.target);
+  }, { passive: true });
+  box.addEventListener('touchmove', (e) => { if (move(e.touches[0].clientX, e.touches[0].clientY) && e.cancelable) e.preventDefault(); }, { passive: false });
+  box.addEventListener('touchend', () => { WISH.touchAt = Date.now(); end(); });
+  box.addEventListener('touchcancel', () => end(true));
+  box.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || Date.now() - WISH.touchAt < 800) return;
+    start(e.clientX, e.clientY, e.target);
+    const mm = (ev) => { if (move(ev.clientX, ev.clientY)) ev.preventDefault(); };
+    const mu = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); end(); };
+    window.addEventListener('mousemove', mm);
+    window.addEventListener('mouseup', mu);
+  });
+  // No click (playing the song) after a swipe.
+  box.addEventListener('click', (e) => { if (Date.now() < WISH.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
 function wishDraw() {
   const box = $('#wish');
-  if (!box || S.route !== 'wishlist') return;
+  if (!box || S.route !== 'wishlist' || WISH.drag) return; // (a swipe draws it when it ends)
+  if (!WISH.list.length) WISH.sel = null;
+  if (WISH.sel) WISH.sel = new Set([...WISH.sel].filter((id) => WISH.list.some((w) => w.id === id)));
+  wishTop();
   if (!WISH.list.length) {
     box.innerHTML = `<div class="empty"><div class="art">${ic('bookmark')}</div><h2>Nothing on your Wishlist</h2><p>${IS_ANDROID ? 'Share a song, album or playlist from a music app to Plexora. If it isn\'t in your library, choose Save for later and it\'s kept here.' : 'Music saved for later from a friend\'s link is kept here.'}</p></div>`;
     return;
@@ -2302,11 +2402,12 @@ function wishDraw() {
   const row = (w) => {
     const id = albumOf(w);
     const pic = (id && S.art.get(id)) || w.cover;
-    return `<div class="sr-song" data-w="${esc(w.id)}" tabindex="0" role="button"><div class="cover"${id ? ` data-al="${esc(id)}"` : ''}>${pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : `<span class="ph">${ic(w.kind === 'album' ? 'album' : 'tracks')}</span>`}</div>
+    const on = WISH.sel?.has(w.id);
+    return `<div class="sr-song ${on ? 'on' : ''}" data-w="${esc(w.id)}" tabindex="0" ${WISH.sel ? `role="checkbox" aria-checked="${!!on}"` : 'role="button"'}><div class="cover"${id ? ` data-al="${esc(id)}"` : ''}>${pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : `<span class="ph">${ic(w.kind === 'album' ? 'album' : 'tracks')}</span>`}</div>
       <div class="sr-t"><b class="ellipsis">${esc(w.title)}</b><small class="ellipsis">${esc([w.kind === 'album' ? 'Album' : '', w.artist].filter(Boolean).join(' · '))}</small></div>
-      <button class="iconbtn" data-more title="More" aria-label="More for ${esc(w.title)}" aria-haspopup="menu">${ic('moreV')}</button></div>`;
+      ${WISH.sel ? `<span class="wish-ck">${on ? ic('check') : ''}</span>` : `<button class="iconbtn" data-more title="More" aria-label="More for ${esc(w.title)}" aria-haspopup="menu">${ic('moreV')}</button>`}</div>`;
   };
-  box.innerHTML = `${have.length ? `<div class="wish-h"><h2>In your library now</h2><button class="btn" id="wishClear">${have.length === 1 ? 'Take it off' : 'Take these off'}</button></div><div class="sr-songs">${have.map(row).join('')}</div>` : ''}
+  box.innerHTML = `${have.length ? `<div class="wish-h"><h2>In your library now</h2>${WISH.sel ? '' : `<button class="btn" id="wishClear">${have.length === 1 ? 'Take it off' : 'Take these off'}</button>`}</div><div class="sr-songs">${have.map(row).join('')}</div>` : ''}
     ${not.length ? `<div class="wish-h"><h2>Not in your library yet</h2></div><div class="sr-songs">${not.map(row).join('')}</div>` : ''}`;
   $$('.cover img', box).forEach((i) => { i.onerror = () => { i.outerHTML = `<span class="ph">${ic('tracks')}</span>`; }; });
   $$('[data-al]', box).forEach((c) => wantArt(c.dataset.al).then((u) => { if (u && c.isConnected) c.innerHTML = `<img src="${esc(u)}" alt="">`; }));
@@ -2321,6 +2422,7 @@ function wishDraw() {
       ...(w.url ? [{ icon: 'globe', label: from ? `Open in ${from}` : 'Open the link', run: () => invoke('open_path', { path: w.url }).catch((e) => toast(String(e), 'error', 7000)) }] : []),
       { icon: 'copy', label: 'Copy the title and artist', run: () => navigator.clipboard.writeText([w.title, w.artist].filter(Boolean).join(' - ')).then(() => toast('Copied.', 'ok', 2500), () => toast('Couldn\'t copy it.', 'warn')) },
       '-',
+      { icon: 'check', label: 'Select', run: () => wishSelect([w.id]) },
       { icon: 'trash', label: 'Take off the Wishlist', run: () => { wishDrop([w.id], true); wishDraw(); } },
     ]);
   };
@@ -2328,10 +2430,24 @@ function wishDraw() {
   const rowMenu = (e, w) => { const r = (e.target.closest('[data-more]') || e.target.closest('[data-w]')).getBoundingClientRect(); menu(w, r.right - 220, r.bottom); };
   box.onclick = (e) => {
     const w = at(e);
+    if (w && WISH.sel) {
+      const ids = new Set(WISH.sel);
+      if (!ids.delete(w.id)) ids.add(w.id);
+      wishSelect(ids);
+      $$('.sr-song', box).find((r) => r.dataset.w === w.id)?.focus({ preventScroll: true });
+      return;
+    }
     if (w && (e.target.closest('[data-more]') || !open(w))) rowMenu(e, w);
   };
-  box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('.sr-song')) e.target.click(); };
-  box.oncontextmenu = (e) => { const w = at(e); if (w) { e.preventDefault(); menu(w, e.clientX, e.clientY); } };
+  box.onkeydown = (e) => { if ((e.key === 'Enter' || (WISH.sel && e.key === ' ')) && e.target.matches('.sr-song')) { e.preventDefault(); e.stopPropagation(); e.target.click(); } };
+  // Held with a finger: starts selecting with that one. A right-click: its menu.
+  box.oncontextmenu = (e) => {
+    const w = at(e);
+    if (!w) return;
+    e.preventDefault();
+    if (WISH.drag || WISH.sel) return;
+    if (Date.now() - WISH.touchAt < 1500) { navigator.vibrate?.(12); wishSelect([w.id]); } else menu(w, e.clientX, e.clientY);
+  };
 }
 // Which service a link is from (an id in SHARE_ON), by its address.
 const linkService = (url) => { const h = (String(url || '').match(/^https?:\/\/([^/]+)/) || [])[1] || ''; return /spotify/.test(h) ? 'spotify' : /apple/.test(h) ? 'apple' : /deezer/.test(h) ? 'deezer' : /tidal/.test(h) ? 'tidal' : /youtu/.test(h) ? 'youtube' : ''; };

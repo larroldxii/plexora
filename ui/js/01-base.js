@@ -755,6 +755,7 @@ window.plexHubBack = () => {
   else if (document.body.classList.contains('nav-open')) toggleNav(false);
   else if (S.drawer) closeDrawer();
   else if (NP.open) { if ($('#npScroll')?.scrollTop > 40) npShowQueue(false); else closeNowPlaying(); }
+  else if (S.route === 'wishlist' && WISH.sel) wishSelect(null);
   else if (R.idx > 0) back();
   else return false;
   return true;
