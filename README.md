@@ -81,7 +81,7 @@ Windows also gains the Plex library mode. If no library folder is set (say, on a
    ```
    cargo tauri build
    ```
-   The installer appears in `target\release\bundle\nsis\Plexora_0.4.57_x64-setup.exe`, and the app itself is `target\release\Plexora.exe`.
+   The installer appears in `target\release\bundle\nsis\Plexora_0.4.58_x64-setup.exe`, and the app itself is `target\release\Plexora.exe`.
    To just run it while trying things out: `cargo tauri dev`.
    Without the CLI, `cargo build --release` gives you `target\release\music-hub.exe`.
 
