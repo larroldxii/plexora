@@ -2937,6 +2937,16 @@ body:has(#np) .dup-note { bottom: calc(16px + var(--sab)); }
 .pl-sort { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 8px; height: 46px; padding: 0 18px 0 14px; border-radius: 999px; background: var(--plg-btn); color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; }
 .pl-sort:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .pl-none { padding: 18px 10px; }
+.pl-empty { display: grid; justify-items: center; gap: 6px; padding: 28px 10px; }
+/* Add songs: the list scrolls under the search box, and keeps its height as it's searched. */
+.as-modal .modal-body { display: flex; flex-direction: column; overflow: hidden; }
+.as-modal .pl-find { flex: none; background: var(--surface-2); }
+.as-modal .as-head { margin: 12px 0 6px; }
+.as-modal .as-head:empty { margin: 6px 0; }
+.as-modal .as-list { height: 52vh; flex: 0 1 auto; min-height: 90px; overflow-y: auto; margin: 0; padding: 0 8px; }
+.as-ck { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line-2); color: var(--text-2); }
+.as-ck svg.i { width: 15px; height: 15px; }
+.as-song.on .as-ck { background: var(--text); border-color: var(--text); color: var(--on-text); }
 .pl-ck { flex: none; width: 24px; height: 24px; box-sizing: border-box; border: 2px solid #ffffff73; border-radius: 50%; display: grid; place-items: center; color: transparent; }
 .pl-ck svg.i { width: 14px; height: 14px; stroke-width: 3; }
 .pl-songs.picking .ar-song.pl-song[aria-checked=false] { background: none; }

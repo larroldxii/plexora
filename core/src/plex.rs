@@ -1106,6 +1106,21 @@ impl Core {
         Ok(s(&v["MediaContainer"]["Metadata"][0]["ratingKey"]))
     }
 
+    /// A new playlist with no songs yet. Returns its key, or nothing when this Plex won't make an
+    /// empty one (the page then makes it with its first songs).
+    pub fn plex_playlist_empty(&self, title: &str) -> Result<String> {
+        let title = title.trim();
+        if title.is_empty() {
+            bail!("Give the playlist a name.");
+        }
+        let q = [("type", "audio".into()), ("title", title.to_string()), ("smart", "0".into())];
+        match self.plex_call(Method::POST, "/playlists", &q) {
+            Ok(v) => Ok(s(&v["MediaContainer"]["Metadata"][0]["ratingKey"])),
+            Err(e) if e.to_string().starts_with("Plex returned") => Ok(String::new()),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Songs that sound like this one, from Plex's sonic analysis, leaving out its own album.
     /// Empty when the server hasn't analysed the song (or has no sonic analysis).
     pub fn plex_related(&self, track_key: &str) -> Result<Vec<PlexTrack>> {
@@ -2094,6 +2109,18 @@ mod tests {
         let now: Vec<u32> = list.lock().unwrap().iter().map(|(_, k)| *k).collect();
         assert_eq!(now[..4], [5, 6, 7, 8]);
         assert_eq!(now[4..], many[..]);
+    }
+
+    #[test]
+    fn makes_an_empty_playlist_when_plex_lets_it() {
+        for (answer, key) in [(Some(r#"{"MediaContainer":{"Metadata":[{"ratingKey":"44"}]}}"#), "44"), (None, "")] {
+            let (bx, asked) = crate::testkit::plex("pl-empty", move |_| answer.map(String::from));
+            assert_eq!(bx.core().plex_playlist_empty(" Road trip ").unwrap(), key);
+            let a = asked.lock().unwrap()[0].clone();
+            assert_eq!((a.method.as_str(), a.path.as_str()), ("POST", "/playlists"));
+            assert_eq!((a.get("title").as_deref(), a.get("smart").as_deref(), a.get("uri")), (Some("Road trip"), Some("0"), None));
+            assert!(bx.core().plex_playlist_empty("  ").is_err());
+        }
     }
 
     #[test]

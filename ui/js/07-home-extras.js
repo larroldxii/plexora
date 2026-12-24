@@ -1095,7 +1095,7 @@ function browseDownloaded() {
     const st = favDlState(p);
     const k = offlineOf(p.key);
     if (st === 'busy') { const pr = OFF.progress?.key === p.key ? OFF.progress : null; return { icon: 'download', tone: 'busy', text: pr?.total ? `Downloading ${pr.done} of ${pr.total}` : 'Downloading…', done: pr?.total ? Math.round((100 * pr.done) / pr.total) : 0 }; }
-    if (st === 'ok') return { icon: 'check', tone: '', text: `${plural(k.count, 'song')} · up to date${dlCount(k) > k.count ? ` · ${dlCount(k) - k.count} missing in Plex` : ''}` };
+    if (st === 'ok') return { icon: 'check', tone: '', text: `${plural(k.count, 'song')} · up to date` };
     const what = st === 'missing' ? 'Not downloaded yet' : k && dlCount(k) !== p.count ? `${plural(Math.abs((p.count || 0) - dlCount(k)), 'song')} ${p.count > dlCount(k) ? 'new' : 'fewer'}` : k && !k.complete && k.saved < k.count ? `${k.saved} of ${plural(k.count, 'song')} saved` : 'Changed in Plex';
     if (AUTODL.on && dlHeld(p)) return { icon: 'x', tone: 'wait', text: `${what} · Plex can't find the rest` };
     if (!AUTODL.on) return { icon: st === 'missing' ? 'download' : 'sync', tone: '', text: `${what} · ⋮ to ${st === 'missing' ? 'download' : 'update'}` };
@@ -1650,7 +1650,7 @@ function viewPlaylists() {
   const offline = !S.plexPlaylists?.length && OFF.playlists.length > 0;
   const pls = offline ? OFF.playlists : S.plexPlaylists || [];
   if (!pls.length) {
-    if (S.settings?.plex?.server_url) emptyState('playlist', 'No playlists yet', 'Playlists you make in Plex, or here from albums, show up here.', 'New playlist', newPlaylist);
+    if (S.settings?.plex?.server_url) emptyState('playlist', 'No playlists yet', 'Playlists you make here or in Plex show up here.', 'New playlist', newPlaylist);
     else emptyState('plex', 'Connect Plex', 'Your playlists come from your Plex server.', 'Connect Plex', () => go('plex'));
     return;
   }

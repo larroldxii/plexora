@@ -189,6 +189,7 @@ async function viewPlaylist(key) {
   bindArTop(() => shareList({ kind: 'playlist', title: p.title, pic: p.art_url || '', count: tracks?.length || p.count || 0, songs, keys: async () => (await songs()).map((t) => t.key) }));
   // CSVs go to a file and devices are synced from Windows: Windows only.
   $('#plMore').onclick = (e) => npMenuAt(e.currentTarget, [
+    ...(tracks && !p.smart && !offline ? [{ icon: 'plus', label: 'Add songs…', run: () => addSongs(p) }] : []),
     ...(tracks?.length ? [
       { icon: 'next', label: 'Play next', run: () => enqueue(tracks.map((t) => ({ ...t })), true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue(tracks.map((t) => ({ ...t }))) },
@@ -273,7 +274,8 @@ async function viewPlaylist(key) {
         <span class="ar-al">${esc(t.album || '')}</span>
         <span class="d">${fmtDur(t.duration)}</span>
         <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
-    }).join('') || (tracks.length ? `<p class="muted pl-none">No songs here match "${esc(find.trim())}".</p>` : '<p class="muted">This playlist has no songs.</p>');
+    }).join('') || (tracks.length ? `<p class="muted pl-none">No songs here match "${esc(find.trim())}".</p>` : `<div class="pl-empty"><p class="muted">This playlist has no songs${editable ? ' yet' : ''}.</p>${editable ? `<button class="btn primary" id="plAddSongs">${ic('plus')}Add songs</button>` : ''}</div>`);
+    if ($('#plAddSongs', box)) $('#plAddSongs', box).onclick = () => addSongs(p);
     markPlaying();
     pickBar();
   };
@@ -632,6 +634,118 @@ async function changePlaylistCover(p) {
 }
 // Deletes a playlist from Plex, once that's been confirmed (Plex can't bring it back), and what's kept
 // of it here: its download, its ♥, its pin and its place in the recent searches.
+/* ---------- a new playlist, and adding songs to one ----------
+   Only a name: it opens empty, with Add songs. A Plex that won't make an empty playlist gets it
+   with the first songs picked. */
+function plainNew() {
+  const m = modal('New playlist', `<input type="text" id="pnName" placeholder="Name" aria-label="Name" maxlength="100" autocomplete="off" style="width:100%">`,
+    '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pnGo">Create playlist</button>');
+  const input = $('#pnName', m);
+  input.focus();
+  const create = async () => {
+    const title = input.value.trim();
+    const b = $('#pnGo', m);
+    if (!title) { input.focus(); return; }
+    if (b.disabled) return;
+    b.disabled = true;
+    let key;
+    try { key = await call('plex_playlist_empty', { title }); } catch { b.disabled = false; return; }
+    if (S.modal?.[1] !== m) { if (key) loadPlaylists().then(renderNav); return; }
+    if (!key) { addSongs({ key: '', title }); return; }
+    closeModal();
+    await openNew(key, title);
+  };
+  $('#pnGo', m).onclick = create;
+  input.onkeydown = (e) => { if (e.key === 'Enter') create(); };
+}
+async function openNew(key, title) {
+  await loadWith(key, title);
+  go(`playlist:${key}`);
+}
+// The playlists again, with this one in them even if Plex leaves it out (empty, or only just filled).
+async function loadWith(key, title) {
+  await loadPlaylists();
+  if (!(S.plexPlaylists || []).some((x) => x.key === key)) S.plexPlaylists = [...(S.plexPlaylists || []), { key, title, count: 0, duration: 0, smart: false, art_url: '', summary: '', updated: 0 }];
+  renderNav();
+}
+// Songs from the library, looked for and ticked, put at the end of a playlist. p.key '': it's still
+// to be made, with these.
+function addSongs(p) {
+  const picked = new Map();
+  const m = modal(p.key ? 'Add songs' : `Add songs to "${p.title}"`, `${p.key ? '' : '<p class="muted" style="margin-top:0">Plex makes a playlist once it has a song. Pick the first ones.</p>'}
+    <label class="pl-find">${ic('search')}<input type="search" id="asFind" placeholder="Songs, artists, albums" aria-label="Find songs" autocomplete="off" enterkeyhint="search"></label>
+    <p class="muted small as-head" id="asHead"></p><div class="sr-songs as-list" id="asList"></div>`,
+  '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="asGo" disabled>Add songs</button>');
+  m.classList.add('as-modal');
+  const list = $('#asList', m);
+  const go_ = $('#asGo', m);
+  const id = (t) => t.key || t.path;
+  let shown = [];
+  const draw = () => {
+    const words = plPlain($('#asFind', m).value).split(/\s+/).filter(Boolean);
+    if (!S.tracks) { list.innerHTML = '<div class="spinner"></div>'; return; }
+    if (words.length) {
+      const first = (t) => (plPlain(t.title).startsWith(words[0]) ? 0 : 1);
+      shown = S.tracks.filter((t) => { const s = plPlain(`${t.title} ${t.artist} ${t.album}`); return words.every((w) => s.includes(w)); })
+        .sort((a, b) => first(a) - first(b) || trCmp(a.title, b.title)).slice(0, 80);
+    } else shown = [...S.tracks].sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 40);
+    $('#asHead', m).textContent = words.length ? (shown.length ? '' : 'No songs match.') : shown.length ? 'Newest in your library' : 'Your library has no songs yet.';
+    list.innerHTML = shown.map((t, i) => {
+      const url = t.album_id && S.art.get(t.album_id);
+      if (!url && t.album_id) wantArt(t.album_id);
+      const on = picked.has(id(t));
+      return `<div class="sr-song as-song${on ? ' on' : ''}" data-as="${i}" tabindex="0" role="checkbox" aria-checked="${on}"><span class="cover"${t.album_id ? ` data-art="${esc(t.album_id)}"` : ''}>${url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${ic('tracks')}</div>`}</span><span class="sr-t"><b class="ellipsis">${esc(t.title)}</b><small class="ellipsis">${esc([t.artist, t.album].filter(Boolean).join(' • '))}</small></span><span class="as-ck">${ic(on ? 'check' : 'plus')}</span></div>`;
+    }).join('');
+  };
+  const toggle = (row) => {
+    const t = shown[+row.dataset.as];
+    const on = !picked.has(id(t));
+    if (on) picked.set(id(t), t); else picked.delete(id(t));
+    row.classList.toggle('on', on);
+    row.setAttribute('aria-checked', on);
+    $('.as-ck', row).innerHTML = ic(on ? 'check' : 'plus');
+    go_.disabled = !picked.size;
+    go_.textContent = picked.size ? `Add ${plural(picked.size, 'song')}` : 'Add songs';
+  };
+  list.onclick = (e) => { const r = e.target.closest('[data-as]'); if (r) toggle(r); };
+  list.onkeydown = (e) => { const r = e.target.closest('[data-as]'); if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(r); } };
+  $('#asFind', m).oninput = debounce(() => { draw(); list.scrollTop = 0; }, 150);
+  $('#asFind', m).onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
+  go_.onclick = async () => {
+    go_.disabled = true;
+    go_.textContent = 'Adding…';
+    // Songs of a library folder have no Plex key: they're found through their album in Plex.
+    const keys = [];
+    let lost = 0;
+    const albums = new Map();
+    for (const t of picked.values()) {
+      if (t.key) { keys.push(t.key); continue; }
+      if (!albums.has(t.album_id)) albums.set(t.album_id, await invoke('plex_album_tracks', { id: t.album_id }).catch(() => []));
+      const l = albums.get(t.album_id);
+      const x = l.find((y) => y.path && y.path === t.path) || l.find((y) => plPlain(y.title) === plPlain(t.title));
+      if (x?.key) keys.push(x.key); else lost++;
+    }
+    const again = () => { go_.disabled = false; go_.textContent = `Add ${plural(picked.size, 'song')}`; };
+    const not = lost ? ` ${plural(lost, 'song')} couldn't be found in Plex.` : '';
+    if (!keys.length) { toast(`Nothing was added.${not}`, 'warn'); again(); return; }
+    let n = keys.length;
+    let key = p.key;
+    try {
+      if (key) n = await call('plex_playlist_add_many', { key, keys });
+      else key = await call('plex_playlist_from', { title: p.title, keys });
+    } catch { again(); return; }
+    const had = keys.length - n;
+    toast(`${n ? `Added ${plural(n, 'song')} to ${p.title}.` : 'Nothing was added.'}${had ? ` ${had.toLocaleString()} ${had === 1 ? 'was' : 'were'} already in it.` : ''}${not}`, n ? 'ok' : 'info');
+    if (S.modal?.[1] === m) closeModal();
+    if (!p.key) { await openNew(key, p.title); return; }
+    await loadWith(key, p.title);
+    if (S.route === `playlist:${key}`) go(S.route, false);
+    if (isFav('pl', key)) autoDlTick();
+  };
+  draw();
+  $('#asFind', m).focus();
+  if (!S.tracks) call('library_tracks').then((l) => { S.tracks = l; }).catch(() => { S.tracks = []; }).then(() => { if (m.isConnected) draw(); });
+}
 /* ---------- a new smart playlist ----------
    Rules, with how many songs fit them as they're set (core/src/smart.rs). Plex keeps the playlist
    filled by itself, in every Plex app. */

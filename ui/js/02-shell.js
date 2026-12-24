@@ -307,6 +307,7 @@ function newPlaylist(e) {
   const b = e?.currentTarget;
   if (!b || !S.settings?.plex?.server_url) { newPlaylistHint(); return; }
   npMenuAt(b, [
+    { icon: 'playlist', label: 'New playlist…', hint: 'Name it, then add songs yourself', run: plainNew },
     { icon: 'sparkle', label: 'Smart playlist…', hint: 'Set the rules, Plex keeps it filled', run: smartNew },
     { icon: 'album', label: 'From albums…', hint: 'Pick them on the Albums page', run: newPlaylistHint },
   ]);
