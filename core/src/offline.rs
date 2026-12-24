@@ -44,6 +44,9 @@ pub struct OfflinePlaylist {
     /// Every song is saved (false while downloading, or after some failed or it was cancelled).
     pub complete: bool,
     pub saved_at: u64,
+    /// How many songs Plex said it has, when it was downloaded. That can be more than `tracks`: Plex
+    /// goes on counting songs it has lost. 0: not known (downloaded before this was kept).
+    pub listed: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -80,6 +83,8 @@ pub struct OfflineSummary {
     pub duration: u64,
     pub complete: bool,
     pub saved_at: u64,
+    /// How many songs Plex said it has, then (0: not known).
+    pub listed: u64,
 }
 
 /// What's kept on this device.
@@ -206,6 +211,7 @@ impl Core {
                     duration: p.tracks.iter().map(|t| t.duration).sum(),
                     complete: p.complete && saved.len() == p.tracks.len(),
                     saved_at: p.saved_at,
+                    listed: p.listed,
                 }
             })
             .collect();
@@ -253,9 +259,10 @@ impl Core {
     }
 
     /// Saves a playlist's songs on this device (or brings a kept one up to date). `quality`:
-    /// "original" or "mp3". Progress comes as "offline" events: { key, done, total, current }, and
+    /// "original" or "mp3"; `listed`: how many songs Plex's list of playlists says it has (0: not
+    /// known). Progress comes as "offline" events: { key, done, total, current }, and
     /// { key, finished: true } at the end.
-    pub fn offline_download(&self, key: &str, title: &str, art_url: &str, quality: &str, emit: &Emit) -> Result<DownloadResult> {
+    pub fn offline_download(&self, key: &str, title: &str, art_url: &str, quality: &str, listed: u64, emit: &Emit) -> Result<DownloadResult> {
         {
             let mut busy = util::lock(&self.offline.busy);
             if !busy.is_empty() {
@@ -286,6 +293,7 @@ impl Core {
                 tracks: tracks.clone(),
                 complete: false,
                 saved_at: util::now_secs(),
+                listed,
             };
             match m.playlists.iter_mut().find(|x| x.key == key) {
                 Some(x) => *x = p,
@@ -472,9 +480,12 @@ mod tests {
             }
         });
         let core = bx.core();
-        let r = core.offline_download("9", "Mine", "", "original", &crate::testkit::quiet()).unwrap();
+        let r = core.offline_download("9", "Mine", "", "original", 4, &crate::testkit::quiet()).unwrap();
         assert_eq!((r.downloaded, r.failed, r.gone), (2, 1, 1), "{}", r.error);
         assert_eq!(r.error, "Three: Plex can't find its file on the server.");
+        // Plex counts four, and gives three: both are kept, to tell when it really changes.
+        let kept = core.offline_state().playlists.remove(0);
+        assert_eq!((kept.count, kept.listed), (3, 4));
         let files = core.offline_state().files;
         assert_eq!(std::fs::read_to_string(&files["1"]).unwrap(), "first");
         assert_eq!(std::fs::read_to_string(&files["2"]).unwrap(), "second");

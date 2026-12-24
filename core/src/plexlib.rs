@@ -736,7 +736,7 @@ mod tests {
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = events.clone();
         let emit = move |e: &str, v: serde_json::Value| seen.lock().unwrap().push((e.to_string(), v));
-        let r = core.offline_download("9", "Mix", "", "original", &emit).unwrap();
+        let r = core.offline_download("9", "Mix", "", "original", 0, &emit).unwrap();
         assert_eq!((r.downloaded, r.kept, r.failed, r.cancelled), (3, 0, 0, false), "{}", r.error);
         let st = core.offline_state();
         assert_eq!(st.playlists.len(), 1);
@@ -746,7 +746,7 @@ mod tests {
         assert!(st.files["501"].ends_with("501.flac") && st.files["502"].ends_with("502.mp3"));
         assert_eq!(core.offline_tracks("9").unwrap().len(), 3);
         // Again: nothing to fetch. Then progress came as events, ending with "finished".
-        let r = core.offline_download("9", "Mix", "", "original", &emit).unwrap();
+        let r = core.offline_download("9", "Mix", "", "original", 0, &emit).unwrap();
         assert_eq!((r.downloaded, r.kept), (0, 3));
         assert!(events.lock().unwrap().last().is_some_and(|(e, v)| e == "offline" && v["finished"] == true));
         // Removed: the files go.

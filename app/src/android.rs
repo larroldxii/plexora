@@ -123,6 +123,22 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "Couldn't open the browser"))
 }
 
+/// A playlist is downloading: `done` of `total` songs. No title: it ended. Kotlin keeps the phone
+/// awake for it, with a notification (DownloadService).
+pub fn downloading(title: &str, done: u64, total: u64) {
+    with_bridge(|env, cls, ctx| {
+        let t = env.new_string(title)?;
+        env.call_static_method(
+            cls,
+            "download",
+            "(Landroid/content/Context;Ljava/lang/String;II)V",
+            &[JValue::Object(ctx), JValue::Object(&t), JValue::Int(done as i32), JValue::Int(total as i32)],
+        )?;
+        env.delete_local_ref(t)?;
+        Ok(())
+    });
+}
+
 struct NowPlaying<'a> {
     title: &'a str,
     artist: &'a str,

@@ -1037,12 +1037,15 @@ function netKind() {
   return t === 'cellular' ? 'metered' : t === 'wifi' || t === 'ethernet' ? 'wifi' : 'metered';
 }
 const netOk = () => { const n = netKind(); return n !== 'none' && (AUTODL.net === 'any' || n === 'wifi'); };
+// How many songs Plex said a download has. It goes on counting songs it has lost, so that can be more
+// than it gave (k.count): only when Plex's own number changes are there songs to fetch.
+const dlCount = (k) => k.listed || k.count;
 // A favourite's download: 'ok' (up to date), 'busy', 'missing' (never downloaded) or 'changed'.
 function favDlState(p) {
   if (OFF.busy === p.key) return 'busy';
   const k = offlineOf(p.key);
   if (!k) return 'missing';
-  if (!k.complete || k.count !== (p.count || k.count) || (p.updated && p.updated > k.saved_at)) return 'changed';
+  if (!k.complete || dlCount(k) !== (p.count || dlCount(k)) || (p.updated && p.updated > k.saved_at)) return 'changed';
   return 'ok';
 }
 const favPlaylists = () => FAVS.pl.map((k) => (S.plexPlaylists || []).find((p) => p.key === k)).filter(Boolean);
@@ -1056,6 +1059,9 @@ async function autoDlTick() {
   if (!AUTODL.on || AUTODL.running || OFF.busy || !S.plexPlaylists?.length) return;
   AUTODL.running = true;
   try {
+    // (the playlists as they are in Plex now: they were read as the app started)
+    const now = netKind() === 'none' ? null : await invoke('plex_playlists').catch(() => null);
+    if (Array.isArray(now)) S.plexPlaylists = now;
     AUTODL.checked = Date.now();
     const tried = new Set(); // (each once: what failed waits for the next check, and the others get their turn)
     for (;;) {
@@ -1089,12 +1095,12 @@ function browseDownloaded() {
     const st = favDlState(p);
     const k = offlineOf(p.key);
     if (st === 'busy') { const pr = OFF.progress?.key === p.key ? OFF.progress : null; return { icon: 'download', tone: 'busy', text: pr?.total ? `Downloading ${pr.done} of ${pr.total}` : 'Downloading…', done: pr?.total ? Math.round((100 * pr.done) / pr.total) : 0 }; }
-    if (st === 'ok') return { icon: 'check', tone: '', text: `${plural(k.count, 'song')} · up to date` };
-    const what = st === 'missing' ? 'Not downloaded yet' : k && k.count !== p.count ? `${plural(Math.abs((p.count || 0) - k.count), 'song')} ${p.count > k.count ? 'new' : 'fewer'}` : k && !k.complete && k.saved < k.count ? `${k.saved} of ${plural(k.count, 'song')} saved` : 'Changed in Plex';
+    if (st === 'ok') return { icon: 'check', tone: '', text: `${plural(k.count, 'song')} · up to date${dlCount(k) > k.count ? ` · ${dlCount(k) - k.count} missing in Plex` : ''}` };
+    const what = st === 'missing' ? 'Not downloaded yet' : k && dlCount(k) !== p.count ? `${plural(Math.abs((p.count || 0) - dlCount(k)), 'song')} ${p.count > dlCount(k) ? 'new' : 'fewer'}` : k && !k.complete && k.saved < k.count ? `${k.saved} of ${plural(k.count, 'song')} saved` : 'Changed in Plex';
     if (AUTODL.on && dlHeld(p)) return { icon: 'x', tone: 'wait', text: `${what} · Plex can't find the rest` };
     if (!AUTODL.on) return { icon: st === 'missing' ? 'download' : 'sync', tone: '', text: `${what} · ⋮ to ${st === 'missing' ? 'download' : 'update'}` };
     if (!net) return { icon: 'wifi', tone: 'wait', text: `${what} · waiting for ${AUTODL.net === 'any' ? 'a connection' : 'Wi-Fi'}` };
-    return { icon: 'clock', tone: 'busy', text: `${what} · next in line` };
+    return { icon: 'clock', tone: 'busy', text: `${what} · ${AUTODL.running || !AUTODL.checked ? 'next in line' : 'tries again soon'}` };
   };
   const row = (p, st) => `<div class="dl-row" data-dl="${esc(p.key)}">
       <span class="dl-art" data-route="playlist:${esc(p.key)}"${bgArt(p.art_url)}>${p.art_url ? '' : ic('playlist')}</span>

@@ -108,6 +108,13 @@ object PlaybackBridge {
   /** How much one press changes it (of 100). */
   const val VOLUME_STEP = 2
 
+  /** A playlist is downloading ([done] of [total] songs), or no longer is (no title). */
+  @JvmStatic
+  fun download(ctx: Context, title: String, done: Int, total: Int) {
+    val app = ctx.applicationContext
+    main.post { DownloadService.tell(app, title, done, total) }
+  }
+
   @JvmStatic
   fun openUrl(ctx: Context, url: String) {
     val app = ctx.applicationContext

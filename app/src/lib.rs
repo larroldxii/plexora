@@ -732,9 +732,24 @@ async fn offline_state(state: State<'_, AppState>) -> Res<OfflineState> {
 
 /// Saves a playlist's songs (or brings them up to date); progress comes as "offline" events.
 #[tauri::command]
-async fn offline_download(app: AppHandle, state: State<'_, AppState>, key: String, title: String, art_url: String, quality: String) -> Res<DownloadResult> {
+async fn offline_download(app: AppHandle, state: State<'_, AppState>, key: String, title: String, art_url: String, quality: String, count: Option<u64>) -> Res<DownloadResult> {
     let emit = emitter(&app);
-    work(&state, move |c| c.offline_download(&key, &title, &art_url, &quality, &emit)).await
+    // (on Android: a notification with how far it is, which keeps the phone awake for it)
+    #[cfg(target_os = "android")]
+    let emit = {
+        let title = title.clone();
+        android::downloading(&title, 0, 0);
+        move |event: &str, payload: serde_json::Value| {
+            if let (Some(done), Some(total)) = (payload["done"].as_u64(), payload["total"].as_u64()) {
+                android::downloading(&title, done, total);
+            }
+            emit(event, payload);
+        }
+    };
+    let r = work(&state, move |c| c.offline_download(&key, &title, &art_url, &quality, count.unwrap_or(0), &emit)).await;
+    #[cfg(target_os = "android")]
+    android::downloading("", 0, 0);
+    r
 }
 
 #[tauri::command]

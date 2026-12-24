@@ -148,9 +148,9 @@ async function downloadPlaylist(p, quality, { quiet = false } = {}) {
   OFF.progress = { key: p.key, done: 0, total: p.count || 0 };
   paintDl();
   if (S.route === BAR_ROUTE.downloads) browseDownloaded();
-  if (IS_ANDROID && !quiet) toast(`Downloading "${p.title}". Keep Plexora open, or music playing, until it's done.`, 'info', 6000);
+  if (IS_ANDROID && !quiet) toast(`Downloading "${p.title}". It goes on with the screen off, or in another app.`, 'info', 6000);
   try {
-    const r = await invoke('offline_download', { key: p.key, title: p.title, artUrl: p.art_url || '', quality });
+    const r = await invoke('offline_download', { key: p.key, title: p.title, artUrl: p.art_url || '', quality, count: p.count || 0 });
     res = r;
     if (!r.failed && !r.cancelled) DL_TOLD.delete(p.key);
     if (r.cancelled) toast(`Stopped downloading "${p.title}". The songs saved so far play offline.`);
