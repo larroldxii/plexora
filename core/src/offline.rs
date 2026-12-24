@@ -100,6 +100,8 @@ pub struct DownloadResult {
     pub downloaded: usize,
     pub kept: usize,
     pub failed: usize,
+    /// Of those that couldn't, the ones Plex has no file for (trying again soon won't help).
+    pub gone: usize,
     /// The first song that failed, and why.
     pub error: String,
     pub cancelled: bool,
@@ -130,6 +132,11 @@ fn extension(t: &PlexTrack, mp3: bool) -> String {
 /// A file name made only of safe characters (ratingKeys are numbers anyway).
 fn safe_name(key: &str) -> String {
     key.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect()
+}
+
+/// Plex lists the song but has no file for it (404 or 410: moved or deleted on the server).
+fn no_file(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()).is_some_and(|s| matches!(s.as_u16(), 404 | 410))
 }
 
 /// Deletes saved songs that no kept playlist has any more, and leftovers of broken downloads.
@@ -303,7 +310,12 @@ impl Core {
                 tell(i + 1, &t.title);
                 continue;
             }
-            match self.offline_fetch(t, mp3, &dir) {
+            // (its file is gone: another copy of it, if Plex has one)
+            let got = self.offline_fetch(t, mp3, &dir).or_else(|e| {
+                let copies = if no_file(&e) { self.plex_other_copies(t) } else { Vec::new() };
+                copies.iter().find_map(|c| self.offline_fetch(c, mp3, &dir).ok()).ok_or(e)
+            });
+            match got {
                 Ok(f) => {
                     res.downloaded += 1;
                     res.bytes += f.size;
@@ -322,8 +334,17 @@ impl Core {
                         break;
                     }
                     res.failed += 1;
+                    let gone = no_file(&e);
+                    if gone {
+                        res.gone += 1;
+                    }
+                    crate::log::error(&format!("offline_download: {}: {e:#}", t.title));
                     if res.error.is_empty() {
-                        res.error = format!("{}: {e:#}", t.title);
+                        res.error = if gone {
+                            format!("{}: Plex can't find its file on the server.", t.title)
+                        } else {
+                            format!("{}: {}", t.title, crate::log::shown(&format!("{e:#}")))
+                        };
                     }
                 }
             }
@@ -398,6 +419,67 @@ mod tests {
         assert_eq!(extension(&track("1", "alac", ""), false), "m4a");
         assert_eq!(extension(&track("1", "flac", "/music/x.flac"), true), "mp3");
         assert_eq!(safe_name("12/../34"), "1234");
+    }
+
+    #[test]
+    fn a_song_plex_has_no_file_for_is_told_apart() {
+        let sb = crate::testkit::Sandbox::new("offline-404");
+        let core = sb.core();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for status in ["404 Not Found", "500 Internal Server Error"] {
+                let (mut c, _) = server.accept().unwrap();
+                let _ = c.read(&mut [0u8; 4096]);
+                let _ = c.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+            }
+        });
+        let mut t = track("1", "flac", "");
+        t.stream_url = format!("http://{addr}/library/parts/1/file.flac?X-Plex-Token=sampleTOKEN1");
+        let gone = core.offline_fetch(&t, false, &sb.core().data_dir).unwrap_err();
+        assert!(no_file(&gone), "{gone:#}");
+        let other = core.offline_fetch(&t, false, &sb.core().data_dir).unwrap_err();
+        assert!(!no_file(&other));
+        let said = crate::log::shown(&format!("{other:#}"));
+        assert!(said.contains("500") && !said.contains("http://") && !said.contains("sampleTOKEN1"), "{said}");
+    }
+
+    #[test]
+    fn a_missing_song_is_saved_from_its_other_copy() {
+        use serde_json::json;
+        let song = |key: &str, title: &str, artist: &str, secs: u64, parts: &[&str]| {
+            let media: Vec<_> = parts.iter().map(|p| json!({ "audioCodec": "flac", "Part": [{ "key": format!("/library/parts/{p}/file.flac"), "file": format!("/music/{p}.flac") }] })).collect();
+            json!({ "ratingKey": key, "title": title, "grandparentTitle": artist, "duration": secs * 1000, "Media": media })
+        };
+        let (bx, asked) = crate::testkit::plex("offline-copy", move |a| {
+            let list = |v: Vec<serde_json::Value>| Some(json!({ "MediaContainer": { "Metadata": v } }).to_string());
+            // 1: two files under one song. 2: the good one is a song of its own. 3: only look-alikes.
+            let (one, two, three) = (song("1", "One", "Ann", 200, &["dead1", "good1"]), song("2", "Two", "Ann", 200, &["dead2"]), song("3", "Three", "Ann", 200, &["dead3"]));
+            match a.path.as_str() {
+                "/playlists/9/items" => list(vec![one, two, three]),
+                "/library/metadata/1" => list(vec![one]),
+                "/library/metadata/2" => list(vec![two]),
+                "/library/metadata/3" => list(vec![three]),
+                p if p.starts_with("/library/sections/") => match a.get("title").as_deref() {
+                    Some("Two") => list(vec![two, song("22", "two", "ann", 202, &["good2"])]),
+                    Some("Three") => list(vec![three, song("31", "Three", "Bob", 200, &["bad"]), song("32", "Three (Live)", "Ann", 200, &["bad"]), song("33", "Three", "Ann", 260, &["bad"])]),
+                    _ => list(vec![]),
+                },
+                "/library/parts/good1/file.flac" => Some("first".into()),
+                "/library/parts/good2/file.flac" => Some("second".into()),
+                "/library/parts/bad/file.flac" => Some("wrong song".into()),
+                _ => None,
+            }
+        });
+        let core = bx.core();
+        let r = core.offline_download("9", "Mine", "", "original", &crate::testkit::quiet()).unwrap();
+        assert_eq!((r.downloaded, r.failed, r.gone), (2, 1, 1), "{}", r.error);
+        assert_eq!(r.error, "Three: Plex can't find its file on the server.");
+        let files = core.offline_state().files;
+        assert_eq!(std::fs::read_to_string(&files["1"]).unwrap(), "first");
+        assert_eq!(std::fs::read_to_string(&files["2"]).unwrap(), "second");
+        assert!(!files.contains_key("3"));
+        assert!(!asked.lock().unwrap().iter().any(|a| a.path.contains("/parts/bad/")));
     }
 
     #[test]

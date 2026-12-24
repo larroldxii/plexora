@@ -1047,19 +1047,24 @@ function favDlState(p) {
 }
 const favPlaylists = () => FAVS.pl.map((k) => (S.plexPlaylists || []).find((p) => p.key === k)).filter(Boolean);
 
+// Favourites with songs Plex has no file for: left alone for half a day, unless they change in Plex
+// (or Check now). key -> { at, sig }.
+const DL_HOLD = new Map();
+const dlSig = (p) => `${p.count}|${p.updated}`;
+const dlHeld = (p) => { const h = DL_HOLD.get(p.key); return !!h && h.sig === dlSig(p) && Date.now() - h.at < 12 * 3600e3; };
 async function autoDlTick() {
   if (!AUTODL.on || AUTODL.running || OFF.busy || !S.plexPlaylists?.length) return;
   AUTODL.running = true;
   try {
     AUTODL.checked = Date.now();
+    const tried = new Set(); // (each once: what failed waits for the next check, and the others get their turn)
     for (;;) {
-      const p = favPlaylists().find((x) => favDlState(x) !== 'ok');
+      const p = favPlaylists().find((x) => !tried.has(x.key) && !dlHeld(x) && favDlState(x) !== 'ok');
       if (!p || !AUTODL.on || !netOk() || OFF.busy) break;
       const k = offlineOf(p.key);
-      const before = JSON.stringify(k || null);
-      await downloadPlaylist(p, k?.quality || AUTODL.quality, { quiet: true });
-      // Nothing changed (it failed, or Plex's count is off): don't go round again now.
-      if (JSON.stringify(offlineOf(p.key) || null) === before) break;
+      tried.add(p.key);
+      const r = await downloadPlaylist(p, k?.quality || AUTODL.quality, { quiet: true });
+      if (r?.gone && r.gone === r.failed) DL_HOLD.set(p.key, { at: Date.now(), sig: dlSig(p) }); else DL_HOLD.delete(p.key);
     }
   } finally {
     AUTODL.running = false;
@@ -1085,7 +1090,8 @@ function browseDownloaded() {
     const k = offlineOf(p.key);
     if (st === 'busy') { const pr = OFF.progress?.key === p.key ? OFF.progress : null; return { icon: 'download', tone: 'busy', text: pr?.total ? `Downloading ${pr.done} of ${pr.total}` : 'Downloading…', done: pr?.total ? Math.round((100 * pr.done) / pr.total) : 0 }; }
     if (st === 'ok') return { icon: 'check', tone: '', text: `${plural(k.count, 'song')} · up to date` };
-    const what = st === 'missing' ? 'Not downloaded yet' : k && k.count !== p.count ? `${plural(Math.abs((p.count || 0) - k.count), 'song')} ${p.count > k.count ? 'new' : 'fewer'}` : 'Changed in Plex';
+    const what = st === 'missing' ? 'Not downloaded yet' : k && k.count !== p.count ? `${plural(Math.abs((p.count || 0) - k.count), 'song')} ${p.count > k.count ? 'new' : 'fewer'}` : k && !k.complete && k.saved < k.count ? `${k.saved} of ${plural(k.count, 'song')} saved` : 'Changed in Plex';
+    if (AUTODL.on && dlHeld(p)) return { icon: 'x', tone: 'wait', text: `${what} · Plex can't find the rest` };
     if (!AUTODL.on) return { icon: st === 'missing' ? 'download' : 'sync', tone: '', text: `${what} · ⋮ to ${st === 'missing' ? 'download' : 'update'}` };
     if (!net) return { icon: 'wifi', tone: 'wait', text: `${what} · waiting for ${AUTODL.net === 'any' ? 'a connection' : 'Wi-Fi'}` };
     return { icon: 'clock', tone: 'busy', text: `${what} · next in line` };
@@ -1121,7 +1127,7 @@ function browseDownloaded() {
       if (p) dlMenu(more, { key, title: p.title, art_url: p.art_url, count: p.count });
       return;
     }
-    if (e.target.closest('#adCheck')) { autoDlTick(); toast(netOk() ? 'Checking your favourites…' : `They'll download once you're on ${AUTODL.net === 'any' ? 'a connection' : 'Wi-Fi'}.`); return; }
+    if (e.target.closest('#adCheck')) { DL_HOLD.clear(); DL_TOLD.clear(); autoDlTick(); toast(netOk() ? 'Checking your favourites…' : `They'll download once you're on ${AUTODL.net === 'any' ? 'a connection' : 'Wi-Fi'}.`); return; }
     const b = e.target.closest('[data-ad] [data-v]');
     if (b) { AUTODL[b.parentElement.dataset.ad] = b.dataset.v; autoDlSave(); browseDownloaded(); autoDlTick(); }
   };

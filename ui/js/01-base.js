@@ -543,6 +543,7 @@ window.addEventListener('unhandledrejection', (e) => logPage(`Unhandled: ${e.rea
 /* `logged`: the error is in the log already (a command's, logged by the app). An error with nothing
    else to offer has Copy diagnostics, as in Settings (this error is in them: they have the log). */
 function toast(msg, kind = 'info', ms = 4500, action = null, logged = false) {
+  msg = String(msg).replace(/(X-Plex-Token=)[^&\s"')]+/g, '$1[sign-in]'); // (never a sign-in on the screen)
   if (kind === 'error') {
     if (!logged) logPage(`Shown: ${msg}`);
     if (!action) { action = { label: 'Copy diagnostics', run: copyDiagnostics }; ms = Math.max(ms, 9000); }
@@ -552,6 +553,8 @@ function toast(msg, kind = 'info', ms = 4500, action = null, logged = false) {
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.textContent = msg;
+  el.said = msg;
+  $$('.toast', $('#toasts')).forEach((t) => { if (t.said === msg) t.remove(); }); // (the same again: once is enough)
   if (action) {
     const b = document.createElement('button');
     b.className = 'toast-act';

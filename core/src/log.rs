@@ -56,6 +56,26 @@ pub fn scrub(text: &str, secrets: &[String]) -> String {
     out
 }
 
+/// An error as it's shown to people: no sign-ins, and without the link it was about
+/// ("... for url (https://...)", which says nothing to them and may hold a sign-in).
+pub fn shown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(" for url (") {
+        out.push_str(&rest[..i]);
+        let link = &rest[i + " for url (".len()..];
+        // (a link has no spaces: its own brackets, if any, come before the last one of the word)
+        let word = link.find(char::is_whitespace).unwrap_or(link.len());
+        rest = match link[..word].rfind(')') {
+            Some(e) => &link[e + 1..],
+            None => &link[word..],
+        };
+    }
+    out.push_str(rest);
+    let secrets = state().secrets.clone();
+    scrub(&out, &secrets)
+}
+
 /// "2026-12-14 17:52:01" (UTC) for a Unix time.
 pub fn stamp(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
@@ -131,6 +151,13 @@ mod tests {
         assert!(!t.contains("friendTOKEN9") && !t.contains("accountTOKEN1") && !t.contains("zzz"), "{t}");
         assert!(t.contains("X-Plex-Token=[sign-in]&x=1"), "{t}");
         assert_eq!(scrub("X-Plex-Token=", &[]), "X-Plex-Token=");
+        assert_eq!(
+            shown("Song: HTTP status client error (404 Not Found) for url (https://a.plex.direct:32400/library/parts/1/(x).flac?a=1&X-Plex-Token=friendTOKEN9)"),
+            "Song: HTTP status client error (404 Not Found)"
+        );
+        assert_eq!(shown("error sending request for url (http://10.0.0.5/a?X-Plex-Token=t): timed out"), "error sending request: timed out");
+        assert_eq!(shown("open http://x/?X-Plex-Token=friendTOKEN9 failed"), "open http://x/?X-Plex-Token=[sign-in] failed");
+        assert_eq!(shown("Nothing to hide"), "Nothing to hide");
     }
 
     #[test]

@@ -64,7 +64,7 @@ where
         .map_err(|e| {
             let msg = format!("{e:#}");
             mh::log::error(&format!("{}: {msg}", command_name::<F>()));
-            msg
+            mh::log::shown(&msg)
         })
 }
 

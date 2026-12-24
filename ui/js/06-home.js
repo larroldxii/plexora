@@ -137,9 +137,13 @@ function dlMenu(anchor, p) {
     ];
   contextMenu(Math.max(8, r.right - 280), r.bottom + 6, items);
 }
-// quiet: a favourite kept downloaded by itself (no word unless something goes wrong).
+// quiet: a favourite kept downloaded by itself (no word unless something goes wrong, and only once
+// for the same thing: DL_TOLD). Returns how it went (null: it couldn't be tried).
+const DL_TOLD = new Map();
 async function downloadPlaylist(p, quality, { quiet = false } = {}) {
-  if (OFF.busy) { if (!quiet) toast('Another playlist is downloading. Wait for it to finish, or stop it.', 'warn'); return; }
+  if (OFF.busy) { if (!quiet) toast('Another playlist is downloading. Wait for it to finish, or stop it.', 'warn'); return null; }
+  let res = null;
+  const news = (text) => { const old = DL_TOLD.get(p.key) === text; DL_TOLD.set(p.key, text); return !quiet || !old; };
   OFF.busy = p.key;
   OFF.progress = { key: p.key, done: 0, total: p.count || 0 };
   paintDl();
@@ -147,11 +151,15 @@ async function downloadPlaylist(p, quality, { quiet = false } = {}) {
   if (IS_ANDROID && !quiet) toast(`Downloading "${p.title}". Keep Plexora open, or music playing, until it's done.`, 'info', 6000);
   try {
     const r = await invoke('offline_download', { key: p.key, title: p.title, artUrl: p.art_url || '', quality });
+    res = r;
+    if (!r.failed && !r.cancelled) DL_TOLD.delete(p.key);
     if (r.cancelled) toast(`Stopped downloading "${p.title}". The songs saved so far play offline.`);
-    else if (r.failed) toast(`"${p.title}": ${plural(r.failed, 'song')} couldn't be downloaded (the rest play offline). ${r.error}`, 'warn', 10000, { label: 'Try again', run: () => downloadPlaylist(p, quality) });
+    else if (r.failed) {
+      if (news(`${r.failed} ${r.error}`)) toast(`"${p.title}": ${plural(r.failed, 'song')} couldn't be downloaded (the rest play offline). ${r.error}`, 'warn', 10000, { label: 'Try again', run: () => downloadPlaylist(p, quality) });
+    }
     else if (!quiet) toast(r.downloaded ? `"${p.title}" is downloaded (${fmtBytes(r.bytes)}): it plays without streaming, even with no connection.` : `"${p.title}" is up to date.`, 'ok', 7000);
   } catch (e) {
-    toast(`Couldn't download "${p.title}". ${e}`, 'error', 9000);
+    if (news(String(e))) toast(`Couldn't download "${p.title}". ${e}`, 'error', 9000);
   }
   OFF.busy = '';
   OFF.progress = null;
@@ -159,6 +167,7 @@ async function downloadPlaylist(p, quality, { quiet = false } = {}) {
   paintDl();
   renderNav();
   if (S.route === 'browse:downloaded' || S.route === 'playlists') go(S.route, false);
+  return res;
 }
 async function removeDownload(p) {
   try { await call('offline_remove', { key: p.key }); } catch { return; }

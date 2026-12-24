@@ -1394,6 +1394,45 @@ impl Core {
         }
     }
 
+    /// The other copies of a song whose file is gone: more files Plex keeps under the same song,
+    /// then the same recording elsewhere in the library (title, artist and length alike). Each has
+    /// the song's own key, with the copy's links and format.
+    pub(crate) fn plex_other_copies(&self, t: &PlexTrack) -> Vec<PlexTrack> {
+        let ctx = self.stream_ctx();
+        let none = std::collections::HashSet::new();
+        // An item's files, as songs (from the `skip`th on).
+        let files = |item: &Value, skip: usize| -> Vec<PlexTrack> {
+            let all = item["Media"].as_array().cloned().unwrap_or_default();
+            (skip..all.len())
+                .map(|i| {
+                    let mut one = item.clone();
+                    one["Media"] = Value::Array(vec![all[i].clone()]);
+                    let mut c = self.to_track(&one, &ctx, &none);
+                    c.transcode_url = c.transcode_url.replace("mediaIndex=0", &format!("mediaIndex={i}"));
+                    c.key = t.key.clone();
+                    c
+                })
+                .collect()
+        };
+        let mut out = Vec::new();
+        if let Ok(v) = self.plex_get(&format!("/library/metadata/{}", t.key), &[]) {
+            out.extend(files(&v["MediaContainer"]["Metadata"][0], 1));
+        }
+        let same = |a: &str, b: &str| !a.trim().is_empty() && a.trim().to_lowercase() == b.trim().to_lowercase();
+        let found = self
+            .section_key()
+            .and_then(|k| self.plex_paged(&format!("/library/sections/{k}/all"), &[("type", "10".into()), ("title", t.title.clone())]))
+            .unwrap_or_default();
+        for item in found.iter().filter(|x| s(&x["ratingKey"]) != t.key) {
+            let length = item["duration"].as_u64().unwrap_or(0) / 1000;
+            let artist = same(&s(&item["originalTitle"]), &t.artist) || same(&s(&item["grandparentTitle"]), &t.artist);
+            if artist && same(&s(&item["title"]), &t.title) && length > 0 && length.abs_diff(t.duration) <= 3 {
+                out.extend(files(item, 0));
+            }
+        }
+        out
+    }
+
     /// The Plex version of a library album, ready to play. Found by its folder (where Plex's tracks
     /// live), which works even when Plex's album title differs from the tags; the old search by
     /// title and file paths is the fallback.
