@@ -866,6 +866,7 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 @media (hover: hover) { .pl-gbtn:hover { filter: brightness(1.25); } }
 .pl-gbtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .pl-gbtn:disabled { opacity: .5; cursor: default; }
+.pl-gbtn[hidden] { display: none; }
 /* Download: a pill with the count while it downloads. */
 .pl-gbtn.dl-btn.on { color: var(--blue-text); }
 .pl-gbtn.dl-btn.busy { display: inline-flex; gap: 7px; width: auto; padding: 0 16px; border-radius: 999px; font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }

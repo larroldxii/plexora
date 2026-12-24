@@ -809,11 +809,6 @@ async fn plex_playlist_add(state: State<'_, AppState>, key: String, track_key: S
 }
 
 #[tauri::command]
-async fn plex_playlist_empty(state: State<'_, AppState>, title: String) -> Res<String> {
-    work(&state, move |c| c.plex_playlist_empty(&title)).await
-}
-
-#[tauri::command]
 async fn plex_playlist_new(state: State<'_, AppState>, title: String, track_key: String) -> Res<String> {
     work(&state, move |c| c.plex_playlist_new(&title, &track_key)).await
 }
@@ -1397,7 +1392,6 @@ pub fn run() {
             plex_playlist_remove_many,
             plex_playlist_put_back,
             plex_playlist_add,
-            plex_playlist_empty,
             plex_playlist_new,
             plex_smart_count,
             plex_smart_new,

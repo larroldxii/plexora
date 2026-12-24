@@ -2,7 +2,8 @@
 /* Plexora UI — plain JS talking to the Rust backend through Tauri commands. */
 
 const TAURI = window.__TAURI__;
-const invoke = (cmd, args = {}) => TAURI.core.invoke(cmd, args);
+// (a new playlist with no songs yet is kept here, not in Plex: draftCall, 10-playlists.js)
+const invoke = (cmd, args = {}) => (cmd === 'plex_playlists' || String(args.key).startsWith('new-') ? draftCall(cmd, args) : TAURI.core.invoke(cmd, args));
 const listen = (ev, cb) => TAURI.event.listen(ev, cb);
 
 /* The same page runs in the Windows app and the Android app. On Android there's no library folder,

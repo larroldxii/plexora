@@ -1048,6 +1048,8 @@ function favDlState(p) {
   if (!k.complete || dlCount(k) !== (p.count || dlCount(k)) || (p.updated && p.updated > k.saved_at)) return 'changed';
   return 'ok';
 }
+// (one with no songs yet has nothing to download)
+const dlFavs = () => favPlaylists().filter((p) => !isDraft(p.key));
 const favPlaylists = () => FAVS.pl.map((k) => (S.plexPlaylists || []).find((p) => p.key === k)).filter(Boolean);
 
 // Favourites with songs Plex has no file for: left alone for half a day, unless they change in Plex
@@ -1065,7 +1067,7 @@ async function autoDlTick() {
     AUTODL.checked = Date.now();
     const tried = new Set(); // (each once: what failed waits for the next check, and the others get their turn)
     for (;;) {
-      const p = favPlaylists().find((x) => !tried.has(x.key) && !dlHeld(x) && favDlState(x) !== 'ok');
+      const p = dlFavs().find((x) => !tried.has(x.key) && !dlHeld(x) && favDlState(x) !== 'ok');
       if (!p || !AUTODL.on || !netOk() || OFF.busy) break;
       const k = offlineOf(p.key);
       tried.add(p.key);
@@ -1082,7 +1084,7 @@ window.addEventListener('online', () => setTimeout(autoDlTick, 3000));
 navigator.connection?.addEventListener?.('change', () => setTimeout(autoDlTick, 3000));
 function browseDownloaded() {
   const v = view();
-  const favs = favPlaylists();
+  const favs = dlFavs();
   const favKeys = new Set(favs.map((p) => p.key));
   const others = OFF.playlists.filter((p) => !favKeys.has(p.key));
   const favSize = OFF.playlists.filter((p) => favKeys.has(p.key)).reduce((n, p) => n + (p.size || 0), 0);

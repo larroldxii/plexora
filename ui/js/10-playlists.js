@@ -110,6 +110,8 @@ const plSortFn = (by) => {
 const plPlain = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 async function viewPlaylist(key) {
+  key = realKey(key);
+  const draft = isDraft(key);
   const kept = offlineOf(key);
   const p = (S.plexPlaylists || []).find((x) => x.key === key)
     || (kept ? { key, title: kept.title, art_url: kept.art_url, count: kept.count, duration: kept.duration } : { key, title: 'Playlist', count: 0, duration: 0 });
@@ -181,6 +183,7 @@ async function viewPlaylist(key) {
   }
   paintDl();
   $('#plDl').onclick = (e) => dlMenu(e.currentTarget, p);
+  $('#plDl').hidden = draft;
   favButton($('#plFav'), 'pl', key, p.title);
   let tracks = null;
   // No server, but downloaded: the songs as they were saved, played from this device.
@@ -203,9 +206,9 @@ async function viewPlaylist(key) {
       { icon: 'edit', label: 'Rename…', run: () => renamePlaylist(p) },
       { icon: 'edit', label: p.summary ? 'Edit description…' : 'Add a description…', run: () => describePlaylist(p) },
     ]),
-    ...(offline ? [] : [{ icon: 'image', label: 'Change cover…', run: () => changePlaylistCover(p) }]),
-    { icon: 'share', label: 'Copy to Spotify…', run: () => copyToSpotify(p) },
-    ...(IS_ANDROID ? [] : [
+    ...(offline || draft ? [] : [{ icon: 'image', label: 'Change cover…', run: () => changePlaylistCover(p) }]),
+    ...(draft ? [] : [{ icon: 'share', label: 'Copy to Spotify…', run: () => copyToSpotify(p) }]),
+    ...(IS_ANDROID || draft ? [] : [
       { icon: 'import', label: 'Save as CSV file…', run: () => exportPlaylistCsv(p) },
       { icon: 'device', label: 'Put on a device…', run: () => chooseDevice(`Put "${p.title}" on a device`, 'Its tracks are copied (and converted if needed), and a playlist file is written when the device supports it. Changes in Plex are picked up on every sync.', (cfg) => {
         cfg.selection.playlists = [...new Set([...(cfg.selection.playlists || []), key])];
@@ -274,7 +277,7 @@ async function viewPlaylist(key) {
         <span class="ar-al">${esc(t.album || '')}</span>
         <span class="d">${fmtDur(t.duration)}</span>
         <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
-    }).join('') || (tracks.length ? `<p class="muted pl-none">No songs here match "${esc(find.trim())}".</p>` : `<div class="pl-empty"><p class="muted">This playlist has no songs${editable ? ' yet' : ''}.</p>${editable ? `<button class="btn primary" id="plAddSongs">${ic('plus')}Add songs</button>` : ''}</div>`);
+    }).join('') || (tracks.length ? `<p class="muted pl-none">No songs here match "${esc(find.trim())}".</p>` : `<div class="pl-empty"><p class="muted">This playlist has no songs${editable ? ' yet' : ''}.</p>${editable ? `<button class="btn primary" id="plAddSongs">${ic('plus')}Add songs</button>${draft ? '<p class="muted small">Your other Plex apps show it once it has a song.</p>' : ''}` : ''}</div>`);
     if ($('#plAddSongs', box)) $('#plAddSongs', box).onclick = () => addSongs(p);
     markPlaying();
     pickBar();
@@ -635,45 +638,86 @@ async function changePlaylistCover(p) {
 // Deletes a playlist from Plex, once that's been confirmed (Plex can't bring it back), and what's kept
 // of it here: its download, its ♥, its pin and its place in the recent searches.
 /* ---------- a new playlist, and adding songs to one ----------
-   Only a name: it opens empty, with Add songs. A Plex that won't make an empty playlist gets it
-   with the first songs picked. */
+   Only a name: it opens empty, with Add songs. Plex won't make a playlist with no songs, so until
+   the first one is added it's kept here ("new-…" for its key), listed with Plex's own. Every call
+   about it goes through draftCall, which makes it in Plex when a song is put in. */
+const DRAFTS = { list: [], became: new Map(), making: new Map() }; // { key, title, summary }; became: its key in Plex, once made
+try { DRAFTS.list = (JSON.parse(localStorage.getItem('mh-new-playlists') || '[]') || []).filter((x) => x?.key && x.title); } catch { /* none */ }
+const isDraft = (key) => DRAFTS.list.some((x) => x.key === key);
+const realKey = (key) => DRAFTS.became.get(key) || key;
+function draftsSave() {
+  try { localStorage.setItem('mh-new-playlists', JSON.stringify(DRAFTS.list)); } catch { /* this session only */ }
+}
+const draftEntry = (d) => ({ key: d.key, title: d.title, summary: d.summary || '', count: 0, duration: 0, smart: false, art_url: '', updated: 0 });
+async function draftCall(cmd, args) {
+  const plex = TAURI.core.invoke;
+  if (cmd === 'plex_playlists') {
+    const l = await plex(cmd, args);
+    return Array.isArray(l) ? [...DRAFTS.list.map(draftEntry), ...l] : l;
+  }
+  await DRAFTS.making.get(args.key)?.catch(() => {});
+  const d = DRAFTS.list.find((x) => x.key === args.key);
+  if (!d) return plex(cmd, { ...args, key: realKey(args.key) });
+  const make = async (keys) => {
+    const p = draftMake(d, keys);
+    DRAFTS.making.set(d.key, p);
+    try { await p; } finally { DRAFTS.making.delete(d.key); }
+    return keys.length;
+  };
+  switch (cmd) {
+    case 'plex_playlist_tracks': return [];
+    case 'plex_playlist_has': return false;
+    case 'plex_playlist_add': await make([args.trackKey]); return null;
+    case 'plex_playlist_add_many': return make([...new Set(args.keys)]);
+    case 'plex_playlist_rename': d.title = args.title; draftsSave(); return null;
+    case 'plex_playlist_summary': d.summary = args.summary; draftsSave(); return null;
+    case 'plex_playlist_delete': DRAFTS.list = DRAFTS.list.filter((x) => x !== d); draftsSave(); return null;
+    case 'offline_remove': return null;
+    default: throw 'Add a song to this playlist first.';
+  }
+}
+// Its first songs: it's made in Plex, and everything here that knew it by its old key gets the new one.
+async function draftMake(d, keys) {
+  const key = await TAURI.core.invoke('plex_playlist_from', { title: d.title, keys });
+  if (!key) throw "Plex didn't make the playlist. Try again.";
+  if (d.summary) await TAURI.core.invoke('plex_playlist_summary', { key, summary: d.summary }).catch(() => {});
+  DRAFTS.became.set(d.key, key);
+  DRAFTS.list = DRAFTS.list.filter((x) => x !== d);
+  draftsSave();
+  const p = (S.plexPlaylists || []).find((x) => x.key === d.key);
+  if (p) Object.assign(p, { key, count: keys.length });
+  if (FAVS.pl.includes(d.key)) { FAVS.pl = FAVS.pl.map((x) => (x === d.key ? key : x)); favSave(); }
+  for (const x of PINS.list) if (x.t === 'playlist' && x.id === d.key) { x.id = key; pinsSave(); }
+  for (const x of RECENT.list) if (x.k === 'playlist' && x.id === d.key) { x.id = key; recentSave(); }
+  const was = `playlist:${d.key}`;
+  R.hist = R.hist.map((x) => (x === was ? `playlist:${key}` : x));
+  if (S.route === was) {
+    S.route = `playlist:${key}`;
+    loadPlaylists().then(() => { if (S.route === `playlist:${key}`) go(S.route, false); });
+  }
+}
 function plainNew() {
   const m = modal('New playlist', `<input type="text" id="pnName" placeholder="Name" aria-label="Name" maxlength="100" autocomplete="off" style="width:100%">`,
     '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="pnGo">Create playlist</button>');
   const input = $('#pnName', m);
   input.focus();
-  const create = async () => {
+  const create = () => {
     const title = input.value.trim();
-    const b = $('#pnGo', m);
     if (!title) { input.focus(); return; }
-    if (b.disabled) return;
-    b.disabled = true;
-    let key;
-    try { key = await call('plex_playlist_empty', { title }); } catch { b.disabled = false; return; }
-    if (S.modal?.[1] !== m) { if (key) loadPlaylists().then(renderNav); return; }
-    if (!key) { addSongs({ key: '', title }); return; }
+    const d = { key: `new-${Date.now()}`, title };
+    DRAFTS.list.unshift(d);
+    draftsSave();
+    S.plexPlaylists = [draftEntry(d), ...(S.plexPlaylists || [])];
     closeModal();
-    await openNew(key, title);
+    go(`playlist:${d.key}`);
   };
   $('#pnGo', m).onclick = create;
   input.onkeydown = (e) => { if (e.key === 'Enter') create(); };
 }
-async function openNew(key, title) {
-  await loadWith(key, title);
-  go(`playlist:${key}`);
-}
-// The playlists again, with this one in them even if Plex leaves it out (empty, or only just filled).
-async function loadWith(key, title) {
-  await loadPlaylists();
-  if (!(S.plexPlaylists || []).some((x) => x.key === key)) S.plexPlaylists = [...(S.plexPlaylists || []), { key, title, count: 0, duration: 0, smart: false, art_url: '', summary: '', updated: 0 }];
-  renderNav();
-}
-// Songs from the library, looked for and ticked, put at the end of a playlist. p.key '': it's still
-// to be made, with these.
+// Songs from the library, looked for and ticked, put at the end of a playlist.
 function addSongs(p) {
   const picked = new Map();
-  const m = modal(p.key ? 'Add songs' : `Add songs to "${p.title}"`, `${p.key ? '' : '<p class="muted" style="margin-top:0">Plex makes a playlist once it has a song. Pick the first ones.</p>'}
-    <label class="pl-find">${ic('search')}<input type="search" id="asFind" placeholder="Songs, artists, albums" aria-label="Find songs" autocomplete="off" enterkeyhint="search"></label>
+  const m = modal('Add songs', `<label class="pl-find">${ic('search')}<input type="search" id="asFind" placeholder="Songs, artists, albums" aria-label="Find songs" autocomplete="off" enterkeyhint="search"></label>
     <p class="muted small as-head" id="asHead"></p><div class="sr-songs as-list" id="asList"></div>`,
   '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="asGo" disabled>Add songs</button>');
   m.classList.add('as-modal');
@@ -728,17 +772,14 @@ function addSongs(p) {
     const again = () => { go_.disabled = false; go_.textContent = `Add ${plural(picked.size, 'song')}`; };
     const not = lost ? ` ${plural(lost, 'song')} couldn't be found in Plex.` : '';
     if (!keys.length) { toast(`Nothing was added.${not}`, 'warn'); again(); return; }
-    let n = keys.length;
-    let key = p.key;
-    try {
-      if (key) n = await call('plex_playlist_add_many', { key, keys });
-      else key = await call('plex_playlist_from', { title: p.title, keys });
-    } catch { again(); return; }
+    let n;
+    try { n = await call('plex_playlist_add_many', { key: p.key, keys }); } catch { again(); return; }
+    const key = realKey(p.key); // (a new playlist has only now got its own)
     const had = keys.length - n;
     toast(`${n ? `Added ${plural(n, 'song')} to ${p.title}.` : 'Nothing was added.'}${had ? ` ${had.toLocaleString()} ${had === 1 ? 'was' : 'were'} already in it.` : ''}${not}`, n ? 'ok' : 'info');
     if (S.modal?.[1] === m) closeModal();
-    if (!p.key) { await openNew(key, p.title); return; }
-    await loadWith(key, p.title);
+    await loadPlaylists();
+    renderNav();
     if (S.route === `playlist:${key}`) go(S.route, false);
     if (isFav('pl', key)) autoDlTick();
   };
