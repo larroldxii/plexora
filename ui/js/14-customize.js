@@ -80,6 +80,9 @@ function viewCustomize() {
     toast('Everything is back to how it came.', 'ok', 8000, { label: 'Undo', run: () => setCustom(() => { CUSTOM = before; }) });
   };
 }
+const bannerPosName = (at) => ({ 0: 'Top', 50: 'Middle', 100: 'Bottom' }[at] || `${at}%`);
+// The album whose cover is the banner when there's none of your own (as on Home).
+const cuBanNewest = () => recentAlbums(16).find((a) => a.has_art);
 function drawCustomize() {
   const c = CUSTOM;
   const main = $('#main');
@@ -192,7 +195,7 @@ function drawCustomize() {
       <div class="prow"><span class="k">Banner</span><div>
         <label class="check"><input type="checkbox" id="cuBanner" ${c.banner ? 'checked' : ''}> Show a banner across the top of Home</label>
         <div class="cu-banner">
-          <div class="cu-ban-prev">${BANNER.url ? bannerMedia() : ic('image')}</div>
+          <div class="cu-ban-prev">${BANNER.url ? bannerMedia() : cuBanNewest() ? `<img data-banner-art alt="" style="object-position:${bannerPos()}">` : ic('image')}</div>
           <div class="cu-ban-btns"><button class="btn sm" id="cuBanImg">${ic('image')}Image or GIF</button><button class="btn sm" id="cuBanVid">${ic('video')}Video</button><button class="btn sm" id="cuBanLink">${ic('link')}Paste a link</button>${BANNER.url ? `<button class="btn sm ghost" id="cuBanDel">${ic('trash')}Remove</button>` : ''}</div>
         </div>
         <input type="file" id="cuBanImgIn" accept="image/*" hidden><input type="file" id="cuBanVidIn" accept="video/*" hidden>
@@ -201,8 +204,9 @@ function drawCustomize() {
       ${c.banner ? `<div class="prow"><span class="k">Banner height</span><div>
         <div class="cu-range"><input type="range" id="cuBanH" min="${BANNER_H.min}" max="${BANNER_H.max}" step="1" value="${c.bannerH}" aria-label="Banner height, as a share of the screen"><output id="cuBanHv">${c.bannerH}%</output></div>
         <div class="hint">How much of the screen's height it takes. Shorter, your picture, name and highlights move up, and it goes no shorter than they need. To see it as you go, use ⋮ › Height on Home.</div></div></div>
-      <div class="prow"><span class="k">Banner shows</span><div>${seg('bannerPos', [['top', 'Top'], ['center', 'Middle'], ['bottom', 'Bottom']], c.bannerPos)}
-        <div class="hint">The part of the picture or video that shows when it doesn't fit the banner's shape.</div></div></div>` : ''}`)}`,
+      <div class="prow"><span class="k">Banner shows</span><div>
+        <div class="cu-range"><input type="range" id="cuBanPos" min="0" max="100" step="1" value="${c.bannerPos}" aria-label="The part of the banner that shows, from its top to its bottom"><output id="cuBanPv">${bannerPosName(c.bannerPos)}</output></div>
+        <div class="hint">From its top to its bottom, when the picture or video is taller than the banner. The small picture above moves as you drag.</div></div></div>` : ''}`)}`,
     home: () => `
     ${grp('Home sections', `The sections of the Home page, top to bottom. ${ic('grid')} changes a section's layout: a row that scrolls sideways or a grid, covers or a list, how many rows and columns. On Home, ⋮ beside a section's name does the same.`, `
       <div class="prow"><span class="k">Favourites</span><div>
@@ -299,6 +303,7 @@ function drawCustomize() {
     else if (t.id === 'cuMiniSleep') setCustom((x) => { x.miniSleep = t.checked; }, '#cuMiniSleep');
     else if (t.id === 'cuMiniCast') setCustom((x) => { x.miniCast = t.checked; }, '#cuMiniCast');
     else if (t.id === 'cuBanner') setCustom((x) => { x.banner = t.checked; }, '#cuBanner');
+    else if (t.id === 'cuBanPos') setCustom((x) => { x.bannerPos = +t.value; }, '#cuBanPos');
     else if (t.id === 'cuBanH') setCustom((x) => { x.bannerH = +t.value; }, '#cuBanH');
     else if (t.id === 'cuLibHero') setCustom((x) => { x.libHero = t.checked; }, '#cuLibHero');
     else if (t.id === 'cuSongsGlass') setCustom((x) => { x.songsGlass = t.checked; }, '#cuSongsGlass');
@@ -315,5 +320,13 @@ function drawCustomize() {
   if ($('#cuAny')) $('#cuAny').oninput = (e) => { CUSTOM.accent = e.target.value.toLowerCase(); applyCustom(); };
   // The banner's height: its number follows the slider (saved when it's let go).
   if ($('#cuBanH')) $('#cuBanH').oninput = (e) => { $('#cuBanHv').textContent = `${e.target.value}%`; };
+  // The part of it that shows: the preview moves along.
+  if ($('#cuBanPos')) $('#cuBanPos').oninput = (e) => {
+    $('#cuBanPv').textContent = bannerPosName(+e.target.value);
+    const pic = $('.cu-ban-prev img, .cu-ban-prev video');
+    if (pic) pic.style.objectPosition = bannerPos(e.target.value);
+  };
+  const art = $('.cu-ban-prev [data-banner-art]');
+  if (art) bannerArt(cuBanNewest().id).then((url) => { if (url) art.src = url; });
 }
 

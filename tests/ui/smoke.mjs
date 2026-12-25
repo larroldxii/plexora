@@ -156,6 +156,17 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => closeModal());
     for (const e of errs.splice(before)) problems.push(`${name}, Copy diagnostics: ${e}`);
   }
+  // Customize › Home banner: which part shows is a slider, and the three places it was before still count.
+  {
+    const before = errs.length;
+    await page.evaluate(() => { setCustom((x) => { x.banner = true; }); go('customize:banner'); });
+    await page.fill('#cuBanPos', '20', { timeout: 5000 }).catch((e) => errs.push(e.message.split('\n')[0]));
+    await page.waitForTimeout(150);
+    if (!(await page.evaluate(() => CUSTOM.bannerPos === 20 && savedCustom().bannerPos === 20 && document.querySelector('#cuBanPv')?.textContent === '20%'))) errs.push('the slider is not kept');
+    if (!(await page.evaluate(() => [['top', 0], ['center', 50], ['bottom', 100], [20, 20], [999, 100], [undefined, 50]].every(([was, is]) => loadCustom({ bannerPos: was }).bannerPos === is)))) errs.push('a place kept from before is read wrong');
+    await page.evaluate(() => setCustom((x) => { x.banner = false; x.bannerPos = 50; }));
+    for (const e of errs.splice(before)) problems.push(`${name}, the banner's place: ${e}`);
+  }
   // Customize › Home banner › Paste a link: one that fails says so and can be tried again; one that
   // works is the banner.
   {
