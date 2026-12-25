@@ -116,7 +116,7 @@ const CUSTOM_DEFAULTS = {
   // of it shows when it's cropped.
   banner: false,
   bannerH: 40, // its height, as a share of the screen's (%): BANNER_H's range
-  bannerPos: 'center',
+  bannerPos: 50, // the part of it that shows, from its top (0) to its bottom (100)
   // A playlist's page (viewPlaylist): behind it, 'blur' (its cover blurred across the top, fading
   // into the page), 'wash' (blurred behind the whole page), 'fade' (a colour from the cover, fading
   // down) or 'plain'; and the colour of its glass buttons and song list: 'art' (from the cover),
@@ -141,7 +141,7 @@ const CUSTOM_DEFAULTS = {
 const DESK_W = { side: [200, 420], panel: [280, 560] }; // how narrow and wide the menu and panel go
 const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'bar', 'card', 'text']; // (bar: the bottom bar)
 const CUSTOM_CHOICES = { popLook: ['dark', 'clear', 'black', 'color'], popLayout: ['list', 'quick', 'two', 'song', 'bubble', 'strip'], popDj: ['same', 'list', 'quick', 'two', 'song', 'bubble', 'strip'], popPl: ['same', 'list', 'quick', 'two', 'song', 'bubble', 'strip'], popCast: ['same', 'list', 'quick', 'two', 'song', 'bubble', 'strip'],
-  popSize: ['s', 'm', 'l'], popRound: ['soft', 'round', 'extra'], popIcons: ['plain', 'color', 'none'], popBehind: ['clear', 'dim', 'blur'], popOpen: ['auto', 'slide', 'pop', 'fade', 'unfold'], popDup: ['plain', 'card', 'sheet', 'note'], popDupLook: ['clear', 'black', 'color'], popShare: ['grid', 'glass', 'tiles', 'plain'], base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], bannerPos: ['top', 'center', 'bottom'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
+  popSize: ['s', 'm', 'l'], popRound: ['soft', 'round', 'extra'], popIcons: ['plain', 'color', 'none'], popBehind: ['clear', 'dim', 'blur'], popOpen: ['auto', 'slide', 'pop', 'fade', 'unfold'], popDup: ['plain', 'card', 'sheet', 'note'], popDupLook: ['clear', 'black', 'color'], popShare: ['grid', 'glass', 'tiles', 'plain'], base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
 function savedCustom() {
   try { return JSON.parse(localStorage.getItem('mh-custom') || '{}') || {}; } catch { return {}; }
@@ -161,6 +161,8 @@ function loadCustom(saved = savedCustom()) {
   if (typeof saved.banner === 'boolean') c.banner = saved.banner;
   if (Number.isFinite(saved.bannerH)) c.bannerH = Math.round(Math.min(BANNER_H.max, Math.max(BANNER_H.min, saved.bannerH)));
   else if (saved.bannerSize) c.bannerH = { s: 30, m: 40, l: 56 }[saved.bannerSize] || 40; // (0.3.47 and before: three sizes)
+  if (Number.isFinite(saved.bannerPos)) c.bannerPos = Math.round(Math.min(100, Math.max(0, saved.bannerPos)));
+  else c.bannerPos = { top: 0, center: 50, bottom: 100 }[saved.bannerPos] ?? 50; // (0.4.59 and before: three places)
   // Lists keep their saved order; entries that no longer exist go, new ones (added in an update) join
   // just before the entry they come before by default (History before Up next), or at the end.
   const merge = (list, def, check) => {

@@ -328,8 +328,9 @@ async function bannerClear() {
   Object.assign(BANNER, { url: '', type: '', name: '', loaded: true });
 }
 const bannerIsVideo = () => BANNER.type.startsWith('video/');
+const bannerPos = (at = CUSTOM.bannerPos) => `50% ${at}%`;
 function bannerMedia(cls = '') {
-  const pos = { top: '50% 0%', center: '50% 50%', bottom: '50% 100%' }[CUSTOM.bannerPos] || '50% 50%';
+  const pos = bannerPos();
   if (!BANNER.url) return '';
   return bannerIsVideo()
     ? `<video class="${cls}" src="${BANNER.url}" style="object-position:${pos}" autoplay muted loop playsinline disablepictureinpicture disableremoteplayback></video>`
@@ -585,7 +586,7 @@ async function viewHome() {
   // The banner: yours, or the cover of the album added last; you and your server's highlights over it.
   const newest = recentAlbums(16).find((a) => a.has_art);
   const banner = !CUSTOM.banner ? '' : `<div class="hbanner" style="--hb-v:${CUSTOM.bannerH}"><div class="hb-media" aria-hidden="true">${BANNER.url ? bannerMedia()
-    : newest ? `<img data-banner-art="${esc(newest.id)}" alt="" style="object-position:${{ top: '50% 0%', center: '50% 50%', bottom: '50% 100%' }[CUSTOM.bannerPos]}">` : ''}</div>
+    : newest ? `<img data-banner-art="${esc(newest.id)}" alt="" style="object-position:${bannerPos()}">` : ''}</div>
     <div class="hb-zone"><div class="hb-over">${homeMeHtml()}</div></div></div>`;
   // The sections, in the order and with the layout set for each (⋮ beside a section's name, Edit Home
   // at the bottom, or the Customize page).
