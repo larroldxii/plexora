@@ -193,10 +193,10 @@ function drawCustomize() {
         <label class="check"><input type="checkbox" id="cuBanner" ${c.banner ? 'checked' : ''}> Show a banner across the top of Home</label>
         <div class="cu-banner">
           <div class="cu-ban-prev">${BANNER.url ? bannerMedia() : ic('image')}</div>
-          <div class="cu-ban-btns"><button class="btn sm" id="cuBanImg">${ic('image')}Image or GIF</button><button class="btn sm" id="cuBanVid">${ic('video')}Video</button>${BANNER.url ? `<button class="btn sm ghost" id="cuBanDel">${ic('trash')}Remove</button>` : ''}</div>
+          <div class="cu-ban-btns"><button class="btn sm" id="cuBanImg">${ic('image')}Image or GIF</button><button class="btn sm" id="cuBanVid">${ic('video')}Video</button><button class="btn sm" id="cuBanLink">${ic('link')}Paste a link</button>${BANNER.url ? `<button class="btn sm ghost" id="cuBanDel">${ic('trash')}Remove</button>` : ''}</div>
         </div>
         <input type="file" id="cuBanImgIn" accept="image/*" hidden><input type="file" id="cuBanVidIn" accept="video/*" hidden>
-        <div class="hint">${BANNER.url ? `Yours: ${esc(BANNER.name)}${bannerIsVideo() ? ' (it plays silently, on a loop)' : ''}. A copy is kept in the app, so it stays if the file is moved.` : 'Pick an image, an animated GIF or a video of your own. Until then it shows the cover of the album you added last.'} It fades into the page, with your picture, your name and your server's highlights on it. On Home, ⋮ at its top right changes it, and a tap on your picture changes that.</div>
+        <div class="hint">${BANNER.url ? `Yours: ${esc(BANNER.name)}${bannerIsVideo() ? ' (it plays silently, on a loop)' : ''}. A copy is kept in the app, so it stays if the file is moved or its link stops working.` : 'Pick an image, an animated GIF or a video of your own, or paste a link to one. Until then it shows the cover of the album you added last.'} It fades into the page, with your picture, your name and your server's highlights on it. On Home, ⋮ at its top right changes it, and a tap on your picture changes that.</div>
       </div></div>
       ${c.banner ? `<div class="prow"><span class="k">Banner height</span><div>
         <div class="cu-range"><input type="range" id="cuBanH" min="${BANNER_H.min}" max="${BANNER_H.max}" step="1" value="${c.bannerH}" aria-label="Banner height, as a share of the screen"><output id="cuBanHv">${c.bannerH}%</output></div>
@@ -229,6 +229,11 @@ function drawCustomize() {
   main.scrollTop = keep;
 
   const v = view();
+  const useBanner = async (file) => {
+    if (!(await bannerSet(file))) return;
+    setCustom((x) => { x.banner = true; }, '#cuBanner');
+    toast(`${file.name} is Home's banner now.`, 'ok', 6000, { label: 'See it', run: () => go('home') });
+  };
   v.onclick = (e) => {
     const to = e.target.closest('.sec-nav [data-sec]');
     if (to) { secOpen('customize', to.dataset.sec); return; }
@@ -262,6 +267,7 @@ function drawCustomize() {
     if (fav) { favPick(fav.dataset.favPick); return; }
     if (e.target.closest('#cuBanImg')) { $('#cuBanImgIn').click(); return; }
     if (e.target.closest('#cuBanVid')) { $('#cuBanVidIn').click(); return; }
+    if (e.target.closest('#cuBanLink')) { pasteLink('Banner from a link', true, useBanner); return; }
     if (e.target.closest('#cuBanDel')) {
       // Kept until the undo is gone, so it can come back.
       const name = BANNER.name;
@@ -299,12 +305,7 @@ function drawCustomize() {
     else if (t.dataset.libItem) setCustom((x) => { x.lib.find((s) => s.id === t.dataset.libItem).on = t.checked; }, `[data-lib-item="${t.dataset.libItem}"]`);
     else if (t.id === 'cuBanImgIn' || t.id === 'cuBanVidIn') {
       const file = t.files?.[0];
-      if (!file) return;
-      bannerSet(file).then((ok) => {
-        if (!ok) return;
-        setCustom((x) => { x.banner = true; }, '#cuBanner');
-        toast(`${file.name} is Home's banner now.`, 'ok', 6000, { label: 'See it', run: () => go('home') });
-      });
+      if (file) useBanner(file);
     }
     else if (t.id === 'cuAny') setCustom((x) => { x.accent = t.value.toLowerCase(); });
     else if (t.matches('[data-plglass-any]')) setCustom((x) => { x.plGlass = t.value.toLowerCase(); });

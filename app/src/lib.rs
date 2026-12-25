@@ -1047,6 +1047,12 @@ async fn share_find(state: State<'_, AppState>, service: String, song: mh::share
 }
 
 /// What a link from a streaming service is of, and the library's copies of it.
+/// A picture or video from a link, for a banner (packed: LinkMedia::packed).
+#[tauri::command]
+async fn link_media(state: State<'_, AppState>, link: String, video: bool) -> Res<tauri::ipc::Response> {
+    work(&state, move |c| Ok(c.link_media(&link, video)?.packed())).await.map(tauri::ipc::Response::new)
+}
+
 #[tauri::command]
 async fn share_open(state: State<'_, AppState>, link: String) -> Res<mh::share::Linked> {
     work(&state, move |c| c.share_open(&link)).await
@@ -1435,6 +1441,7 @@ pub fn run() {
             plex_account,
             playlist_export_csv,
             share_find,
+            link_media,
             share_open,
             share_search,
             wish_watch,

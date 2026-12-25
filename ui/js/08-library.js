@@ -190,9 +190,11 @@ function libPicMenu(id, anchor) {
       label: 'Undo', run: () => { setCustom((x) => { if (id === 'hero') x.libHero = true; else x.lib.find((c) => c.id === id).on = true; }); redo(); },
     });
   };
+  const use = async (f) => { if (f && (await libImgSet(id, f))) redo(); };
   contextMenu(Math.max(8, r.left + r.width / 2 - 130), r.top + Math.min(r.height / 2, 60), [
     { head: name },
-    { icon: 'image', label: 'Change the picture', hint: 'An image or GIF from this device', run: async () => { const f = await pickFile('image/*'); if (f && (await libImgSet(id, f))) redo(); } },
+    { icon: 'image', label: 'Change the picture', hint: 'An image or GIF from this device', run: async () => use(await pickFile('image/*')) },
+    { icon: 'link', label: 'Paste a link', hint: 'To an image or GIF online', run: () => pasteLink('Picture from a link', false, use) },
     ...(LIB_IMG.urls.has(id) ? [{ icon: 'album', label: 'Use the usual picture', hint: 'A cover from your library', run: async () => { await libImgClear(id); redo(); } }] : []),
     ...(id === 'hero' ? [] : [{ icon: 'up', label: 'Move it', hint: 'Hold it, then drag it where you want it', run: () => toast('Hold a tile, then drag it where you want it.', 'info') }]),
     { icon: 'x', label: id === 'hero' ? 'Hide the banner' : 'Hide this tile', run: hide },

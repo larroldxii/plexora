@@ -13,6 +13,7 @@ pub mod export;
 pub mod ffmpeg;
 pub mod importer;
 pub mod library;
+pub mod linkpic;
 pub mod listening;
 pub mod log;
 pub mod lyrics;
