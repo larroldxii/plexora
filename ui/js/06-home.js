@@ -404,6 +404,55 @@ function pickFile(accept) {
     inp.click();
   });
 }
+// Whether this device can show a file (a broken one, or a kind it doesn't know, can't be a banner).
+function mediaShows(file) {
+  return new Promise((done) => {
+    const url = URL.createObjectURL(file);
+    const video = bannerKind(file) === 'video';
+    const el = video ? document.createElement('video') : new Image();
+    const end = (ok) => { clearTimeout(late); el.onerror = null; el.removeAttribute('src'); URL.revokeObjectURL(url); done(ok); };
+    const late = setTimeout(() => end(true), 8000); // (slow, not broken)
+    el.onerror = () => end(false);
+    if (video) { el.muted = true; el.preload = 'metadata'; el.onloadedmetadata = () => end(el.videoWidth > 0); } else el.onload = () => end(true);
+    el.src = url;
+  });
+}
+// A picture (with `video`, a video too) from a link: asks for the link, and hands the file to `use`
+// (which keeps it, and says whether it could). What goes wrong is said under the link, to try another.
+function pasteLink(title, video, use) {
+  const m = modal(title, `<input type="text" inputmode="url" id="plkUrl" placeholder="https://…" aria-label="Link" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%">
+    <p class="muted small plk-say" role="status" style="margin:10px 0 0"></p>`,
+    '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="plkGo">Use it</button>');
+  const input = $('#plkUrl', m), btn = $('#plkGo', m), say = $('.plk-say', m);
+  const here = () => S.modal?.[1] === m;
+  say.textContent = `Paste a link to ${video ? 'an image, a GIF or a video' : 'an image or a GIF'}. A copy is kept in the app.`;
+  input.focus();
+  const go = async () => {
+    const link = input.value.trim();
+    if (!link || btn.disabled) { input.focus(); return; }
+    btn.disabled = input.disabled = true;
+    say.innerHTML = '<span class="spinner sm"></span> Getting it…';
+    let file, bad = '';
+    try {
+      const all = new Uint8Array(await invoke('link_media', { link, video }));
+      const cut = all.indexOf(10); // (a line saying what it is, then the file)
+      const is = JSON.parse(new TextDecoder().decode(all.subarray(0, cut)));
+      let name = is.name;
+      try { name = decodeURIComponent(name); } catch { /* as it is */ }
+      file = new File([all.subarray(cut + 1)], name, { type: is.type });
+      if (!video && bannerKind(file) !== 'image') bad = 'That\'s a video. Only an image or a GIF works here.';
+      else if (!(await mediaShows(file))) bad = 'This device can\'t show that file. Try a JPG, PNG, GIF, WebP or MP4.';
+    } catch (e) { bad = String(e?.message || e); }
+    if (!here()) return; // (closed meanwhile)
+    if (!bad) { closeModal(); use(file); return; }
+    btn.disabled = input.disabled = false;
+    say.textContent = bad;
+    input.focus();
+    input.select();
+  };
+  btn.onclick = go;
+  input.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+}
 const meName = () => ME.account?.name || S.settings?.plex?.server_name || 'Plexora';
 function mePicHtml() {
   const src = ME.pic || ME.account?.thumb || '';
@@ -500,14 +549,13 @@ function bannerAdjustDone() {
 function bannerMenu(anchor) {
   const r = anchor.getBoundingClientRect();
   const redo = () => { if (S.route === 'home') VIEWS.home(); };
-  const pick = async (accept) => {
-    const f = await pickFile(accept);
-    if (f && (await bannerSet(f))) { redo(); toast(`${f.name} is the banner now.`, 'ok'); }
-  };
+  const use = async (f) => { if (f && (await bannerSet(f))) { redo(); toast(`${f.name} is the banner now.`, 'ok'); } };
+  const pick = async (accept) => use(await pickFile(accept));
   contextMenu(r.right - 250, r.bottom + 6, [
     { head: 'Banner' },
     { icon: 'image', label: 'Image or GIF', hint: 'From this device', run: () => pick('image/*') },
     { icon: 'video', label: 'Video', hint: 'Plays silently, on a loop', run: () => pick('video/*') },
+    { icon: 'link', label: 'Paste a link', hint: 'To an image, GIF or video online', run: () => pasteLink('Banner from a link', true, use) },
     ...(BANNER.url ? [{ icon: 'album', label: 'Use the newest album cover', hint: 'Instead of yours', run: async () => { await bannerClear(); redo(); } }] : []),
     { icon: 'image', label: 'Your picture', hint: 'The round one beside your name', run: async () => { const f = await pickFile('image/*'); if (f && (await meSetPic(f))) homeMe(); } },
     { icon: 'expand', label: 'Height', hint: 'Drag a slider and watch it change', run: bannerAdjust },

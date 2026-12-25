@@ -156,6 +156,29 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => closeModal());
     for (const e of errs.splice(before)) problems.push(`${name}, Copy diagnostics: ${e}`);
   }
+  // Customize › Home banner › Paste a link: one that fails says so and can be tried again; one that
+  // works is the banner.
+  {
+    const before = errs.length;
+    await page.evaluate(() => {
+      const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+      const core = window.__TAURI__.core, was = core.invoke;
+      core.invoke = (cmd, args) => (cmd !== 'link_media' ? was(cmd, args) : args.link.endsWith('.png')
+        ? Promise.resolve(new Uint8Array([...new TextEncoder().encode('{"name":"a%20b.png","type":"image/png"}\n'), ...png]).buffer) : Promise.reject('Nothing there'));
+      go('customize:banner');
+    });
+    await page.click('#cuBanLink', { timeout: 5000 }).catch((e) => errs.push(e.message.split('\n')[0]));
+    await page.fill('#plkUrl', 'https://a.test/none').catch((e) => errs.push(e.message.split('\n')[0]));
+    await page.click('#plkGo').catch((e) => errs.push(e.message.split('\n')[0]));
+    await page.waitForTimeout(200);
+    if (!(await page.evaluate(() => document.querySelector('.plk-say')?.textContent === 'Nothing there' && !document.querySelector('#plkGo').disabled))) errs.push('a link that fails does not say so');
+    await page.fill('#plkUrl', 'https://a.test/a%20b.png').catch((e) => errs.push(e.message.split('\n')[0]));
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    if (!(await page.evaluate(() => !S.modal && CUSTOM.banner && BANNER.name === 'a b.png' && !!document.querySelector('.cu-ban-prev img')))) errs.push('the picture is not the banner');
+    await page.evaluate(async () => { await bannerClear(); setCustom((x) => { x.banner = false; }); });
+    for (const e of errs.splice(before)) problems.push(`${name}, a banner from a link: ${e}`);
+  }
   for (const e of errs) problems.push(`${name}, at start: ${e}`);
   for (const e of await page.evaluate(() => window.__errs)) problems.push(`${name}: ${e}`);
   for (const c of await page.evaluate(() => [...window.__cmds])) {
