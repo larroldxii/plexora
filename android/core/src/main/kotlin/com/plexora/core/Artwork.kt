@@ -2,11 +2,6 @@ package com.plexora.core
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.Request
-import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /** What a picture is of; [type] is Plex's number for it. */
 enum class ArtKind(internal val type: String) { ALBUM("9"), ARTIST("8"), PLAYLIST("") }
@@ -34,9 +29,7 @@ data class ArtChoice(
 )
 
 /** Album covers, artists' photos and playlist covers: the ones Plex has, ones found online, or one of your own. */
-class Artwork(private val plex: PlexClient, private val version: String, private val hosts: (String) -> String = { it }) {
-    private val web = plex.http.newBuilder().callTimeout(60, TimeUnit.SECONDS).build()
-
+class Artwork(private val plex: PlexClient, private val online: Online) {
     fun inPlex(key: String): List<ArtChoice> = plex.itemsOf(plex.get("/library/metadata/$key/posters")).mapNotNull { m ->
         val id = m["ratingKey"].text
         val thumb = m["thumb"].text.ifEmpty { m["key"].text }
@@ -70,12 +63,12 @@ class Artwork(private val plex: PlexClient, private val version: String, private
         .map { ArtChoice(it["cover_xl"].text, it["cover_medium"].text, "Deezer", it["title"].text, it["artist"]["name"].text) }
 
     private fun deezer(what: String, q: String): List<JsonElement> {
-        val v = ask("Deezer", "https://api.deezer.com/$what", "q" to q, "limit" to "25")
+        val v = online.json("Deezer", "https://api.deezer.com/$what", "q" to q, "limit" to "25")
         v["error"]["message"].text.let { if (it.isNotEmpty()) throw PlexException("Deezer: $it") }
         return v["data"].items
     }
 
-    private fun appleAlbums(q: String) = ask("Apple Music", "https://itunes.apple.com/search", "term" to q, "media" to "music", "entity" to "album", "limit" to "25")["results"].items
+    private fun appleAlbums(q: String) = online.json("Apple Music", "https://itunes.apple.com/search", "term" to q, "media" to "music", "entity" to "album", "limit" to "25")["results"].items
         .mapNotNull {
             val small = it["artworkUrl100"].text
             if (!small.endsWith(SMALL)) return@mapNotNull null
@@ -87,7 +80,7 @@ class Artwork(private val plex: PlexClient, private val version: String, private
     private fun musicBrainz(q: String, artist: String, album: String): List<ArtChoice> {
         fun quoted(s: String) = "\"" + s.trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         val query = "release:${quoted(if (album.isEmpty()) q else baseTitle(album))}" + if (artist.isEmpty()) "" else " AND artist:${quoted(artist)}"
-        return ask("MusicBrainz", "https://musicbrainz.org/ws/2/release/", "query" to query, "fmt" to "json", "limit" to "20")["releases"].items
+        return online.json("MusicBrainz", "https://musicbrainz.org/ws/2/release/", "query" to query, "fmt" to "json", "limit" to "20")["releases"].items
             .filter { it["score"].long >= 80 && it["id"].text.isNotEmpty() }.take(15)
             .map { r ->
                 fun at(px: Int) = "https://coverartarchive.org/release/${r["id"].text}/front-$px"
@@ -96,7 +89,7 @@ class Artwork(private val plex: PlexClient, private val version: String, private
     }
 
     private fun wikimedia(q: String): List<ArtChoice> {
-        val v = ask(
+        val v = online.json(
             "Wikimedia", "https://commons.wikimedia.org/w/api.php",
             "action" to "query", "format" to "json", "generator" to "search", "gsrnamespace" to "6", "gsrlimit" to "30",
             "gsrsearch" to "filetype:bitmap intitle:\"${q.replace('"', ' ')}\"", "prop" to "imageinfo", "iiprop" to "url|size|mime", "iiurlwidth" to "330",
@@ -111,42 +104,11 @@ class Artwork(private val plex: PlexClient, private val version: String, private
         }
     }
 
-    /** These sites get what's searched for and the app's name, nothing about the user. */
-    private fun ask(who: String, address: String, vararg query: Pair<String, String>): JsonElement {
-        val text = fetch(hosts(address).toHttpUrl().with(query.toList()).toString(), who).decodeToString()
-        return try {
-            json.parseToJsonElement(text)
-        } catch (e: IllegalArgumentException) {
-            throw PlexException("$who sent something that couldn't be read.")
-        }
-    }
-
-    private fun fetch(address: String, who: String): ByteArray {
-        val url = address.toHttpUrlOrNull() ?: throw PlexException("That isn't a picture's web address.")
-        val request = Request.Builder().url(url).header("User-Agent", "$PRODUCT/$version").build()
-        try {
-            web.newCall(request).execute().use {
-                if (it.code == 403 || it.code == 429) throw PlexException("$who asked to slow down. Try again in a minute.")
-                if (it.code == 404) throw PlexException("$who doesn't have that picture.")
-                if (!it.isSuccessful) throw PlexException("$who answered ${it.code}")
-                val body = it.body ?: throw PlexException("$who sent nothing")
-                if (body.contentLength() > MOST) throw PlexException("That picture is too big.")
-                val source = body.source()
-                if (source.request(MOST + 1)) throw PlexException("That picture is too big.")
-                return source.readByteArray()
-            }
-        } catch (e: PlexException) {
-            throw e
-        } catch (e: IOException) {
-            throw PlexException("Couldn't reach $who", e)
-        }
-    }
-
     /** A picture found online, whole. */
-    fun picture(c: ArtChoice): ByteArray = fetch(c.id, c.from)
+    fun picture(c: ArtChoice): ByteArray = online.picture(c.id, c.from)
 
     /** A small copy of one found online, to show. */
-    fun small(address: String): ByteArray = fetch(address, "The site")
+    fun small(address: String): ByteArray = online.picture(address, "The site")
 
     /** Uses one Plex has already. Returns the path of the new picture. */
     fun use(kind: ArtKind, key: String, choice: ArtChoice): String = change(kind, key) {
@@ -187,7 +149,6 @@ class Artwork(private val plex: PlexClient, private val version: String, private
 
     private companion object {
         const val SMALL = "100x100bb.jpg"
-        const val MOST = 40L * 1024 * 1024
     }
 }
 

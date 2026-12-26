@@ -76,6 +76,14 @@ class SamplePlex : AutoCloseable {
         val p = u.pathSegments
         val none = MockResponse().setResponseCode(404)
         return when {
+            u.encodedPath == "/api.deezer.com/playlist/77" -> MockResponse().setBody("""{"title":"Kitchen dancing","creator":{"name":"Noor"},"nb_tracks":5}""")
+            u.encodedPath == "/api.deezer.com/playlist/77/tracks" -> MockResponse().setBody(
+                listOf("Blue Hour" to "Juno Field", "Paper Boats" to "Mara Quill", "Tin Moon" to "Ada Lark", "Undertow" to "Vela Park", "Cold Tea" to "The Pylons")
+                    .joinToString(",", """{"data":[""", "]}") { (t, a) -> """{"title":"$t","artist":{"name":"$a"},"album":{"title":""},"duration":0,"link":"https://www.deezer.com/track/1"}""" },
+            )
+            u.encodedPath == "/api.deezer.com/search/album" -> MockResponse().setBody("""{"data":[{"title":"Small Hours","artist":{"name":"Juno Field"},"nb_tracks":10,"link":"https://www.deezer.com/album/5"},{"title":"Pylon Songs","artist":{"name":"The Pylons"},"nb_tracks":9,"link":"https://www.deezer.com/album/6"}]}""")
+            u.encodedPath == "/api.deezer.com/search/track" -> MockResponse().setBody("""{"data":[{"title":"Cold Tea","artist":{"name":"The Pylons"},"album":{"title":"Pylon Songs"},"duration":200,"link":"https://www.deezer.com/track/8"}]}""")
+            u.encodedPath == "/itunes.apple.com/search" -> MockResponse().setBody("""{"results":[]}""")
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
             u.encodedPath.endsWith(".wav") -> MockResponse().setBody(wav(20))

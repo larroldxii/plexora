@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             askPermissions()
             goTo(intent)
+            setShortcuts(this)
         }
     }
 
@@ -43,9 +44,20 @@ class MainActivity : ComponentActivity() {
         goTo(intent)
     }
 
-    /** The page a notification was tapped for. */
+    /** What a notification or one of the icon's shortcuts was tapped for, or the link shared from another app. */
     private fun goTo(intent: Intent) {
-        if (intent.getStringExtra(PAGE) == DOWNLOADS) model.openMain(Page.Downloads)
+        // (opened again from the recent apps, it was done already)
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == Intent.ACTION_SEND) {
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { model.openShared("$it".take(4000)) }
+            return
+        }
+        when (intent.getStringExtra(PAGE)) {
+            DOWNLOADS -> model.openMain(Page.Downloads)
+            SEARCH -> model.openMain(Page.Search)
+            WISHLIST -> model.openMain(Page.Wishlist)
+            SHUFFLE -> if (model.setup == Setup.DONE) model.shuffleAll()
+        }
     }
 
     /** The home network (Android 17), and the notification with the playback controls (Android 13). */
@@ -73,6 +85,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val PAGE = "page"
         const val DOWNLOADS = "downloads"
+        const val SEARCH = "search"
+        const val SHUFFLE = "shuffle"
+        const val WISHLIST = "wishlist"
         private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     }
 }

@@ -124,6 +124,13 @@ class Library(private val plex: PlexClient, private val cache: File) {
         return list
     }
 
+    /** Changes when songs are added: how many there are, and the newest one. */
+    fun mark(): String {
+        val v = plex.get("/library/sections/${plex.section}/all", "type" to "10", "sort" to "addedAt:desc", "X-Plex-Container-Start" to "0", "X-Plex-Container-Size" to "1")
+        val t = v.metadata.firstOrNull()
+        return "${plex.section}/${v["MediaContainer"]["totalSize"].long}/${t["ratingKey"].text}/${t["addedAt"].long}"
+    }
+
     fun albumTracks(key: String): List<Track> =
         plex.paged("/library/metadata/$key/children").map(::track)
             .ifEmpty { throw PlexException("Plex doesn't have that album any more. Refresh the library.") }

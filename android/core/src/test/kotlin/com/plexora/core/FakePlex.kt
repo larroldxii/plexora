@@ -38,6 +38,9 @@ class FakePlex(private val body: (RecordedRequest) -> String?) : AutoCloseable {
         return PlexClient(store, "0.0.1", plexTv = plexTv)
     }
 
+    /** Other sites, answered here too: "https://site/x" is asked as "/site/x". */
+    fun online(plex: PlexClient) = Online(plex, "1") { url + "/" + it.substringAfter("://") }
+
     override fun close() = server.shutdown()
 }
 

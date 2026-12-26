@@ -42,10 +42,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import com.plexora.app.AppModel
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.PlaylistSort
+import com.plexora.app.shareText
 import com.plexora.core.ArtKind
 import com.plexora.core.DownloadKind
 import com.plexora.core.Genre
@@ -54,6 +56,7 @@ import com.plexora.core.Playlist
 import com.plexora.core.SmartOrder
 import com.plexora.core.SmartRules
 import com.plexora.core.Track
+import com.plexora.core.music
 import kotlinx.coroutines.delay
 import java.io.IOException
 
@@ -91,6 +94,7 @@ fun PlaylistsPage(model: AppModel) {
 
 @Composable
 fun PlaylistPageView(model: AppModel, p: Playlist) {
+    val context = LocalContext.current
     val songs by model.playlistTracks(p.key).collectAsState()
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
@@ -207,6 +211,7 @@ fun PlaylistPageView(model: AppModel, p: Playlist) {
                         if (more.isEmpty()) model.say("No song is in ${p.title} more than once") else extras = more
                     })
                 }
+                if (!list.isNullOrEmpty()) add(MenuItem(Icons.Share, "Share the song list") { shareText(context, songList(p.title, sorted.orEmpty().map { it.music() })) })
                 add(MenuItem(Icons.Edit, "Rename") { renaming = true })
                 add(MenuItem(Icons.Edit, if (p.summary.isEmpty()) "Add a description" else "Edit the description") { describing = true })
                 add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.PLAYLIST, p.key, p.title)) })

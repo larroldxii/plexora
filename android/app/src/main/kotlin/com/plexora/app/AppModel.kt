@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.plexora.core.Album
@@ -14,10 +15,14 @@ import com.plexora.core.ArtKind
 import com.plexora.core.Download
 import com.plexora.core.DownloadKind
 import com.plexora.core.Mix
+import com.plexora.core.Music
 import com.plexora.core.NoServerException
 import com.plexora.core.Playlist
+import com.plexora.core.Release
+import com.plexora.core.Service
 import com.plexora.core.SmartRules
 import com.plexora.core.Track
+import com.plexora.core.wishId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -39,6 +44,7 @@ sealed interface Page {
     data object Downloads : Page
     data object Search : Page
     data object Settings : Page
+    data object Wishlist : Page
     data object Sound : Page
     data object Stats : Page
     data object Recap : Page
@@ -73,7 +79,8 @@ sealed interface Load<out T> {
     data class Failed(val message: String) : Load<Nothing>
 }
 
-class Message(val text: String, val undo: (() -> Unit)? = null)
+/** [button] does [run]: undoing, or going to see it. */
+class Message(val text: String, val button: String = "", val run: () -> Unit = {})
 
 /** How far setting up has come. */
 enum class Setup { SIGN_IN, SERVER, LIBRARY, DONE }
@@ -81,6 +88,13 @@ enum class Setup { SIGN_IN, SERVER, LIBRARY, DONE }
 class AppModel(app: Application) : AndroidViewModel(app) {
     val parts = (app as PlexoraApp).parts
     val player get() = parts.player
+    private val prefs = app.getSharedPreferences("plexora", Application.MODE_PRIVATE)
+
+    /**
+     * Whether it looks for new versions. The ones on GitHub are Plexora's, so this app does once it
+     * has taken over that id; the test version beside it doesn't.
+     */
+    val updating = BuildConfig.APPLICATION_ID == "com.musichub.app"
 
     // ---------- pages ----------
 
@@ -112,7 +126,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val messages = _messages.receiveAsFlow()
 
     fun say(text: String, undo: (() -> Unit)? = null) {
-        _messages.trySend(Message(text, undo))
+        _messages.trySend(if (undo == null) Message(text) else Message(text, "Undo", undo))
+    }
+
+    private fun say(text: String, button: String, run: () -> Unit) {
+        _messages.trySend(Message(text, button, run))
     }
 
     /** Does something with Plex away from the main thread, saying so when it fails. */
@@ -206,6 +224,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 _albums.value = Load.Ready(io { parts.library.refreshAlbums() })
                 offline = false
                 if (mixes.value is Load.Failed) reload("mixes/${LocalDate.now()}", ::readMixes)
+                checkWishes()
             } catch (e: IOException) {
                 offline = true
                 val m = e.message.orEmpty()
@@ -266,13 +285,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             it.sectionKey.isEmpty() -> Setup.LIBRARY
             else -> Setup.DONE
         }
-    }
-
-    init {
-        if (setup == Setup.DONE) refreshLibrary()
-        player.onMessage = ::say
-        parts.downloader.go()
-        parts.downloader.onNetwork = { if (offline && setup == Setup.DONE) refreshLibrary() }
     }
 
     private fun say(text: String) = say(text, null)
@@ -486,6 +498,115 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         say("Cleared the history") { player.replaceHeard(was) }
     }
 
+    // ---------- links and the Wishlist ----------
+
+    /** The song or album being shared, while it's picked where. */
+    var sharing by mutableStateOf<Music?>(null)
+
+    /** The service at the top of the list. */
+    var shareFirst by mutableStateOf(prefs.getString("share_first", null)?.let { n -> Service.entries.find { it.name == n } } ?: Service.SPOTIFY)
+        private set
+
+    fun shareFirst(s: Service) {
+        shareFirst = s
+        prefs.edit { putString("share_first", s.name) }
+    }
+
+    /** Its page on a service, looked up once. */
+    fun pageOn(s: Service, m: Music): StateFlow<Load<String?>> = load("share/$s/${m.wishId}|${m.album}") { parts.links.find(s, m) }
+
+    /** What another app shared to Plexora, while its music is shown. */
+    var shared by mutableStateOf<String?>(null)
+        private set
+
+    fun openShared(text: String) {
+        playerOpen = false
+        shared = text
+    }
+
+    fun closeShared() {
+        shared?.let { t -> forget { it == "link/$t" } }
+        shared = null
+    }
+
+    val wishes get() = parts.wishlist.state
+
+    fun wish(items: List<Music>, quiet: Boolean = false) = act {
+        val n = io { parts.wishlist.add(items) }
+        if (!quiet && n > 0) say(if (n == 1) "Saved to your Wishlist" else "$n saved to your Wishlist", "See") { openMain(Page.Wishlist) }
+        shareWishes()
+    }
+
+    fun unwish(ids: Set<String>, quiet: Boolean = false) = act {
+        val off = io { parts.wishlist.remove(ids) }
+        shareWishes()
+        if (!quiet && off.isNotEmpty()) say(if (off.size == 1) "Took ${off[0].title} off your Wishlist" else "Took ${off.size} off your Wishlist") {
+            act {
+                io { parts.wishlist.putBack(off) }
+                shareWishes()
+            }
+        }
+    }
+
+    /** Looks for the wishes in the library, saying so when something has turned up. */
+    fun checkWishes() {
+        viewModelScope.launch {
+            val new = try {
+                io {
+                    parts.wishlist.checkNews() + if (wishes.value.list.any { it.id !in parts.wishlist.owned.value }) parts.wishlist.check() else emptyList()
+                }
+            } catch (e: IOException) {
+                return@launch // Plex isn't answering: next time
+            }
+            if (new.isEmpty() || page == Page.Wishlist) return@launch
+            val one = new.singleOrNull()
+            say(if (one != null) "${one.title} from your Wishlist is in your library now" else "${new.size} from your Wishlist are in your library now", "See") { openMain(Page.Wishlist) }
+        }
+    }
+
+    /** Brings the list and the other devices' together, when it's kept the same on all of them. */
+    fun shareWishes(join: Boolean = false) {
+        if (setup != Setup.DONE) return
+        viewModelScope.launch {
+            try {
+                if (join && io { parts.wishlist.join() }) {
+                    say("Your Wishlist is now the same here as on your other devices", "See") { openMain(Page.Wishlist) }
+                } else if (wishes.value.shared == true && !io { parts.wishlist.sync() }) {
+                    say("Your Wishlist isn't shared between your devices any more. The list stays here.")
+                }
+            } catch (e: IOException) {
+                // (tried again at the next change, or when Plexora is next opened)
+            }
+        }
+    }
+
+    // ---------- updates ----------
+
+    /** A newer version, once it's been found. */
+    var update by mutableStateOf<Release?>(null)
+        private set
+
+    /** This version's notes, while they're shown. */
+    var news by mutableStateOf<String?>(null)
+
+    private fun lookForUpdate() {
+        viewModelScope.launch {
+            try {
+                news = io { parts.updates.news(fresh = setup == Setup.SIGN_IN) }
+                update = io { parts.updates.lookDaily() }
+            } catch (e: IOException) {
+                // (offline: the next time it's opened)
+            }
+        }
+    }
+
+    fun lookForUpdateNow() = act {
+        update = io { parts.updates.look() }
+        if (update == null) say("This is the newest version")
+    }
+
+    fun showNews() = act { news = io { parts.updates.notes() }.ifEmpty { "This version has no notes." } }
+
     fun rename(p: Playlist, title: String) = act {
         io { parts.playlists.rename(p.key, title) }
         changePage(p.copy(title = title.trim()))
@@ -500,5 +621,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         pages.removeAll { it is Page.PlaylistPage && it.playlist.key == p.key }
         say("Deleted ${p.title}")
         reloadPlaylists()
+    }
+
+    // Last, once everything above is there: some of it is used straight away.
+    init {
+        if (setup == Setup.DONE) refreshLibrary()
+        player.onMessage = ::say
+        parts.downloader.go()
+        shareWishes(join = true)
+        if (updating) lookForUpdate()
+        parts.downloader.onNetwork = { if (offline && setup == Setup.DONE) refreshLibrary() }
     }
 }

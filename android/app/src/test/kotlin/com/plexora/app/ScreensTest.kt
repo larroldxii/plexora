@@ -1,8 +1,14 @@
 package com.plexora.app
 
+import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import android.widget.TextView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -12,6 +18,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -23,8 +30,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import com.plexora.app.player.PlaybackService
+import com.plexora.core.Music
+import com.plexora.core.Track
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -36,6 +47,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
 /** The app with a pretend Plex server, for pictures called [name]. */
@@ -70,7 +82,13 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         val dir = System.getProperty("plexora.screenshots").orEmpty()
         if (dir.isEmpty()) return
         repeat(8) { Thread.sleep(80); compose.waitForIdle() } // (the covers load meanwhile)
-        val image = compose.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap()
+        val image = compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, true)
+        // (a sheet or a dialog has a window of its own, over a dimmed screen)
+        ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.let { d ->
+            compose.runOnIdle {
+                Canvas(image).apply { drawColor(0x66000000) }.let { d.window!!.decorView.draw(it) }
+            }
+        }
         File(dir).mkdirs()
         File(dir, "$name-$what.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -171,6 +189,89 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         assertTrue(plex.asked.none { "/library/parts/" in it })
     }
 
+    /** A friend's playlist is opened from its link; what's missing goes on the Wishlist, with something looked up. */
+    protected fun linkAndWishlist() {
+        waitFor("Harbour Lights")
+        compose.runOnIdle { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Look: https://www.deezer.com/en/playlist/77")) }
+        waitFor("You have 3 of 5 songs")
+        picture("23-link")
+        compose.onNodeWithText("Save the missing songs").performClick()
+        waitFor("2 saved to your Wishlist")
+        compose.onNodeWithText("See").performClick()
+        waitFor("Tin Moon")
+        compose.onNode(hasSetTextAction()).performTextInput("pylon")
+        waitFor("Pylon Songs")
+        picture("24-find-to-save")
+        compose.onNodeWithText("Pylon Songs").performClick()
+        compose.onNodeWithContentDescription("Clear").performClick()
+        waitFor("3 wishes")
+        picture("25-wishlist")
+        val wishes = ApplicationProvider.getApplicationContext<TestApp>().parts.wishlist
+        assertEquals(listOf("Pylon Songs", "Tin Moon", "Cold Tea"), wishes.state.value.list.map { it.title })
+        compose.onNodeWithText("Tin Moon").performTouchInput { swipeLeft() }
+        waitFor("Took Tin Moon off your Wishlist")
+        compose.onNodeWithText("Undo").performClick()
+        waitFor("3 wishes")
+        // Something on it turns up in the library.
+        compose.runOnIdle { compose.activity.model().wish(listOf(Music(false, "Undertow", "Vela Park")), quiet = true) }
+        waitFor("4 wishes")
+        compose.runOnIdle { compose.activity.model().openMain(Page.Home); compose.activity.model().checkWishes() }
+        compose.waitUntil(8_000) { compose.waitForIdle(); wishes.owned.value.values.any { it.there } || wishes.state.value.list.any { it.have } }
+    }
+
+    /** A song's page is looked up on the services; the one held stays at the top. */
+    protected fun shareSong() {
+        waitFor("Harbour Lights")
+        compose.runOnIdle { compose.activity.model().sharing = Music(false, "Cold Tea", "The Pylons", "Pylon Songs", 200.0) }
+        waitFor("Straight to the song")
+        compose.onNodeWithText("Tidal").performTouchInput { longClick() }
+        picture("26-share")
+        val shown = compose.onAllNodes(hasText("Tidal") or hasText("Spotify")).fetchSemanticsNodes().sortedBy { it.positionInRoot.y }
+        assertTrue("Tidal" in shown.first().config.toString())
+        compose.onNodeWithText("Deezer").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); sentText() == "https://www.deezer.com/track/8" }
+    }
+
+    private fun sentText(): String? = shadowOf(compose.activity).nextStartedActivity?.takeIf { it.action == Intent.ACTION_CHOOSER }
+        ?.let { @Suppress("DEPRECATION") it.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) }?.getStringExtra(Intent.EXTRA_TEXT)
+
+    /** The widget shows the song playing and its buttons work; the icon's shortcuts open their pages. */
+    protected fun widgetAndShortcuts() {
+        val app = ApplicationProvider.getApplicationContext<TestApp>()
+        waitFor("Harbour Lights")
+        val widgets = shadowOf(AppWidgetManager.getInstance(app))
+        val id = widgets.createWidget(NowPlayingWidget::class.java, R.layout.widget_now_playing)
+        fun text(of: Int) = widgets.getViewFor(id).findViewById<TextView>(of).text.toString()
+        assertEquals("Nothing playing", text(R.id.w_title))
+        compose.runOnIdle { app.parts.player.play(List(3) { Track(key = "${1000 + it}", title = "Song $it", artist = "Someone", codec = "flac", part = "/p", durationMs = 200_000, thumb = "/cover/3") }) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); text(R.id.w_title) == "Song 0" }
+        assertEquals("Someone", text(R.id.w_artist))
+        fun press(view: Int) {
+            widgets.getViewFor(id).findViewById<View>(view).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        press(R.id.w_next)
+        compose.waitUntil(8_000) { compose.waitForIdle(); text(R.id.w_title) == "Song 1" }
+        assertTrue(state().playing)
+        press(R.id.w_play)
+        compose.waitUntil(8_000) { compose.waitForIdle(); !state().playing }
+        while (shadowOf(app).nextStartedService != null) { /* forget the ones so far */ }
+        press(R.id.w_play)
+        val key = shadowOf(app).nextStartedService
+        assertEquals(PlaybackService::class.java.name, key.component?.className)
+        assertEquals(Intent.ACTION_MEDIA_BUTTON, key.action)
+
+        val shortcuts = app.getSystemService(ShortcutManager::class.java).dynamicShortcuts.sortedBy { it.rank }
+        assertEquals(listOf("shuffle", "search", "downloads", "wishlist"), shortcuts.map { it.id })
+        val want = mapOf("search" to Page.Search, "downloads" to Page.Downloads, "wishlist" to Page.Wishlist)
+        for (s in shortcuts.filter { it.id in want }) {
+            compose.runOnIdle { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, s.intent!!) }
+            compose.runOnIdle { assertEquals(want[s.id], compose.activity.model().page) }
+        }
+        compose.runOnIdle { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, shortcuts[0].intent!!) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); state().queue.items.size == 120 }
+    }
+
     protected fun sound() {
         waitFor("Harbour Lights")
         compose.runOnIdle { compose.activity.model().open(Page.Sound) }
@@ -232,8 +333,8 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 
     protected fun stats() {
-        waitFor("Your stats")
-        compose.onNodeWithText("Your stats").performClick()
+        waitFor("Stats")
+        compose.onNodeWithText("Stats").performClick()
         waitFor("Top artists")
         picture("18-stats")
         compose.runOnIdle { compose.activity.model().open(Page.Recap) }
@@ -377,6 +478,24 @@ class ReopenTest : ScreenTest("closed", { app ->
         assertEquals(42_000L, ApplicationProvider.getApplicationContext<TestApp>().parts.player.positionMs)
         waitFor("Song 2")
     }
+}
+
+@Config(qualifiers = CLOSED)
+class LinkAndWishlistTest : ScreenTest("closed") {
+    @Test
+    fun aFriendsPlaylistFillsTheWishlist() = linkAndWishlist()
+}
+
+@Config(qualifiers = CLOSED)
+class ShareSongTest : ScreenTest("closed") {
+    @Test
+    fun aSongsPageIsSent() = shareSong()
+}
+
+@Config(qualifiers = CLOSED)
+class WidgetTest : ScreenTest("closed") {
+    @Test
+    fun theWidgetAndShortcutsWork() = widgetAndShortcuts()
 }
 
 @Config(qualifiers = CLOSED)

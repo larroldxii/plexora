@@ -66,8 +66,9 @@ fun PlexoraUi(model: AppModel) = PlexoraTheme {
     LaunchedEffect(Unit) {
         model.messages.collect {
             snack.currentSnackbarData?.dismiss()
-            val r = snack.showSnackbar(it.text, if (it.undo != null) "Undo" else null, duration = if (it.undo != null) SnackbarDuration.Long else SnackbarDuration.Short)
-            if (r == SnackbarResult.ActionPerformed) it.undo?.invoke()
+            val has = it.button.isNotEmpty()
+            val r = snack.showSnackbar(it.text, if (has) it.button else null, duration = if (has) SnackbarDuration.Long else SnackbarDuration.Short)
+            if (r == SnackbarResult.ActionPerformed) it.run()
         }
     }
     Surface(Modifier.fillMaxSize(), color = Colors.bg) {
@@ -77,6 +78,9 @@ fun PlexoraUi(model: AppModel) = PlexoraTheme {
         }
         model.adding?.let { AddToPlaylist(model, it) }
         model.downloading?.let { PickQuality(model, it) }
+        model.sharing?.let { ShareSheet(model, it) { model.sharing = null } }
+        if (model.setup == Setup.DONE) model.shared?.let { SharedSheet(model, it) }
+        model.news?.let { WhatsNew(it) { model.news = null } }
     }
 }
 
@@ -128,6 +132,7 @@ private fun TopBar(model: AppModel) = Row(Modifier.padding(horizontal = 4.dp), v
         Page.Downloads -> "Downloads"
         Page.Search -> "Search"
         Page.Settings -> "Settings"
+        Page.Wishlist -> "Wishlist"
         Page.Sound -> "Sound"
         Page.Stats -> "Your stats"
         Page.Recap -> "Your year"
@@ -152,6 +157,7 @@ private fun Pages(model: AppModel) {
             Page.Downloads -> DownloadsPage(model)
             Page.Search -> SearchPage(model)
             Page.Settings -> SettingsPage(model)
+            Page.Wishlist -> WishlistPage(model)
             Page.Sound -> SoundPage(model)
             Page.Stats -> StatsPage(model)
             Page.Recap -> RecapPage(model)

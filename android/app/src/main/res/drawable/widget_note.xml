@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stands in for the cover when there's none (or nothing is playing). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#99FFFFFF" android:pathData="M10,17.5a2.5,2.5 0,1 1,-2.5 -2.5c0.53,0 1.03,0.17 1.43,0.45V6.6a1,1 0,0 1,0.76 -0.97l7,-1.75A1,1 0,0 1,18 4.85v10.65a2.5,2.5 0,1 1,-2.5 -2.5c0.53,0 1.03,0.17 1.43,0.45V8.1l-6.93,1.73z" />
+</vector>

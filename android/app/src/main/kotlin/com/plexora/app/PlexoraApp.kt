@@ -17,9 +17,11 @@ import com.plexora.core.DownloadKind
 import com.plexora.core.Downloads
 import com.plexora.core.GuestDj
 import com.plexora.core.Library
+import com.plexora.core.Links
 import com.plexora.core.LoudnessFinder
 import com.plexora.core.LyricsFinder
 import com.plexora.core.Mixes
+import com.plexora.core.Online
 import com.plexora.core.PlayHistory
 import com.plexora.core.PlayedLately
 import com.plexora.core.Playlists
@@ -27,6 +29,8 @@ import com.plexora.core.PlexClient
 import com.plexora.core.SecretBox
 import com.plexora.core.SettingsStore
 import com.plexora.core.SoundStore
+import com.plexora.core.Updates
+import com.plexora.core.Wishlist
 import java.io.File
 
 /** A cover: a picture on the server, by its path there (or a web address), and how many pixels wide it's wanted. */
@@ -39,6 +43,8 @@ class Parts(
     box: SecretBox,
     plexTv: String = "https://plex.tv",
     sink: (Context, EqualizerProcessor) -> AudioSink = ::phoneSink,
+    /** Where other sites are, for tests. */
+    sites: (String) -> String = { it },
 ) {
     val settings = SettingsStore(File(app.filesDir, "settings.json"), box)
     val plex = PlexClient(settings, BuildConfig.VERSION_NAME, plexTv = plexTv)
@@ -58,9 +64,14 @@ class Parts(
     private val playedLately = PlayedLately(File(app.filesDir, "played.json")) { settings.plex.serverId }
     val history = PlayHistory(plex)
     val mixes = Mixes(plex, library, File(app.filesDir, "mixes.json")) { playedLately.songs }
-    val artwork = Artwork(plex, BuildConfig.VERSION_NAME)
+    private val online = Online(plex, BuildConfig.VERSION_NAME, sites)
+    val artwork = Artwork(plex, online)
+    val links = Links(online, library)
+    val wishlist = Wishlist(plex, links, library, File(app.filesDir, "wishlist.json"))
+    val updates = Updates(online, File(app.filesDir, "updates.json"), BuildConfig.VERSION_NAME)
     val player by lazy {
         MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), sink)
+            .also { NowPlayingWidget.follow(app, it) }
     }
 }
 

@@ -39,6 +39,8 @@ import com.plexora.app.AppModel
 import com.plexora.app.BuildConfig
 import com.plexora.app.Page
 import com.plexora.app.Setup
+import com.plexora.app.openLink
+import com.plexora.core.Release
 import kotlinx.coroutines.delay
 import java.io.IOException
 
@@ -180,7 +182,32 @@ fun SettingsPage(model: AppModel) {
             model.act { model.io { model.parts.settings.setLyricsOnline(on) } }
         }
         ItemRow("Look on LRCLIB", "When Plex has no lyrics in time with the song. It's sent the title, artist, album and length.", trail = { Switch(online, ::set) }) { set(!online) }
+        SectionTitle("Updates")
+        if (model.updating) {
+            var auto by remember { mutableStateOf(model.parts.updates.auto) }
+            fun look(on: Boolean) {
+                auto = on
+                model.act { model.io { model.parts.updates.auto = on } }
+            }
+            val new = model.update
+            if (new != null) UpdateRow(model, new)
+            else ItemRow("Look for a new version", "This is ${BuildConfig.VERSION_NAME}", lead = { Icon(Icons.Repeat, null) }) { model.lookForUpdateNow() }
+            ItemRow("Look once a day", "Asks GitHub, where Plexora is published", trail = { Switch(auto, ::look) }) { look(!auto) }
+            ItemRow("What's new", "In this version", lead = { Icon(Icons.Sparkle, null) }) { model.showNews() }
+        } else {
+            Text("This is a test version, so it doesn't look for new ones. It starts to when it replaces the Plexora you use now.", Modifier.padding(8.dp), color = Colors.text2)
+        }
         SectionTitle("About")
         Text("Plexora Kotlin ${BuildConfig.VERSION_NAME}", Modifier.padding(8.dp), color = Colors.text2)
+    }
+}
+
+/** A newer version, with its download. */
+@Composable
+internal fun UpdateRow(model: AppModel, r: Release) {
+    val context = LocalContext.current
+    ItemRow("Plexora ${r.version} is out", "Tap to download it. ${r.notes}".trim(), lead = { Icon(Icons.Download, null, tint = Colors.accentText) }, lines = 6) {
+        if (openLink(context, r.download.ifEmpty { r.page })) model.say("Once it has downloaded, open it to install the update. Your settings are kept.")
+        else model.say("There's no browser to download it with.")
     }
 }

@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonElement
 /** The music playlists on the server. Smart ones are filled by Plex, so their songs can't be edited. */
 class Playlists(private val plex: PlexClient) {
     fun all(): List<Playlist> = plex.itemsOf(plex.get("/playlists", "playlistType" to "audio"))
-        .filterNot { isWishBox(it) }
+        .filterNot { Wishlist.isBox(it["title"].text, it["summary"].text) }
         .map {
             Playlist(
                 key = it["ratingKey"].text,
@@ -138,9 +138,6 @@ class Playlists(private val plex: PlexClient) {
         if (s.isEmpty() || !s.all { it in '0'..'9' }) throw PlexException("Plex doesn't know that item. Open the playlist again.")
         return s
     }
-
-    /** The hidden playlist the Tauri app keeps the Wishlist in (core/src/wishbox.rs). */
-    private fun isWishBox(p: JsonElement) = p["title"].text == "Plexora Wishlist" && "plexora-wish:1:" in p["summary"].text
 
     private companion object {
         const val PART = 150

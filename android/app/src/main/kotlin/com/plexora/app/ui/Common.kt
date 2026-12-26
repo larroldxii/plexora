@@ -56,6 +56,7 @@ import com.plexora.app.Page
 import com.plexora.core.Album
 import com.plexora.core.ArtKind
 import com.plexora.core.Track
+import com.plexora.core.music
 import java.util.Locale
 
 fun time(ms: Long): String {
@@ -219,6 +220,7 @@ fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onC
             add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(t.artistKey, t.artist)) })
         }
         add(downloadItem(model, songDownload(t)))
+        add(MenuItem(Icons.Share, "Share") { model.sharing = t.music() })
         addAll(extra)
     }
     Menu(t.title, listOf(t.artist, format(t)).filter { it.isNotEmpty() }.joinToString(" • "), items, onClose) {
@@ -245,7 +247,7 @@ fun Stars(rating: Int, onRate: (Int) -> Unit) = Row {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> Unit, top: (@Composable () -> Unit)? = null) =
-    ModalBottomSheet(onClose, containerColor = Colors.raised) {
+    ModalBottomSheet(onClose, containerColor = Colors.raised, contentColor = Colors.text) {
         LazyColumn(Modifier.navigationBarsPadding()) {
             item {
                 Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
@@ -326,6 +328,7 @@ fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
                 add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(a.artistKey, a.artist)) })
             }
             add(downloadItem(model, albumDownload(a)))
+            add(MenuItem(Icons.Share, "Share") { model.sharing = a.music() })
             add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.ALBUM, a.key, a.title, a.artist)) })
         },
         onClose,

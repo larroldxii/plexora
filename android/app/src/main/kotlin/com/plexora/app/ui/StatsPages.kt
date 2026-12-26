@@ -55,12 +55,14 @@ import com.plexora.app.RecapCard
 import com.plexora.app.decode
 import com.plexora.app.jpeg
 import com.plexora.app.share
+import com.plexora.app.shareText
 import com.plexora.core.Album
 import com.plexora.core.Bar
 import com.plexora.core.Mix
 import com.plexora.core.Period
 import com.plexora.core.Played
 import com.plexora.core.Stats
+import com.plexora.core.music
 import com.plexora.core.statsOf
 import java.io.IOException
 import java.time.LocalDate
@@ -278,6 +280,7 @@ fun MixCard(m: Mix, onClick: () -> Unit) = Tile(m.title, m.artists, m.thumb, Mod
 @Composable
 fun MixPageView(model: AppModel, m: Mix) {
     val key = "mix/${m.songs.hashCode()}"
+    val context = LocalContext.current
     val read = { model.parts.library.songs(m.songs) }
     val songs by model.load(key, read = read).collectAsState()
     val list = (songs as? Load.Ready)?.value
@@ -302,6 +305,7 @@ fun MixPageView(model: AppModel, m: Mix) {
                 MenuItem(Icons.Queue, "Play next") { list?.let(model::queueNext) },
                 MenuItem(Icons.Plus, "Add to queue") { list?.let(model::queueLast) },
                 MenuItem(Icons.Playlist, "Save as a playlist") { list?.let { model.createPlaylist(m.title, it) } },
+                MenuItem(Icons.Share, "Share the song list") { list?.let { l -> shareText(context, songList(m.title, l.map { it.music() })) } },
             ),
             { menu = false },
         )

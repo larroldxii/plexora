@@ -1,7 +1,9 @@
 package com.plexora.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -79,20 +81,26 @@ fun HomePage(model: AppModel) {
     PullToRefreshBox(model.refreshing && albums is Load.Ready, model::refreshLibrary) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(model::shuffleAll) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    Button(model::shuffleAll, contentPadding = PaddingValues(horizontal = 16.dp)) {
                         Icon(Icons.Shuffle, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Shuffle my library")
+                        Text("Shuffle")
                     }
-                    FilledTonalButton({ model.open(Page.Stats) }) {
+                    FilledTonalButton({ model.open(Page.Stats) }, contentPadding = PaddingValues(horizontal = 16.dp)) {
                         Icon(Icons.Chart, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Your stats")
+                        Text("Stats")
+                    }
+                    FilledTonalButton({ model.open(Page.Wishlist) }, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                        Icon(Icons.Bookmark, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Wishlist")
                     }
                 }
                 Spacer(Modifier.height(12.dp))
             }
+            model.update?.let { item { UpdateRow(model, it) } }
             (mixes as? Load.Ready)?.value?.ifEmpty { null }?.let { list ->
                 item {
                     SectionTitle("Mixes for you") { TextButton({ model.newMixes() }) { Text("New mixes") } }

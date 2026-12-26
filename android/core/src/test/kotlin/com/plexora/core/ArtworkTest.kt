@@ -8,7 +8,7 @@ import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
 class ArtworkTest {
-    private fun art(plex: FakePlex) = Artwork(plex.client(), "1") { plex.url + "/" + it.substringAfter("://") }
+    private fun art(plex: FakePlex) = plex.client().let { Artwork(it, plex.online(it)) }
 
     @Test
     fun usesAPictureOfPlexs() {
