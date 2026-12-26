@@ -119,7 +119,10 @@ class MusicPlayer(
     private val session = app.getSystemService(AudioManager::class.java).generateAudioSessionId()
     private val equalizers = List(2) { EqualizerProcessor().apply { settings = soundStore.settings.eq } }
 
-    val exo: ExoPlayer = build(equalizers[0])
+    /** What's heard, for the visualizers. */
+    val listener = Listener()
+
+    val exo: ExoPlayer = build(equalizers[0], listener::tap)
         .setAudioAttributes(MUSIC, true)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -132,7 +135,7 @@ class MusicPlayer(
     /** Plays the end of a song while [exo] is on the next one already. */
     private val fader = Fader(main, exo, levels) { build(equalizers[1]).setAudioAttributes(MUSIC, false).build().apply { audioSessionId = session } }
 
-    private fun build(eq: EqualizerProcessor) = ExoPlayer.Builder(app, Renderers(app) { sink(it, eq) })
+    private fun build(eq: EqualizerProcessor, tap: (AudioSink) -> AudioSink = { it }) = ExoPlayer.Builder(app, Renderers(app) { tap(sink(it, eq)) })
         .setMediaSourceFactory(DefaultMediaSourceFactory(source(), DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)))
 
     private val queue: Queue get() = _state.value.queue

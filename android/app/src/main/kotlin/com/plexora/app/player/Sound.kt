@@ -7,19 +7,25 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import com.plexora.core.EqSettings
 import com.plexora.core.Equalizer
 import com.plexora.core.Fade
+import com.plexora.core.SoundTape
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.log10
 
@@ -31,6 +37,106 @@ fun phoneSink(context: Context, eq: EqualizerProcessor): AudioSink = DefaultAudi
 @OptIn(UnstableApi::class)
 class Renderers(context: Context, private val sink: (Context) -> AudioSink) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean) = sink(context)
+}
+
+/**
+ * The sound on its way to the speaker, for the visualizers. It's only kept while they're [on], and
+ * [hear] gives what is heard now rather than what was sent last.
+ */
+class Listener {
+    val tape = SoundTape()
+
+    @Volatile
+    var on = false
+
+    private class At(val us: Long, val since: Long)
+
+    @Volatile
+    private var at: At? = null
+
+    @Volatile
+    private var moving = false
+
+    /** The last samples heard, or silence while nothing plays. */
+    fun hear(into: FloatArray): Boolean {
+        val a = at
+        if (a == null || !moving) {
+            into.fill(0f)
+            return false
+        }
+        // (the player asks where it is every few hundredths of a second)
+        val since = ((SystemClock.elapsedRealtimeNanos() - a.since) / 1000).coerceIn(0, 60_000)
+        return tape.read(a.us + since, into)
+    }
+
+    @OptIn(UnstableApi::class)
+    fun tap(sink: AudioSink): AudioSink = object : ForwardingAudioSink(sink) {
+        private var format: Format? = null
+        private var last = C.TIME_UNSET
+        private var samples = FloatArray(0)
+
+        override fun configure(config: AudioSink.AudioSinkConfig) {
+            format = config.format
+            super.configure(config)
+        }
+
+        override fun getCurrentPositionUs(sourceEnded: Boolean): Long = super.getCurrentPositionUs(sourceEnded).also {
+            at = if (it == AudioSink.CURRENT_POSITION_NOT_SET) null else At(it, SystemClock.elapsedRealtimeNanos())
+        }
+
+        override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+            // (a buffer that didn't fit comes again, partly read)
+            if (on && presentationTimeUs != last) format?.let { copy(buffer, presentationTimeUs, it) }
+            last = presentationTimeUs
+            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        }
+
+        private fun copy(buffer: ByteBuffer, timeUs: Long, f: Format) {
+            if (f.sampleMimeType != MimeTypes.AUDIO_RAW || f.channelCount < 1) return
+            val b = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            val next: () -> Float = when (f.pcmEncoding) {
+                C.ENCODING_PCM_16BIT -> ({ b.short / 32768f })
+                C.ENCODING_PCM_FLOAT -> ({ b.float })
+                C.ENCODING_PCM_32BIT -> ({ b.int / 2147483648f })
+                C.ENCODING_PCM_24BIT -> ({ ((b.short.toInt() and 0xFFFF) or (b.get().toInt() shl 16)) / 8388608f })
+                else -> return
+            }
+            val n = b.remaining() / (Util.getByteDepth(f.pcmEncoding) * f.channelCount)
+            if (samples.size < n) samples = FloatArray(n)
+            for (i in 0 until n) {
+                var sum = 0f
+                repeat(f.channelCount) { sum += next() }
+                samples[i] = sum / f.channelCount
+            }
+            tape.write(timeUs, samples, n, f.sampleRate)
+        }
+
+        override fun play() {
+            moving = true
+            super.play()
+        }
+
+        override fun pause() {
+            moving = false
+            super.pause()
+        }
+
+        override fun flush() {
+            forget()
+            super.flush()
+        }
+
+        override fun reset() {
+            forget()
+            super.reset()
+        }
+
+        private fun forget() {
+            tape.clear()
+            last = C.TIME_UNSET
+            at = null
+        }
+    }
 }
 
 /** Runs [Equalizer] on the sound. It's always in the way, so that it can be turned on at any time. */
