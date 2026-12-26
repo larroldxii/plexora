@@ -104,18 +104,31 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 
     /** (a heading on the page can have a tab's name) */
+    /** Home, with the library there. */
+    protected fun atHome() {
+        compose.waitUntil(8_000) { compose.waitForIdle(); compose.activity.model().albums.value is Load.Ready }
+        waitFor("Cover Flow")
+    }
+
+    /** Scrolls Home to what isn't on the screen yet. */
+    protected fun onHome(text: String) {
+        waitFor("Cover Flow")
+        compose.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Cover Flow"))).performScrollToNode(hasText(text) or hasAnyDescendant(hasText(text)))
+        waitFor(text)
+    }
+
     protected fun tab(text: String) = compose.onNode(hasText(text) and isSelectable()).performClick()
 
     private fun openPlaylist() {
-        waitFor("Harbour Lights")
+        atHome()
         tab("Playlists")
         waitFor("Late drive")
         compose.onNodeWithText("Late drive").performClick()
     }
 
     protected fun lookAround() {
-        waitFor("Harbour Lights")
-        waitFor("Mixes for you")
+        atHome()
+        onHome("Mixes for you")
         picture("1-home")
         tab("Library")
         waitFor("Small Hours")
@@ -201,7 +214,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
 
     /** A friend's playlist is opened from its link; what's missing goes on the Wishlist, with something looked up. */
     protected fun linkAndWishlist() {
-        waitFor("Harbour Lights")
+        atHome()
         compose.runOnIdle { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(compose.activity, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Look: https://www.deezer.com/en/playlist/77")) }
         waitFor("You have 3 of 5 songs")
         picture("23-link")
@@ -233,7 +246,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     protected fun castToAPlayer() {
         val player = ApplicationProvider.getApplicationContext<TestApp>().parts.player
         fun until(what: () -> Boolean) = compose.waitUntil(15_000) { compose.waitForIdle(); what() }
-        waitFor("Harbour Lights")
+        atHome()
         compose.runOnIdle { compose.activity.model().run { playFrom { parts.library.albumTracks("106") } } }
         until { state().track != null }
         compose.runOnIdle { compose.activity.model().playerOpen = true }
@@ -277,7 +290,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         val player = ApplicationProvider.getApplicationContext<TestApp>().parts.player
         val controlled = ApplicationProvider.getApplicationContext<TestApp>().parts.controlled
         fun until(what: () -> Boolean) = compose.waitUntil(15_000) { compose.waitForIdle(); what() }
-        waitFor("Harbour Lights")
+        atHome()
         compose.runOnIdle { compose.activity.model().open(Page.Settings) }
         waitFor("Remote control")
         compose.onNodeWithText("Control this phone from others").performScrollTo().performClick()
@@ -308,7 +321,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 
     protected fun shareSong() {
-        waitFor("Harbour Lights")
+        atHome()
         compose.runOnIdle { compose.activity.model().sharing = Sharing(Music(false, "Cold Tea", "The Pylons", "Pylon Songs", 200.0)) }
         waitFor("Straight to the song")
         compose.onNodeWithText("Tidal").performTouchInput { longClick() }
@@ -321,7 +334,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
 
     /** The user's friends hear what plays here, until it's stopped; one gets a song. */
     protected fun hostFriends() {
-        waitFor("Harbour Lights")
+        atHome()
         compose.runOnIdle { compose.activity.model().run { playFrom { parts.library.albumTracks("106") }; open(Page.Friends) } }
         waitFor("Sam")
         compose.waitUntil(8_000) { compose.waitForIdle(); state().track != null }
@@ -359,7 +372,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         } catch (e: ComposeTimeoutException) {
             throw AssertionError("It plays ${state().queue.items.map { it.track.key }} at ${state().queue.index}, playing: ${state().playing}", e)
         }
-        waitFor("Harbour Lights")
+        atHome()
         says(1061, 1062, 40)
         compose.runOnIdle { compose.activity.model().run { act { lookForFriends() } } }
         waitFor("Ann is playing music: Paper Boats")
@@ -432,7 +445,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     /** The widget shows the song playing and its buttons work; the icon's shortcuts open their pages. */
     protected fun widgetAndShortcuts() {
         val app = ApplicationProvider.getApplicationContext<TestApp>()
-        waitFor("Harbour Lights")
+        atHome()
         val widgets = shadowOf(AppWidgetManager.getInstance(app))
         val id = widgets.createWidget(NowPlayingWidget::class.java, R.layout.widget_now_playing)
         fun text(of: Int) = widgets.getViewFor(id).findViewById<TextView>(of).text.toString()
@@ -467,7 +480,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 
     protected fun sound() {
-        waitFor("Harbour Lights")
+        atHome()
         compose.runOnIdle { compose.activity.model().open(Page.Sound) }
         waitFor("Equalizer")
         compose.onNodeWithText("Rock").performScrollTo().performClick()
@@ -511,7 +524,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 
     protected fun smartPlaylist() {
-        waitFor("Harbour Lights")
+        atHome()
         compose.runOnIdle { compose.activity.model().open(Page.NewSmartPlaylist) }
         waitFor("37 songs fit.")
         compose.onNodeWithText("Rating").performClick()
@@ -540,7 +553,8 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 
     protected fun changeCover() {
-        waitFor("Harbour Lights")
+        atHome()
+        onHome("Harbour Lights")
         compose.onAllNodesWithText("Harbour Lights").onFirst().performClick()
         waitFor("Paper Boats")
         compose.onNodeWithContentDescription("More").performClick()
@@ -588,7 +602,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     private fun press(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
 
     protected fun customize() {
-        waitFor("Harbour Lights")
+        atHome()
         val model = compose.activity.model()
         fun part(id: String) = compose.runOnIdle { model.openMain(Page.Home); model.open(Page.Customize(id)) }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -643,7 +657,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         assertEquals("#22c55e", model.look.accent)
 
         part("home")
-        waitFor("Rediscover")
+        waitFor("Recently added")
         compose.onNodeWithText("Recently added").performClick()
         waitFor("Grid")
         picture("46-section")
@@ -654,7 +668,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
             model.openMain(Page.Home)
         }
         waitFor("Good morning", "Good afternoon", "Good evening", "Up late")
-        waitFor("Harbour Lights")
+        atHome()
         compose.runOnIdle { model.playFrom { model.parts.library.albumTracks("103") } }
         compose.waitUntil(10_000) { compose.waitForIdle(); state().track != null }
         picture("47-home")
@@ -672,9 +686,10 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 
     protected fun keeping() {
-        waitFor("Harbour Lights")
+        atHome()
         val model = compose.activity.model()
         // Pinned from an album's menu: it's on Home, first among the albums.
+        onHome("Harbour Lights")
         compose.onAllNodesWithText("Harbour Lights").onFirst().performTouchInput { longClick() }
         waitFor("Pin to Home")
         press("Pin to Home")
@@ -733,6 +748,108 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         assertTrue(model.remoteOnly)
     }
 
+    protected fun favourites() {
+        atHome()
+        val model = compose.activity.model()
+        waitFor("Cover Flow")
+        picture("70-home-flow")
+        // Favourites: from a menu, and only them in Cover Flow then.
+        compose.runOnIdle {
+            model.favour(com.plexora.core.Pinned.artist("Vela Park"))
+            model.customize { l -> l.copy(home = l.home.map { if (it.id == "flow") it.copy(src = "al") else it }) }
+        }
+        compose.waitUntil(5000) { model.look.home.first { it.id == "favArtists" }.on }
+        val album = (model.albums.value as Load.Ready).value.first { it.title == "Harbour Lights" }
+        compose.runOnIdle { model.favour(com.plexora.core.Pinned.album(album)) }
+        compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription("Harbour Lights")).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithContentDescription("Harbour Lights").performClick()
+        compose.waitUntil(5000) { model.page is Page.AlbumPage }
+        compose.onNodeWithContentDescription("More").performClick()
+        waitFor("Remove from favourites")
+        press("Remove from favourites")
+        compose.waitUntil(5000) { model.favourites.al.isEmpty() }
+        assertEquals(listOf("Vela Park"), com.plexora.core.KeptStore(File(compose.activity.filesDir, "kept.json")).favourites.ar)
+        // With all albums, a tap on one at a side brings it to the middle, and only the next opens it.
+        tab("Home")
+        compose.onNodeWithText("Cover Flow").assertExists()
+        val side = (model.albums.value as Load.Ready).value[1].title
+        compose.onNodeWithContentDescription(side).performClick()
+        compose.waitForIdle()
+        assertEquals(Page.Home, model.page)
+        picture("71-flow-albums")
+        compose.onNodeWithContentDescription(side).performClick()
+        compose.waitUntil(5000) { (model.page as? Page.AlbumPage)?.album?.title == side }
+
+        // By mood, and pinned to Home.
+        tab("Library")
+        compose.onNodeWithText("Browse").performClick()
+        waitFor("Moods")
+        picture("72-browse")
+        compose.onNodeWithText("Moods").performClick()
+        waitFor("Late night")
+        picture("73-moods")
+        compose.onNodeWithText("Late night").performClick()
+        waitFor("3 albums")
+        compose.onNodeWithContentDescription("Pin to Home").performClick()
+        compose.waitUntil(5000) { model.pins.singleOrNull()?.id == "browse:mood:22:Late%20night" }
+        picture("74-mood")
+        assertEquals(com.plexora.core.Browsed("mood", "22", "Late night"), model.pins[0].browsed)
+        compose.runOnIdle { model.open(Page.Browse("year")) }
+        waitFor("2010")
+        compose.onNodeWithText("2010").performClick()
+        waitFor("1 album")
+        compose.runOnIdle { model.open(Page.TopSongs("most")) }
+        compose.waitUntil(8000) { compose.onAllNodesWithText("27 plays", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        picture("75-most-played")
+
+        // A colour of its own for the album playing.
+        compose.runOnIdle { model.player.play((model.load("songs") { model.parts.library.songs() }.value as Load.Ready).value.take(3)) }
+        compose.runOnIdle { model.playerOpen = true }
+        waitFor("Lyrics")
+        compose.onAllNodes(hasContentDescription("More")).onLast().performClick()
+        press("Colour behind this album")
+        waitFor("The usual colour")
+        compose.onNodeWithContentDescription("Colour 1 from the cover").performClick()
+        compose.waitUntil(5000) { model.albumColors.values.singleOrNull()?.startsWith("#") == true }
+        picture("76-album-colour")
+        compose.onNodeWithContentDescription("Black").performClick()
+        compose.waitUntil(5000) { model.albumColors.values.single() == "black" }
+        compose.onNodeWithText("The usual colour").performClick()
+        compose.waitUntil(5000) { model.albumColors.isEmpty() }
+    }
+
+    protected fun menus() {
+        atHome()
+        val model = compose.activity.model()
+        val album = (model.albums.value as Load.Ready).value.first { it.title == "Harbour Lights" }
+        compose.runOnIdle { model.open(Page.AlbumPage(album)) }
+        for ((i, l) in listOf("quick" to "color", "two" to "clear", "song" to "black", "bubble" to "color", "strip" to "color").withIndex()) {
+            compose.runOnIdle { model.customize { it.copy(popLayout = l.first, popLook = l.second, popIcons = if (i % 2 == 0) "color" else "plain", popSize = if (i == 1) "s" else "m") } }
+            compose.onNodeWithContentDescription("More").performClick()
+            if (l.first == "strip") {
+                compose.onNodeWithContentDescription("Add to favourites").performScrollTo().performClick()
+                waitFor("Add to favourites")
+                picture("8$i-menu-${l.first}")
+                compose.onNodeWithText("Add to favourites").performClick()
+            } else {
+                waitFor("Play next")
+                picture("8$i-menu-${l.first}")
+                press(if (l.first == "quick") "Play next" else "Add to queue")
+            }
+            compose.waitUntil(5000) { compose.waitForIdle(); compose.onAllNodesWithText("Play next").fetchSemanticsNodes().isEmpty() }
+        }
+        compose.waitUntil(5000) { model.favourites.al == listOf("plex:${album.key}") }
+        // Picking one of a few stays a list, whatever the layout.
+        compose.runOnIdle { model.open(Page.Customize("menus")) }
+        waitFor("Row of icons")
+        picture("85-menus")
+        compose.onNodeWithText("Row of icons").performClick()
+        press("Three big buttons")
+        compose.waitUntil(5000) { model.look.popLayout == "quick" }
+        compose.onNodeWithText("Try a menu").performScrollTo().performClick()
+        waitFor("This is how they look now")
+    }
+
     protected fun visualizers() {
         openPlaylist()
         val model = compose.activity.model()
@@ -773,7 +890,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 
     protected fun signOut() {
-        waitFor("Harbour Lights")
+        atHome()
         compose.runOnIdle { compose.activity.model().signOut() }
         waitFor("Sign in with Plex")
         picture("0-sign-in")
@@ -855,7 +972,7 @@ class ReopenTest : ScreenTest("closed", { app ->
 }) {
     @Test
     fun itOpensWithTheQueueFromLastTime() {
-        waitFor("Harbour Lights")
+        atHome()
         assertEquals("1002", state().track?.key)
         assertEquals(42_000L, ApplicationProvider.getApplicationContext<TestApp>().parts.player.positionMs)
         waitFor("Song 2")
@@ -932,6 +1049,24 @@ class CustomizeOpenTest : ScreenTest("open") {
 class KeepingTest : ScreenTest("closed") {
     @Test
     fun pinsSearchesAndBackups() = keeping()
+}
+
+@Config(qualifiers = CLOSED)
+class FavouritesTest : ScreenTest("closed") {
+    @Test
+    fun favouritesBrowsingAndColours() = favourites()
+}
+
+@Config(qualifiers = OPEN)
+class FavouritesOpenTest : ScreenTest("open") {
+    @Test
+    fun favouritesBrowsingAndColours() = favourites()
+}
+
+@Config(qualifiers = CLOSED)
+class MenusTest : ScreenTest("closed") {
+    @Test
+    fun everyLayoutWorks() = menus()
 }
 
 @Config(qualifiers = CLOSED)

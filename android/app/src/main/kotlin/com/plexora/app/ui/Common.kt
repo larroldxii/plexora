@@ -13,22 +13,18 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -225,7 +221,7 @@ fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onC
         add(MenuItem(Icons.Share, "Share") { model.share(t) })
         addAll(extra)
     }
-    Menu(t.title, listOf(t.artist, format(t)).filter { it.isNotEmpty() }.joinToString(" • "), items, onClose) {
+    Menu(t.title, listOf(t.artist, format(t)).filter { it.isNotEmpty() }.joinToString(" • "), items, onClose, t.thumb) {
         Stars(ratings[t.key] ?: t.rating) { model.rate(t, it) }
     }
 }
@@ -245,32 +241,6 @@ fun Stars(rating: Int, onRate: (Int) -> Unit) = Row {
         }
     }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> Unit, top: (@Composable () -> Unit)? = null) =
-    ModalBottomSheet(onClose, containerColor = Colors.raised, contentColor = Colors.text) {
-        LazyColumn(Modifier.navigationBarsPadding()) {
-            item {
-                Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp)) {
-                    OneLine(title, bold = true)
-                    if (subtitle.isNotEmpty()) OneLine(subtitle, color = Colors.text2, small = true)
-                }
-                if (top != null) Box(Modifier.padding(horizontal = 8.dp)) { top() }
-            }
-            items(items) { m ->
-                val color = if (m.danger) Colors.red else Colors.text
-                ItemRow(
-                    m.text, m.about, Modifier.padding(horizontal = 12.dp),
-                    lead = { Icon(m.icon, null, tint = color) },
-                    lines = 4,
-                ) {
-                    onClose()
-                    m.onClick()
-                }
-            }
-        }
-    }
 
 class Choice<T>(val value: T, val name: String, val about: String = "")
 
@@ -338,9 +308,10 @@ fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
             }
             add(downloadItem(model, albumDownload(a)))
             add(MenuItem(Icons.Share, "Share") { model.share(a) })
+            add(favourItem(model, Pinned.album(a)))
             add(pinItem(model, Pinned.album(a)))
             add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.ALBUM, a.key, a.title, a.artist)) })
         },
-        onClose,
+        onClose, a.thumb,
     )
 }

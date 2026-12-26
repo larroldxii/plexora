@@ -69,6 +69,7 @@ import com.plexora.core.DjMode
 import com.plexora.core.Lyrics
 import com.plexora.core.Repeat
 import com.plexora.core.Track
+import com.plexora.core.albumColorKey
 import com.plexora.core.better
 import kotlinx.coroutines.delay
 
@@ -142,7 +143,7 @@ private enum class Side(val title: String, val icon: ImageVector) {
 }
 
 /** What the player's own buttons open. */
-private enum class Sheet { DJ, SLEEP, VISUALS }
+private enum class Sheet { DJ, SLEEP, VISUALS, COLOR }
 
 @Composable
 fun PlayerScreen(model: AppModel) {
@@ -154,7 +155,8 @@ fun PlayerScreen(model: AppModel) {
     }
     val look = model.look
     val cover = coverColor(LocalContext.current, t.thumb)
-    val (top, bottom) = when (look.npColor) {
+    val own = model.albumColors[t.albumColorKey]
+    val (top, bottom) = if (own != null) albumColor(own).let { it to lerpDark(it, 0.55f) } else when (look.npColor) {
         "accent" -> deep(Colors.accent).let { it to lerpDark(it, 0.55f) }
         "plain" -> Colors.bg to Colors.bg
         "black" -> Color.Black to Color.Black
@@ -172,6 +174,7 @@ fun PlayerScreen(model: AppModel) {
             "dj" -> sheet = Sheet.DJ
             "sleep" -> sheet = Sheet.SLEEP
             "visual" -> sheet = Sheet.VISUALS
+            "color" -> sheet = Sheet.COLOR
             else -> side(id)?.let { side = if (side == it) null else it }
         }
     }
@@ -226,6 +229,7 @@ fun PlayerScreen(model: AppModel) {
         Sheet.DJ -> DjMenu(model, state) { sheet = null }
         Sheet.SLEEP -> SleepMenu(model, state) { sheet = null }
         Sheet.VISUALS -> VisualMenu(model) { sheet = null }
+        Sheet.COLOR -> AlbumColorSheet(model, t) { sheet = null }
         null -> {}
     }
 }
@@ -311,7 +315,7 @@ private fun PlayerMenu(model: AppModel, t: Track, state: PlayerState, press: (St
             else -> ""
         }
         MenuItem(spotIcon(id), spotTitle(id) + now) { press(id) }
-    } + MenuItem(Icons.Playlist, "Save the queue as a playlist") { model.adding = state.queue.items.map { it.track } } +
+    } + MenuItem(Icons.Drop, "Colour behind this album") { press("color") } + MenuItem(Icons.Playlist, "Save the queue as a playlist") { model.adding = state.queue.items.map { it.track } } +
         MenuItem(Icons.Palette, "Customize the player") { model.open(com.plexora.app.Page.Customize("buttons")) }
     SongMenu(model, t, more) { open = false }
 }

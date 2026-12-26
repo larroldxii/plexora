@@ -33,6 +33,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,6 +83,12 @@ private fun placeOf(page: Page, bar: List<Place>): Place? = bar.find { mainPage(
 
 @Composable
 fun PlexoraUi(model: AppModel) = Shaded(remember(model.look) { Shades.page(model.look) }) {
+    val playing by model.player.state.collectAsState()
+    CompositionLocalProvider(LocalMenuStyle provides MenuStyle(model.look, playing.track?.thumb.orEmpty())) { Whole(model) }
+}
+
+@Composable
+private fun Whole(model: AppModel) {
     StatusIcons(!model.playerOpen && LocalShades.current.light)
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -190,6 +197,9 @@ private fun TopBar(model: AppModel, bar: List<Place>) = Row(Modifier.padding(hor
         Page.Stats -> "Your stats"
         Page.Recap -> "Your year"
         Page.NewSmartPlaylist -> "New smart playlist"
+        is Page.Browse -> browseTitle(p.field)
+        is Page.BrowseAlbums -> p.what.name
+        is Page.TopSongs -> if (p.by == "most") "Most played" else "Top rated"
         is Page.Customize -> customizeTitle(p.part)
         is Page.ArtworkPage -> if (p.kind == ArtKind.ARTIST) "Change photo" else "Change cover"
         is Page.AlbumPage, is Page.ArtistPage, is Page.PlaylistPage, is Page.MixPage -> ""
@@ -218,6 +228,9 @@ private fun Pages(model: AppModel) {
             Page.Stats -> StatsPage(model)
             Page.Recap -> RecapPage(model)
             Page.NewSmartPlaylist -> SmartPlaylistPage(model)
+            is Page.Browse -> BrowsePage(model, page.field)
+            is Page.BrowseAlbums -> BrowseAlbumsPage(model, page.what)
+            is Page.TopSongs -> TopSongsPage(model, page.by)
             is Page.Customize -> CustomizePage(model, page.part)
             is Page.MixPage -> MixPageView(model, page.mix)
             is Page.ArtworkPage -> ArtworkPageView(model, page)

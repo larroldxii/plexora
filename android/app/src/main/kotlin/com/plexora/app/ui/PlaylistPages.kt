@@ -232,13 +232,14 @@ fun PlaylistPageView(model: AppModel, p: Playlist) {
                     add(MenuItem(Icons.Globe, "Copy to Spotify") { model.copyToSpotify(p, sorted.orEmpty()) })
                 }
                 if (!list.isNullOrEmpty()) add(MenuItem(Icons.Download, "Save as a CSV file") { saveCsv.launch("${fileName(p.title)}.csv") })
+                add(favourItem(model, Pinned.playlist(p)))
                 add(pinItem(model, Pinned.playlist(p)))
                 add(MenuItem(Icons.Edit, "Rename") { renaming = true })
                 add(MenuItem(Icons.Edit, if (p.summary.isEmpty()) "Add a description" else "Edit the description") { describing = true })
                 add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.PLAYLIST, p.key, p.title)) })
                 add(MenuItem(Icons.Trash, "Delete playlist", danger = true) { deleting = true })
             },
-            { menu = false },
+            { menu = false }, p.thumb,
         )
     }
     if (sorting) {

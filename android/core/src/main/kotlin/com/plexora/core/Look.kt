@@ -35,6 +35,9 @@ data class HomePart(
     val cols: Int? = null,
     /** How wide its cards are, 1 as they come. */
     val wide: Float? = null,
+    /** What Cover Flow shows, "pl" (playlists), "ar" (artists) or "al" (albums), and "fav" (the favourites) or "all" of them. */
+    val src: String? = null,
+    val pick: String? = null,
     /** A name of the user's own. */
     val title: String? = null,
 )
@@ -68,6 +71,15 @@ data class Look(
     /** The part of the picture that shows, from its top (0) to its bottom (100). */
     val bannerPos: Int = 50,
     val plBg: String = "blur",
+    /** Menus: "dark", "clear" (see-through), "black" or "color" (the cover's). */
+    val popLook: String = "dark",
+    /** "list", "quick" (the first three big, on top), "two" (columns), "song" (what it's about, big, on top), "bubble" (small, in the middle) or "strip" (a row of icons). */
+    val popLayout: String = "list",
+    val popSize: String = "m",
+    val popRound: String = "round",
+    val popIcons: String = "plain",
+    /** What's behind a menu: "clear" or "dim". */
+    val popBehind: String = "dim",
 ) {
     /** With anything odd as it comes, and what a list lacks put in where it belongs. */
     fun clean(): Look {
@@ -92,11 +104,19 @@ data class Look(
                     rows = it.rows?.coerceIn(1, 6),
                     cols = it.cols?.coerceIn(0, 6),
                     wide = it.wide?.coerceIn(0.6f, 2.2f),
+                    src = it.src?.takeIf { s -> s in listOf("pl", "ar", "al") },
+                    pick = it.pick?.takeIf { p -> p == "fav" || p == "all" },
                     title = it.title?.trim()?.take(60)?.ifEmpty { null },
                 )
             },
             bannerH = bannerH.coerceIn(BANNER_H),
             bannerPos = bannerPos.coerceIn(0, 100),
+            popLook = ok(popLook, d.popLook, POPS.getValue("popLook")),
+            popLayout = ok(popLayout, d.popLayout, POPS.getValue("popLayout")),
+            popSize = ok(popSize, d.popSize, POPS.getValue("popSize")),
+            popRound = ok(popRound, d.popRound, POPS.getValue("popRound")),
+            popIcons = ok(popIcons, d.popIcons, POPS.getValue("popIcons")),
+            popBehind = ok(popBehind, d.popBehind, POPS.getValue("popBehind")),
             plBg = ok(plBg, d.plBg, listOf("blur", "wash", "fade", "plain")),
         )
     }
@@ -111,6 +131,10 @@ data class Look(
         val PLACES = listOf("row", "tab", "bar", "top", "menu", "off")
         val STARTS = listOf("home", "library", "artists", "tracks", "playlists", "downloads", "search")
         val BANNER_H = 15..90
+        val POPS = mapOf(
+            "popLook" to listOf("dark", "clear", "black", "color"), "popLayout" to listOf("list", "quick", "two", "song", "bubble", "strip"), "popSize" to listOf("s", "m", "l"),
+            "popRound" to listOf("soft", "round", "extra"), "popIcons" to listOf("plain", "color", "none"), "popBehind" to listOf("clear", "dim"),
+        )
 
         /** The most buttons the bottom bar has room for. */
         const val BAR_MAX = 6
@@ -122,8 +146,8 @@ data class Look(
             Spot("like", "row"), Spot("format", "row"), Spot("playlist", "row"), Spot("cast", "top"), Spot("dj", "menu"), Spot("sleep", "menu"), Spot("visual", "menu"),
             Spot("queue", "tab"), Spot("lyrics", "tab"), Spot("related", "tab"), Spot("history", "tab"),
         )
-        val HOME = listOf("shortcuts", "live", "mixes", "pinned", "recent", "played", "playlists").map { HomePart(it, true) } +
-            listOf("again", "most", "rated", "rediscover", "downloaded").map { HomePart(it, false) }
+        val HOME = listOf("shortcuts", "flow", "live", "mixes", "favorites", "pinned", "recent", "played", "playlists").map { HomePart(it, true) } +
+            listOf("favArtists", "again", "most", "rated", "rediscover", "downloaded").map { HomePart(it, false) }
 
         /** Reads what it can of a look: anything that isn't as it should be is as it comes. */
         fun of(saved: JsonElement?): Look {

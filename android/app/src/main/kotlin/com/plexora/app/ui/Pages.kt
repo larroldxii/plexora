@@ -89,6 +89,7 @@ fun LibraryPage(model: AppModel, start: LibraryTab) {
                         items(artists, key = { it.key.ifEmpty { it.name } }) { ArtistRow(model, it) }
                     }
                 }
+                LibraryTab.BROWSE -> BrowseList(model)
                 LibraryTab.SONGS -> {
                     val read = { model.parts.library.songs() }
                     val songs by model.load("songs", read = read).collectAsState()
@@ -111,7 +112,7 @@ internal fun ArtistRow(model: AppModel, a: ArtistEntry) = ItemRow(
 ) { if (a.key.isNotEmpty()) model.open(Page.ArtistPage(a.key, a.name)) else model.open(Page.AlbumPage(a.albums[0])) }
 
 @Composable
-private fun AlbumGrid(model: AppModel, albums: List<Album>) = LazyVerticalGrid(
+internal fun AlbumGrid(model: AppModel, albums: List<Album>) = LazyVerticalGrid(
     GridCells.Adaptive(model.coverWidth),
     Modifier.fillMaxSize(),
     contentPadding = PaddingValues(gap),
@@ -275,6 +276,7 @@ fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
                 MenuItem(Icons.Queue, "Play next") { model.act { model.queueNext(model.io(all)) } },
                 MenuItem(Icons.Plus, "Add to queue") { model.act { model.queueLast(model.io(all)) } },
                 MenuItem(Icons.Playlist, "Add to playlist") { model.act { model.adding = model.io(all) } },
+                favourItem(model, Pinned.artist(p.name)),
                 pinItem(model, Pinned.artist(p.name)),
                 MenuItem(Icons.Image, "Change photo") { model.open(Page.ArtworkPage(ArtKind.ARTIST, p.key, p.name)) },
             ),

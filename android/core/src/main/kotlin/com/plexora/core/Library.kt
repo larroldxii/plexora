@@ -192,6 +192,16 @@ class Library(private val plex: PlexClient, private val cache: File) {
         .filter { g -> g.title.isNotEmpty() && g.key.isNotEmpty() && g.key.all { it in '0'..'9' } }
         .sortedBy { it.title.lowercase() }
 
+    /** What the library's albums can be browsed by: every [field] ("genre", "mood" or "style") there is among them. */
+    fun browse(field: String): List<Genre> = plex.get("/library/sections/${plex.section}/$field", "type" to "9")["MediaContainer"]["Directory"].items
+        .map { Genre(it["key"].text.substringAfterLast('='), it["title"].text.trim()) }
+        .filter { it.title.isNotEmpty() && it.key.isNotEmpty() }
+        .sortedBy { it.title.lowercase() }
+
+    /** The albums with that genre, mood or style: every one an album has counts, not only its first. */
+    fun browseAlbums(field: String, key: String): Set<String> =
+        plex.paged("/library/sections/${plex.section}/all", "type" to "9", field to key).mapTo(HashSet()) { it["ratingKey"].text }
+
     /** Shows an album's new cover without reading the whole library again. */
     fun coverChanged(album: String, thumb: String): List<Album>? = synchronized(this) {
         val was = saved?.takeIf { it.owner == owner } ?: return null

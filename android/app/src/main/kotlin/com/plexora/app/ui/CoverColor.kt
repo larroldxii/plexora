@@ -21,6 +21,8 @@ import coil3.request.allowHardware
 import coil3.size.Size
 import coil3.toBitmap
 import com.plexora.app.Cover
+import com.plexora.core.Shades
+import kotlin.math.abs
 
 private val plain = Color(0xFF2A2A2E)
 private val known = LruCache<String, Color>(300)
@@ -51,6 +53,30 @@ fun deep(c: Color): Color {
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
+private val palettes = LruCache<String, List<Color>>(50)
+
+/** The colours an album's page can be given from its cover. */
+@Composable
+fun coverPalette(context: Context, thumb: String): List<Color> {
+    var out by remember(thumb) { mutableStateOf(palettes[thumb].orEmpty()) }
+    LaunchedEffect(thumb) {
+        if (out.isEmpty() && thumb.isNotEmpty()) {
+            val request = ImageRequest.Builder(context).data(Cover(thumb, 200)).size(Size(48, 48)).allowHardware(false).build()
+            val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return@LaunchedEffect
+            out = colorsOf(result.image.toBitmap(), 5).also { palettes.put(thumb, it) }
+        }
+    }
+    return out
+}
+
+/** The colour an album was given ("#rrggbb" or "black"), made darker where white words wouldn't read on it. */
+fun albumColor(own: String): Color {
+    if (own == "black") return Color.Black
+    var c = Shades.rgb(own)
+    while (Shades.contrast(0xFFFFFF, c) < 4.5) c = Shades.mix(c, 0, 0.08f)
+    return solid(c)
+}
+
 private val tones = LruCache<String, Tones>(100)
 
 /** The two colours the visualizers take from a cover. */
@@ -68,7 +94,10 @@ fun coverTones(context: Context, thumb: String): Tones {
 }
 
 /** The hue with the most colour in it across the picture, or its grey. */
-internal fun colorOf(b: Bitmap): Color {
+internal fun colorOf(b: Bitmap): Color = colorsOf(b, 1).firstOrNull() ?: plain
+
+/** Up to [most] colours of the picture, the strongest first, dark enough for white words on them. */
+internal fun colorsOf(b: Bitmap, most: Int): List<Color> {
     val pixels = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
     val weight = FloatArray(24)
     val sum = Array(24) { FloatArray(3) }
@@ -82,11 +111,14 @@ internal fun colorOf(b: Bitmap): Color {
         sum[i][1] += w * android.graphics.Color.green(p)
         sum[i][2] += w * android.graphics.Color.blue(p)
     }
-    val best = weight.indices.maxBy { weight[it] }
-    if (weight[best] < pixels.size * 0.01f) return plain
-    val (r, g, bl) = sum[best].map { (it / weight[best]).toInt() }
-    android.graphics.Color.RGBToHSV(r, g, bl, hsv)
-    hsv[1] = hsv[1].coerceAtMost(0.75f)
-    hsv[2] = hsv[2].coerceIn(0.25f, 0.42f)
-    return Color(android.graphics.Color.HSVToColor(hsv))
+    val found = ArrayList<Int>()
+    for (i in weight.indices.sortedByDescending { weight[it] }) {
+        if (found.size == most || weight[i] < pixels.size * 0.01f) break
+        // (not one that's nearly the same as one before it)
+        if (found.none { abs(it - i).let { d -> minOf(d, 24 - d) } < 2 }) found += i
+    }
+    return found.map { i ->
+        val (r, g, bl) = sum[i].map { (it / weight[i]).toInt() }
+        deep(Color(r, g, bl))
+    }
 }

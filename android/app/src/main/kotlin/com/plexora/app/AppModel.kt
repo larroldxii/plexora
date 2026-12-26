@@ -13,6 +13,8 @@ import androidx.lifecycle.viewModelScope
 import com.plexora.app.ui.Visual
 import com.plexora.core.Account
 import com.plexora.core.Album
+import com.plexora.core.Browsed
+import com.plexora.core.Favourites
 import com.plexora.core.Backup
 import com.plexora.core.Pinned
 import com.plexora.core.Searched
@@ -65,6 +67,11 @@ sealed interface Page {
     data object Stats : Page
     data object Recap : Page
     data object NewSmartPlaylist : Page
+    /** The library's genres, moods, styles or years. */
+    data class Browse(val field: String) : Page
+    data class BrowseAlbums(val what: Browsed) : Page
+    /** The songs played most ("most") or rated highest ("rated"). */
+    data class TopSongs(val by: String) : Page
     /** Changing the look: the list of what can be, or one part of it. */
     data class Customize(val part: String = "") : Page
     data class MixPage(val mix: Mix) : Page
@@ -91,7 +98,7 @@ fun mainPage(id: String): Page? = when (id) {
     else -> null
 }
 
-enum class LibraryTab(val title: String) { ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs") }
+enum class LibraryTab(val title: String) { ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs"), BROWSE("Browse") }
 
 /** How a playlist's songs are listed. */
 enum class PlaylistSort(val title: String, val order: Comparator<Track>?) {
@@ -258,6 +265,35 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    var favourites by mutableStateOf(parts.kept.favourites)
+        private set
+
+    private fun keepFavourites(f: Favourites) {
+        favourites = f
+        act { withContext(keeper) { parts.kept.keep(favourites = f) } }
+    }
+
+    /** Makes it a favourite, or takes that away. Its section on Home comes on when it was off. */
+    fun favour(p: Pinned) {
+        val before = favourites
+        keepFavourites(before.toggle(p))
+        if (p in before) return say("${p.name} isn't a favourite any more") { keepFavourites(before) }
+        val section = when (p.t) { "playlist" -> "favorites"; "artist" -> "favArtists"; else -> null }
+        if (section != null && look.home.none { it.id == section && it.on }) {
+            customize { l -> l.copy(home = l.home.map { if (it.id == section) it.copy(on = true) else it }) }
+        }
+        say("${p.name} is a favourite")
+    }
+
+    /** The player's colour for the albums that were given one of their own. */
+    var albumColors by mutableStateOf(parts.kept.colors)
+        private set
+
+    fun keepAlbumColors(map: Map<String, String>) {
+        albumColors = map
+        act { withContext(keeper) { parts.kept.keep(colors = map) } }
+    }
+
     fun keepSearches(list: List<Searched>) {
         searches = list
         act { withContext(keeper) { parts.kept.keep(searches = list) } }
@@ -278,7 +314,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     suspend fun backUp(): Pair<String, List<String>> {
         val left = ArrayList<String>()
         val b = Backup(
-            look, savedLooks, visual?.id.orEmpty(), lastVisual.id, visualColor.orEmpty(), player.sound, player.state.value.dj, pins,
+            look, savedLooks, visual?.id.orEmpty(), lastVisual.id, visualColor.orEmpty(), player.sound, player.state.value.dj, pins, favourites, albumColors,
             parts.wishlist.state.value.list.map { it.music }, parts.settings.lyricsOnline,
             io { banner.pictures(left) }, BuildConfig.VERSION_NAME, "Android",
         )
@@ -298,6 +334,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         b.look?.let { look = it }
         keepLook()
         b.pins?.let(::keepPins)
+        b.favourites?.let(::keepFavourites)
+        b.colors?.let(::keepAlbumColors)
         b.sound?.let { player.sound = it }
         b.dj?.let { player.setDj(it.mode, it.every) }
         b.lyricsOnline?.let { on -> io { parts.settings.setLyricsOnline(on) } }

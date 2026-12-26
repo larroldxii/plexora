@@ -18,7 +18,7 @@ class BackupTest {
         val sound = SoundSettings(Transition.CROSSFADE, 5, Levelling.ALBUM, 320, 128, EqSettings(true, List(10) { it / 2f }, -3f, false, listOf(EqPreset("Car", List(10) { 1f }))))
         val pins = listOf(Pinned("album", "plex:103", "Harbour Lights", "Juno Field"), Pinned("artist", "Vela Park", "Vela Park"))
         val text = Backup(
-            look, listOf(SavedLook("Beach", Look(base = "dim"))), "aurora", "aurora", "#ff0000", sound, DjSettings(DjMode.ERA, 2), pins,
+            look, listOf(SavedLook("Beach", Look(base = "dim"))), "aurora", "aurora", "#ff0000", sound, DjSettings(DjMode.ERA, 2), pins, Favourites(listOf("900"), listOf("Vela Park")), mapOf("k:103" to "black"),
             listOf(Music(true, "Undertow", "Vela Park", songs = 9, cover = "https://x.example/a.jpg?t=secret-token")), false,
             listOf(OwnPicture("banner", "image/png", byteArrayOf(1, 2, 3))), "0.8.0", "Android", Instant.parse("2026-12-26T12:00:00Z"),
         ).write(listOf("secret-token"))
@@ -31,6 +31,8 @@ class BackupTest {
         assertEquals("the sound", sound, b.sound)
         assertEquals("the DJ", DjSettings(DjMode.ERA, 2), b.dj)
         assertEquals("pins", pins, b.pins)
+        assertEquals("favourites", Favourites(listOf("900"), listOf("Vela Park")), b.favourites)
+        assertEquals("albums' colours", mapOf("k:103" to "black"), b.colors)
         assertEquals("wishes", listOf(Music(true, "Undertow", "Vela Park", songs = 9, cover = "https://x.example/a.jpg?t=")), b.wishes)
         assertEquals("lyrics", false, b.lyricsOnline)
         assertArrayEquals(byteArrayOf(1, 2, 3), b.pictures.single().bytes)
@@ -43,7 +45,7 @@ class BackupTest {
         val b = Backup.read(
             """{"app":"Plexora","backup":1,"version":"0.4.60","made":"2026-12-20T10:00:00.000Z","from":"Windows",
             "page":{"mh-custom":"{\"accent\":\"#EC4899\",\"side\":\"left\",\"home\":[{\"id\":\"flow\",\"on\":true},{\"id\":\"pinned\",\"on\":false},{\"id\":\"mixes\",\"on\":true}]}",
-            "mh-viz":"off","mh-viz-color":"cover","mh-favs":"[]",
+            "mh-viz":"off","mh-viz-color":"cover","mh-favs":"{\"pl\":[\"5\"],\"ar\":[],\"al\":[\"plex:7\",3]}","mh-np-colors":"{\"k:1\":\"#ABCDEF\",\"k:2\":\"red\"}",
             "mh-playback":"{\"transition\":\"gapless\",\"secs\":\"6\",\"ratings\":\"like\",\"level\":\"song\",\"qWifi\":0,\"qMobile\":256}",
             "mh-dj":"{\"mode\":\"off\",\"every\":1}",
             "mh-pins":"[{\"t\":\"browse\",\"id\":\"browse:genre:5\",\"name\":\"Jazz\",\"sub\":\"\",\"icon\":\"tag\"},{\"t\":\"playlist\",\"id\":\"900\",\"name\":\"Kitchen\"}]"},
@@ -59,6 +61,8 @@ class BackupTest {
         assertEquals(listOf("browse", "playlist"), b.pins!!.map { it.t })
         assertEquals(listOf(Music(false, "A", "B", seconds = 200.0)), b.wishes)
         assertEquals("avatar", b.pictures.single().key)
+        assertEquals(Favourites(pl = listOf("5"), al = listOf("plex:7", "3")), b.favourites)
+        assertEquals(mapOf("k:1" to "#abcdef"), b.colors)
         assertNull("what isn't in it stays as it is", b.looks)
     }
 

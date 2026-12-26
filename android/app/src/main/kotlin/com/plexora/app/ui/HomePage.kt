@@ -38,6 +38,7 @@ import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.core.Album
 import com.plexora.core.DownloadKind
+import com.plexora.core.Favourites
 import com.plexora.core.HomePart
 import com.plexora.core.Pinned
 import com.plexora.core.Playlist
@@ -53,6 +54,9 @@ fun homeSection(id: String): HomeSection = when (id) {
     "live" -> HomeSection("Friends listening now", "When there are any", Icons.People, fixed = true)
     "mixes" -> HomeSection("Mixes for you", "New every day", Icons.Sparkle)
     "pinned" -> HomeSection("Pinned", "What you pin with its \u22ee menu", Icons.Pin)
+    "flow" -> HomeSection("Cover Flow", "Covers to flick through: favourites, or all of them", Icons.Album)
+    "favorites" -> HomeSection("Favourite playlists", "What you make a favourite with its \u22ee menu", Icons.Heart, "grid", "list", 4)
+    "favArtists" -> HomeSection("Favourite artists", "What you make a favourite with its \u22ee menu", Icons.Heart)
     "recent" -> HomeSection("Recently added", "Albums", Icons.Album)
     "played" -> HomeSection("Played lately", "Songs", Icons.History)
     "playlists" -> HomeSection("Playlists", "The ones changed last", Icons.Playlist, "grid", "list", 6)
@@ -64,7 +68,7 @@ fun homeSection(id: String): HomeSection = when (id) {
 }
 
 /** One thing in a section. */
-private class Card(val key: String, val title: String, val about: String, val thumb: String, val icon: ImageVector = Icons.Tracks, val menu: (@Composable (() -> Unit) -> Unit)? = null, val open: () -> Unit)
+internal class Card(val key: String, val title: String, val about: String, val thumb: String, val icon: ImageVector = Icons.Tracks, val menu: (@Composable (() -> Unit) -> Unit)? = null, val open: () -> Unit)
 
 private fun albumCards(model: AppModel, list: List<Album>) = list.map { a ->
     Card(a.key, a.title, listOf(a.artist, if (a.year > 0) "${a.year}" else "").filter { it.isNotEmpty() }.joinToString(" • "), a.thumb, Icons.Album, { AlbumMenu(model, a, it) }) { model.open(Page.AlbumPage(a)) }
@@ -75,19 +79,39 @@ private fun songCards(model: AppModel, list: List<Track>) = list.mapIndexed { i,
 }
 
 private fun playlistCards(model: AppModel, list: List<Playlist>) = list.map { p ->
-    Card(p.key, p.title, listOf(count(p.songs, "song"), length(p.seconds)).joinToString(" • "), p.thumb, Icons.Playlist) { model.open(Page.PlaylistPage(p)) }
+    Card(p.key, p.title, listOf(count(p.songs, "song"), length(p.seconds)).joinToString(" • "), p.thumb, Icons.Playlist, { close -> Pinned.playlist(p).let { x -> Menu(p.title, "", listOf(favourItem(model, x), pinItem(model, x)), close, p.thumb) } }) { model.open(Page.PlaylistPage(p)) }
 }
 
 /** What's pinned, while it's in the library. */
 private fun pinCard(model: AppModel, p: Pinned, all: List<Album>, lists: List<Playlist>): Card? = when (p.t) {
     "album" -> all.find { it.key == p.key }?.let { albumCards(model, listOf(it)).single() }
-    "playlist" -> lists.find { it.key == p.id }?.let { l ->
-        playlistCards(model, listOf(l)).single().run { Card(key, title, about, thumb, icon, { close -> Menu(l.title, "", listOf(pinItem(model, p)), close) }, open) }
+    "playlist" -> lists.find { it.key == p.id }?.let { playlistCards(model, listOf(it)).single() }
+    "artist" -> all.find { it.artist == p.id && it.artistKey.isNotEmpty() }?.let { artistCard(model, it) }
+    else -> p.browsed?.let { b ->
+        Card(p.id, p.name, p.sub, "", Icons.Tag, { close -> Menu(p.name, "", listOf(pinItem(model, p)), close) }) { model.open(Page.BrowseAlbums(b)) }
     }
-    "artist" -> all.find { it.artist == p.id && it.artistKey.isNotEmpty() }?.let { a ->
-        Card(a.artistKey, a.artist, "Artist", a.thumb, Icons.Artist, { close -> Menu(a.artist, "", listOf(pinItem(model, p)), close) }) { model.open(Page.ArtistPage(a.artistKey, a.artist)) }
+}
+
+private fun artistCard(model: AppModel, a: Album) = Card(
+    a.artistKey, a.artist, "Artist", a.thumb, Icons.Artist,
+    { close -> Pinned.artist(a.artist).let { x -> Menu(a.artist, "", listOf(favourItem(model, x), pinItem(model, x)), close, a.thumb) } },
+) { model.open(Page.ArtistPage(a.artistKey, a.artist)) }
+
+/** The menu's choice to make it a favourite, or not one any more. */
+fun favourItem(model: AppModel, p: Pinned) = (p in model.favourites).let { on ->
+    MenuItem(Icons.Heart, if (on) "Remove from favourites" else "Add to favourites") { model.favour(p) }
+}
+
+/** What Cover Flow shows. With no favourites yet, all of them. */
+private fun flowCards(model: AppModel, part: HomePart, favs: Favourites, all: List<Album>, lists: List<Playlist>): List<Card> {
+    val fav = part.pick != "all"
+    return when (part.src) {
+        "al" -> favs.al.mapNotNull { k -> all.find { "plex:${it.key}" == k } }.takeIf { fav && it.isNotEmpty() }.let { albumCards(model, it ?: all) }
+        "ar" -> all.filter { it.artistKey.isNotEmpty() }.distinctBy { it.artistKey }.let { a ->
+            (favs.ar.mapNotNull { n -> a.find { it.artist == n } }.takeIf { fav && it.isNotEmpty() } ?: a).map { artistCard(model, it) }
+        }
+        else -> playlistCards(model, favs.pl.mapNotNull { k -> lists.find { it.key == k } }.takeIf { fav && it.isNotEmpty() } ?: lists)
     }
-    else -> null // (the Tauri app can pin genres and moods too: kept, for a backup)
 }
 
 /** The menu's choice to pin it to Home, or take it off. */
@@ -129,6 +153,18 @@ private fun Section(model: AppModel, part: HomePart, all: List<Album>, lists: Li
             SectionTitle(title)
             for (l in model.listening) ListeningRow(model, l)
         }
+        "flow" -> {
+            val favs = model.favourites
+            CoverFlow(remember(part.src, part.pick, favs, all, lists) { flowCards(model, part, favs, all, lists).distinctBy { it.key }.take(200) }, title, part.wide ?: 1f)
+        }
+        "favorites" -> {
+            val favs = model.favourites.pl
+            Cards(part, title, remember(favs, lists) { playlistCards(model, favs.mapNotNull { k -> lists.find { it.key == k } }) }, "All playlists") { model.openMain(Page.Playlists) }
+        }
+        "favArtists" -> {
+            val favs = model.favourites.ar
+            Cards(part, title, remember(favs, all) { favs.mapNotNull { n -> all.find { it.artist == n && it.artistKey.isNotEmpty() } }.map { artistCard(model, it) } })
+        }
         "mixes" -> {
             val mixes by model.mixes.collectAsState()
             val list = (mixes as? Load.Ready)?.value.orEmpty()
@@ -168,7 +204,7 @@ private fun Section(model: AppModel, part: HomePart, all: List<Album>, lists: Li
             Cards(part, title, remember(list, part.id) {
                 val by: (Track) -> Int = if (part.id == "most") Track::plays else Track::rating
                 songCards(model, list.filter { by(it) > 0 }.sortedByDescending(by).take(24))
-            })
+            }, "See all") { model.open(Page.TopSongs(part.id)) }
         }
         "playlists" -> {
             val playlists by model.playlists.collectAsState()
