@@ -56,4 +56,4 @@ jobs:
 
       - name: Kotlin app's tests
         working-directory: android
-        run: ./gradlew :core:test :app:testDebugUnitTest --console=plain
+        run: ./gradlew :core:test :app:testDebugUnitTest -ProbolectricRepo=https://maven-central.storage-download.googleapis.com/maven2 --console=plain
