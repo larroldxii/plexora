@@ -66,6 +66,7 @@ class SamplePlex : AutoCloseable {
         return when {
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
+            u.encodedPath.endsWith(".wav") -> MockResponse().setBody(wav(20))
             "/library/parts/" in u.encodedPath -> MockResponse().setBody(Buffer().write(ByteArray(24_000_000 / 100)))
             u.encodedPath == "/lyrics" -> MockResponse().setBody(
                 listOf("Static on the morning line", "I can hear the kettle sing", "All the boats are made of paper", "", "Fold the map and throw it in", "Half a mile and we'll be home", "Leave the light on, leave the light on")
@@ -96,6 +97,15 @@ class SamplePlex : AutoCloseable {
             }
             else -> none
         }
+    }
+
+    /** Seconds of a low hum, 8 kHz mono. */
+    private fun wav(seconds: Int): Buffer {
+        val size = seconds * 16_000
+        val b = Buffer().writeUtf8("RIFF").writeIntLe(36 + size).writeUtf8("WAVEfmt ").writeIntLe(16).writeShortLe(1).writeShortLe(1)
+            .writeIntLe(8000).writeIntLe(16_000).writeShortLe(2).writeShortLe(16).writeUtf8("data").writeIntLe(size)
+        for (i in 0 until size / 2) b.writeShortLe((8000 * kotlin.math.sin(i * 0.2)).toInt())
+        return b
     }
 
     private fun cover(path: String, size: Int): MockResponse {

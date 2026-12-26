@@ -52,7 +52,13 @@ data class DownloadsState(
  * it's the original ("123.original.flac") or was made smaller ("123.small.mp3"); downloads.json
  * lists the downloads with their songs, so they can be shown and played with no server.
  */
-class Downloads(private val plex: PlexClient, private val root: File, private val read: (Download) -> List<Track>) {
+class Downloads(
+    private val plex: PlexClient,
+    private val root: File,
+    /** Told of each song that was saved. */
+    private val onSaved: (Track) -> Unit = {},
+    private val read: (Download) -> List<Track>,
+) {
     @Serializable
     private data class Saved(val items: List<Download> = emptyList())
 
@@ -289,6 +295,7 @@ class Downloads(private val plex: PlexClient, private val root: File, private va
             if (part.length() == 0L) throw PlexException("Plex sent an empty file")
             check(server, d)
             if (!part.renameTo(out)) throw PlexException("The file couldn't be saved")
+            onSaved(t)
         } finally {
             part.delete()
         }

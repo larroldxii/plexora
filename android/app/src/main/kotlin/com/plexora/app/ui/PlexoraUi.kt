@@ -127,6 +127,7 @@ private fun TopBar(model: AppModel) = Row(Modifier.padding(horizontal = 4.dp), v
         Page.Downloads -> "Downloads"
         Page.Search -> "Search"
         Page.Settings -> "Settings"
+        Page.Sound -> "Sound"
         is Page.AlbumPage, is Page.ArtistPage, is Page.PlaylistPage -> ""
     }
     OneLine(title, Modifier.weight(1f).padding(12.dp), bold = true)
@@ -146,6 +147,7 @@ private fun Pages(model: AppModel) {
             Page.Downloads -> DownloadsPage(model)
             Page.Search -> SearchPage(model)
             Page.Settings -> SettingsPage(model)
+            Page.Sound -> SoundPage(model)
             is Page.AlbumPage -> AlbumPageView(model, page.album)
             is Page.ArtistPage -> ArtistPageView(model, page)
             is Page.PlaylistPage -> PlaylistPageView(model, page.playlist)

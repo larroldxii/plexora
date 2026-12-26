@@ -1,7 +1,11 @@
 package com.plexora.app
 
 import androidx.test.core.app.ApplicationProvider
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import com.plexora.app.player.EqualizerProcessor
 import com.plexora.app.player.MusicPlayer
+import com.plexora.core.EqSettings
 import com.plexora.core.Track
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -10,6 +14,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
@@ -67,5 +73,25 @@ class MusicPlayerTest {
         assertEquals("plexora:1000", item.localConfiguration!!.uri.toString())
         assertEquals("/library/thumb/1", item.mediaMetadata.artworkUri!!.schemeSpecificPart)
         assertEquals("plexora-cover", item.mediaMetadata.artworkUri!!.scheme)
+    }
+
+    @Test
+    fun theEqualizerCanBeTurnedOnWhileItPlays() {
+        val p = EqualizerProcessor()
+        p.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+        p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        fun run(): List<Int> {
+            val b = ByteBuffer.allocateDirect(400).order(ByteOrder.nativeOrder())
+            repeat(200) { b.putShort(1000) }
+            b.flip()
+            p.queueInput(b)
+            val out = p.output
+            return List(out.remaining() / 2) { out.short.toInt() }
+        }
+        assertEquals(List(200) { 1000 }, run())
+        p.settings = EqSettings(on = true, preamp = 6f)
+        assertEquals(1995, run().last())
+        p.settings = EqSettings(on = false, preamp = 6f)
+        assertEquals(List(200) { 1000 }, run())
     }
 }

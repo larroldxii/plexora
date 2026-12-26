@@ -1,6 +1,9 @@
 package com.plexora.app.player
 
 import android.app.Application
+import android.content.Context
+import android.media.AudioManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
@@ -22,15 +25,21 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.plexora.core.Downloads
+import com.plexora.core.Fade
+import com.plexora.core.Loudness
+import com.plexora.core.LoudnessFinder
 import com.plexora.core.PlayReporter
 import com.plexora.core.Playing
 import com.plexora.core.PlexClient
 import com.plexora.core.Queue
 import com.plexora.core.Repeat
 import com.plexora.core.SavedQueue
+import com.plexora.core.SoundSettings
+import com.plexora.core.SoundStore
 import com.plexora.core.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +47,7 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 data class PlayerState(
@@ -47,6 +57,8 @@ data class PlayerState(
     val loading: Boolean = false,
     /** When the sleep timer stops the music (SystemClock.elapsedRealtime), or null. */
     val sleepAt: Long? = null,
+    /** It stops at the end of this song. */
+    val sleepAtEnd: Boolean = false,
 ) {
     val track: Track? get() = queue.current?.track
 }
@@ -56,7 +68,15 @@ data class PlayerState(
  * songs follow each other without gaps, and says when it has moved on. Used on the main thread.
  */
 @OptIn(UnstableApi::class)
-class MusicPlayer(private val app: Application, private val plex: PlexClient, file: File, private val downloads: Downloads) {
+class MusicPlayer(
+    private val app: Application,
+    private val plex: PlexClient,
+    file: File,
+    private val downloads: Downloads,
+    private val soundStore: SoundStore,
+    private val loudness: LoudnessFinder,
+    private val sink: (Context, EqualizerProcessor) -> AudioSink,
+) {
     private val main = Handler(Looper.getMainLooper())
     private val disk = Handler(HandlerThread("plexora-queue").apply { start() }.looper)
     private val reports = Handler(HandlerThread("plexora-reports").apply { start() }.looper)
@@ -74,18 +94,28 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
     /** Songs whose original can't be played here: Plex converts them. */
     private val converted = ConcurrentHashMap.newKeySet<String>()
 
-    /** Songs that are being played from this device's own files. */
-    private val fromHere = ConcurrentHashMap.newKeySet<String>()
+    /** What each song was opened as: [FROM_HERE], [ORIGINAL], or the kbit/s Plex converts it to. */
+    private val opened = ConcurrentHashMap<String, Int>()
 
-    val exo: ExoPlayer = ExoPlayer.Builder(app)
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+    private val network = app.getSystemService(ConnectivityManager::class.java)
+    private val session = app.getSystemService(AudioManager::class.java).generateAudioSessionId()
+    private val equalizers = List(2) { EqualizerProcessor().apply { settings = soundStore.settings.eq } }
+
+    val exo: ExoPlayer = build(equalizers[0])
+        .setAudioAttributes(MUSIC, true)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
         .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, 1_000, 3_000).build())
-        .setMediaSourceFactory(
-            DefaultMediaSourceFactory(source(), DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)),
-        )
         .build()
+        .apply { audioSessionId = session }
+
+    private val levels = Levels(exo, session)
+
+    /** Plays the end of a song while [exo] is on the next one already. */
+    private val fader = Fader(main, exo, levels) { build(equalizers[1]).setAudioAttributes(MUSIC, false).build().apply { audioSessionId = session } }
+
+    private fun build(eq: EqualizerProcessor) = ExoPlayer.Builder(app, Renderers(app) { sink(it, eq) })
+        .setMediaSourceFactory(DefaultMediaSourceFactory(source(), DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)))
 
     private val queue: Queue get() = _state.value.queue
     val positionMs: Long get() = exo.currentPosition
@@ -103,6 +133,12 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 val id = item?.mediaId?.toLongOrNull() ?: return
                 if (id != queue.current?.id) show(queue.jump(id))
+                level(now = true)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) fader.drop()
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleep(null)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) = save()
@@ -132,6 +168,7 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
                 report = Runnable { reporter.tick(now, at) }.also(reports::post)
                 if (exo.isPlaying && at - savedAt > 10_000) save()
                 checkSleep(at)
+                planFade()
                 main.postDelayed(this, 1000)
             }
         })
@@ -158,6 +195,7 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
     // ---------- what the screens ask for ----------
 
     fun play(tracks: List<Track>, start: Int? = 0, shuffle: Boolean = false) {
+        fader.drop()
         val q = queue.play(tracks, start, shuffle)
         show(q)
         load(q, 0)
@@ -174,14 +212,17 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
         exo.play()
     }
 
-    fun seek(ms: Long) = exo.seekTo(ms)
+    fun seek(ms: Long) {
+        fader.drop()
+        exo.seekTo(ms)
+    }
 
     fun next() {
         queue.next()?.let { goTo(it) }
     }
 
     /** Back to the song's start, or in its first seconds, to the song before. */
-    fun previous() = if (positionMs > 3000) exo.seekTo(0) else goTo(queue.previous())
+    fun previous() = if (positionMs > 3000) seek(0) else goTo(queue.previous())
 
     fun jump(id: Long) {
         goTo(queue.jump(id))
@@ -189,6 +230,11 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
     }
 
     private fun goTo(q: Queue) {
+        fader.drop()
+        moveTo(q)
+    }
+
+    private fun moveTo(q: Queue) {
         show(q)
         exo.seekTo(q.index, 0)
         if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
@@ -210,8 +256,15 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
 
     /** Stops the music in [minutes]; null turns the timer off. */
     fun sleep(minutes: Int?) {
-        exo.volume = 1f
-        _state.value = _state.value.copy(sleepAt = minutes?.let { SystemClock.elapsedRealtime() + it * 60_000L })
+        levels.sleep = 1f
+        exo.pauseAtEndOfMediaItems = false
+        _state.value = _state.value.copy(sleepAt = minutes?.let { SystemClock.elapsedRealtime() + it * 60_000L }, sleepAtEnd = false)
+    }
+
+    fun sleepAtEnd() {
+        sleep(null)
+        exo.pauseAtEndOfMediaItems = true
+        _state.value = _state.value.copy(sleepAtEnd = true)
     }
 
     /** The last seconds before the timer fade out. */
@@ -222,7 +275,65 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
             exo.pause()
             sleep(null)
         } else if (left < FADE_MS) {
-            exo.volume = left.toFloat() / FADE_MS
+            levels.sleep = left.toFloat() / FADE_MS
+        }
+    }
+
+    // ---------- how it sounds ----------
+
+    /** Whether a song is ending under the one that has started. */
+    val fading: Boolean get() = fader.busy
+
+    var sound: SoundSettings
+        get() = soundStore.settings
+        set(s) {
+            soundStore.save(s)
+            equalizers.forEach { it.settings = s.eq }
+            level(now = false)
+        }
+
+    private val listen = Executors.newSingleThreadExecutor { Thread(it, "plexora-loudness") }
+    private val analyses = ConcurrentHashMap<String, Loudness>()
+    private val askedFor = HashMap<String, Long>()
+
+    /** Plex's analysis of a song, asked for when it isn't here yet. */
+    private fun analysis(t: Track): Loudness? = analyses[t.key] ?: run {
+        val at = SystemClock.elapsedRealtime()
+        if (at - (askedFor[t.key] ?: -ASK_AGAIN_MS) >= ASK_AGAIN_MS) {
+            askedFor[t.key] = at
+            listen.execute {
+                loudness.of(t)?.let { found ->
+                    analyses[t.key] = found
+                    main.post { level(now = false) }
+                }
+            }
+        }
+        null
+    }
+
+    /** Sets the volume the song playing should have, at once or gliding there. */
+    private fun level(now: Boolean) {
+        val q = queue
+        val t = q.current?.track ?: return
+        val near = listOfNotNull(q.items.getOrNull(q.index - 1), q.items.getOrNull(q.index + 1))
+        val inAlbum = !q.shuffled && t.albumKey.isNotEmpty() && near.any { it.track.albumKey == t.albumKey }
+        levels.song(analysis(t)?.factor(sound.levelling, inAlbum) ?: 1f, now)
+    }
+
+    /** Has the end of this song overlap the next one, when it's nearly there and they should. */
+    private fun planFade() {
+        val now = queue.current ?: return
+        val q = queue.next()
+        val next = q?.current
+        if (next == null || next.id == now.id || queue.repeat == Repeat.ONE || _state.value.sleepAtEnd || !exo.isPlaying) return
+        val left = durationMs - positionMs
+        if (left > FADE_AHEAD_MS) return
+        val fade = Fade.between(now.track, next.track, analysis(now.track), analysis(next.track), sound) ?: return
+        fader.plan(item(now.id, now.track), durationMs - (fade.overlap * 1000).toLong(), fade) {
+            // (the queue may have changed since)
+            val then = queue.takeIf { it.current?.id == now.id }?.next()?.takeIf { it.current?.id == next.id }
+            if (then != null) moveTo(then)
+            then != null
         }
     }
 
@@ -232,6 +343,8 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
         _state.value = _state.value.copy(queue = q)
         for (i in q.items) songs[i.track.key] = i.track
         save()
+        level(now = false)
+        q.next()?.current?.let { analysis(it.track) }
     }
 
     private fun load(q: Queue, position: Long) {
@@ -300,9 +413,9 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
     // ---------- where a song's sound comes from ----------
 
     /** Whether the song plays, or last played, from the file on this device. */
-    internal fun usesOwnFile(key: String) = key in fromHere
+    internal fun usesOwnFile(key: String) = opened[key] == FROM_HERE
 
-    private fun isConverted(t: Track?) = t != null && (t.key in converted || t.key !in fromHere && (!t.playable || plex.overRelay))
+    private fun isConverted(t: Track?) = t != null && ((opened[t.key] ?: 0) > 0 || t.key in converted)
 
     /** Songs are given to ExoPlayer by key; their links are made as each one is opened. */
     private fun source(): DataSource.Factory {
@@ -310,16 +423,21 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
         return ResolvingDataSource.Factory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http))) { spec: DataSpec ->
             val t = songs[spec.uri.schemeSpecificPart] ?: throw IOException("That song isn't in the queue any more.")
             val file = downloads.file(t.key)?.takeIf { t.key !in converted }
-            // A song that began before it was downloaded goes on as it began: its file may be another format.
-            if (spec.position == 0L) if (file != null) fromHere += t.key else fromHere -= t.key
-            if (file != null && t.key in fromHere) {
-                spec.withUri(Uri.fromFile(file))
-            } else if (!isConverted(t)) {
-                spec.withUri(plex.streamUrl(t).toUri())
-            } else {
-                // Plex converts from a time, not a byte: at 320 kbit/s, 40,000 bytes are a second.
-                val from = spec.position / BYTES_PER_SECOND
-                spec.buildUpon().setUri(plex.transcodeUrl(t, from)).setPosition(0).setUriPositionOffset(spec.position).setKey(null).build()
+            // How a song is sent is settled as it's opened: the rest of it has to be of the same kind.
+            val kind = opened[t.key]?.takeIf { spec.position > 0 && (it != FROM_HERE || file != null) } ?: when {
+                file != null -> FROM_HERE
+                t.key in converted || !t.playable || plex.overRelay -> 320
+                else -> sound.kbpsFor(t, network.isActiveNetworkMetered)
+            }
+            opened[t.key] = kind
+            when (kind) {
+                FROM_HERE -> spec.withUri(Uri.fromFile(file))
+                ORIGINAL -> spec.withUri(plex.streamUrl(t).toUri())
+                else -> {
+                    // Plex converts from a time, not a byte: at 320 kbit/s, 40,000 bytes are a second.
+                    val from = spec.position / (kind * 125)
+                    spec.buildUpon().setUri(plex.transcodeUrl(t, from, kind)).setPosition(0).setUriPositionOffset(spec.position).setKey(null).build()
+                }
             }
         }
     }
@@ -330,7 +448,7 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
         val network = e.errorCode in 2000..2999 && e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
         when {
             // The original can't be played: once more, converted by Plex.
-            !network && !isConverted(t) -> {
+            !network && t.key !in converted -> {
                 converted += t.key
                 load(queue, positionMs)
             }
@@ -355,7 +473,11 @@ class MusicPlayer(private val app: Application, private val plex: PlexClient, fi
 
     private companion object {
         const val SONG = "plexora"
-        const val BYTES_PER_SECOND = 40_000
+        const val FROM_HERE = -1
+        const val ORIGINAL = 0
+        const val FADE_AHEAD_MS = 25_000
+        const val ASK_AGAIN_MS = 60_000L
+        val MUSIC: AudioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         const val FADE_MS = 15_000
     }
 }

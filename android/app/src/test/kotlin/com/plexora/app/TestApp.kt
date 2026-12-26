@@ -6,7 +6,7 @@ import kotlinx.coroutines.Dispatchers
 
 /** The app without the Keystore, which these tests don't have, and never asking the real plex.tv. */
 class TestApp : PlexoraApp() {
-    override val parts by lazy { Parts(this, Open, plexTv = "http://127.0.0.1:1") }
+    override val parts by lazy { Parts(this, Open, plexTv = "http://127.0.0.1:1", sink = { _, _ -> SilentSink() }) }
 
     /** Pictures are decoded on the main thread: Robolectric crashes now and then when that's done on others. */
     override fun newImageLoader(context: PlatformContext) =

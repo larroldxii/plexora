@@ -31,6 +31,7 @@ sealed interface Page {
     data object Downloads : Page
     data object Search : Page
     data object Settings : Page
+    data object Sound : Page
     data class AlbumPage(val album: Album) : Page
     data class ArtistPage(val key: String, val name: String) : Page
     data class PlaylistPage(val playlist: Playlist) : Page

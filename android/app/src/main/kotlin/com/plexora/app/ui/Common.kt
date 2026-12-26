@@ -134,6 +134,8 @@ fun ItemRow(
     modifier: Modifier = Modifier,
     lead: (@Composable () -> Unit)? = null,
     highlight: Boolean = false,
+    /** How many lines the subtitle may take. */
+    lines: Int = 1,
     onLongClick: (() -> Unit)? = null,
     trail: @Composable RowScope.() -> Unit = {},
     onClick: () -> Unit,
@@ -152,7 +154,7 @@ fun ItemRow(
     }
     Column(Modifier.weight(1f)) {
         OneLine(title, color = if (highlight) Colors.accentText else Colors.text, bold = highlight)
-        if (subtitle.isNotEmpty()) OneLine(subtitle, color = Colors.text2, small = true)
+        if (subtitle.isNotEmpty()) Text(subtitle, color = Colors.text2, style = MaterialTheme.typography.bodyMedium, maxLines = lines, overflow = TextOverflow.Ellipsis)
     }
     trail()
 }
@@ -197,7 +199,7 @@ fun SongRow(
 
 fun stars(rating: Int): String = if (rating % 2 == 0) "${rating / 2}" else "${rating / 2}½"
 
-class MenuItem(val icon: ImageVector, val text: String, val danger: Boolean = false, val onClick: () -> Unit)
+class MenuItem(val icon: ImageVector, val text: String, val danger: Boolean = false, val about: String = "", val onClick: () -> Unit)
 
 /** The song's menu: rating it, the queue, playlists, and its album and artist. */
 @Composable
@@ -254,8 +256,9 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
             items(items) { m ->
                 val color = if (m.danger) Colors.red else Colors.text
                 ItemRow(
-                    m.text, "", Modifier.padding(horizontal = 12.dp),
+                    m.text, m.about, Modifier.padding(horizontal = 12.dp),
                     lead = { Icon(m.icon, null, tint = color) },
+                    lines = 4,
                 ) {
                     onClose()
                     m.onClick()

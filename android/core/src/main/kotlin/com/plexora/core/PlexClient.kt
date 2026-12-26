@@ -390,17 +390,18 @@ class PlexClient(
     fun streamUrl(t: Track): String =
         if (t.part.isEmpty()) "" else link(t.part, listOf("X-Plex-Client-Identifier" to settings.plex.playerClientId, "X-Plex-Product" to PRODUCT))
 
-    /** The song as MP3 320, made by Plex as it's read: for formats that can't be played here, and over the relay. */
-    fun transcodeUrl(t: Track, fromSeconds: Long = 0): String = link(TRANSCODE, transcodeQuery(t, settings.plex.playerClientId, fromSeconds))
+    /** The song as MP3, made by Plex as it's read: for formats that can't be played here, and over the relay. */
+    fun transcodeUrl(t: Track, fromSeconds: Long = 0, kbps: Int = 320): String =
+        link(TRANSCODE, transcodeQuery(t, settings.plex.playerClientId, fromSeconds, kbps))
 
-    private fun transcodeQuery(t: Track, clientId: String, fromSeconds: Long = 0) = listOf(
+    private fun transcodeQuery(t: Track, clientId: String, fromSeconds: Long = 0, kbps: Int = 320) = listOf(
         "path" to "/library/metadata/${t.key}",
         "mediaIndex" to "0",
         "partIndex" to "0",
         "protocol" to "http",
         "directPlay" to "0",
         "directStream" to "0",
-        "musicBitrate" to "320",
+        "musicBitrate" to "$kbps",
         "X-Plex-Client-Identifier" to clientId,
         "X-Plex-Product" to PRODUCT,
         "X-Plex-Platform" to "Chrome",

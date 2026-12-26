@@ -76,6 +76,7 @@ object Icons {
     val Star by icon(Line("M12 3.6l2.6 5.3 5.8.85-4.2 4.1 1 5.8L12 16.9l-5.2 2.75 1-5.8-4.2-4.1 5.8-.85z"))
     val Queue by icon(Line("M4 6h12M4 11h12M4 16h7"), Line("M15 14.5v6l4.5-3z"))
     val Moon by icon(Line("M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"))
+    val Blank by icon(Line("M12 12"))
     val Close by icon(Line("M6 6l12 12M18 6 6 18"))
     val Down by icon(Line("m6 9 6 6 6-6"))
     val Lyrics by icon(

@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.plexora.app.AppModel
 import com.plexora.app.BuildConfig
+import com.plexora.app.Page
 import com.plexora.app.Setup
 import kotlinx.coroutines.delay
 import java.io.IOException
@@ -171,6 +172,8 @@ fun SettingsPage(model: AppModel) {
         ItemRow(plex.sectionTitle.ifEmpty { "Music library" }, "Tap to pick another library", lead = { Icon(Icons.Album, null) }) { model.setUpAgain(Setup.LIBRARY) }
         ItemRow("Refresh the library", "Reads it from Plex again", lead = { Icon(Icons.Repeat, null) }) { model.refreshLibrary() }
         ItemRow("Sign out of Plex", "", lead = { Icon(Icons.Close, null) }) { model.signOut() }
+        SectionTitle("Playback")
+        ItemRow("Sound", "Fades, volume levelling, streaming quality and the equalizer", lead = { Icon(Icons.Tracks, null) }) { model.open(Page.Sound) }
         SectionTitle("Lyrics")
         fun set(on: Boolean) {
             online = on

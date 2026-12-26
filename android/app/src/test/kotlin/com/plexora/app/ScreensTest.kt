@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToString
 import androidx.test.core.app.ApplicationProvider
@@ -158,6 +159,17 @@ abstract class ScreenTest(private val name: String) {
         assertTrue(plex.asked.none { "/library/parts/" in it })
     }
 
+    protected fun sound() {
+        waitFor("Late drive")
+        compose.runOnIdle { compose.activity.model().open(Page.Sound) }
+        waitFor("Equalizer")
+        compose.onNodeWithText("Rock").performScrollTo().performClick()
+        assertEquals(4f, ApplicationProvider.getApplicationContext<TestApp>().parts.player.sound.eq.bands[0])
+        picture("13-equalizer")
+        compose.onNodeWithText("Sweet fades").performScrollTo()
+        picture("14-sound")
+    }
+
     protected fun signOut() {
         waitFor("Late drive")
         compose.runOnIdle { compose.activity.model().signOut() }
@@ -195,6 +207,12 @@ class PlaylistUndoTest : ScreenTest("closed") {
 class DownloadTest : ScreenTest("open") {
     @Test
     fun aDownloadedPlaylistPlaysWithNoServer() = downloadAndGoOffline()
+}
+
+@Config(qualifiers = CLOSED)
+class SoundPageTest : ScreenTest("closed") {
+    @Test
+    fun thePresetIsUsed() = sound()
 }
 
 @Config(qualifiers = CLOSED)

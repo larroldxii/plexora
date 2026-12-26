@@ -177,11 +177,12 @@ private fun PlayerMenu(model: AppModel, t: Track, state: PlayerState) {
     var sleeping by remember { mutableStateOf(false) }
     Action(Icons.More, "More") { open = true }
     if (open) {
-        SongMenu(model, t, listOf(MenuItem(Icons.Moon, if (state.sleepAt == null) "Sleep timer" else "Sleep timer (on)") { sleeping = true })) { open = false }
+        SongMenu(model, t, listOf(MenuItem(Icons.Moon, if (state.sleepAt == null && !state.sleepAtEnd) "Sleep timer" else "Sleep timer (on)") { sleeping = true })) { open = false }
     }
     if (sleeping) {
-        val times = listOf(15, 30, 45, 60, 90).map { m -> MenuItem(Icons.Moon, "$m minutes") { model.player.sleep(m) } }
-        val off = if (state.sleepAt == null) emptyList() else listOf(MenuItem(Icons.Close, "Turn off") { model.player.sleep(null) })
+        val times = listOf(15, 30, 45, 60, 90, 120).map { m -> MenuItem(Icons.Moon, "$m minutes") { model.player.sleep(m) } } +
+            MenuItem(Icons.Moon, "At the end of this song") { model.player.sleepAtEnd() }
+        val off = if (state.sleepAt == null && !state.sleepAtEnd) emptyList() else listOf(MenuItem(Icons.Close, "Turn off") { model.player.sleep(null) })
         Menu("Stop the music in", "", off + times, { sleeping = false })
     }
 }

@@ -1,0 +1,234 @@
+package com.plexora.app.player
+
+import android.content.Context
+import android.media.audiofx.LoudnessEnhancer
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.plexora.core.EqSettings
+import com.plexora.core.Equalizer
+import com.plexora.core.Fade
+import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.log10
+
+/** Where a player's sound goes: through the equalizer, to the phone's speaker or headphones. */
+@OptIn(UnstableApi::class)
+fun phoneSink(context: Context, eq: EqualizerProcessor): AudioSink = DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(eq)).build()
+
+/** ExoPlayer's own renderers, with the sound going to [sink]. */
+@OptIn(UnstableApi::class)
+class Renderers(context: Context, private val sink: (Context) -> AudioSink) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean) = sink(context)
+}
+
+/** Runs [Equalizer] on the sound. It's always in the way, so that it can be turned on at any time. */
+@OptIn(UnstableApi::class)
+class EqualizerProcessor : BaseAudioProcessor() {
+    @Volatile
+    var settings = EqSettings()
+    private var used: EqSettings? = null
+    private var eq: Equalizer? = null
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        return inputAudioFormat
+    }
+
+    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        eq = Equalizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
+        used = null
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val size = inputBuffer.remaining()
+        if (size == 0) return
+        val out = replaceOutputBuffer(size)
+        val eq = eq
+        val now = settings
+        if (now !== used) {
+            eq?.set(now)
+            used = now
+        }
+        if (eq == null || !eq.active) {
+            out.put(inputBuffer)
+        } else {
+            val channels = inputAudioFormat.channelCount
+            while (inputBuffer.remaining() >= 2 * channels) {
+                for (c in 0 until channels) {
+                    val y = eq.run(c, inputBuffer.short / 32768.0)
+                    out.putShort((y * 32768).coerceIn(-32768.0, 32767.0).toInt().toShort())
+                }
+            }
+        }
+        out.flip()
+    }
+}
+
+/**
+ * How loud the main player is: its song's level, a fade, and the sleep timer's. A level over 1 is
+ * made by Android's loudness effect, as a player's volume only turns down.
+ */
+class Levels(private val exo: ExoPlayer, session: Int) {
+    private val main = Handler(Looper.getMainLooper())
+    private val booster = try {
+        LoudnessEnhancer(session)
+    } catch (e: RuntimeException) {
+        null // a device without it: quiet songs stay quiet
+    }
+    private var target = 1f
+
+    /** The song's level as it is now, on its way to what it should be. */
+    var song = 1f
+        private set
+
+    /** Both players' sound goes through the effect. */
+    var boost = 1f
+        private set
+
+    var fade = 1f
+        set(v) {
+            field = v
+            apply()
+        }
+    var sleep = 1f
+        set(v) {
+            field = v
+            apply()
+        }
+
+    fun song(factor: Float, now: Boolean) {
+        target = factor
+        if (now) song = factor
+        main.removeCallbacks(glide)
+        glide.run()
+    }
+
+    /** A new level is slid to: a jump would be heard. */
+    private val glide = object : Runnable {
+        override fun run() {
+            val far = target - song
+            song = if (abs(far) < 0.03f) target else song + far * 0.2f
+            apply()
+            if (song != target) main.postDelayed(this, 30)
+        }
+    }
+
+    private fun apply() {
+        val b = if (booster == null) 1f else maxOf(song, 1f)
+        if (b != boost) {
+            boost = b
+            try {
+                booster?.setTargetGain((2000 * log10(b)).toInt())
+                booster?.enabled = b > 1f
+            } catch (e: RuntimeException) {
+                // (taken over by another app)
+            }
+        }
+        exo.volume = (minOf(song, 1f) * fade * sleep).coerceIn(0f, 1f)
+    }
+}
+
+/**
+ * Overlaps songs. A second player gets the song that's ending and plays along silently for its last
+ * moments. Then the main one goes on to the next song and the second one is heard instead, fading out.
+ * The main player stays the one that says what's playing. When anything isn't ready in time the songs
+ * follow each other without a fade.
+ */
+class Fader(private val main: Handler, private val exo: ExoPlayer, private val levels: Levels, make: () -> ExoPlayer) {
+    private class Plan(val item: MediaItem, val at: Long, val fade: Fade, val go: () -> Boolean)
+
+    private val tail by lazy(LazyThreadSafetyMode.NONE, make)
+    private var plan: Plan? = null
+    private var fading = false
+
+    /** Whether a song is ending under the one playing. */
+    val busy: Boolean get() = fading
+
+    /** Overlaps [item], the song playing, from [at] on. [go] moves the main player on, unless it shouldn't any more. */
+    fun plan(item: MediaItem, at: Long, fade: Fade, go: () -> Boolean) {
+        if (fading) return
+        val left = at - exo.currentPosition
+        plan?.let {
+            if (it.item.mediaId == item.mediaId && abs(it.at - at) < 50 && it.fade == fade) return
+            drop()
+        }
+        if (left !in LEAD_MS + 1000..PREPARE_MS) return
+        val p = Plan(item, at, fade, go)
+        plan = p
+        tail.volume = 0f
+        tail.setMediaItem(item, at - LEAD_MS)
+        tail.playWhenReady = false
+        tail.prepare()
+        later(left - LEAD_MS) { lead(p) }
+    }
+
+    /** No fade after all, or no more of the one that's on. */
+    fun drop() {
+        if (plan == null && !fading) return
+        main.removeCallbacksAndMessages(TOKEN)
+        plan = null
+        fading = false
+        tail.stop()
+        tail.clearMediaItems()
+        levels.fade = 1f
+    }
+
+    private fun later(ms: Long, f: () -> Unit) {
+        main.postAtTime(f, TOKEN, SystemClock.uptimeMillis() + maxOf(ms, 0))
+    }
+
+    private fun onTime(p: Plan, at: Long) = exo.isPlaying && exo.currentMediaItem?.mediaId == p.item.mediaId && abs(exo.currentPosition - at) < 500
+
+    /** The second player starts, silently. */
+    private fun lead(p: Plan) {
+        if (!onTime(p, p.at - LEAD_MS) || tail.playbackState != Player.STATE_READY) return drop()
+        tail.play()
+        later(500) {
+            // They didn't start at the same instant: it catches up, or waits.
+            val off = exo.currentPosition - tail.currentPosition
+            if (abs(off) > 10) tail.setPlaybackSpeed((1 + off / CATCH_UP_MS.toFloat()).coerceIn(0.5f, 2f))
+            later(CATCH_UP_MS) { tail.setPlaybackSpeed(1f) }
+        }
+        later(p.at - exo.currentPosition) { swap(p) }
+    }
+
+    private fun swap(p: Plan) {
+        if (!onTime(p, p.at) || !tail.isPlaying) return drop()
+        val was = levels.song
+        fading = true
+        // (dropped by the queue's own changes while it moves on, were it still planned)
+        plan = null
+        if (!p.go()) return drop()
+        val from = SystemClock.uptimeMillis()
+        fun step() {
+            val t = (SystemClock.uptimeMillis() - from) / 1000.0
+            if (t >= p.fade.overlap) return drop()
+            val (out, into) = p.fade.volumes(t)
+            tail.volume = (was / levels.boost * out * levels.sleep).coerceIn(0f, 1f)
+            levels.fade = into
+            later(20, ::step)
+        }
+        step()
+    }
+
+    private companion object {
+        val TOKEN = Any()
+
+        /** How long before the overlap the second player plays along. */
+        const val LEAD_MS = 1500L
+        const val CATCH_UP_MS = 600L
+        const val PREPARE_MS = 15_000L
+    }
+}
