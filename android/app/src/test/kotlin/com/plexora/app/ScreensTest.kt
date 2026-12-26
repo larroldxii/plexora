@@ -301,7 +301,9 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         ask("playback/pause")
         until { !state().playing }
         assertTrue("state=\"paused\"" in ask("timeline/poll?wait=0") && "volume=\"0\"" in ask("timeline/poll?wait=0"))
-        compose.onNodeWithText("Control this phone from others").performScrollTo().performClick()
+        // (a message is over the page's lower part, and time only passes here when it's told to)
+        compose.onNodeWithText("Look on LRCLIB").performScrollTo()
+        compose.onNodeWithText("Control this phone from others").performClick()
         until { controlled.remote.address.isEmpty() && !controlled.remote.setUp }
     }
 
