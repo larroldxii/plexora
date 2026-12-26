@@ -1,0 +1,1137 @@
+package com.plexora.app
+
+import android.app.Application
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.plexora.app.ui.Visual
+import com.plexora.core.Account
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import com.plexora.app.ui.playlistDownload
+import com.plexora.core.Album
+import com.plexora.core.AutoDownload
+import com.plexora.core.Browsed
+import com.plexora.core.Favourites
+import com.plexora.core.Backup
+import com.plexora.core.Pinned
+import com.plexora.core.Searched
+import com.plexora.core.with
+import com.plexora.core.ArtKind
+import com.plexora.core.Copied
+import com.plexora.core.Download
+import com.plexora.core.DownloadKind
+import com.plexora.core.Friend
+import com.plexora.core.Invite
+import com.plexora.core.Listening
+import com.plexora.core.Look
+import com.plexora.core.Mix
+import com.plexora.core.Music
+import com.plexora.core.NoServerException
+import com.plexora.core.Playlist
+import com.plexora.core.Release
+import com.plexora.core.SavedLook
+import com.plexora.core.Service
+import com.plexora.core.SmartRules
+import com.plexora.core.Track
+import com.plexora.core.music
+import com.plexora.core.wishId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.time.LocalDate
+
+/** A page of the app. */
+sealed interface Page {
+    data object Home : Page
+    data class Library(val tab: LibraryTab = LibraryTab.ALBUMS) : Page
+    data object Playlists : Page
+    data object Downloads : Page
+    data object Search : Page
+    data object Settings : Page
+    data object Wishlist : Page
+    data object Friends : Page
+    data object Spotify : Page
+    data object Sound : Page
+    data object Stats : Page
+    data object Recap : Page
+    data object NewSmartPlaylist : Page
+    /** The library's genres, moods, styles or years. */
+    data class Browse(val field: String) : Page
+    data class BrowseAlbums(val what: Browsed) : Page
+    /** The songs played most ("most") rated highest ("rated") or added last ("new"). */
+    data class TopSongs(val by: String) : Page
+    /** Changing the look: the list of what can be, or one part of it. */
+    data class Customize(val part: String = "") : Page
+    data class MixPage(val mix: Mix) : Page
+    /** Changing a picture. An album's [artist] helps to find it online. */
+    data class ArtworkPage(val kind: ArtKind, val key: String, val title: String, val artist: String = "") : Page
+    data class AlbumPage(val album: Album) : Page
+    data class ArtistPage(val key: String, val name: String) : Page
+    data class PlaylistPage(val playlist: Playlist) : Page
+}
+
+/** The page a button of the bottom bar opens. */
+fun mainPage(id: String): Page? = when (id) {
+    "home" -> Page.Home
+    "library" -> Page.Library()
+    "artists" -> Page.Library(LibraryTab.ARTISTS)
+    "tracks" -> Page.Library(LibraryTab.SONGS)
+    "playlists" -> Page.Playlists
+    "downloads" -> Page.Downloads
+    "search" -> Page.Search
+    "wishlist" -> Page.Wishlist
+    "friends" -> Page.Friends
+    "stats" -> Page.Stats
+    "settings" -> Page.Settings
+    else -> null
+}
+
+enum class LibraryTab(val title: String) { ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs"), BROWSE("Browse") }
+
+/** How a playlist's songs are listed. */
+enum class PlaylistSort(val title: String, val order: Comparator<Track>?) {
+    MINE("My order", null),
+    TITLE("Title", compareBy { sortName(it.title) }),
+    ARTIST("Artist", compareBy<Track> { sortName(it.artist) }.then(byAlbum)),
+    ALBUM("Album", byAlbum),
+    // (Plex numbers a playlist's entries as they're added)
+    NEWEST("Newest added", compareByDescending { it.playlistItemId.toLongOrNull() ?: 0 }),
+}
+
+private val articles = Regex("^(the|an|a) ")
+private fun sortName(s: String) = s.lowercase().replace(articles, "")
+private val byAlbum get() = compareBy<Track>({ sortName(it.album) }, { it.disc }, { it.track })
+
+sealed interface Load<out T> {
+    data object Loading : Load<Nothing>
+    data class Ready<T>(val value: T) : Load<T>
+    data class Failed(val message: String) : Load<Nothing>
+}
+
+/** [button] does [run]: undoing, or going to see it. */
+class Message(val text: String, val button: String = "", val run: () -> Unit = {})
+
+/** Songs for a friend's Plex: one, for the playlist of songs from you, or a list, as a new playlist. */
+class Gift(val title: String, val one: Boolean, val songs: () -> List<String>)
+
+/** Something to share: on the services, and when it's in the library, with a friend on Plex. */
+class Sharing(val music: Music, val gift: Gift? = null)
+
+/** A playlist on its way to Spotify. */
+data class Copying(val title: String, val done: Int, val total: Int)
+
+const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+
+/** How far setting up has come. */
+enum class Setup { SIGN_IN, SERVER, LIBRARY, DONE }
+
+class AppModel(app: Application) : AndroidViewModel(app) {
+    val parts = (app as PlexoraApp).parts
+    val player get() = parts.player
+    private val prefs = app.getSharedPreferences("plexora", Application.MODE_PRIVATE)
+
+    /**
+     * Whether it looks for new versions. The ones on GitHub are Plexora's, so this app does once it
+     * has taken over that id; the test version beside it doesn't.
+     */
+    val updating = BuildConfig.APPLICATION_ID == "com.musichub.app"
+
+    // ---------- pages ----------
+
+    val pages = mutableStateListOf<Page>().apply {
+        add(Page.Home)
+        mainPage(parts.looks.look.start)?.let { if (it != Page.Home) add(it) }
+    }
+    val page: Page get() = pages.last()
+    var playerOpen by mutableStateOf(false)
+
+    /** Opens a page on top of this one. */
+    fun open(p: Page) {
+        playerOpen = false
+        // (what's opened from a search is one of the recent ones)
+        if (page == Page.Search && finding.isNotBlank()) when (p) {
+            is Page.AlbumPage -> searched(Searched("album", p.album.key, p.album.title, "Album • ${p.album.artist}", p.album.thumb))
+            is Page.ArtistPage -> searched(Searched("artist", p.key, p.name, "Artist", albumsNow.firstOrNull { it.artistKey == p.key }?.thumb.orEmpty()))
+            is Page.PlaylistPage -> searched(Searched("playlist", p.playlist.key, p.playlist.title, "Playlist", p.playlist.thumb))
+            else -> {}
+        }
+        if (page != p) pages += p
+    }
+
+    /** Opens one of the menu's pages: Back goes from it to Home. */
+    fun openMain(p: Page) {
+        playerOpen = false
+        if (p == Page.Search) finding = ""
+        pages.clear()
+        pages += Page.Home
+        if (p != Page.Home) pages += p
+    }
+
+    fun back() {
+        if (pages.size > 1) pages.removeAt(pages.lastIndex)
+    }
+
+    // ---------- how it looks ----------
+
+    var look by mutableStateOf(parts.looks.look)
+        private set
+    var savedLooks by mutableStateOf(parts.looks.saved)
+        private set
+
+    /** The visualizer in the cover's place, if any, and the last one there was. */
+    var visual by mutableStateOf(Visual.of(parts.looks.visual))
+        private set
+    var lastVisual = Visual.of(parts.looks.lastVisual) ?: Visual.SPECTRUM
+        private set
+
+    /** The visualizers' colour, or null for the cover's. */
+    var visualColor by mutableStateOf(parts.looks.visualColor.ifEmpty { null })
+        private set
+
+    /** One at a time, so that what's picked last is what's kept. */
+    private val keeper = Dispatchers.IO.limitedParallelism(1)
+
+    private fun keepLook() {
+        val (l, s) = look to savedLooks
+        val rest = mapOf("visual" to visual?.id.orEmpty(), "lastVisual" to lastVisual.id, "visualColor" to visualColor.orEmpty())
+        act { withContext(keeper) { parts.looks.set(l, s, rest) } }
+    }
+
+    fun customize(change: (Look) -> Look) {
+        look = change(look).clean()
+        keepLook()
+    }
+
+    fun saveLooks(looks: List<SavedLook>) {
+        savedLooks = looks
+        keepLook()
+    }
+
+    fun show(v: Visual?) {
+        visual = v
+        if (v != null) lastVisual = v
+        keepLook()
+    }
+
+    fun colorVisuals(hex: String?) {
+        visualColor = hex
+        keepLook()
+    }
+
+    val banner = Banner(app)
+
+    // ---------- pins and searches ----------
+
+    private val albumsNow get() = (albums.value as? Load.Ready)?.value.orEmpty()
+
+    var pins by mutableStateOf(parts.kept.pins)
+        private set
+    var searches by mutableStateOf(parts.kept.searches)
+        private set
+
+    /** What's typed on the Search page. */
+    var finding by mutableStateOf("")
+
+    private fun keepPins(list: List<Pinned>) {
+        pins = list
+        act { withContext(keeper) { parts.kept.keep(pins = list) } }
+    }
+
+    fun isPinned(p: Pinned) = pins.any { it.t == p.t && it.id == p.id }
+
+    /** Pins it to Home, or takes it off. */
+    fun pin(p: Pinned) {
+        val before = pins
+        val rest = pins.filterNot { it.t == p.t && it.id == p.id }
+        if (rest.size < pins.size) {
+            keepPins(rest)
+            say("${p.name} is off Home") { keepPins(before) }
+        } else {
+            keepPins(listOf(p) + rest)
+            if (look.home.none { it.id == "pinned" && it.on }) customize { l -> l.copy(home = l.home.map { if (it.id == "pinned") it.copy(on = true) else it }) }
+            say("${p.name} is pinned to Home", "See") { openMain(Page.Home) }
+        }
+    }
+
+    var favourites by mutableStateOf(parts.kept.favourites)
+        private set
+
+    private fun keepFavourites(f: Favourites) {
+        favourites = f
+        act {
+            withContext(keeper) { parts.kept.keep(favourites = f) }
+            if (autoDownload.on) reloadPlaylists()
+        }
+    }
+
+    /** Makes it a favourite, or takes that away. Its section on Home comes on when it was off. */
+    fun favour(p: Pinned) {
+        val before = favourites
+        keepFavourites(before.toggle(p))
+        if (p in before) return say("${p.name} isn't a favourite any more") { keepFavourites(before) }
+        val section = when (p.t) { "playlist" -> "favorites"; "artist" -> "favArtists"; else -> null }
+        if (section != null && look.home.none { it.id == section && it.on }) {
+            customize { l -> l.copy(home = l.home.map { if (it.id == section) it.copy(on = true) else it }) }
+        }
+        say("${p.name} is a favourite")
+    }
+
+    /** Whether favourite playlists are downloaded by themselves. */
+    var autoDownload by mutableStateOf(parts.kept.auto)
+        private set
+
+    fun keepFavouritesDownloaded(a: AutoDownload) {
+        autoDownload = a
+        act {
+            withContext(keeper) { parts.kept.keep(auto = a) }
+            if (a.on) reloadPlaylists()
+        }
+    }
+
+    /** A song held and dragged, and where the finger is on the screen. Let go over [dropPlace], it plays next. */
+    var dragged by mutableStateOf<Pair<Track, Offset>?>(null)
+    var dropPlace by mutableStateOf<Rect?>(null)
+
+    fun drop() {
+        val (t, at) = dragged ?: return
+        dragged = null
+        if (dropPlace?.inflate(24f)?.contains(at) == true) queueNext(listOf(t))
+    }
+
+    /** The player's colour for the albums that were given one of their own. */
+    var albumColors by mutableStateOf(parts.kept.colors)
+        private set
+
+    fun keepAlbumColors(map: Map<String, String>) {
+        albumColors = map
+        act { withContext(keeper) { parts.kept.keep(colors = map) } }
+    }
+
+    fun keepSearches(list: List<Searched>) {
+        searches = list
+        act { withContext(keeper) { parts.kept.keep(searches = list) } }
+    }
+
+    /** Something that was found was opened, or the words were searched for. */
+    fun searched(what: Searched? = null) {
+        val words = finding.trim()
+        var list = searches
+        if (words.isNotEmpty()) list = list.with(Searched("words", words.lowercase(), words))
+        if (what != null) list = list.with(what)
+        if (list != searches) keepSearches(list)
+    }
+
+    // ---------- backing up ----------
+
+    /** What was chosen here, as a file, and the names of what's too big to go with it. */
+    suspend fun backUp(): Pair<String, List<String>> {
+        val left = ArrayList<String>()
+        val b = Backup(
+            look, savedLooks, visual?.id.orEmpty(), lastVisual.id, visualColor.orEmpty(), player.sound, player.state.value.dj, pins, favourites, albumColors, autoDownload,
+            parts.wishlist.state.value.list.map { it.music }, parts.settings.lyricsOnline,
+            io { banner.pictures(left) }, BuildConfig.VERSION_NAME, "Android",
+        )
+        return io { b.write(parts.signIns()) } to left
+    }
+
+    /** Puts back what's in [b]. The Wishlist's are added to the ones here. */
+    fun restore(b: Backup) = act {
+        for (p in b.pictures) {
+            val what = if (p.key == "banner") Banner.BANNER else Banner.FACE
+            banner.use(io { banner.keep(p.bytes.inputStream(), p.type, what) }, what)
+        }
+        b.visual?.let { visual = Visual.of(it) }
+        b.lastVisual?.let { v -> Visual.of(v)?.let { lastVisual = it } }
+        b.visualColor?.let { visualColor = it.ifEmpty { null } }
+        b.looks?.let { savedLooks = it }
+        b.look?.let { look = it }
+        keepLook()
+        b.pins?.let(::keepPins)
+        b.favourites?.let(::keepFavourites)
+        b.colors?.let(::keepAlbumColors)
+        b.auto?.let(::keepFavouritesDownloaded)
+        b.sound?.let { player.sound = it }
+        b.dj?.let { player.setDj(it.mode, it.every) }
+        b.lyricsOnline?.let { on -> io { parts.settings.setLyricsOnline(on) } }
+        if (b.wishes.isNotEmpty()) wish(b.wishes, quiet = true)
+        openMain(Page.Home)
+        say("The backup is restored")
+    }
+
+    // ---------- when something's wrong ----------
+
+    /** What to send when something's wrong: about this phone and app, and what went wrong lately. No sign-ins or addresses. */
+    suspend fun diagnostics(): String {
+        fun yes(b: Boolean) = if (b) "yes" else "no"
+        val p = parts.settings.plex
+        val d = downloads.value
+        val s = player.state.value
+        return io {
+            parts.log.diagnostics(
+                listOf(
+                    "Plexora Kotlin ${BuildConfig.VERSION_NAME} on Android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL})",
+                    "Plex: signed in ${yes(p.token.isNotEmpty())}, server picked ${yes(p.base.isNotEmpty())}, reached via ${p.serverVia.ifEmpty { "unknown" }}, connection ${if (p.connect == "remote") "remote address" else "automatic"}, music library picked ${yes(p.sectionKey.isNotEmpty())}",
+                    "Remote control set up: ${yes(p.playerToken.isNotEmpty())}",
+                    "Spotify connected: ${yes(parts.settings.spotify.connected)}",
+                    "Downloads: ${d.items.size}, ${d.saved.size} songs",
+                    "Player: ${if (s.playing) "playing" else "not playing"}, ${s.track?.codec ?: "no song"}${if (s.cast != null) ", casting" else ""}, transitions ${player.sound.transition}",
+                ),
+            )
+        }
+    }
+
+    /** Whether only the server's remote address is used. */
+    var remoteOnly by mutableStateOf(parts.settings.plex.connect == "remote")
+        private set
+
+    fun useRemoteOnly(on: Boolean) = act {
+        remoteOnly = on
+        io {
+            parts.settings.update { it.copy(connect = if (on) "remote" else "") }
+            parts.plex.preferBest()
+        }
+        val via = parts.settings.plex.serverVia
+        say(
+            when {
+                on && via != "outside" -> "The server doesn't answer at its remote address now, so Plexora stays on this one. Is Remote Access on in Plex's settings?"
+                on -> "Now on the remote address"
+                via == "home" -> "Now on your home network"
+                else -> "Plexora uses your home network when the server answers there"
+            },
+        )
+    }
+
+    /** Your name and picture on Plex. */
+    val account: StateFlow<Load<Account>> get() = load("account") { parts.plex.account() }
+
+    /** Picking what the music plays on. */
+    var casting by mutableStateOf(false)
+
+    /** Waiting for Plex's page to add this phone as a player. */
+    var addingPlayer by mutableStateOf(false)
+        private set
+    private var adder: Job? = null
+
+    /** Has other devices find this phone, so that they can play on it. [open] shows Plex's page, where that's approved. */
+    fun addPlayer(open: (String) -> Unit) {
+        adder?.cancel()
+        adder = act {
+            addingPlayer = true
+            try {
+                val pin = io { parts.plex.startPlayerPin() }
+                open(pin.url)
+                val end = SystemClock.elapsedRealtime() + 5 * 60_000
+                while (SystemClock.elapsedRealtime() < end) {
+                    delay(2000)
+                    val done = try {
+                        io { parts.plex.checkPlayerPin(pin.id) }
+                    } catch (e: IOException) {
+                        false // (offline for a moment, say)
+                    }
+                    if (done) {
+                        parts.controlled.start()
+                        say("Done. \"${parts.plex.deviceName}\" now shows up in Plexamp on your other devices.")
+                        return@act
+                    }
+                }
+                say("It wasn't approved in time. Try again.")
+            } finally {
+                addingPlayer = false
+            }
+        }
+    }
+
+    fun removePlayer() = act {
+        adder?.cancel()
+        parts.controlled.stop()
+        io { parts.plex.removePlayer() }
+        addingPlayer = false
+    }
+
+    /** Android 17 asks before an app may use the home network, where speakers and players are. */
+    fun homeNetworkAllowed() = android.os.Build.VERSION.SDK_INT < 37 ||
+        getApplication<Application>().checkSelfPermission(LOCAL_NETWORK) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    // ---------- messages ----------
+
+    private val _messages = Channel<Message>(Channel.BUFFERED)
+    val messages = _messages.receiveAsFlow()
+
+    fun say(text: String, undo: (() -> Unit)? = null) {
+        _messages.trySend(if (undo == null) Message(text) else Message(text, "Undo", undo))
+    }
+
+    private fun say(text: String, button: String, run: () -> Unit) {
+        _messages.trySend(Message(text, button, run))
+    }
+
+    /** Does something with Plex away from the main thread, saying so when it fails. */
+    fun act(work: suspend () -> Unit): Job = viewModelScope.launch {
+        try {
+            work()
+        } catch (e: IOException) {
+            note(e)
+            say(e.message ?: "That didn't work.")
+        }
+    }
+
+    /** Into the log, with what it came from. */
+    private fun note(e: IOException) {
+        val why = generateSequence<Throwable>(e) { it.cause }.take(4).joinToString(" < ") { "${it.javaClass.simpleName}: ${it.message}" }
+        val at = e.stackTrace.firstOrNull { it.className.startsWith("com.plexora") }?.let { "${it.fileName}:${it.lineNumber}" }
+        viewModelScope.launch(Dispatchers.IO) { parts.log.add(at ?: "app", why) }
+    }
+
+    suspend fun <T> io(f: () -> T): T = withContext(Dispatchers.IO) { f() }
+
+    // ---------- what's read from Plex ----------
+
+    private val loads = HashMap<String, MutableStateFlow<Load<Any?>>>()
+    private val readAt = HashMap<String, Long>()
+
+    /** Forgets what was read, so that pages read it again. */
+    internal fun forget() = loads.clear()
+
+    private fun forget(what: (String) -> Boolean) {
+        loads.keys.removeAll(what)
+    }
+
+    /** Reads it again when it was read more than [minutes] ago. */
+    fun <T> refreshAfter(minutes: Int, key: String, read: () -> T) {
+        val at = readAt[key] ?: return
+        if (SystemClock.elapsedRealtime() - at > minutes * 60_000L) reload(key, read)
+    }
+
+    /** Shows a change at once, before Plex has it. */
+    private fun show(key: String, value: Any?) {
+        loads[key]?.value = Load.Ready(value)
+    }
+
+    /** What a page shows, read once and kept while the app is open, until it's read again. [first] is shown until then. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T> load(key: String, first: T? = null, read: () -> T): StateFlow<Load<T>> {
+        loads[key]?.let { return it as StateFlow<Load<T>> }
+        val flow = MutableStateFlow<Load<Any?>>(if (first == null) Load.Loading else Load.Ready(first))
+        loads[key] = flow
+        read(key, flow, read)
+        return flow as StateFlow<Load<T>>
+    }
+
+    /** Reads it again, showing what's there meanwhile. */
+    fun <T> reload(key: String, read: () -> T): Job? = loads[key]?.let {
+        if (it.value is Load.Failed) it.value = Load.Loading
+        read(key, it, read)
+    }
+
+    private fun read(key: String, flow: MutableStateFlow<Load<Any?>>, read: () -> Any?) = viewModelScope.launch {
+        flow.value = try {
+            Load.Ready(io(read)).also { readAt[key] = SystemClock.elapsedRealtime() }
+        } catch (e: IOException) {
+            note(e)
+            // (what was there is better than an error in its place)
+            if (flow.value is Load.Ready) {
+                say(e.message.orEmpty())
+                flow.value
+            } else {
+                Load.Failed(e.message.orEmpty())
+            }
+        }
+    }
+
+    private val _albums = MutableStateFlow<Load<List<Album>>>(Load.Loading)
+    val albums: StateFlow<Load<List<Album>>> = _albums
+    var refreshing by mutableStateOf(false)
+        private set
+
+    val playlists: StateFlow<Load<List<Playlist>>> get() = load("playlists", read = ::readPlaylists)
+    fun reloadPlaylists() = reload("playlists", ::readPlaylists)
+
+    /** Downloaded playlists that have changed are downloaded again. */
+    private fun readPlaylists() = parts.playlists.all().also {
+        parts.downloads.follow(it)
+        val auto = parts.kept.auto
+        if (auto.on) for (key in parts.kept.favourites.pl) {
+            val p = it.find { p -> p.key == key && p.songs > 0 }
+            if (p != null && parts.downloads.state.items.none { d -> d.kind == DownloadKind.PLAYLIST && d.key == key }) parts.downloads.want(playlistDownload(p).copy(mp3 = auto.quality == "mp3"))
+        }
+        parts.downloader.go()
+    }
+
+    /** The albums kept from last time at once, then Plex's as they are now. */
+    fun refreshLibrary() {
+        if (refreshing) return
+        refreshing = true
+        viewModelScope.launch {
+            try {
+                if (_albums.value !is Load.Ready) {
+                    io { parts.library.savedAlbums() }?.let { _albums.value = Load.Ready(it) } ?: run { _albums.value = Load.Loading }
+                }
+                io { parts.plex.preferBest() }
+                _albums.value = Load.Ready(io { parts.library.refreshAlbums() })
+                offline = false
+                if (mixes.value is Load.Failed) reload("mixes/${LocalDate.now()}", ::readMixes)
+                checkWishes()
+            } catch (e: IOException) {
+                offline = true
+                val m = e.message.orEmpty()
+                if (_albums.value is Load.Ready) say(m) else _albums.value = Load.Failed(m)
+            } finally {
+                refreshing = false
+            }
+        }
+        reloadPlaylists()
+        reload("songs") { parts.library.songs(refresh = true) }
+    }
+
+    /** The library couldn't be read the last time. */
+    private var offline = false
+
+    // ---------- downloads ----------
+
+    val downloads get() = parts.downloader.state
+
+    /** What to download, while it's asked how. */
+    var downloading by mutableStateOf<Download?>(null)
+
+    fun download(d: Download) = act {
+        io { parts.downloads.want(d) }
+        parts.downloader.go()
+    }
+
+    fun stopDownload(d: Download) = act { io { parts.downloads.stop(d.id) } }
+
+    fun removeDownload(d: Download) = act {
+        io { parts.downloads.remove(d.id) }
+        say("Removed the download of ${d.title}")
+    }
+
+    /** What's downloaded of it, to show at once and without the server. */
+    private fun kept(kind: DownloadKind, key: String): List<Track>? = downloads.value["$kind/$key"]?.tracks?.ifEmpty { null }
+
+    fun albumTracks(key: String) = load("album/$key", kept(DownloadKind.ALBUM, key)) { parts.library.albumTracks(key) }
+
+    /** The whole library shuffled, or without the server, what's downloaded. */
+    fun shuffleAll() = playFrom(shuffle = true) {
+        try {
+            parts.library.songs()
+        } catch (e: NoServerException) {
+            downloads.value.items.flatMap { it.tracks }.distinctBy { it.key }.filter { it.key in downloads.value.saved }.ifEmpty { throw e }
+        }
+    }
+
+    // ---------- setting up ----------
+
+    var setup by mutableStateOf(whereSetupIs())
+        private set
+
+    private fun whereSetupIs(): Setup = parts.settings.plex.let {
+        when {
+            it.token.isEmpty() -> Setup.SIGN_IN
+            it.base.isEmpty() -> Setup.SERVER
+            it.sectionKey.isEmpty() -> Setup.LIBRARY
+            else -> Setup.DONE
+        }
+    }
+
+    private fun say(text: String) = say(text, null)
+
+    /** Something in the setup was chosen: on to the next step. */
+    fun setupChanged() {
+        val before = setup
+        setup = whereSetupIs()
+        parts.downloader.go()
+        if (setup == Setup.DONE && before != Setup.DONE) {
+            forget()
+            player.serverChanged()
+            _albums.value = Load.Loading
+            openMain(Page.Home)
+            refreshLibrary()
+        }
+    }
+
+    /** Back to choosing the server (and library) or, from there, to an earlier step. */
+    fun setUpAgain(step: Setup) {
+        setup = step
+    }
+
+    fun signOut() {
+        together.stop()
+        together.leave("")
+        invites = emptyList()
+        listening = emptyList()
+        parts.controlled.stop()
+        player.castHome(play = false)
+        player.play(emptyList())
+        act {
+            io { parts.settings.signOut() }
+            forget()
+            _albums.value = Load.Loading
+            setupChanged()
+        }
+    }
+
+    // ---------- playing, rating and playlists ----------
+
+    /** Plays the songs [read] gives. */
+    fun playFrom(shuffle: Boolean = false, read: () -> List<Track>) = act {
+        val list = io(read)
+        if (list.isEmpty()) say("There are no songs to play.") else player.play(list, if (shuffle) null else 0, shuffle)
+    }
+
+    fun queueNext(tracks: List<Track>) {
+        player.addNext(tracks)
+        say(if (tracks.size == 1) "Playing next" else "${tracks.size} songs play next")
+    }
+
+    fun queueLast(tracks: List<Track>) {
+        player.addLast(tracks)
+        say(if (tracks.size == 1) "Added to the queue" else "${tracks.size} songs added to the queue")
+    }
+
+    /** Ratings given here, shown at once wherever the song is. */
+    val ratings = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    fun rate(t: Track, rating: Int) {
+        val before = ratings.value[t.key] ?: t.rating
+        fun show(r: Int) {
+            ratings.value += t.key to r
+            player.rated(t.key, r)
+        }
+        show(rating)
+        viewModelScope.launch {
+            try {
+                io { parts.plex.rate(t.key, rating) }
+            } catch (e: IOException) {
+                show(before)
+                say(e.message.orEmpty())
+            }
+        }
+    }
+
+    /** The songs waiting for a playlist to be picked, while that's asked. */
+    var adding by mutableStateOf<List<Track>?>(null)
+
+    fun addTo(p: Playlist, tracks: List<Track>) = act {
+        val n = io { parts.playlists.add(p.key, tracks.map { it.key }) }
+        say(
+            when {
+                n == 0 && tracks.size == 1 -> "Already in ${p.title}"
+                n == 0 -> "They're all in ${p.title} already"
+                n == 1 -> "Added to ${p.title}"
+                else -> "$n songs added to ${p.title}"
+            },
+        )
+        playlistChanged(p.key)
+    }
+
+    fun createPlaylist(title: String, tracks: List<Track>) = act {
+        io { parts.playlists.create(title, tracks.map { it.key }) }
+        say("Made ${title.trim()}")
+        reloadPlaylists()
+    }
+
+    fun playlistTracks(key: String) = load("playlist/$key", kept(DownloadKind.PLAYLIST, key)) { parts.playlists.tracks(key) }
+
+    fun playlistChanged(key: String) {
+        reload("playlist/$key") { parts.playlists.tracks(key) }
+        reloadPlaylists()
+    }
+
+    /** The order each playlist is listed in, while the app is open. */
+    val sorts = mutableStateMapOf<String, PlaylistSort>()
+
+    /** Takes songs of the playlist's [list] out of it. */
+    fun removeFrom(p: Playlist, list: List<Track>, songs: List<Track>) = act {
+        val out = songs.mapTo(HashSet()) { it.playlistItemId }
+        show("playlist/${p.key}", list.filter { it.playlistItemId !in out })
+        val gone = try {
+            io { parts.playlists.remove(p.key, songs) }
+        } finally {
+            playlistChanged(p.key)
+        }
+        val what = if (gone.size == 1) gone[0].title else if (gone.size < songs.size) "only ${gone.size} of ${songs.size} songs" else "${gone.size} songs"
+        say("Removed $what") {
+            act {
+                try {
+                    io { parts.playlists.putBack(p.key, list, gone) }
+                } finally {
+                    playlistChanged(p.key)
+                }
+            }
+        }
+    }
+
+    /** Changes to a playlist's order go to Plex one after the other. */
+    private val moves = Mutex()
+
+    /** The song at [at] of the playlist's new order [list] was moved there. */
+    fun moved(p: Playlist, list: List<Track>, at: Int) {
+        show("playlist/${p.key}", list)
+        act {
+            moves.withLock {
+                try {
+                    io { parts.playlists.move(p.key, list[at].playlistItemId, list.getOrNull(at - 1)?.playlistItemId) }
+                } catch (e: IOException) {
+                    playlistChanged(p.key)
+                    throw e
+                }
+            }
+            reloadPlaylists()
+        }
+    }
+
+    fun describe(p: Playlist, text: String) = act {
+        io { parts.playlists.describe(p.key, text) }
+        changePage(p.copy(summary = text.trim()))
+        reloadPlaylists()
+    }
+
+    /** The playlist's page, if it's open, with what has changed. */
+    private fun changePage(p: Playlist) {
+        for (i in pages.indices) if ((pages[i] as? Page.PlaylistPage)?.playlist?.key == p.key) pages[i] = Page.PlaylistPage(p)
+    }
+
+    fun createSmart(title: String, rules: SmartRules) = act {
+        val key = io { parts.playlists.createSmart(title, rules) }
+        val made = io { parts.playlists.all() }.find { it.key == key }
+        reloadPlaylists()
+        back()
+        if (made != null) open(Page.PlaylistPage(made)) else say("Made $title")
+    }
+
+    // ---------- pictures ----------
+
+    /** Whether a new picture is on its way to Plex. */
+    var changingArt by mutableStateOf(false)
+        private set
+
+    /** [change] gives Plex the picture and returns its path there. */
+    fun changeArt(page: Page.ArtworkPage, change: () -> String) {
+        if (changingArt) return
+        changingArt = true
+        act {
+            try {
+                val thumb = io(change)
+                artChanged(page, thumb)
+                if (this.page == page) back()
+                say("Changed the ${if (page.kind == ArtKind.ARTIST) "photo" else "cover"} of ${page.title}")
+            } finally {
+                changingArt = false
+            }
+        }
+    }
+
+    private suspend fun artChanged(page: Page.ArtworkPage, thumb: String) {
+        forget { it == "art/${page.key}" }
+        when (page.kind) {
+            ArtKind.ALBUM -> {
+                io { parts.library.coverChanged(page.key, thumb) }?.let { _albums.value = Load.Ready(it) }
+                for (i in pages.indices) (pages[i] as? Page.AlbumPage)?.album?.let { if (it.key == page.key) pages[i] = Page.AlbumPage(it.copy(thumb = thumb)) }
+                forget { it == "album/${page.key}" || it == "songs" || it.startsWith("artist/") || it.startsWith("playlist/") }
+            }
+            ArtKind.ARTIST -> forget { it == "artist/${page.key}" }
+            ArtKind.PLAYLIST -> {
+                pages.firstNotNullOfOrNull { (it as? Page.PlaylistPage)?.playlist?.takeIf { p -> p.key == page.key } }?.let { changePage(it.copy(thumb = thumb)) }
+                reloadPlaylists()
+            }
+        }
+    }
+
+    // ---------- mixes and what was played ----------
+
+    val mixes: StateFlow<Load<List<Mix>>> get() = load("mixes/${LocalDate.now()}", read = ::readMixes)
+    private fun readMixes() = parts.mixes.of(LocalDate.now().toEpochDay())
+
+    fun newMixes() = reload("mixes/${LocalDate.now()}") { parts.mixes.of(LocalDate.now().toEpochDay(), anew = true) }
+
+    fun clearHeard() {
+        val was = player.heard.value
+        player.replaceHeard(emptyList())
+        say("Cleared the history") { player.replaceHeard(was) }
+    }
+
+    // ---------- links and the Wishlist ----------
+
+    /** The song or album being shared, while it's picked where. */
+    var sharing by mutableStateOf<Sharing?>(null)
+
+    fun share(t: Track) {
+        sharing = Sharing(t.music(), Gift(t.title, one = true) { listOf(t.key) })
+    }
+
+    fun share(a: Album) {
+        sharing = Sharing(a.music(), Gift(a.title, one = false) { parts.library.albumTracks(a.key).map { it.key } })
+    }
+
+    /** The service at the top of the list. */
+    var shareFirst by mutableStateOf(prefs.getString("share_first", null)?.let { n -> Service.entries.find { it.name == n } } ?: Service.SPOTIFY)
+        private set
+
+    fun shareFirst(s: Service) {
+        shareFirst = s
+        prefs.edit { putString("share_first", s.name) }
+    }
+
+    /** Its page on a service, looked up once. */
+    fun pageOn(s: Service, m: Music): StateFlow<Load<String?>> = load("share/$s/${m.wishId}|${m.album}") { parts.links.find(s, m) }
+
+    /** What another app shared to Plexora, while its music is shown. */
+    var shared by mutableStateOf<String?>(null)
+        private set
+
+    fun openShared(text: String) {
+        playerOpen = false
+        shared = text
+    }
+
+    fun closeShared() {
+        shared?.let { t -> forget { it == "link/$t" } }
+        shared = null
+    }
+
+    val wishes get() = parts.wishlist.state
+
+    fun wish(items: List<Music>, quiet: Boolean = false) = act {
+        val n = io { parts.wishlist.add(items) }
+        if (!quiet && n > 0) say(if (n == 1) "Saved to your Wishlist" else "$n saved to your Wishlist", "See") { openMain(Page.Wishlist) }
+        shareWishes()
+    }
+
+    fun unwish(ids: Set<String>, quiet: Boolean = false) = act {
+        val off = io { parts.wishlist.remove(ids) }
+        shareWishes()
+        if (!quiet && off.isNotEmpty()) say(if (off.size == 1) "Took ${off[0].title} off your Wishlist" else "Took ${off.size} off your Wishlist") {
+            act {
+                io { parts.wishlist.putBack(off) }
+                shareWishes()
+            }
+        }
+    }
+
+    /** Looks for the wishes in the library, saying so when something has turned up. */
+    fun checkWishes() {
+        viewModelScope.launch {
+            val new = try {
+                io {
+                    parts.wishlist.checkNews() + if (wishes.value.list.any { it.id !in parts.wishlist.owned.value }) parts.wishlist.check() else emptyList()
+                }
+            } catch (e: IOException) {
+                return@launch // Plex isn't answering: next time
+            }
+            if (new.isEmpty() || page == Page.Wishlist) return@launch
+            val one = new.singleOrNull()
+            say(if (one != null) "${one.title} from your Wishlist is in your library now" else "${new.size} from your Wishlist are in your library now", "See") { openMain(Page.Wishlist) }
+        }
+    }
+
+    /** Brings the list and the other devices' together, when it's kept the same on all of them. */
+    fun shareWishes(join: Boolean = false) {
+        if (setup != Setup.DONE) return
+        viewModelScope.launch {
+            try {
+                if (join && io { parts.wishlist.join() }) {
+                    say("Your Wishlist is now the same here as on your other devices", "See") { openMain(Page.Wishlist) }
+                } else if (wishes.value.shared == true && !io { parts.wishlist.sync() }) {
+                    say("Your Wishlist isn't shared between your devices any more. The list stays here.")
+                }
+            } catch (e: IOException) {
+                // (tried again at the next change, or when Plexora is next opened)
+            }
+        }
+    }
+
+    // ---------- friends ----------
+
+    val together get() = parts.together
+    val friends: StateFlow<Load<List<Friend>>> get() = load("friends", read = parts.friends::all)
+    fun reloadFriends() = reload("friends", parts.friends::all)
+
+    /** How the user's friends see who something is from. */
+    val fromMe: StateFlow<Load<String>> get() = load("from me") { "From ${parts.friends.me()}" }
+
+    /** What's being given to a friend, while it's picked whom. */
+    var giving by mutableStateOf<Gift?>(null)
+
+    fun give(g: Gift, to: Friend) = act {
+        val title = io {
+            val songs = g.songs()
+            if (songs.isEmpty()) throw IOException("There are no songs to share.")
+            val from = "From ${parts.friends.me()}"
+            (if (g.one) from else "$from: ${g.title}").also { parts.friends.give(to.id, it, songs, append = g.one) }
+        }
+        say("Shared with ${to.name}. It's in their Plex as \"$title\".")
+    }
+
+    /** The listening sessions the user is invited to. */
+    var invites by mutableStateOf<List<Invite>>(emptyList())
+        private set
+
+    /** What friends are playing from the server now, in any Plex app. */
+    var listening by mutableStateOf<List<Listening>>(emptyList())
+        private set
+
+    private val told = HashSet<String>()
+
+    /** While the app is on the screen: who's playing something, and new invites, each told once. */
+    suspend fun watchFriends() {
+        while (true) {
+            if (setup == Setup.DONE) lookForFriends()
+            delay(30_000)
+        }
+    }
+
+    suspend fun lookForFriends() {
+        fun <T> orNone(f: () -> List<T>) = try {
+            f()
+        } catch (e: IOException) {
+            emptyList() // (offline, or not the server's owner)
+        }
+        listening = io { orNone(parts.friends::listening) }
+        if (together.hosting != null || together.following != null) return
+        invites = io { orNone(parts.friends::invites) }
+        told.retainAll(invites.mapTo(HashSet()) { it.playlist })
+        for (i in invites) if (told.add(i.playlist)) {
+            val what = i.session.title.let { if (it.isEmpty()) "" else ": $it" }
+            say("${i.session.host} is playing music$what", "Listen along") { together.join(i) }
+        }
+    }
+
+    fun invite(ids: List<String>) = act {
+        val n = together.invite(ids)
+        say(if (n < ids.size) "$n of ${ids.size} friends can listen along now. The others couldn't be reached." else "They can listen along now, in Plexora on their phone")
+    }
+
+    // ---------- Spotify ----------
+
+    /** Waiting for the browser to come back from Spotify. */
+    var connecting by mutableStateOf(false)
+        private set
+    var spotify by mutableStateOf(parts.settings.spotify)
+        private set
+
+    fun connectSpotify(clientId: String, open: (String) -> Unit) {
+        if (connecting) return
+        connecting = true
+        viewModelScope.launch {
+            try {
+                if (io { parts.spotify.connect(clientId, { a -> viewModelScope.launch { open(a) } }, { connecting }) }) say("Connected to Spotify")
+            } catch (e: IOException) {
+                problem = e.message
+            } finally {
+                connecting = false
+                spotify = parts.settings.spotify
+            }
+        }
+    }
+
+    fun stopConnecting() {
+        connecting = false
+    }
+
+    fun disconnectSpotify() = act {
+        io { parts.spotify.disconnect() }
+        spotify = parts.settings.spotify
+    }
+
+    /** What went wrong, when it takes more than a line to say. */
+    var problem by mutableStateOf<String?>(null)
+    var copying by mutableStateOf<Copying?>(null)
+        private set
+    var copied by mutableStateOf<Copied?>(null)
+
+    fun copyToSpotify(p: Playlist, songs: List<Track>) {
+        if (copying != null) return
+        if (!spotify.connected) {
+            say("Connect to Spotify first. It's done once.")
+            open(Page.Spotify)
+            return
+        }
+        copying = Copying(p.title, 0, songs.size)
+        viewModelScope.launch {
+            try {
+                copied = io { parts.spotify.copy(p.title, songs) { n -> copying?.also { copying = it.copy(done = n) } != null } }
+                if (copied == null) say("Stopped. Nothing was added to Spotify.")
+            } catch (e: IOException) {
+                problem = e.message
+            } finally {
+                copying = null
+            }
+        }
+    }
+
+    fun stopCopying() {
+        copying = null
+    }
+
+    // ---------- updates ----------
+
+    /** A newer version, once it's been found. */
+    var update by mutableStateOf<Release?>(null)
+        private set
+
+    /** This version's notes, while they're shown. */
+    var news by mutableStateOf<String?>(null)
+
+    private fun lookForUpdate() {
+        viewModelScope.launch {
+            try {
+                news = io { parts.updates.news(fresh = setup == Setup.SIGN_IN) }
+                update = io { parts.updates.lookDaily() }
+            } catch (e: IOException) {
+                // (offline: the next time it's opened)
+            }
+        }
+    }
+
+    fun lookForUpdateNow() = act {
+        update = io { parts.updates.look() }
+        if (update == null) say("This is the newest version")
+    }
+
+    fun showNews() = act { news = io { parts.updates.notes() }.ifEmpty { "This version has no notes." } }
+
+    fun rename(p: Playlist, title: String) = act {
+        io { parts.playlists.rename(p.key, title) }
+        changePage(p.copy(title = title.trim()))
+        reloadPlaylists()
+    }
+
+    fun delete(p: Playlist) = act {
+        io {
+            parts.playlists.delete(p.key)
+            parts.downloads.remove("${DownloadKind.PLAYLIST}/${p.key}")
+        }
+        pages.removeAll { it is Page.PlaylistPage && it.playlist.key == p.key }
+        say("Deleted ${p.title}")
+        reloadPlaylists()
+    }
+
+    // Last, once everything above is there: some of it is used straight away.
+    init {
+        if (setup == Setup.DONE) refreshLibrary()
+        parts.controlled.start()
+        player.onMessage = ::say
+        together.onMessage = ::say
+        if (setup == Setup.DONE) together.tidy()
+        parts.downloader.go()
+        shareWishes(join = true)
+        if (updating) lookForUpdate()
+        parts.downloader.onNetwork = { if (offline && setup == Setup.DONE) refreshLibrary() }
+    }
+}

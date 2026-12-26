@@ -1,0 +1,287 @@
+package com.plexora.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.plexora.app.AppModel
+import com.plexora.app.LibraryTab
+import com.plexora.app.Load
+import com.plexora.app.Page
+import com.plexora.core.Album
+import com.plexora.core.Pinned
+import com.plexora.core.ArtKind
+import com.plexora.core.Playlist
+import com.plexora.core.TopBy
+import com.plexora.core.Track
+
+internal val gap = 14.dp
+
+/** How narrow an album's cover may get, from the size picked. */
+internal val AppModel.coverWidth get() = when (look.covers) { "s" -> 104.dp; "l" -> 200.dp; else -> 148.dp }
+
+@Composable
+internal fun PlaylistRow(model: AppModel, p: Playlist) = ItemRow(
+    p.title,
+    listOf(count(p.songs, "song"), length(p.seconds)).joinToString(" • "),
+    lead = { CoverImage(p.thumb, 200, Modifier.size(56.dp), placeholder = Icons.Playlist) },
+) { model.open(Page.PlaylistPage(p)) }
+
+internal class ArtistEntry(val key: String, val name: String, val albums: List<Album>)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryPage(model: AppModel, start: LibraryTab) {
+    var tab by rememberSaveable { mutableStateOf(start) }
+    val albums by model.albums.collectAsState()
+    Column {
+        PrimaryTabRow(tab.ordinal) {
+            for (t in LibraryTab.entries) Tab(t == tab, { tab = t }, text = { Text(t.title) })
+        }
+        PullToRefreshBox(model.refreshing && albums is Load.Ready, model::refreshLibrary, Modifier.fillMaxSize()) {
+            when (tab) {
+                LibraryTab.ALBUMS -> Loaded(albums, model::refreshLibrary) { AlbumGrid(model, it) }
+                LibraryTab.ARTISTS -> Loaded(albums, model::refreshLibrary) { list ->
+                    val artists = remember(list) {
+                        list.groupBy { it.artistKey.ifEmpty { it.artist } }.values.map { ArtistEntry(it[0].artistKey, it[0].artist, it) }
+                    }
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
+                        items(artists, key = { it.key.ifEmpty { it.name } }) { ArtistRow(model, it) }
+                    }
+                }
+                LibraryTab.BROWSE -> BrowseList(model)
+                LibraryTab.SONGS -> {
+                    val read = { model.parts.library.songs() }
+                    val songs by model.load("songs", read = read).collectAsState()
+                    Loaded(songs, { model.reload("songs", read) }) { list ->
+                        val sorted = remember(list) { list.sortedBy { it.title.lowercase() } }
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
+                            itemsIndexed(sorted, key = { _, t -> t.key }) { i, t -> SongRow(model, t) { model.player.play(sorted, i) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ArtistRow(model: AppModel, a: ArtistEntry) = ItemRow(
+    a.name, count(a.albums.size, "album"),
+    lead = { CoverImage(a.albums.last().thumb, 200, Modifier.size(46.dp), 23.dp, Icons.Artist) },
+) { if (a.key.isNotEmpty()) model.open(Page.ArtistPage(a.key, a.name)) else model.open(Page.AlbumPage(a.albums[0])) }
+
+@Composable
+internal fun AlbumGrid(model: AppModel, albums: List<Album>) = LazyVerticalGrid(
+    GridCells.Adaptive(model.coverWidth),
+    Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(gap),
+    horizontalArrangement = Arrangement.spacedBy(gap),
+    verticalArrangement = Arrangement.spacedBy(gap),
+) { items(albums, key = { it.key }) { AlbumCard(model, it) } }
+
+/** The top of an album's, artist's or playlist's page: its picture beside its name and buttons. */
+@Composable
+internal fun Header(
+    title: String,
+    thumb: String,
+    lines: List<String>,
+    round: Boolean = false,
+    icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Album,
+    onSubtitle: (() -> Unit)? = null,
+    onPlay: (() -> Unit)?,
+    onShuffle: (() -> Unit)?,
+    onMenu: (() -> Unit)?,
+    download: (@Composable () -> Unit)? = null,
+) = Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CoverImage(thumb, 800, Modifier.weight(0.4f, fill = false).widthIn(max = 220.dp).aspectRatio(1f), if (round) 200.dp else 12.dp, icon)
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(0.6f)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            lines.filter { it.isNotEmpty() }.forEachIndexed { i, l ->
+                if (i == 0 && onSubtitle != null) {
+                    TextButton(onSubtitle, contentPadding = PaddingValues(0.dp)) { OneLine(l) }
+                } else {
+                    Text(l, color = Colors.text2, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button({ onPlay?.invoke() }, enabled = onPlay != null) {
+            Icon(Icons.Play, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Play")
+        }
+        FilledTonalButton({ onShuffle?.invoke() }, enabled = onShuffle != null) {
+            Icon(Icons.Shuffle, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Shuffle")
+        }
+        download?.invoke()
+        if (onMenu != null) Action(Icons.More, "More", onClick = onMenu)
+    }
+}
+
+/** A long text, three lines of it until it's tapped. */
+@Composable
+private fun Story(text: String) {
+    if (text.isEmpty()) return
+    var all by rememberSaveable { mutableStateOf(false) }
+    var long by rememberSaveable { mutableStateOf(false) }
+    Column(if (long) Modifier.clickable { all = !all } else Modifier) {
+        Text(
+            text, color = Colors.text2, style = MaterialTheme.typography.bodyMedium,
+            maxLines = if (all) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (it.hasVisualOverflow) long = true },
+        )
+        if (long) Text(if (all) "Less" else "More", Modifier.padding(vertical = 8.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+fun AlbumPageView(model: AppModel, a: Album) {
+    val readSongs = { model.parts.library.albumTracks(a.key) }
+    val readInfo = { model.parts.library.albumInfo(a.key) }
+    val songs by model.albumTracks(a.key).collectAsState()
+    val info by model.load("album-info/${a.key}", read = readInfo).collectAsState()
+    var menu by remember { mutableStateOf(false) }
+    val list = (songs as? Load.Ready)?.value
+    val about = (info as? Load.Ready)?.value
+    PageBack(model, a.thumb)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
+        item {
+            Header(
+                a.title, a.thumb,
+                listOf(
+                    a.artist,
+                    listOf(if (a.year > 0) "${a.year}" else "", about?.genres?.take(2)?.joinToString(", ").orEmpty()).filter { it.isNotEmpty() }.joinToString(" • "),
+                    list?.let { "${count(it.size, "song")} • ${length(it.sumOf(Track::durationMs) / 1000)}" }.orEmpty(),
+                    list?.firstOrNull()?.let(::format).orEmpty(),
+                ),
+                onSubtitle = if (a.artistKey.isEmpty()) null else ({ model.open(Page.ArtistPage(a.artistKey, a.artist)) }),
+                onPlay = list?.let { { model.player.play(it) } },
+                onShuffle = list?.let { { model.player.play(it, null, shuffle = true) } },
+                onMenu = { menu = true },
+                download = { DownloadButton(model, albumDownload(a)) },
+            )
+            Story(about?.summary.orEmpty())
+        }
+        when (val s = songs) {
+            is Load.Ready -> {
+                val discs = s.value.map { it.disc }.distinct().size > 1
+                s.value.forEachIndexed { i, t ->
+                    if (discs && (i == 0 || s.value[i - 1].disc != t.disc)) item(key = "disc${t.disc}-$i") {
+                        Text("Disc ${t.disc}", Modifier.padding(8.dp), color = Colors.text2, fontWeight = FontWeight.SemiBold)
+                    }
+                    item(key = t.key) {
+                        SongRow(model, t, number = t.track, subtitle = if (t.artist == a.artist) "" else t.artist) { model.player.play(s.value, i) }
+                    }
+                }
+            }
+            else -> item { Loaded(s, { model.reload("album/${a.key}", readSongs) }) {} }
+        }
+        about?.let {
+            val end = listOf(it.released, it.label).filter(String::isNotEmpty).joinToString(" • ")
+            if (end.isNotEmpty()) item { Text(end, Modifier.padding(8.dp), color = Colors.text3, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+    if (menu) AlbumMenu(model, a) { menu = false }
+}
+
+@Composable
+fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
+    val read = { model.parts.library.artist(p.key) }
+    val all = { model.parts.library.artistTracks(p.key) }
+    val artist by model.load("artist/${p.key}", read = read).collectAsState()
+    val albums by model.albums.collectAsState()
+    var menu by remember { mutableStateOf(false) }
+    val theirs = remember(albums) { (albums as? Load.Ready)?.value.orEmpty().filter { it.artistKey == p.key }.sortedByDescending { it.year } }
+    PageBack(model, (artist as? Load.Ready)?.value?.thumb.orEmpty().ifEmpty { theirs.firstOrNull()?.thumb.orEmpty() })
+    LazyVerticalGrid(
+        GridCells.Adaptive(model.coverWidth),
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(gap),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        val wide: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+        item(span = wide) {
+            Loaded(artist, { model.reload("artist/${p.key}", read) }) { a ->
+                Column {
+                    Header(
+                        a.name.ifEmpty { p.name }, a.thumb.ifEmpty { theirs.firstOrNull()?.thumb.orEmpty() },
+                        listOf((a.genres.take(3) + a.country).filter { it.isNotEmpty() }.joinToString(" • "), "${count(theirs.size, "album")} • ${count(a.songs, "song")}"),
+                        round = true, icon = Icons.Artist,
+                        onPlay = { model.playFrom { all() } },
+                        onShuffle = { model.playFrom(shuffle = true) { all() } },
+                        onMenu = { menu = true },
+                    )
+                    Story(a.summary)
+                    if (a.top.isNotEmpty()) {
+                        SectionTitle(if (a.topBy == TopBy.PLAYED) "Your top songs" else "Top songs")
+                        a.top.forEachIndexed { i, t -> SongRow(model, t, subtitle = t.album) { model.player.play(a.top, i) } }
+                    }
+                }
+            }
+        }
+        if (theirs.isNotEmpty()) item(span = wide) { SectionTitle("Albums", Modifier.padding(top = 8.dp)) }
+        items(theirs, key = { it.key }) { AlbumCard(model, it, Modifier.padding(bottom = gap), subtitle = "") }
+    }
+    if (menu) {
+        Menu(
+            p.name, "",
+            listOf(
+                MenuItem(Icons.Queue, "Play next") { model.act { model.queueNext(model.io(all)) } },
+                MenuItem(Icons.Plus, "Add to queue") { model.act { model.queueLast(model.io(all)) } },
+                MenuItem(Icons.Playlist, "Add to playlist") { model.act { model.adding = model.io(all) } },
+                favourItem(model, Pinned.artist(p.name)),
+                pinItem(model, Pinned.artist(p.name)),
+                MenuItem(Icons.Image, "Change photo") { model.open(Page.ArtworkPage(ArtKind.ARTIST, p.key, p.name)) },
+            ),
+            { menu = false },
+        )
+    }
+}
+
