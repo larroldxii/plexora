@@ -308,9 +308,12 @@ class MusicPlayer(
     }
 
     /** The music back on this phone, going on if it was playing. */
-    fun castHome() {
-        if (out !== exo) switchTo(exo, play = out.playWhenReady)
+    fun castHome(play: Boolean = out.playWhenReady) {
+        if (out !== exo) switchTo(exo, play)
     }
+
+    /** Takes on the songs of a queue that was changed elsewhere, around the one playing. */
+    fun adopt(theirs: Adopted) = edit(queue.adopt(theirs))
 
     /** The volume of what's cast to, 0 to 100. */
     fun volume(percent: Int) {

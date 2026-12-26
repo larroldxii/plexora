@@ -216,8 +216,11 @@ class CastPlayer(
         return Futures.immediateVoidFuture()
     }
 
-    override fun handleIncreaseDeviceVolume(flags: Int) = handleSetDeviceVolume((volume ?: 0) + STEP, flags)
-    override fun handleDecreaseDeviceVolume(flags: Int) = handleSetDeviceVolume((volume ?: 0) - STEP, flags)
+    override fun handleIncreaseDeviceVolume(flags: Int) = louder(STEP, flags)
+    override fun handleDecreaseDeviceVolume(flags: Int) = louder(-STEP, flags)
+
+    /** (not before it has said how loud it is: it would jump) */
+    private fun louder(by: Int, flags: Int): ListenableFuture<*> = volume?.let { handleSetDeviceVolume(it + by, flags) } ?: Futures.immediateVoidFuture()
 
     override fun handleRelease(): ListenableFuture<*> {
         end(stop = true)

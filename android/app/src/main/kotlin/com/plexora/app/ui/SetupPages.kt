@@ -176,6 +176,7 @@ fun SettingsPage(model: AppModel) {
         ItemRow("Sign out of Plex", "", lead = { Icon(Icons.Close, null) }) { model.signOut() }
         SectionTitle("Playback")
         ItemRow("Sound", "Fades, volume levelling, streaming quality and the equalizer", lead = { Icon(Icons.Tracks, null) }) { model.open(Page.Sound) }
+        RemoteSettings(model)
         SectionTitle("Lyrics")
         fun set(on: Boolean) {
             online = on
@@ -204,6 +205,44 @@ fun SettingsPage(model: AppModel) {
         }
         SectionTitle("About")
         Text("Plexora Kotlin ${BuildConfig.VERSION_NAME}", Modifier.padding(8.dp), color = Colors.text2)
+    }
+}
+
+/** Being found and controlled by Plexamp and other Plex apps. */
+@Composable
+private fun RemoteSettings(model: AppModel) {
+    val context = LocalContext.current
+    val remote = model.parts.controlled.remote
+    var name by remember { mutableStateOf(model.parts.plex.deviceName) }
+    var naming by remember { mutableStateOf(false) }
+    var on by remember(model.addingPlayer) { mutableStateOf(remote.setUp) }
+    var problem by remember { mutableStateOf(remote.problem) }
+    LaunchedEffect(on) {
+        while (on) {
+            problem = remote.problem
+            delay(1000)
+        }
+    }
+    SectionTitle("Remote control")
+    val about = when {
+        model.addingPlayer -> "Waiting for you to approve it on Plex's page"
+        on && problem.isNotEmpty() -> problem
+        on -> "It shows in the cast list of Plexamp on your other devices, while Plexora is open or playing"
+        else -> "Let Plexamp and other Plex apps play music on this phone. Plex asks you to approve it."
+    }
+    fun set(to: Boolean) {
+        if (to) model.addPlayer { url -> if (!openLink(context, url)) model.say("There's no browser to approve it with.") } else {
+            on = false
+            model.removePlayer()
+        }
+    }
+    ItemRow("Control this phone from others", about, lines = 3, trail = { Switch(on || model.addingPlayer, ::set) }) { set(!(on || model.addingPlayer)) }
+    ItemRow("This phone's name", name, lead = { Icon(Icons.Edit, null) }) { naming = true }
+    if (naming) NameDialog("What other devices call this phone", name, "Save", { naming = false }) { new ->
+        model.act {
+            model.io { model.parts.settings.update { it.copy(deviceName = new.trim()) } }
+            name = model.parts.plex.deviceName
+        }
     }
 }
 

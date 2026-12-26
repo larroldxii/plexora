@@ -139,10 +139,14 @@ class SamplePlex : AutoCloseable {
                 {"clientIdentifier":"tv","name":"Living room TV","product":"Plex for Android (TV)","provides":"player","presence":false,"connections":[{"uri":"http://127.0.0.1:1","local":true}]}]""",
             )
             u.encodedPath == "/resources" -> MockResponse()
+            u.encodedPath == "/api/v2/pins" -> MockResponse().setBody("""{"id":5,"code":"abc"}""")
+            u.encodedPath == "/api/v2/pins/5" -> MockResponse().setBody("""{"authToken":"ptok"}""")
+            u.encodedPath == "/devices.xml" -> MockResponse().setBody("""<MediaContainer><Device id="33" clientIdentifier="${r.getHeader("X-Plex-Client-Identifier")}"/></MediaContainer>""")
+            u.encodedPath.startsWith("/devices/") -> MockResponse()
             u.encodedPath == "/player/timeline/poll" -> MockResponse().setBody(desk.says())
             p[0] == "player" -> MockResponse().also { desk.does(p.last(), u::queryParameter) }
             p[0] == "playQueues" && r.method == "GET" -> list(desk.queue.map { (i, k) -> song(k).replaceFirst("{", """{"playQueueItemID":$i,""") }).let {
-                it.setBody(it.getBody()!!.readUtf8().replaceFirst("{\"totalSize\"", "{\"playQueueVersion\":${desk.version},\"totalSize\""))
+                it.setBody(it.getBody()!!.readUtf8().replaceFirst("{\"totalSize\"", "{\"playQueueID\":7,\"playQueueVersion\":${desk.version},\"totalSize\""))
             }
             p[0] == "playQueues" -> {
                 val songs = u.queryParameter("uri")!!.substringAfterLast('/').split(',').mapIndexed { i, k -> desk.version * 100 + i to k.toInt() }

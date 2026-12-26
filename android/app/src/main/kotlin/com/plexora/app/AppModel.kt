@@ -142,6 +142,47 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Picking what the music plays on. */
     var casting by mutableStateOf(false)
 
+    /** Waiting for Plex's page to add this phone as a player. */
+    var addingPlayer by mutableStateOf(false)
+        private set
+    private var adder: Job? = null
+
+    /** Has other devices find this phone, so that they can play on it. [open] shows Plex's page, where that's approved. */
+    fun addPlayer(open: (String) -> Unit) {
+        adder?.cancel()
+        adder = act {
+            addingPlayer = true
+            try {
+                val pin = io { parts.plex.startPlayerPin() }
+                open(pin.url)
+                val end = SystemClock.elapsedRealtime() + 5 * 60_000
+                while (SystemClock.elapsedRealtime() < end) {
+                    delay(2000)
+                    val done = try {
+                        io { parts.plex.checkPlayerPin(pin.id) }
+                    } catch (e: IOException) {
+                        false // (offline for a moment, say)
+                    }
+                    if (done) {
+                        parts.controlled.start()
+                        say("Done. \"${parts.plex.deviceName}\" now shows up in Plexamp on your other devices.")
+                        return@act
+                    }
+                }
+                say("It wasn't approved in time. Try again.")
+            } finally {
+                addingPlayer = false
+            }
+        }
+    }
+
+    fun removePlayer() = act {
+        adder?.cancel()
+        parts.controlled.stop()
+        io { parts.plex.removePlayer() }
+        addingPlayer = false
+    }
+
     /** Android 17 asks before an app may use the home network, where speakers and players are. */
     fun homeNetworkAllowed() = android.os.Build.VERSION.SDK_INT < 37 ||
         getApplication<Application>().checkSelfPermission(LOCAL_NETWORK) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -339,7 +380,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         together.leave("")
         invites = emptyList()
         listening = emptyList()
-        player.castHome()
+        parts.controlled.stop()
+        player.castHome(play = false)
         player.play(emptyList())
         act {
             io { parts.settings.signOut() }
@@ -788,6 +830,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // Last, once everything above is there: some of it is used straight away.
     init {
         if (setup == Setup.DONE) refreshLibrary()
+        parts.controlled.start()
         player.onMessage = ::say
         together.onMessage = ::say
         if (setup == Setup.DONE) together.tidy()

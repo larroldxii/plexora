@@ -79,6 +79,7 @@ class Parts(
         MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), casting, sink)
             .also { NowPlayingWidget.follow(app, it) }
     }
+    val controlled by lazy { Controlled(app, plex, player, plexTv.replace("plex.tv", "pubsub.plex.tv")) }
     val together by lazy { Together(player, friends, library, File(app.filesDir, "together.json")) }
 }
 

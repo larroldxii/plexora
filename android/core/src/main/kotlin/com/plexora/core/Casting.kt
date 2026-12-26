@@ -274,12 +274,6 @@ internal class PlexPlayer(private val plex: PlexClient, override val target: Cas
         sent += ids
     }
 
-    private fun number(r: Repeat) = when (r) {
-        Repeat.OFF -> "0"
-        Repeat.ONE -> "1"
-        Repeat.ALL -> "2"
-    }
-
     private companion object {
         /** How many songs it's given at a time. */
         const val AHEAD = 100
@@ -305,3 +299,12 @@ internal fun outOfOrder(order: List<Int>): Set<Int> {
     }
     return order.filterTo(HashSet()) { it !in stay }
 }
+
+/** Repeat as Plex numbers it. */
+internal fun number(r: Repeat) = when (r) {
+    Repeat.OFF -> "0"
+    Repeat.ONE -> "1"
+    Repeat.ALL -> "2"
+}
+
+internal fun repeatOf(number: String?): Repeat? = Repeat.entries.find { number(it) == number }

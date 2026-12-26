@@ -238,6 +238,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         until { state().cast?.id == "desk" && plex.desk.state == "playing" }
         waitFor("Plexamp • Playing now")
         until { compose.runOnIdle { player.out.deviceVolume } == 40 }
+        compose.mainClock.advanceTimeBy(1000)
         picture("33-cast")
         assertEquals((1060..1069).toList(), plex.desk.queue.map { it.second })
         compose.runOnIdle { assertEquals(Player.STATE_IDLE, player.exo.playbackState); assertEquals(Player.STATE_READY, player.out.playbackState) }
@@ -264,6 +265,38 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         until { state().cast == null && plex.desk.state == "stopped" }
         compose.runOnIdle { assertEquals(state().queue.items.size, player.exo.mediaItemCount); assertTrue(player.exo.playWhenReady) }
         assertEquals("1064", state().track?.key)
+    }
+
+    protected fun controlFromOutside() {
+        val player = ApplicationProvider.getApplicationContext<TestApp>().parts.player
+        val controlled = ApplicationProvider.getApplicationContext<TestApp>().parts.controlled
+        fun until(what: () -> Boolean) = compose.waitUntil(15_000) { compose.waitForIdle(); what() }
+        waitFor("Harbour Lights")
+        compose.runOnIdle { compose.activity.model().open(Page.Settings) }
+        waitFor("Remote control")
+        compose.onNodeWithText("Control this phone from others").performScrollTo().performClick()
+        until { controlled.remote.address.isNotEmpty() }
+        waitFor("It shows in the cast list of Plexamp on your other devices, while Plexora is open or playing")
+        picture("34-remote")
+        fun ask(what: String) = java.net.URL("http://127.0.0.1:${controlled.remote.address.substringAfterLast(':')}/player/$what").readText()
+
+        plex.desk.queue = listOf(11 to 1005, 12 to 1006, 13 to 1007)
+        ask("playback/playMedia?key=%2Flibrary%2Fmetadata%2F1006&containerKey=%2FplayQueues%2F7&offset=30000&commandID=1")
+        until { state().track?.key == "1006" }
+        assertTrue("${player.positionMs}", player.positionMs >= 30_000)
+        ask("timeline/poll?wait=0").let { assertTrue(it, "playQueueItemID=\"12\"" in it) }
+        plex.desk.queue = listOf(12 to 1006, 14 to 1009, 13 to 1007)
+        ask("playback/refreshPlayQueue?playQueueID=7")
+        until { state().queue.items.map { it.track.key } == listOf("1006", "1009", "1007") }
+        ask("playback/skipTo?playQueueItemID=14")
+        until { state().track?.key == "1009" }
+        ask("playback/setParameters?repeat=2&volume=0")
+        until { state().queue.repeat == com.plexora.core.Repeat.ALL }
+        ask("playback/pause")
+        until { !state().playing }
+        assertTrue("state=\"paused\"" in ask("timeline/poll?wait=0") && "volume=\"0\"" in ask("timeline/poll?wait=0"))
+        compose.onNodeWithText("Control this phone from others").performClick()
+        until { controlled.remote.address.isEmpty() && !controlled.remote.setUp }
     }
 
     protected fun shareSong() {
@@ -679,6 +712,12 @@ class SpotifyCopyTest : ScreenTest("closed", { it.parts.settings.updateSpotify {
 class CastTest : ScreenTest("closed") {
     @Test
     fun theMusicPlaysOnAnotherPlayer() = castToAPlayer()
+}
+
+@Config(qualifiers = CLOSED)
+class ControlledTest : ScreenTest("closed") {
+    @Test
+    fun otherDevicesPlayOnThisOne() = controlFromOutside()
 }
 
 @Config(qualifiers = CLOSED)

@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 const val PRODUCT = "Plexora"
+internal const val PLAYER_PROVIDES = "client,player,pubsub-player"
 
 /**
  * Talks to plex.tv and the Plex server. Calls block, so they're made off the main thread. When the
@@ -64,10 +65,12 @@ class PlexClient(
     /** An answer of plex.tv's to the signed-in account, as it is: the older ones are XML. */
     internal fun plexTvText(path: String): String = plexTvText("GET", path, emptyList(), signedIn())
 
-    private fun plexTvText(method: String, path: String, query: List<Pair<String, String>>, token: String): String {
+    private fun plexTvText(method: String, path: String, query: List<Pair<String, String>>, token: String, asPlayer: Boolean = false): String {
         val url = (plexTv + path).toHttpUrl().with(query)
-        val body = if (method == "POST") ByteArray(0).toRequestBody() else null
-        val request = headers(Request.Builder().url(url), token, settings.plex.clientId).method(method, body).build()
+        val body = if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody() else null
+        val rb = headers(Request.Builder().url(url), token, if (asPlayer) settings.plex.playerClientId else settings.plex.clientId)
+        if (asPlayer) rb.header("X-Plex-Provides", PLAYER_PROVIDES).header("X-Plex-Device", platform).header("X-Plex-Model", "standalone")
+        val request = rb.method(method, body).build()
         val response = try {
             http.newCall(request).execute()
         } catch (e: IOException) {
@@ -174,15 +177,18 @@ class PlexClient(
     // ---------- signing in ----------
 
     /** Starts signing in: the page at [Pin.url] approves it, then [checkPin] says so. */
-    fun startPin(): Pin {
-        val v = plexTv("POST", "/api/v2/pins", listOf("strong" to "true"))
+    fun startPin(): Pin = startPin(asPlayer = false)
+
+    private fun startPin(asPlayer: Boolean): Pin {
+        val v = parse(plexTvText("POST", "/api/v2/pins", listOf("strong" to "true"), "", asPlayer))
         val id = v["id"].long
         val code = v["code"].text
         if (id == 0L || code.isEmpty()) throw PlexException("plex.tv didn't start the sign-in")
         val query = "https://x/".toHttpUrl().newBuilder()
-            .addQueryParameter("clientID", settings.plex.clientId)
+            .addQueryParameter("clientID", if (asPlayer) settings.plex.playerClientId else settings.plex.clientId)
             .addQueryParameter("code", code)
             .addQueryParameter("context[device][product]", PRODUCT)
+            .apply { if (asPlayer) addQueryParameter("context[device][deviceName]", deviceName) }
             .build().encodedQuery
         return Pin(id, code, "https://app.plex.tv/auth#?$query")
     }
@@ -194,6 +200,46 @@ class PlexClient(
         settings.update { it.copy(token = token) }
         return true
     }
+
+    // ---------- this app as a player on the account, for others to control (see RemoteControl) ----------
+
+    /** Starts adding it: Plex asks to approve it as when signing in, then [checkPlayerPin] says so. */
+    fun startPlayerPin(): Pin {
+        signedIn()
+        return startPin(asPlayer = true)
+    }
+
+    fun checkPlayerPin(id: Long): Boolean {
+        val token = parse(plexTvText("GET", "/api/v2/pins/$id", emptyList(), "", asPlayer = true))["authToken"].text
+        if (token.isEmpty()) return false
+        settings.update { it.copy(playerToken = token) }
+        return true
+    }
+
+    private fun asPlayer(method: String, path: String, vararg query: Pair<String, String>) = plexTvText(method, path, query.toList(), settings.plex.playerToken, asPlayer = true)
+
+    private fun playerDevice(): String = xmlTags(asPlayer("GET", "/devices.xml"), "Device")
+        .find { it("clientIdentifier") == settings.plex.playerClientId }?.invoke("id").orEmpty()
+        .ifEmpty { throw PlexException("This phone is no longer a player on your Plex account. Set it up again.") }
+
+    /** Tells plex.tv where on the home network this player answers, and what it's called. */
+    internal fun publishPlayer(uri: String) {
+        asPlayer("PUT", "/devices/${playerDevice()}", "Connection[][uri]" to uri, "name" to deviceName)
+    }
+
+    /** Takes this player off the account (when plex.tv can be reached) and forgets it. */
+    fun removePlayer() {
+        try {
+            asPlayer("DELETE", "/devices/${playerDevice()}.xml")
+        } catch (e: IOException) {
+            // it's forgotten here either way
+        }
+        settings.update { it.copy(playerToken = "") }
+    }
+
+    /** The account's number, as the player. */
+    internal fun playerAccount(): String =
+        parse(asPlayer("GET", "/api/v2/user"))["id"].text.ifEmpty { throw PlexException("plex.tv gave no account number") }
 
     fun account(): Account {
         val v = plexTv("GET", "/api/v2/user", token = signedIn())
