@@ -9,6 +9,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -103,14 +104,14 @@ class PlexClient(
             try {
                 findServer(base)
             } catch (x: IOException) {
-                throw PlexException("Can't reach your Plex server", e)
+                throw NoServerException("Can't reach your Plex server", e)
             }
             try {
                 once()
             } catch (x: PlexException) {
                 throw x
             } catch (x: IOException) {
-                throw PlexException("Can't reach your Plex server", x)
+                throw NoServerException("Can't reach your Plex server", x)
             }
         }
     }
@@ -125,12 +126,21 @@ class PlexClient(
 
     internal fun bytes(path: String): ByteArray = send("GET", path, emptyList(), null) { it.body?.bytes() ?: ByteArray(0) }
 
+    /**
+     * The items of an answer. A page that isn't Plex's (a hotel's Wi-Fi sign-in, say) is an error
+     * rather than an empty list, which would empty playlists and delete their downloads.
+     */
+    internal fun itemsOf(v: JsonElement): List<JsonElement> {
+        if (v["MediaContainer"] == null) throw PlexException("Something other than your Plex server answered.")
+        return v.metadata
+    }
+
     /** Every item of a list, read 500 at a time. */
     internal fun paged(path: String, vararg query: Pair<String, String>): List<JsonElement> {
         val out = ArrayList<JsonElement>()
         while (true) {
             val v = get(path, *query, "X-Plex-Container-Start" to "${out.size}", "X-Plex-Container-Size" to "$PAGE")
-            val items = v.metadata
+            val items = itemsOf(v)
             out += items
             val total = v["MediaContainer"]["totalSize"].number?.toInt()
             if (items.size < PAGE || total != null && out.size >= total) return out
@@ -381,21 +391,33 @@ class PlexClient(
         if (t.part.isEmpty()) "" else link(t.part, listOf("X-Plex-Client-Identifier" to settings.plex.playerClientId, "X-Plex-Product" to PRODUCT))
 
     /** The song as MP3 320, made by Plex as it's read: for formats that can't be played here, and over the relay. */
-    fun transcodeUrl(t: Track, fromSeconds: Long = 0): String = link(
-        "/music/:/transcode/universal/start.mp3",
-        listOf(
-            "path" to "/library/metadata/${t.key}",
-            "mediaIndex" to "0",
-            "partIndex" to "0",
-            "protocol" to "http",
-            "directPlay" to "0",
-            "directStream" to "0",
-            "musicBitrate" to "320",
-            "X-Plex-Client-Identifier" to settings.plex.playerClientId,
-            "X-Plex-Product" to PRODUCT,
-            "X-Plex-Platform" to "Chrome",
-        ) + if (fromSeconds > 0) listOf("offset" to "$fromSeconds") else emptyList(),
-    )
+    fun transcodeUrl(t: Track, fromSeconds: Long = 0): String = link(TRANSCODE, transcodeQuery(t, settings.plex.playerClientId, fromSeconds))
+
+    private fun transcodeQuery(t: Track, clientId: String, fromSeconds: Long = 0) = listOf(
+        "path" to "/library/metadata/${t.key}",
+        "mediaIndex" to "0",
+        "partIndex" to "0",
+        "protocol" to "http",
+        "directPlay" to "0",
+        "directStream" to "0",
+        "musicBitrate" to "320",
+        "X-Plex-Client-Identifier" to clientId,
+        "X-Plex-Product" to PRODUCT,
+        "X-Plex-Platform" to "Chrome",
+    ) + if (fromSeconds > 0) listOf("offset" to "$fromSeconds") else emptyList()
+
+    /**
+     * Reads a whole song, to keep it: the original, or as MP3 320. [read] gets its sound and its
+     * length (-1 when Plex doesn't say); it's called again from the start when the server has moved.
+     */
+    fun <T> download(t: Track, mp3: Boolean, read: (InputStream, Long) -> T): T {
+        // (this device's own id, so that Plex doesn't end what the player's is playing)
+        val (path, query) = if (mp3) TRANSCODE to transcodeQuery(t, settings.plex.clientId) else t.part to emptyList()
+        return send("GET", path, query, null) { r ->
+            val body = r.body ?: throw PlexException("Plex sent nothing for ${t.title}")
+            read(body.byteStream(), body.contentLength())
+        }
+    }
 
     val overRelay: Boolean get() = settings.plex.currentVia == Via.RELAY
 
@@ -428,6 +450,7 @@ class PlexClient(
 
     private companion object {
         const val PAGE = 500
+        const val TRANSCODE = "/music/:/transcode/universal/start.mp3"
     }
 }
 

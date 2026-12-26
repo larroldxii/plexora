@@ -172,6 +172,7 @@ fun SongRow(
     val player by model.player.state.collectAsState()
     val ratings by model.ratings.collectAsState()
     val rating = ratings[t.key] ?: t.rating
+    val downloads by model.downloads.collectAsState()
     ItemRow(
         t.title, subtitle, modifier,
         lead = {
@@ -184,6 +185,7 @@ fun SongRow(
         highlight = player.track?.key == t.key,
         onLongClick = { open = true },
         trail = {
+            if (t.key in downloads.saved) Icon(Icons.Download, "Downloaded", Modifier.size(16.dp), tint = Colors.text3)
             if (rating > 0) OneLine("★ ${stars(rating)}", Modifier.padding(horizontal = 6.dp), Colors.text2, small = true)
             OneLine(time(t.durationMs), color = Colors.text3, small = true)
             Action(Icons.More, "More about ${t.title}", tint = Colors.text2) { open = true }
@@ -213,6 +215,7 @@ fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onC
         if (t.artistKey.isNotEmpty() && (model.page as? Page.ArtistPage)?.key != t.artistKey) {
             add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(t.artistKey, t.artist)) })
         }
+        add(downloadItem(model, songDownload(t)))
         addAll(extra)
     }
     Menu(t.title, listOf(t.artist, format(t)).filter { it.isNotEmpty() }.joinToString(" • "), items, onClose) {
@@ -307,6 +310,7 @@ fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
             if (a.artistKey.isNotEmpty() && model.page !is Page.ArtistPage) {
                 add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(a.artistKey, a.artist)) })
             }
+            add(downloadItem(model, albumDownload(a)))
         },
         onClose,
     )

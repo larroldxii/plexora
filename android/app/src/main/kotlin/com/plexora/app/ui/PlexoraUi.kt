@@ -55,6 +55,7 @@ private val places = listOf(
     Place("Home", Icons.Home, Page.Home) { it is Page.Home },
     Place("Library", Icons.Album, Page.Library()) { it is Page.Library },
     Place("Playlists", Icons.Playlist, Page.Playlists) { it is Page.Playlists },
+    Place("Downloads", Icons.Download, Page.Downloads) { it is Page.Downloads },
     Place("Search", Icons.Search, Page.Search) { it is Page.Search },
 )
 
@@ -74,6 +75,7 @@ fun PlexoraUi(model: AppModel) = PlexoraTheme {
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 130.dp))
         }
         model.adding?.let { AddToPlaylist(model, it) }
+        model.downloading?.let { PickQuality(model, it) }
     }
 }
 
@@ -122,6 +124,7 @@ private fun TopBar(model: AppModel) = Row(Modifier.padding(horizontal = 4.dp), v
         Page.Home -> "Home"
         is Page.Library -> "Library"
         Page.Playlists -> "Playlists"
+        Page.Downloads -> "Downloads"
         Page.Search -> "Search"
         Page.Settings -> "Settings"
         is Page.AlbumPage, is Page.ArtistPage, is Page.PlaylistPage -> ""
@@ -140,6 +143,7 @@ private fun Pages(model: AppModel) {
             Page.Home -> HomePage(model)
             is Page.Library -> LibraryPage(model, page.tab)
             Page.Playlists -> PlaylistsPage(model)
+            Page.Downloads -> DownloadsPage(model)
             Page.Search -> SearchPage(model)
             Page.Settings -> SettingsPage(model)
             is Page.AlbumPage -> AlbumPageView(model, page.album)

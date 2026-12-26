@@ -104,7 +104,7 @@ private fun SignIn(model: AppModel) {
 @Composable
 private fun PickServer(model: AppModel) {
     val read = { model.parts.plex.servers() }
-    val servers by model.load("servers", read).collectAsState()
+    val servers by model.load("servers", read = read).collectAsState()
     var busy by remember { mutableStateOf(false) }
     var address by rememberSaveable { mutableStateOf("") }
     fun use(f: () -> Unit) {
@@ -139,7 +139,7 @@ private fun PickServer(model: AppModel) {
 private fun PickLibrary(model: AppModel) {
     val read = { model.parts.plex.sections() }
     val key = "sections/${model.parts.settings.plex.serverId}"
-    val sections by model.load(key, read).collectAsState()
+    val sections by model.load(key, read = read).collectAsState()
     Title("Pick your music library", "On ${model.parts.settings.plex.serverName.ifEmpty { "your server" }}.")
     Loaded(sections, { model.reload(key, read) }) { list ->
         Column {

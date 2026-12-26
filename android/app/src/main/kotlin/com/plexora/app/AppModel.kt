@@ -8,6 +8,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.plexora.core.Album
+import com.plexora.core.Download
+import com.plexora.core.DownloadKind
+import com.plexora.core.NoServerException
 import com.plexora.core.Playlist
 import com.plexora.core.Track
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +28,7 @@ sealed interface Page {
     data object Home : Page
     data class Library(val tab: LibraryTab = LibraryTab.ALBUMS) : Page
     data object Playlists : Page
+    data object Downloads : Page
     data object Search : Page
     data object Settings : Page
     data class AlbumPage(val album: Album) : Page
@@ -97,11 +101,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private val loads = HashMap<String, MutableStateFlow<Load<Any?>>>()
 
-    /** What a page shows, read once and kept while the app is open, until it's read again. */
+    /** Forgets what was read, so that pages read it again. */
+    internal fun forget() = loads.clear()
+
+    /** What a page shows, read once and kept while the app is open, until it's read again. [first] is shown until then. */
     @Suppress("UNCHECKED_CAST")
-    fun <T> load(key: String, read: () -> T): StateFlow<Load<T>> {
+    fun <T> load(key: String, first: T? = null, read: () -> T): StateFlow<Load<T>> {
         loads[key]?.let { return it as StateFlow<Load<T>> }
-        val flow = MutableStateFlow<Load<Any?>>(Load.Loading)
+        val flow = MutableStateFlow<Load<Any?>>(if (first == null) Load.Loading else Load.Ready(first))
         loads[key] = flow
         read(flow, read)
         return flow as StateFlow<Load<T>>
@@ -132,8 +139,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var refreshing by mutableStateOf(false)
         private set
 
-    val playlists: StateFlow<Load<List<Playlist>>> get() = load("playlists") { parts.playlists.all() }
-    fun reloadPlaylists() = reload("playlists") { parts.playlists.all() }
+    val playlists: StateFlow<Load<List<Playlist>>> get() = load("playlists", read = ::readPlaylists)
+    fun reloadPlaylists() = reload("playlists", ::readPlaylists)
+
+    /** Downloaded playlists that have changed are downloaded again. */
+    private fun readPlaylists() = parts.playlists.all().also {
+        parts.downloads.follow(it)
+        parts.downloader.go()
+    }
 
     /** The albums kept from last time at once, then Plex's as they are now. */
     fun refreshLibrary() {
@@ -146,7 +159,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
                 io { parts.plex.preferBest() }
                 _albums.value = Load.Ready(io { parts.library.refreshAlbums() })
+                offline = false
             } catch (e: IOException) {
+                offline = true
                 val m = e.message.orEmpty()
                 if (_albums.value is Load.Ready) say(m) else _albums.value = Load.Failed(m)
             } finally {
@@ -155,6 +170,42 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         reloadPlaylists()
         reload("songs") { parts.library.songs(refresh = true) }
+    }
+
+    /** The library couldn't be read the last time. */
+    private var offline = false
+
+    // ---------- downloads ----------
+
+    val downloads get() = parts.downloader.state
+
+    /** What to download, while it's asked how. */
+    var downloading by mutableStateOf<Download?>(null)
+
+    fun download(d: Download) = act {
+        io { parts.downloads.want(d) }
+        parts.downloader.go()
+    }
+
+    fun stopDownload(d: Download) = act { io { parts.downloads.stop(d.id) } }
+
+    fun removeDownload(d: Download) = act {
+        io { parts.downloads.remove(d.id) }
+        say("Removed the download of ${d.title}")
+    }
+
+    /** What's downloaded of it, to show at once and without the server. */
+    private fun kept(kind: DownloadKind, key: String): List<Track>? = downloads.value["$kind/$key"]?.tracks?.ifEmpty { null }
+
+    fun albumTracks(key: String) = load("album/$key", kept(DownloadKind.ALBUM, key)) { parts.library.albumTracks(key) }
+
+    /** The whole library shuffled, or without the server, what's downloaded. */
+    fun shuffleAll() = playFrom(shuffle = true) {
+        try {
+            parts.library.songs()
+        } catch (e: NoServerException) {
+            downloads.value.items.flatMap { it.tracks }.distinctBy { it.key }.filter { it.key in downloads.value.saved }.ifEmpty { throw e }
+        }
     }
 
     // ---------- setting up ----------
@@ -174,6 +225,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     init {
         if (setup == Setup.DONE) refreshLibrary()
         player.onMessage = ::say
+        parts.downloader.go()
+        parts.downloader.onNetwork = { if (offline && setup == Setup.DONE) refreshLibrary() }
     }
 
     private fun say(text: String) = say(text, null)
@@ -182,8 +235,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun setupChanged() {
         val before = setup
         setup = whereSetupIs()
+        parts.downloader.go()
         if (setup == Setup.DONE && before != Setup.DONE) {
-            loads.clear()
+            forget()
             _albums.value = Load.Loading
             openMain(Page.Home)
             refreshLibrary()
@@ -199,7 +253,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         player.play(emptyList())
         act {
             io { parts.settings.signOut() }
-            loads.clear()
+            forget()
             _albums.value = Load.Loading
             setupChanged()
         }
@@ -265,7 +319,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reloadPlaylists()
     }
 
-    fun playlistTracks(key: String) = load("playlist/$key") { parts.playlists.tracks(key) }
+    fun playlistTracks(key: String) = load("playlist/$key", kept(DownloadKind.PLAYLIST, key)) { parts.playlists.tracks(key) }
 
     fun playlistChanged(key: String) {
         reload("playlist/$key") { parts.playlists.tracks(key) }
@@ -292,7 +346,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun delete(p: Playlist) = act {
-        io { parts.playlists.delete(p.key) }
+        io {
+            parts.playlists.delete(p.key)
+            parts.downloads.remove("${DownloadKind.PLAYLIST}/${p.key}")
+        }
         pages.removeAll { it is Page.PlaylistPage && it.playlist.key == p.key }
         say("Deleted ${p.title}")
         reloadPlaylists()

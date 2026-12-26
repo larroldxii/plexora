@@ -10,6 +10,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
@@ -24,13 +25,15 @@ class SamplePlex : AutoCloseable {
     private val artists = albums.map { it.second }.distinct()
     private val playlists = linkedMapOf(900 to "Late drive", 901 to "Sunday morning", 902 to "Running")
     val inPlaylist = CopyOnWriteArrayList((1..14).map { 1000 + it * 7 % 120 })
+    /** Doesn't answer, as when the phone is offline. */
+    @Volatile var down = false
     val asked = CopyOnWriteArrayList<String>()
 
     private val server = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 asked += "${request.method} ${request.path}"
-                return answer(request)
+                return if (down) MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) else answer(request)
             }
         }
         start()
@@ -63,6 +66,7 @@ class SamplePlex : AutoCloseable {
         return when {
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
+            "/library/parts/" in u.encodedPath -> MockResponse().setBody(Buffer().write(ByteArray(24_000_000 / 100)))
             u.encodedPath == "/lyrics" -> MockResponse().setBody(
                 listOf("Static on the morning line", "I can hear the kettle sing", "All the boats are made of paper", "", "Fold the map and throw it in", "Half a mile and we'll be home", "Leave the light on, leave the light on")
                     .mapIndexed { i, l -> "[00:%02d.00]%s".format(i * 5, l) }.joinToString("\n"),

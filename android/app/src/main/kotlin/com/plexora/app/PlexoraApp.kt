@@ -4,7 +4,10 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.key.Keyer
+import com.plexora.app.downloads.Downloader
 import com.plexora.app.player.MusicPlayer
+import com.plexora.core.DownloadKind
+import com.plexora.core.Downloads
 import com.plexora.core.Library
 import com.plexora.core.LyricsFinder
 import com.plexora.core.Playlists
@@ -23,7 +26,15 @@ class Parts(app: Application, box: SecretBox, plexTv: String = "https://plex.tv"
     val library = Library(plex, File(app.filesDir, "albums.json"))
     val playlists = Playlists(plex)
     val lyrics = LyricsFinder(plex)
-    val player by lazy { MusicPlayer(app, plex, File(app.filesDir, "queue.json")) }
+    val downloads = Downloads(plex, File(app.filesDir, "downloads")) { d ->
+        when (d.kind) {
+            DownloadKind.PLAYLIST -> playlists.tracks(d.key)
+            DownloadKind.ALBUM -> library.albumTracks(d.key)
+            DownloadKind.SONG -> d.tracks
+        }
+    }
+    val downloader = Downloader(app, downloads)
+    val player by lazy { MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads) }
 }
 
 open class PlexoraApp : Application(), SingletonImageLoader.Factory {
@@ -34,7 +45,7 @@ open class PlexoraApp : Application(), SingletonImageLoader.Factory {
         ImageLoader.Builder(context)
             .components {
                 add(Keyer<Cover> { c, _ -> "${c.path}|${c.size}" })
-                add(coverFetcher(parts.plex))
+                add(coverFetcher(parts.plex, parts.downloads))
             }
             .build()
 }

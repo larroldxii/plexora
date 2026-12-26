@@ -60,6 +60,7 @@ import com.plexora.app.LibraryTab
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.core.Album
+import com.plexora.core.DownloadKind
 import com.plexora.core.Playlist
 import com.plexora.core.TopBy
 import com.plexora.core.Track
@@ -75,7 +76,7 @@ fun HomePage(model: AppModel) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button({ model.playFrom(shuffle = true) { model.parts.library.songs() } }) {
+                    Button(model::shuffleAll) {
                         Icon(Icons.Shuffle, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Shuffle my library")
@@ -134,7 +135,7 @@ fun LibraryPage(model: AppModel, start: LibraryTab) {
                 }
                 LibraryTab.SONGS -> {
                     val read = { model.parts.library.songs() }
-                    val songs by model.load("songs", read).collectAsState()
+                    val songs by model.load("songs", read = read).collectAsState()
                     Loaded(songs, { model.reload("songs", read) }) { list ->
                         val sorted = remember(list) { list.sortedBy { it.title.lowercase() } }
                         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
@@ -174,6 +175,7 @@ private fun Header(
     onPlay: (() -> Unit)?,
     onShuffle: (() -> Unit)?,
     onMenu: (() -> Unit)?,
+    download: (@Composable () -> Unit)? = null,
 ) = Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         CoverImage(thumb, 800, Modifier.weight(0.4f, fill = false).widthIn(max = 220.dp).aspectRatio(1f), if (round) 200.dp else 12.dp, icon)
@@ -201,6 +203,7 @@ private fun Header(
             Spacer(Modifier.width(8.dp))
             Text("Shuffle")
         }
+        download?.invoke()
         if (onMenu != null) Action(Icons.More, "More", onClick = onMenu)
     }
 }
@@ -225,8 +228,8 @@ private fun Story(text: String) {
 fun AlbumPageView(model: AppModel, a: Album) {
     val readSongs = { model.parts.library.albumTracks(a.key) }
     val readInfo = { model.parts.library.albumInfo(a.key) }
-    val songs by model.load("album/${a.key}", readSongs).collectAsState()
-    val info by model.load("album-info/${a.key}", readInfo).collectAsState()
+    val songs by model.albumTracks(a.key).collectAsState()
+    val info by model.load("album-info/${a.key}", read = readInfo).collectAsState()
     var menu by remember { mutableStateOf(false) }
     val list = (songs as? Load.Ready)?.value
     val about = (info as? Load.Ready)?.value
@@ -244,6 +247,7 @@ fun AlbumPageView(model: AppModel, a: Album) {
                 onPlay = list?.let { { model.player.play(it) } },
                 onShuffle = list?.let { { model.player.play(it, null, shuffle = true) } },
                 onMenu = { menu = true },
+                download = { DownloadButton(model, albumDownload(a)) },
             )
             Story(about?.summary.orEmpty())
         }
@@ -273,7 +277,7 @@ fun AlbumPageView(model: AppModel, a: Album) {
 fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
     val read = { model.parts.library.artist(p.key) }
     val all = { model.parts.library.artistTracks(p.key) }
-    val artist by model.load("artist/${p.key}", read).collectAsState()
+    val artist by model.load("artist/${p.key}", read = read).collectAsState()
     val albums by model.albums.collectAsState()
     val theirs = remember(albums) { (albums as? Load.Ready)?.value.orEmpty().filter { it.artistKey == p.key }.sortedByDescending { it.year } }
     LazyVerticalGrid(
@@ -310,6 +314,7 @@ fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistsPage(model: AppModel) {
+    val downloads by model.downloads.collectAsState()
     val playlists by model.playlists.collectAsState()
     PullToRefreshBox(false, { model.reloadPlaylists() }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
@@ -318,7 +323,14 @@ fun PlaylistsPage(model: AppModel) {
                     if (p.value.isEmpty()) item { Empty("No playlists yet. Choose Add to playlist in a song's menu to make one.") }
                     items(p.value, key = { it.key }) { PlaylistRow(model, it) }
                 }
-                else -> item { Loaded(p, { model.reloadPlaylists() }) {} }
+                else -> {
+                    item { Loaded(p, { model.reloadPlaylists() }) {} }
+                    val here = downloads.items.filter { it.kind == DownloadKind.PLAYLIST }
+                    if (p is Load.Failed && here.isNotEmpty()) {
+                        item { SectionTitle("On this phone") }
+                        items(here, key = { it.id }) { DownloadRow(model, downloads, it) }
+                    }
+                }
             }
         }
     }
@@ -344,6 +356,7 @@ fun PlaylistPageView(model: AppModel, p: Playlist) {
                 onPlay = list?.ifEmpty { null }?.let { { model.player.play(it) } },
                 onShuffle = list?.ifEmpty { null }?.let { { model.player.play(it, null, shuffle = true) } },
                 onMenu = { menu = true },
+                download = { DownloadButton(model, playlistDownload(p)) },
             )
         }
         when (val s = songs) {
@@ -389,7 +402,7 @@ private fun LazyListScope.playlistSongs(model: AppModel, p: Playlist, list: List
 fun SearchPage(model: AppModel) {
     var words by rememberSaveable { mutableStateOf("") }
     val read = { model.parts.library.songs() }
-    val songs by model.load("songs", read).collectAsState()
+    val songs by model.load("songs", read = read).collectAsState()
     val albums by model.albums.collectAsState()
     val focus = remember { FocusRequester() }
     val keyboard = LocalFocusManager.current

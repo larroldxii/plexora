@@ -88,6 +88,16 @@ data class Track(
     val added: Long = 0,
     /** Its entry in the playlist it was read from. */
     val playlistItemId: String = "",
-)
+) {
+    /** Android plays the original itself. Anything else (ALAC, WMA, AIFF…) Plex converts to MP3 320. */
+    val playable: Boolean get() = part.isNotEmpty() && codec in PLAYABLE
 
-class PlexException(message: String, cause: Throwable? = null) : java.io.IOException(message, cause)
+    companion object {
+        private val PLAYABLE = setOf("flac", "mp3", "aac", "vorbis", "opus", "pcm", "wav")
+    }
+}
+
+open class PlexException(message: String, cause: Throwable? = null) : java.io.IOException(message, cause)
+
+/** The server doesn't answer at any of its addresses. */
+class NoServerException(message: String, cause: Throwable? = null) : PlexException(message, cause)

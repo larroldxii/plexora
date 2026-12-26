@@ -305,7 +305,7 @@ private fun UpNext(model: AppModel, state: PlayerState) {
 @Composable
 private fun Related(model: AppModel, t: Track) {
     val read = { model.parts.library.related(t) }
-    val songs by model.load("related/${t.key}", read).collectAsState()
+    val songs by model.load("related/${t.key}", read = read).collectAsState()
     Loaded(songs, { model.reload("related/${t.key}", read) }) { list ->
         if (list.isEmpty()) Empty("Plex hasn't found songs like this one. It needs sonic analysis turned on in your server's settings.")
         LazyColumn(Modifier.fillMaxSize()) {
@@ -318,7 +318,7 @@ private fun Related(model: AppModel, t: Track) {
 @Composable
 private fun LyricsView(model: AppModel, state: PlayerState, t: Track) {
     val readPlex = { model.parts.lyrics.fromPlex(t) }
-    val fromPlex by model.load("lyrics/${t.key}", readPlex).collectAsState()
+    val fromPlex by model.load("lyrics/${t.key}", read = readPlex).collectAsState()
     val plex = (fromPlex as? Load.Ready)?.value
     var best: Lyrics? = plex
     var waiting = fromPlex is Load.Loading

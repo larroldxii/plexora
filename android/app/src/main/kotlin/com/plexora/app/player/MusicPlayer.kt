@@ -17,12 +17,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.plexora.core.Downloads
 import com.plexora.core.PlayReporter
 import com.plexora.core.Playing
 import com.plexora.core.PlexClient
@@ -54,7 +56,7 @@ data class PlayerState(
  * songs follow each other without gaps, and says when it has moved on. Used on the main thread.
  */
 @OptIn(UnstableApi::class)
-class MusicPlayer(app: Application, private val plex: PlexClient, file: File) {
+class MusicPlayer(private val app: Application, private val plex: PlexClient, file: File, private val downloads: Downloads) {
     private val main = Handler(Looper.getMainLooper())
     private val disk = Handler(HandlerThread("plexora-queue").apply { start() }.looper)
     private val reports = Handler(HandlerThread("plexora-reports").apply { start() }.looper)
@@ -71,6 +73,9 @@ class MusicPlayer(app: Application, private val plex: PlexClient, file: File) {
 
     /** Songs whose original can't be played here: Plex converts them. */
     private val converted = ConcurrentHashMap.newKeySet<String>()
+
+    /** Songs that are being played from this device's own files. */
+    private val fromHere = ConcurrentHashMap.newKeySet<String>()
 
     val exo: ExoPlayer = ExoPlayer.Builder(app)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
@@ -294,14 +299,22 @@ class MusicPlayer(app: Application, private val plex: PlexClient, file: File) {
 
     // ---------- where a song's sound comes from ----------
 
-    private fun isConverted(t: Track?) = t != null && (t.key in converted || t.codec !in PLAYABLE || t.part.isEmpty() || plex.overRelay)
+    /** Whether the song plays, or last played, from the file on this device. */
+    internal fun usesOwnFile(key: String) = key in fromHere
+
+    private fun isConverted(t: Track?) = t != null && (t.key in converted || t.key !in fromHere && (!t.playable || plex.overRelay))
 
     /** Songs are given to ExoPlayer by key; their links are made as each one is opened. */
     private fun source(): DataSource.Factory {
         val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
-        return ResolvingDataSource.Factory(OkHttpDataSource.Factory(http)) { spec: DataSpec ->
+        return ResolvingDataSource.Factory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http))) { spec: DataSpec ->
             val t = songs[spec.uri.schemeSpecificPart] ?: throw IOException("That song isn't in the queue any more.")
-            if (!isConverted(t)) {
+            val file = downloads.file(t.key)?.takeIf { t.key !in converted }
+            // A song that began before it was downloaded goes on as it began: its file may be another format.
+            if (spec.position == 0L) if (file != null) fromHere += t.key else fromHere -= t.key
+            if (file != null && t.key in fromHere) {
+                spec.withUri(Uri.fromFile(file))
+            } else if (!isConverted(t)) {
                 spec.withUri(plex.streamUrl(t).toUri())
             } else {
                 // Plex converts from a time, not a byte: at 320 kbit/s, 40,000 bytes are a second.
@@ -344,8 +357,5 @@ class MusicPlayer(app: Application, private val plex: PlexClient, file: File) {
         const val SONG = "plexora"
         const val BYTES_PER_SECOND = 40_000
         const val FADE_MS = 15_000
-
-        /** What Android plays itself. Anything else (ALAC, WMA, AIFF…) Plex converts to MP3 320. */
-        val PLAYABLE = setOf("flac", "mp3", "aac", "vorbis", "opus", "pcm", "wav")
     }
 }

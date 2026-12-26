@@ -124,6 +124,40 @@ abstract class ScreenTest(private val name: String) {
         assertTrue(plex.asked.last { "/move" in it }.let { "after" !in it })
     }
 
+    /** Downloads a playlist, then opens and plays it with the server gone. */
+    protected fun downloadAndGoOffline() {
+        val parts = ApplicationProvider.getApplicationContext<TestApp>().parts
+        parts.downloader.wifiOnly = false // (Robolectric's network is a mobile one)
+        waitFor("Late drive")
+        compose.onNodeWithText("Late drive").performClick()
+        waitFor("Undertow")
+        compose.onNodeWithContentDescription("Download").performClick()
+        waitFor("Original quality")
+        picture("10-quality")
+        compose.onNodeWithText("Original quality").performClick()
+        try {
+            compose.waitUntil(8_000) { compose.waitForIdle(); parts.downloads.state.let { it.items.size == 1 && !it.items[0].pending } }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("It isn't downloaded: ${parts.downloads.state}", e)
+        }
+        assertEquals("", parts.downloads.state.items[0].error)
+        assertEquals(plex.inPlaylist.distinct().size, parts.downloads.state.saved.size)
+        picture("11-downloaded-playlist")
+        plex.down = true
+        plex.asked.clear()
+        compose.runOnIdle { compose.activity.model().forget() }
+        tab("Downloads")
+        waitFor("Late drive")
+        picture("12-downloads")
+        compose.onNodeWithText("Late drive").performClick()
+        waitFor("Undertow")
+        val song = plex.inPlaylist[0].toString()
+        compose.onNodeWithText("Undertow").performClick()
+        assertEquals(song, state().track?.key)
+        compose.waitUntil(8_000) { compose.waitForIdle(); parts.player.usesOwnFile(song) }
+        assertTrue(plex.asked.none { "/library/parts/" in it })
+    }
+
     protected fun signOut() {
         waitFor("Late drive")
         compose.runOnIdle { compose.activity.model().signOut() }
@@ -155,6 +189,12 @@ class FoldOpenTest : ScreenTest("open") {
 class PlaylistUndoTest : ScreenTest("closed") {
     @Test
     fun removingFromAPlaylistCanBeUndone() = removeAndUndo()
+}
+
+@Config(qualifiers = OPEN)
+class DownloadTest : ScreenTest("open") {
+    @Test
+    fun aDownloadedPlaylistPlaysWithNoServer() = downloadAndGoOffline()
 }
 
 @Config(qualifiers = CLOSED)

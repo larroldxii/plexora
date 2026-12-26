@@ -2,6 +2,7 @@ package com.plexora.app
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -31,7 +32,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         setContent { PlexoraUi(model) }
-        if (savedInstanceState == null) askPermissions()
+        if (savedInstanceState == null) {
+            askPermissions()
+            goTo(intent)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        goTo(intent)
+    }
+
+    /** The page a notification was tapped for. */
+    private fun goTo(intent: Intent) {
+        if (intent.getStringExtra(PAGE) == DOWNLOADS) model.openMain(Page.Downloads)
     }
 
     /** The home network (Android 17), and the notification with the playback controls (Android 13). */
@@ -56,7 +70,9 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private companion object {
-        const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+    companion object {
+        const val PAGE = "page"
+        const val DOWNLOADS = "downloads"
+        private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     }
 }

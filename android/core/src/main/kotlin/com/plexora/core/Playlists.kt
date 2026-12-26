@@ -4,7 +4,7 @@ import kotlinx.serialization.json.JsonElement
 
 /** The music playlists on the server. Smart ones are filled by Plex, so their songs can't be edited. */
 class Playlists(private val plex: PlexClient) {
-    fun all(): List<Playlist> = plex.get("/playlists", "playlistType" to "audio").metadata
+    fun all(): List<Playlist> = plex.itemsOf(plex.get("/playlists", "playlistType" to "audio"))
         .filterNot { isWishBox(it) }
         .map {
             Playlist(
