@@ -38,10 +38,11 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val player = (application as PlexoraApp).parts.player
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        session = MediaSession.Builder(this, player.exo)
+        session = MediaSession.Builder(this, player.out)
             .setSessionActivity(open)
             .setBitmapLoader(CacheBitmapLoader(CoverLoader()))
             .build()
+        player.onSwitch = { session?.player = it }
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_stat_plexora) },
         )
@@ -56,6 +57,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        (application as PlexoraApp).parts.player.onSwitch = {}
         session?.release()
         session = null
         super.onDestroy()

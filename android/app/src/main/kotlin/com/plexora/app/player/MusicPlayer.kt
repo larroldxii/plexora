@@ -13,6 +13,7 @@ import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.FlagSet
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -28,6 +29,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.plexora.core.Adopted
+import com.plexora.core.CastTarget
+import com.plexora.core.Casting
 import com.plexora.core.DjMode
 import com.plexora.core.DjSettings
 import com.plexora.core.Downloads
@@ -66,6 +70,10 @@ data class PlayerState(
     /** It stops at the end of this song. */
     val sleepAtEnd: Boolean = false,
     val dj: DjSettings = DjSettings(),
+    /** What the music plays on, when that isn't this phone. */
+    val cast: CastTarget? = null,
+    /** What it's connecting to, by its id. */
+    val connecting: String? = null,
 ) {
     val track: Track? get() = queue.current?.track
 }
@@ -84,6 +92,7 @@ class MusicPlayer(
     private val loudness: LoudnessFinder,
     private val playedLately: PlayedLately,
     private val guestDj: GuestDj,
+    private val casting: Casting,
     private val sink: (Context, EqualizerProcessor) -> AudioSink,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -127,20 +136,36 @@ class MusicPlayer(
         .setMediaSourceFactory(DefaultMediaSourceFactory(source(), DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)))
 
     private val queue: Queue get() = _state.value.queue
-    val positionMs: Long get() = exo.currentPosition
-    val durationMs: Long get() = exo.duration.takeIf { it > 0 && !isConverted(_state.value.track) } ?: _state.value.track?.durationMs ?: 0
+    val positionMs: Long get() = out.currentPosition
+    val durationMs: Long get() = out.duration.takeIf { it > 0 && !isConverted(_state.value.track) } ?: _state.value.track?.durationMs ?: 0
+
+    /** What plays the queue now: [exo], or what's cast to. */
+    var out: Player = exo
+        private set
+    private val listeners = ArrayList<Player.Listener>()
+
+    /** Follows whatever plays the queue, here or elsewhere. */
+    fun follow(l: Player.Listener) {
+        listeners += l
+        out.addListener(l)
+    }
+
+    /** Told when something else plays the queue from now on. */
+    var onSwitch: (Player) -> Unit = {}
 
     private fun nowPlaying(): Playing? {
+        // (Plex players tell the server themselves)
+        if ((out as? CastPlayer)?.link?.led == false) return null
         val t = _state.value.track ?: return null
         val s = when {
-            exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED -> return null
+            out.playbackState == Player.STATE_IDLE || out.playbackState == Player.STATE_ENDED -> return null
             // (a queue from last time that hasn't been played yet)
-            !exo.playWhenReady && !played -> return null
-            !exo.playWhenReady -> PlexClient.PlayState.PAUSED
-            exo.playbackState == Player.STATE_BUFFERING -> PlexClient.PlayState.BUFFERING
+            !out.playWhenReady && !played -> return null
+            !out.playWhenReady -> PlexClient.PlayState.PAUSED
+            out.playbackState == Player.STATE_BUFFERING -> PlexClient.PlayState.BUFFERING
             else -> PlexClient.PlayState.PLAYING
         }
-        if (exo.playWhenReady) played = true
+        if (out.playWhenReady) played = true
         return Playing(t.key, s, positionMs, durationMs)
     }
 
@@ -155,22 +180,22 @@ class MusicPlayer(
         val q = queue.play(tracks, start, shuffle)
         show(q)
         load(q, positionMs)
-        if (paused) exo.pause() else exo.play()
+        if (paused) out.pause() else out.play()
     }
 
     fun toggle() {
-        if (exo.playWhenReady && exo.playbackState != Player.STATE_ENDED && exo.playbackState != Player.STATE_IDLE) {
-            exo.pause()
+        if (out.playWhenReady && out.playbackState != Player.STATE_ENDED && out.playbackState != Player.STATE_IDLE) {
+            out.pause()
             return
         }
-        if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0, 0)
-        if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
-        exo.play()
+        if (out.playbackState == Player.STATE_ENDED) out.seekTo(0, 0)
+        if (out.playbackState == Player.STATE_IDLE) out.prepare()
+        out.play()
     }
 
     fun seek(ms: Long) {
         fader.drop()
-        exo.seekTo(ms)
+        out.seekTo(ms)
     }
 
     fun next() {
@@ -182,7 +207,7 @@ class MusicPlayer(
 
     fun jump(id: Long) {
         goTo(queue.jump(id))
-        exo.play()
+        out.play()
     }
 
     private fun goTo(q: Queue) {
@@ -192,8 +217,8 @@ class MusicPlayer(
 
     private fun moveTo(q: Queue) {
         show(q)
-        exo.seekTo(q.index, 0)
-        if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
+        out.seekTo(q.index, 0)
+        if (out.playbackState == Player.STATE_IDLE) out.prepare()
     }
 
     fun addNext(tracks: List<Track>) = edit(queue.addNext(tracks))
@@ -204,7 +229,7 @@ class MusicPlayer(
         val had = queue.current != null
         addNext(listOf(t))
         if (had) next()
-        exo.play()
+        out.play()
     }
 
     fun remove(id: Long) = edit(queue.remove(id))
@@ -217,7 +242,7 @@ class MusicPlayer(
 
     fun repeat(r: Repeat) {
         show(queue.copy(repeat = r))
-        exo.repeatMode = mode(r)
+        out.repeatMode = mode(r)
     }
 
     /** Stops the music in [minutes]; null turns the timer off. */
@@ -235,14 +260,85 @@ class MusicPlayer(
 
     /** The last seconds before the timer fade out. */
     private fun checkSleep(at: Long) {
+        // (ExoPlayer stops at a song's end by itself)
+        if (_state.value.sleepAtEnd && out !== exo && out.isPlaying && durationMs - positionMs < 1200) {
+            out.pause()
+            sleep(null)
+        }
         val end = _state.value.sleepAt ?: return
         val left = end - at
         if (left <= 0) {
-            exo.pause()
+            out.pause()
             sleep(null)
         } else if (left < FADE_MS) {
             levels.sleep = left.toFloat() / FADE_MS
         }
+    }
+
+    // ---------- playing on something else ----------
+
+    private val connector = Executors.newSingleThreadExecutor { Thread(it, "plexora-connect") }
+
+    /** Has the queue play on a Plex player or a speaker, from where it is now. */
+    fun castTo(t: CastTarget) {
+        if (_state.value.connecting != null || t.id == _state.value.cast?.id) return
+        if (queue.current == null) return onMessage("Play something first, then pick where it plays.")
+        _state.value = _state.value.copy(connecting = t.id)
+        connector.execute {
+            val link = try {
+                casting.open(t)
+            } catch (e: IOException) {
+                main.post {
+                    _state.value = _state.value.copy(connecting = null)
+                    onMessage(e.message ?: "Can't reach ${t.name}.")
+                }
+                return@execute
+            }
+            main.post {
+                _state.value = _state.value.copy(connecting = null)
+                lateinit var player: CastPlayer
+                player = CastPlayer(app, link, { id -> queue.items.find { it.id == id } }, { adopt(player, it) }, { onMessage(it) }) { taken ->
+                    if (out !== player) return@CastPlayer
+                    switchTo(exo, play = false)
+                    onMessage(if (taken) "${t.name} plays something else now, so the music is back on this phone, paused." else "Lost touch with ${t.name}, so the music is back on this phone, paused.")
+                }
+                switchTo(player, play = true)
+            }
+        }
+    }
+
+    /** The music back on this phone, going on if it was playing. */
+    fun castHome() {
+        if (out !== exo) switchTo(exo, play = out.playWhenReady)
+    }
+
+    /** The volume of what's cast to, 0 to 100. */
+    fun volume(percent: Int) {
+        if (out !== exo && out.deviceVolume != percent) out.setDeviceVolume(percent, 0)
+    }
+
+    private fun switchTo(to: Player, play: Boolean) {
+        val from = out
+        val at = positionMs
+        fader.drop()
+        listeners.forEach(from::removeListener)
+        out = to
+        load(queue, at)
+        if (play) out.play() else out.pause()
+        listeners.forEach(to::addListener)
+        if (from === exo) exo.stop() else (from as CastPlayer).end(stop = true)
+        _state.value = _state.value.copy(cast = (to as? CastPlayer)?.link?.target)
+        follower.onEvents(to, Player.Events(FlagSet.Builder().build()))
+        level(now = true)
+        onSwitch(to)
+    }
+
+    private fun adopt(from: CastPlayer, theirs: Adopted) {
+        if (out !== from) return
+        val q = queue.adopt(theirs)
+        show(q)
+        // (just the songs it has: named in the order they're in there)
+        from.adopt(q.items.map { item(it.id, it.track) }, q.index, theirs.songs.size.let { n -> q.items.drop(q.index - theirs.on).take(n).map { it.id } })
     }
 
     // ---------- how it sounds ----------
@@ -291,7 +387,7 @@ class MusicPlayer(
         val now = queue.current ?: return
         val q = queue.next()
         val next = q?.current
-        if (next == null || next.id == now.id || queue.repeat == Repeat.ONE || _state.value.sleepAtEnd || !exo.isPlaying) return
+        if (next == null || next.id == now.id || queue.repeat == Repeat.ONE || _state.value.sleepAtEnd || out !== exo || !exo.isPlaying) return
         val left = durationMs - positionMs
         if (left > FADE_AHEAD_MS) return
         val fade = Fade.between(now.track, next.track, analysis(now.track), analysis(next.track), sound) ?: return
@@ -345,7 +441,7 @@ class MusicPlayer(
         edit(queue.withoutDj())
         // (a new DJ picks its first song straight away)
         sinceDj = every - 1
-        if (mode != null && exo.playWhenReady) queue.current?.let(::askDj)
+        if (mode != null && out.playWhenReady) queue.current?.let(::askDj)
     }
 
     /** Has the DJ add a song after this one, when it's the DJ's turn. */
@@ -380,14 +476,14 @@ class MusicPlayer(
     }
 
     private fun load(q: Queue, position: Long) {
-        exo.repeatMode = mode(q.repeat)
+        out.repeatMode = mode(q.repeat)
         if (q.items.isEmpty()) {
-            exo.stop()
-            exo.clearMediaItems()
+            out.stop()
+            out.clearMediaItems()
             return
         }
-        exo.setMediaItems(q.items.map { item(it.id, it.track) }, q.index, position)
-        exo.prepare()
+        out.setMediaItems(q.items.map { item(it.id, it.track) }, q.index, position)
+        out.prepare()
     }
 
     /** Changes the songs around the one playing without touching it. */
@@ -395,22 +491,22 @@ class MusicPlayer(
         val before = queue
         if (q == before) return
         show(q)
-        if (q.current == null || q.current?.id != before.current?.id || exo.mediaItemCount != before.items.size) {
+        if (q.current == null || q.current?.id != before.current?.id || out.mediaItemCount != before.items.size) {
             load(q, 0)
             return
         }
-        val at = exo.currentMediaItemIndex
+        val at = out.currentMediaItemIndex
         // Only what differs: songs added at the end of a long queue leave the rest as it is.
         val now = before.items.map { it.id }
         val want = q.items.map { it.id }
         val head = now.zip(want).takeWhile { (a, b) -> a == b }.size
         if (head > at) {
-            exo.replaceMediaItems(head, now.size, q.items.drop(head).map { item(it.id, it.track) })
+            out.replaceMediaItems(head, now.size, q.items.drop(head).map { item(it.id, it.track) })
         } else {
-            exo.removeMediaItems(at + 1, now.size)
-            exo.removeMediaItems(0, at)
-            exo.addMediaItems(q.items.drop(q.index + 1).map { item(it.id, it.track) })
-            exo.addMediaItems(0, q.items.take(q.index).map { item(it.id, it.track) })
+            out.removeMediaItems(at + 1, now.size)
+            out.removeMediaItems(0, at)
+            out.addMediaItems(q.items.drop(q.index + 1).map { item(it.id, it.track) })
+            out.addMediaItems(0, q.items.take(q.index).map { item(it.id, it.track) })
         }
     }
 
@@ -437,7 +533,7 @@ class MusicPlayer(
     private fun save() {
         val q = queue
         savedAt = SystemClock.elapsedRealtime()
-        val position = if (exo.mediaItemCount == 0) 0 else positionMs
+        val position = if (out.mediaItemCount == 0) 0 else positionMs
         saving?.let(disk::removeCallbacks)
         saving = Runnable { saved.write(q, position) }.also(disk::post)
     }
@@ -505,29 +601,32 @@ class MusicPlayer(
         }
     }
 
+    private val follower = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            _state.value = _state.value.copy(
+                playing = out.playWhenReady && out.playbackState != Player.STATE_ENDED && out.playbackState != Player.STATE_IDLE,
+                loading = out.playWhenReady && out.playbackState == Player.STATE_BUFFERING,
+            )
+        }
+
+        override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+            val id = item?.mediaId?.toLongOrNull() ?: return
+            if (id != queue.current?.id) show(queue.jump(id))
+            level(now = true)
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady) fader.drop()
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleep(null)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) = save()
+    }
+
     // Last, once everything above is there: reading back the queue uses it straight away.
     init {
+        follow(follower)
         exo.addListener(object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                _state.value = _state.value.copy(
-                    playing = exo.playWhenReady && exo.playbackState != Player.STATE_ENDED && exo.playbackState != Player.STATE_IDLE,
-                    loading = exo.playWhenReady && exo.playbackState == Player.STATE_BUFFERING,
-                )
-            }
-
-            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                val id = item?.mediaId?.toLongOrNull() ?: return
-                if (id != queue.current?.id) show(queue.jump(id))
-                level(now = true)
-            }
-
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (!playWhenReady) fader.drop()
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleep(null)
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) = save()
-
             override fun onPlayerError(error: PlaybackException) = failed(error)
         })
         saved.read()?.let { (q, position) ->
@@ -542,7 +641,7 @@ class MusicPlayer(
                     null // the next report tries again
                 }
             },
-            onStopped = { why -> main.post { exo.pause(); onMessage(why) } },
+            onStopped = { why -> main.post { out.pause(); onMessage(why) } },
         )
         main.post(object : Runnable {
             override fun run() {
@@ -551,9 +650,9 @@ class MusicPlayer(
                 // (a slow answer mustn't leave a line of old reports behind it)
                 report?.let(reports::removeCallbacks)
                 report = Runnable { reporter.tick(now, at) }.also(reports::post)
-                if (exo.isPlaying && at - savedAt > 10_000) save()
+                if (out.isPlaying && at - savedAt > 10_000) save()
                 checkSleep(at)
-                queue.current?.let { if (exo.isPlaying && it.id != startedId) started(it) }
+                queue.current?.let { if (out.isPlaying && it.id != startedId) started(it) }
                 planFade()
                 main.postDelayed(this, 1000)
             }

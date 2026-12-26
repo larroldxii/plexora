@@ -92,6 +92,25 @@ data class Queue(
         return copy(items = items.take(index + 1), unshuffled = unshuffled?.filterNot { it in gone })
     }
 
+    /**
+     * The queue of a player that's cast to, after something else changed it. Songs that were never
+     * sent there stay, around the ones that were.
+     */
+    fun adopt(theirs: Adopted): Queue {
+        if (theirs.songs.isEmpty()) return this
+        val mine = items.associateBy { it.id }
+        var n = nextId
+        val new = theirs.songs.map { (id, t) -> mine[id] ?: QueueItem(n++, t) }
+        val kept = new.mapTo(HashSet()) { it.id }
+        fun unsent(l: List<QueueItem>) = l.filter { it.id !in theirs.sent && it.id !in kept }
+        val before = unsent(items.take(index.coerceAtLeast(0)))
+        // (a queue with none of our songs is another one altogether)
+        if (theirs.songs.none { it.first in mine }) return copy(items = new, index = theirs.on, unshuffled = null, nextId = n)
+        val all = before + new + unsent(items.drop(index + 1))
+        val order = unshuffled?.let { o -> o.filter { id -> all.any { it.id == id } } + all.map { it.id }.filter { it !in o } }
+        return copy(items = all, index = before.size + theirs.on, unshuffled = order, nextId = n)
+    }
+
     /** The DJ's song, after the one playing. */
     fun addFromDj(t: Track): Queue {
         val q = addNext(listOf(t))

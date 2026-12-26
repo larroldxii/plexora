@@ -100,6 +100,18 @@ object Icons {
         Line("M2.5 20v-1.5a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5V20"),
         Line("M16 4.8a3.5 3.5 0 0 1 0 6.4M18 13.9a5 5 0 0 1 3.5 4.6V20"),
     )
+    val Cast by icon(
+        Line("M3 8.5V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"),
+        Line("M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4"),
+        Line("M3.2 19.8h.1"),
+    )
+    val Phone by icon(Line("M9.5 2.5h5A2.5 2.5 0 0 1 17 5v14a2.5 2.5 0 0 1-2.5 2.5h-5A2.5 2.5 0 0 1 7 19V5a2.5 2.5 0 0 1 2.5-2.5z"), Line("M11 18.5h2"))
+    val Speaker by icon(
+        Line("M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"),
+        Line("M9 14a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z"),
+        Line("M11 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z"),
+    )
+    val Volume by icon(Line("M4 10v4h4l5 4V6L8 10z"), Line("M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"))
     val Bell by icon(Line("M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"))
     val Sync by icon(Line("M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5"), Line("M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"))
     val Moon by icon(Line("M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"))

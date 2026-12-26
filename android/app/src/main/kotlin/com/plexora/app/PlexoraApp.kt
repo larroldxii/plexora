@@ -13,6 +13,7 @@ import com.plexora.app.player.EqualizerProcessor
 import com.plexora.app.player.MusicPlayer
 import com.plexora.app.player.phoneSink
 import com.plexora.core.Artwork
+import com.plexora.core.Casting
 import com.plexora.core.DownloadKind
 import com.plexora.core.Downloads
 import com.plexora.core.Friends
@@ -73,8 +74,9 @@ class Parts(
     val friends = Friends(plex)
     val wishlist = Wishlist(plex, links, library, File(app.filesDir, "wishlist.json"))
     val updates = Updates(online, File(app.filesDir, "updates.json"), BuildConfig.VERSION_NAME)
+    val casting = Casting(plex)
     val player by lazy {
-        MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), sink)
+        MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), casting, sink)
             .also { NowPlayingWidget.follow(app, it) }
     }
     val together by lazy { Together(player, friends, library, File(app.filesDir, "together.json")) }

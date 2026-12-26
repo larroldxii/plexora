@@ -54,7 +54,7 @@ class NowPlayingWidget : AppWidgetProvider() {
 
         /** Draws the widgets again whenever [player] changes what it does. */
         @OptIn(UnstableApi::class)
-        fun follow(app: Context, player: MusicPlayer) = player.exo.addListener(object : Player.Listener {
+        fun follow(app: Context, player: MusicPlayer) = player.follow(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.containsAny(
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
@@ -105,7 +105,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             // "1:05 - 3:26": where the song is, counting while it plays (paused, it stays put).
             val length = if (track == null) 0 else player.durationMs
             val time = if (length > 0) "%s - ${DateUtils.formatElapsedTime(length / 1000)}" else null
-            v.setChronometer(R.id.w_time, SystemClock.elapsedRealtime() - player.positionMs, time, time != null && player.exo.isPlaying)
+            v.setChronometer(R.id.w_time, SystemClock.elapsedRealtime() - player.positionMs, time, time != null && player.out.isPlaying)
             v.setViewVisibility(R.id.w_time, if (time != null) View.VISIBLE else View.GONE)
 
             val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)

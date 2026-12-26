@@ -217,6 +217,10 @@ class PlexClient(
                 )
             }
 
+    /** The devices on the account, players among them, as plex.tv lists them. */
+    internal fun resources(): List<JsonElement> =
+        plexTv("GET", "/api/v2/resources", listOf("includeHttps" to "1", "includeRelay" to "0", "includeIPv6" to "0"), signedIn()).items
+
     // ---------- choosing the server ----------
 
     /** Uses the best address of a server from [servers] that answers. */
@@ -386,6 +390,33 @@ class PlexClient(
         return true
     }
 
+    /** The server's own id, by which players and play queues name it. */
+    internal fun machineId(): String = settings.plex.serverId.ifEmpty { get("/identity")["MediaContainer"]["machineIdentifier"].text }
+
+    /**
+     * Where something else on the home network is to fetch songs from: the server's home address, a
+     * plain http one first, as not every speaker can look up Plex's https names.
+     */
+    internal fun homeAddress(): String {
+        val s = settings.plex
+        var home = (listOf(s.base).filter(::isHomeUrl) + s.knownHomeUrls())
+        if (home.none { it.startsWith("http://") }) home = home + candidates().first.filter { it.second == Via.HOME }.map { it.first }
+        home = home.distinct().sortedBy { !it.startsWith("http://") }
+        return firstAnswering(home, s.accessToken, s.serverId, 3)?.let { home[it] } ?: s.base
+    }
+
+    /** Asks a player on the network something, as a controller of it, or has it do something. */
+    internal fun askPlayer(url: String, query: List<Pair<String, String>>, player: String, seconds: Long): String {
+        val address = url.toHttpUrlOrNull()?.with(query) ?: throw PlexException("$url isn't an address.")
+        val s = settings.plex
+        val request = headers(Request.Builder().url(address), s.token, s.clientId)
+            .header("X-Plex-Target-Client-Identifier", player).header("Accept", "application/xml").build()
+        http.newBuilder().readTimeout(seconds, TimeUnit.SECONDS).connectTimeout(minOf(seconds, 8), TimeUnit.SECONDS).build().newCall(request).execute().use {
+            if (!it.isSuccessful) throw PlexException("It answered ${it.code}")
+            return it.body?.string().orEmpty()
+        }
+    }
+
     fun sections(): List<Section> = get("/library/sections")["MediaContainer"]["Directory"].items
         .filter { it["type"].text == "artist" }
         .map { Section(it["key"].text, it["title"].text) }
@@ -394,9 +425,9 @@ class PlexClient(
 
     // ---------- links ----------
 
-    private fun link(path: String, query: List<Pair<String, String>>): String {
+    private fun link(path: String, query: List<Pair<String, String>>, base: String = settings.plex.base): String {
         val s = settings.plex
-        return (s.base + path).toHttpUrlOrNull()?.with(query + ("X-Plex-Token" to s.accessToken))?.toString().orEmpty()
+        return (base + path).toHttpUrlOrNull()?.with(query + ("X-Plex-Token" to s.accessToken))?.toString().orEmpty()
     }
 
     /** A picture of the server's as a JPEG, [size] pixels square. Large ones are never blown up. */
@@ -408,12 +439,16 @@ class PlexClient(
     }
 
     /** The original file. The client id ties it to the Now Playing reports (see [timeline]). */
-    fun streamUrl(t: Track): String =
-        if (t.part.isEmpty()) "" else link(t.part, listOf("X-Plex-Client-Identifier" to settings.plex.playerClientId, "X-Plex-Product" to PRODUCT))
+    fun streamUrl(t: Track, base: String = settings.plex.base): String =
+        if (t.part.isEmpty()) "" else link(t.part, listOf("X-Plex-Client-Identifier" to settings.plex.playerClientId, "X-Plex-Product" to PRODUCT), base)
+
+    /** A cover, for a speaker to show. */
+    internal fun photoUrl(path: String, base: String): String =
+        if (path.isEmpty()) "" else link("/photo/:/transcode", listOf("width" to "600", "height" to "600", "minSize" to "1", "upscale" to "1", "url" to path), base)
 
     /** The song as MP3, made by Plex as it's read: for formats that can't be played here, and over the relay. */
-    fun transcodeUrl(t: Track, fromSeconds: Long = 0, kbps: Int = 320): String =
-        link(TRANSCODE, transcodeQuery(t, settings.plex.playerClientId, fromSeconds, kbps))
+    fun transcodeUrl(t: Track, fromSeconds: Long = 0, kbps: Int = 320, base: String = settings.plex.base): String =
+        link(TRANSCODE, transcodeQuery(t, settings.plex.playerClientId, fromSeconds, kbps), base)
 
     private fun transcodeQuery(t: Track, clientId: String, fromSeconds: Long = 0, kbps: Int = 320) = listOf(
         "path" to "/library/metadata/${t.key}",

@@ -90,7 +90,7 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
             Modifier.fillMaxWidth().height(2.dp), Colors.text, Colors.active, drawStopIndicator = {}, gapSize = 0.dp,
         )
         ItemRow(
-            t.title, t.artist, Modifier.padding(horizontal = 6.dp),
+            t.title, state.cast?.let { "On ${it.name} • ${t.artist}" } ?: t.artist, Modifier.padding(horizontal = 6.dp),
             lead = { CoverImage(t.thumb, 200, Modifier.size(46.dp), 6.dp) },
             trail = {
                 PlayButton(state, 44, model.player::toggle)
@@ -132,6 +132,7 @@ fun PlayerScreen(model: AppModel) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Action(Icons.Down, "Close the player") { model.playerOpen = false }
                 OneLine(if (!wide && side != null) "${t.title} • ${t.artist}" else t.album, Modifier.weight(1f).padding(horizontal = 8.dp), Colors.text2, small = true)
+                Action(Icons.Cast, state.cast?.let { "Playing on ${it.name}" } ?: "Play on something else", tint = if (state.cast != null) Colors.accentText else Colors.text) { model.casting = true }
                 PlayerMenu(model, t, state)
             }
             if (wide) {

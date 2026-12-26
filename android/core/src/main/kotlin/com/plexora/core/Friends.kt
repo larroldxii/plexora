@@ -5,9 +5,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.xml.sax.InputSource
-import java.io.StringReader
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -127,12 +124,12 @@ class Friends(private val plex: PlexClient, private val now: () -> Long = System
     fun all(): List<Friend> {
         val server = plex.settings.plex.serverId
         val shared = try {
-            tags(plex.plexTvText("/api/servers/$server/shared_servers"), "SharedServer")
+            xmlTags(plex.plexTvText("/api/servers/$server/shared_servers"), "SharedServer")
         } catch (e: PlexException) {
             throw PlexException("Only your Plex server's owner can see who it's shared with. (${e.message})", e)
         }
         val users = try {
-            tags(plex.plexTvText("/api/users"), "User").associateBy { it("id") }
+            xmlTags(plex.plexTvText("/api/users"), "User").associateBy { it("id") }
         } catch (e: PlexException) {
             emptyMap() // (only their names and pictures)
         }
@@ -144,16 +141,6 @@ class Friends(private val plex: PlexClient, private val now: () -> Long = System
             val username = first(s("username"), u("username"))
             Friend(s("userID"), first(u("title"), username, s("email"), "Friend"), username, u("thumb"), u("home") == "1")
         }.sortedBy { it.name.lowercase() }
-    }
-
-    /** The attributes of every element called [name]. */
-    private fun tags(xml: String, name: String): List<(String) -> String> {
-        val found = try {
-            DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(InputSource(StringReader(xml))).getElementsByTagName(name)
-        } catch (e: org.xml.sax.SAXException) {
-            throw PlexException("plex.tv sent something that couldn't be read.", e)
-        }
-        return List(found.length) { i -> { a: String -> (found.item(i) as org.w3c.dom.Element).getAttribute(a) } }
     }
 
     /** The playlists in a friend's account. */

@@ -34,6 +34,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeLeft
+import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.plexora.app.player.PlaybackService
@@ -223,6 +224,48 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 
     /** A song's page is looked up on the services; the one held stays at the top. */
+    protected fun castToAPlayer() {
+        val player = ApplicationProvider.getApplicationContext<TestApp>().parts.player
+        fun until(what: () -> Boolean) = compose.waitUntil(15_000) { compose.waitForIdle(); what() }
+        waitFor("Harbour Lights")
+        compose.runOnIdle { compose.activity.model().run { playFrom { parts.library.albumTracks("106") } } }
+        until { state().track != null }
+        compose.runOnIdle { compose.activity.model().playerOpen = true }
+        waitFor("Lyrics")
+        compose.onNodeWithContentDescription("Play on something else").performClick()
+        waitFor("Desk")
+        compose.onNodeWithText("Desk").performClick()
+        until { state().cast?.id == "desk" && plex.desk.state == "playing" }
+        waitFor("Plexamp • Playing now")
+        until { compose.runOnIdle { player.out.deviceVolume } == 40 }
+        picture("33-cast")
+        assertEquals((1060..1069).toList(), plex.desk.queue.map { it.second })
+        compose.runOnIdle { assertEquals(Player.STATE_IDLE, player.exo.playbackState); assertEquals(Player.STATE_READY, player.out.playbackState) }
+
+        // It goes on to the next song by itself, and does what's asked here.
+        plex.desk.next()
+        until { state().track?.key == "1061" }
+        compose.runOnIdle { player.addLast(player.state.value.queue.items.take(1).map { it.track }) }
+        until { "refreshPlayQueue" in plex.desk.told }
+        compose.runOnIdle { player.toggle() }
+        until { plex.desk.state == "paused" && !state().playing }
+        compose.runOnIdle { player.jump(player.state.value.queue.items[4].id) }
+        until { plex.desk.on == 4 || plex.desk.queue.first().second == 1064 }
+        until { state().playing && !state().loading }
+        compose.runOnIdle { player.out.setDeviceVolume(55, 0) }
+        until { plex.desk.volume == 55 }
+        // Something else puts a song in its queue.
+        plex.desk.queue = plex.desk.queue.toMutableList().apply { add(plex.desk.on + 1, 5 to 1003) }
+        plex.desk.version++
+        until { state().queue.upNext.firstOrNull()?.track?.key == "1003" }
+        assertEquals("1064", state().track?.key)
+
+        compose.onNodeWithText("This phone").performClick()
+        until { state().cast == null && plex.desk.state == "stopped" }
+        compose.runOnIdle { assertEquals(state().queue.items.size, player.exo.mediaItemCount); assertTrue(player.exo.playWhenReady) }
+        assertEquals("1064", state().track?.key)
+    }
+
     protected fun shareSong() {
         waitFor("Harbour Lights")
         compose.runOnIdle { compose.activity.model().sharing = Sharing(Music(false, "Cold Tea", "The Pylons", "Pylon Songs", 200.0)) }
@@ -630,6 +673,12 @@ class SpotifySetupTest : ScreenTest("closed") {
 class SpotifyCopyTest : ScreenTest("closed", { it.parts.settings.updateSpotify { s -> s.copy(clientId = "c", refreshToken = "r", userName = "Robin") } }) {
     @Test
     fun aPlaylistIsCopied() = copyToSpotify()
+}
+
+@Config(qualifiers = CLOSED)
+class CastTest : ScreenTest("closed") {
+    @Test
+    fun theMusicPlaysOnAnotherPlayer() = castToAPlayer()
 }
 
 @Config(qualifiers = CLOSED)

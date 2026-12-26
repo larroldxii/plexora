@@ -261,10 +261,10 @@ class Together(private val player: MusicPlayer, private val friends: Friends, pr
      * without a gap. Not [exact]: only which song is known well, so the rest is left alone.
      */
     private suspend fun playAlong(s: Session, exact: Boolean) {
-        val exo = player.exo
+        val out = player.out
         val now = player.state.value.track?.key
         if (s.key.isEmpty()) {
-            if (exo.playWhenReady) mine { exo.pause() }
+            if (out.playWhenReady) mine { out.pause() }
             return
         }
         val time = System.currentTimeMillis()
@@ -289,7 +289,7 @@ class Together(private val player: MusicPlayer, private val friends: Friends, pr
         }
         if (!exact) return
         mine {
-            if (s.playing != exo.playWhenReady) if (s.playing) exo.play() else exo.pause()
+            if (s.playing != out.playWhenReady) if (s.playing) out.play() else out.pause()
             val want = s.positionAt(time)
             if (time - seekAt > 5_000 && abs(player.positionMs - want) > 2_000) {
                 player.seek(want)
@@ -317,7 +317,7 @@ class Together(private val player: MusicPlayer, private val friends: Friends, pr
     }
 
     init {
-        player.exo.addListener(object : Player.Listener {
+        player.follow(object : Player.Listener {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 changed.trySend(Unit)
                 val f = following ?: return

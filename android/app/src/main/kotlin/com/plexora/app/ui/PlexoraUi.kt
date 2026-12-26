@@ -79,6 +79,7 @@ fun PlexoraUi(model: AppModel) = PlexoraTheme {
         model.adding?.let { AddToPlaylist(model, it) }
         model.downloading?.let { PickQuality(model, it) }
         model.sharing?.let { ShareSheet(model, it) { model.sharing = null } }
+        if (model.casting) CastSheet(model) { model.casting = false }
         model.giving?.let { GiveSheet(model, it) }
         model.copying?.let { CopyingDialog(it, model::stopCopying) }
         model.copied?.let { CopiedDialog(model, it) }

@@ -93,6 +93,5 @@ class MainActivity : ComponentActivity() {
         const val SEARCH = "search"
         const val SHUFFLE = "shuffle"
         const val WISHLIST = "wishlist"
-        private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     }
 }

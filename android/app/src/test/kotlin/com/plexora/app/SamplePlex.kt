@@ -31,6 +31,42 @@ class SamplePlex : AutoCloseable {
     val theirs = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** The song a friend is playing in another app. */
     @Volatile var friendPlays: Int? = null
+    /** Another Plex player on the account: what it plays, and what it was told. */
+    val desk = Desk()
+
+    class Desk {
+        /** Plex's number for each song in its queue, and the song. */
+        @Volatile var queue = listOf<Pair<Int, Int>>()
+        @Volatile var version = 1
+        @Volatile var on = 0
+        @Volatile var state = "stopped"
+        @Volatile var volume = 40
+        private var since = 0L
+        val told = CopyOnWriteArrayList<String>()
+
+        fun next() {
+            on++
+            since = System.currentTimeMillis()
+        }
+
+        internal fun does(what: String, of: (String) -> String?) {
+            told += what
+            when (what) {
+                "playMedia" -> { on = 0; state = "playing"; since = System.currentTimeMillis() - of("offset")!!.toLong() }
+                "skipTo" -> { on = queue.indexOfFirst { "${it.first}" == of("playQueueItemID") }; state = "playing"; since = System.currentTimeMillis() }
+                "play" -> state = "playing"
+                "pause" -> state = "paused"
+                "stop" -> state = "stopped"
+                "setParameters" -> of("volume")?.let { volume = it.toInt() }
+            }
+        }
+
+        internal fun says() = queue.getOrNull(on)?.takeIf { state != "stopped" }.let { q ->
+            if (q == null) """<MediaContainer><Timeline type="music" state="stopped"/></MediaContainer>"""
+            else """<MediaContainer><Timeline type="music" state="$state" time="${System.currentTimeMillis() - since}" ratingKey="${q.second}" playQueueItemID="${q.first}" playQueueID="7" playQueueVersion="$version" volume="$volume"/></MediaContainer>"""
+        }
+    }
+
     /** Doesn't answer, as when the phone is offline. */
     @Volatile var down = false
     val asked = CopyOnWriteArrayList<String>()
@@ -98,6 +134,22 @@ class SamplePlex : AutoCloseable {
             )
             u.encodedPath == "/api.spotify.com/v1/me/playlists" -> MockResponse().setBody("""{"id":"new","external_urls":{"spotify":"https://open.spotify.com/playlist/new"}}""")
             u.encodedPath == "/api.spotify.com/v1/playlists/new/items" -> MockResponse().setBody("{}")
+            u.encodedPath == "/api/v2/resources" -> MockResponse().setBody(
+                """[{"clientIdentifier":"desk","name":"Desk","product":"Plexamp","provides":"player","presence":true,"connections":[{"uri":"$url","local":true}]},
+                {"clientIdentifier":"tv","name":"Living room TV","product":"Plex for Android (TV)","provides":"player","presence":false,"connections":[{"uri":"http://127.0.0.1:1","local":true}]}]""",
+            )
+            u.encodedPath == "/resources" -> MockResponse()
+            u.encodedPath == "/player/timeline/poll" -> MockResponse().setBody(desk.says())
+            p[0] == "player" -> MockResponse().also { desk.does(p.last(), u::queryParameter) }
+            p[0] == "playQueues" && r.method == "GET" -> list(desk.queue.map { (i, k) -> song(k).replaceFirst("{", """{"playQueueItemID":$i,""") }).let {
+                it.setBody(it.getBody()!!.readUtf8().replaceFirst("{\"totalSize\"", "{\"playQueueVersion\":${desk.version},\"totalSize\""))
+            }
+            p[0] == "playQueues" -> {
+                val songs = u.queryParameter("uri")!!.substringAfterLast('/').split(',').mapIndexed { i, k -> desk.version * 100 + i to k.toInt() }
+                desk.queue = if (r.method == "POST") songs else desk.queue + songs
+                desk.version++
+                MockResponse().setBody("""{"MediaContainer":{"playQueueID":7}}""")
+            }
             u.encodedPath == "/api/v2/user" -> MockResponse().setBody("""{"title":"Robin","username":"robin"}""")
             u.encodedPath.startsWith("/api/servers/") -> MockResponse().setBody("""<MediaContainer><SharedServer userID="501" username="sam" accessToken="friend1"/><SharedServer userID="502" username="noor" accessToken="friend2"/></MediaContainer>""")
             u.encodedPath == "/api/users" -> MockResponse().setBody("""<MediaContainer><User id="501" title="Sam" username="sam" home="1"/><User id="502" title="Noor" username="noor.k"/></MediaContainer>""")

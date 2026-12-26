@@ -99,6 +99,8 @@ class Sharing(val music: Music, val gift: Gift? = null)
 /** A playlist on its way to Spotify. */
 data class Copying(val title: String, val done: Int, val total: Int)
 
+const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+
 /** How far setting up has come. */
 enum class Setup { SIGN_IN, SERVER, LIBRARY, DONE }
 
@@ -136,6 +138,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun back() {
         if (pages.size > 1) pages.removeAt(pages.lastIndex)
     }
+
+    /** Picking what the music plays on. */
+    var casting by mutableStateOf(false)
+
+    /** Android 17 asks before an app may use the home network, where speakers and players are. */
+    fun homeNetworkAllowed() = android.os.Build.VERSION.SDK_INT < 37 ||
+        getApplication<Application>().checkSelfPermission(LOCAL_NETWORK) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
     // ---------- messages ----------
 
@@ -330,6 +339,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         together.leave("")
         invites = emptyList()
         listening = emptyList()
+        player.castHome()
         player.play(emptyList())
         act {
             io { parts.settings.signOut() }
