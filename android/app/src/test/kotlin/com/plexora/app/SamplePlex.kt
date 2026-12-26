@@ -172,6 +172,8 @@ class SamplePlex : AutoCloseable {
             u.encodedPath == "/library/sections/1/albums" -> list(albums.indices.map(::album))
             u.encodedPath == "/status/sessions/history/all" -> list(history())
             u.encodedPath == "/library/sections/1/genre" -> MockResponse().setBody("""{"MediaContainer":{"Directory":[{"key":"7","title":"Indie pop"},{"key":"8","title":"Folk"}]}}""")
+            u.encodedPath == "/library/sections/1/subformat" -> MockResponse().setBody("""{"MediaContainer":{"Directory":[{"key":"40","title":"Compilation"},{"key":"41","title":"Live"}]}}""")
+            u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("subformat") == "40" -> list(listOf(2, 5).map(::album))
             u.encodedPath == "/library/sections/1/mood" -> MockResponse().setBody("""{"MediaContainer":{"Directory":[${listOf("Wistful", "Bright", "Late night", "Restless", "Warm").withIndex().joinToString(",") { (i, m) -> """{"key":"${20 + i}","title":"$m"}""" }}]}}""")
             u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("mood") != null -> list(listOf(1, 3, 4).map(::album))
             u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("X-Plex-Container-Size") == "0" -> MockResponse().setBody("""{"MediaContainer":{"size":0,"totalSize":37}}""")

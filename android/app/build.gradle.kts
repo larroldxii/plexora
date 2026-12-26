@@ -19,8 +19,8 @@ android {
         applicationId = "com.musichub.app.kotlin"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.9.0"
+        versionCode = 11
+        versionName = "0.10.0"
     }
 
     signingConfigs {
@@ -59,6 +59,8 @@ android {
             it.maxHeapSize = "3g"
             it.setForkEvery(1)
             it.maxParallelForks = 3
+            // (what went wrong, and not only where, in the log on GitHub)
+            it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             // Where to save pictures of the screens (ScreensTest); none are taken without it.
             it.systemProperty("plexora.screenshots", providers.gradleProperty("screenshots").getOrElse(""))
             providers.gradleProperty("robolectricRepo").orNull?.let { url -> it.systemProperty("robolectric.dependency.repo.url", url) }

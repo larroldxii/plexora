@@ -61,20 +61,21 @@ val LocalMenuStyle = staticCompositionLocalOf { MenuStyle() }
 
 private val hues = listOf(0xFF5B9CFF, 0xFF2FC5CC, 0xFFA98BFF, 0xFFFF9D5C, 0xFFF77FB4, 0xFF6FD08C, 0xFFEBC454).map { Color(it) }
 
-/** A menu of choices, laid out as picked under Customize. [thumb]: the cover of what it's about. */
+/** A menu of choices, laid out as picked under Customize. [thumb]: the cover of what it's about. [own]: the layout picked for just this kind, unless "same". */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> Unit, thumb: String = "", top: (@Composable () -> Unit)? = null) {
+fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> Unit, thumb: String = "", own: String = "same", top: (@Composable () -> Unit)? = null) {
     val style = LocalMenuStyle.current
     val look = style.look
     // (picking one of a few is a list or a bubble: its marks say which it is now)
     val picking = items.any { it.icon === Icons.Check || it.icon === Icons.Blank }
+    val wanted = if (own == "same") look.popLayout else own
     val layout = when {
-        look.popLayout == "bubble" -> "bubble"
-        picking -> "list"
-        look.popLayout == "strip" && (items.size < 3 || look.popIcons == "none") -> "list"
-        look.popLayout == "quick" && items.size < 4 -> "list"
-        else -> look.popLayout
+        wanted == "bubble" -> "bubble"
+        picking && own == "same" -> "list"
+        wanted == "strip" && (items.size < 3 || look.popIcons == "none") -> "list"
+        wanted == "quick" && items.size < 4 -> "list"
+        else -> wanted
     }
     val cover = if (look.popLook == "color") coverColor(LocalContext.current, thumb.ifEmpty { style.thumb }) else Color.Black
     val shades = if (look.popLook == "dark") LocalShades.current else Shades.on(cover.rgb, Colors.accent.rgb)

@@ -162,6 +162,7 @@ private fun Shell(model: AppModel) {
                 }
             }
         }
+        model.dragged?.let { (t, at) -> Dragged(model, t, at) }
         AnimatedVisibility(model.playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
             Shaded(remember(look) { Shades.player(look) }) { PlayerScreen(model) }
         }
@@ -199,7 +200,7 @@ private fun TopBar(model: AppModel, bar: List<Place>) = Row(Modifier.padding(hor
         Page.NewSmartPlaylist -> "New smart playlist"
         is Page.Browse -> browseTitle(p.field)
         is Page.BrowseAlbums -> p.what.name
-        is Page.TopSongs -> if (p.by == "most") "Most played" else "Top rated"
+        is Page.TopSongs -> when (p.by) { "most" -> "Most played"; "new" -> "New songs"; else -> "Top rated" }
         is Page.Customize -> customizeTitle(p.part)
         is Page.ArtworkPage -> if (p.kind == ArtKind.ARTIST) "Change photo" else "Change cover"
         is Page.AlbumPage, is Page.ArtistPage, is Page.PlaylistPage, is Page.MixPage -> ""
@@ -265,6 +266,6 @@ private fun AddToPlaylist(model: AppModel, tracks: List<com.plexora.core.Track>)
         "Add to playlist", if (tracks.size == 1) tracks[0].title else count(tracks.size, "song"),
         listOf(MenuItem(Icons.Plus, "New playlist") { naming = true; model.adding = tracks }) +
             mine.map { p -> MenuItem(Icons.Playlist, p.title) { model.addTo(p, tracks) } },
-        close,
+        close, own = model.look.popPl,
     )
 }

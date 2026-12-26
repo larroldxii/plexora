@@ -202,6 +202,10 @@ class Library(private val plex: PlexClient, private val cache: File) {
     fun browseAlbums(field: String, key: String): Set<String> =
         plex.paged("/library/sections/${plex.section}/all", "type" to "9", field to key).mapTo(HashSet()) { it["ratingKey"].text }
 
+    /** The albums Plex calls compilations. */
+    fun compilations(): Set<String> =
+        browse("subformat").find { it.title.contains("compilation", true) }?.let { browseAlbums("subformat", it.key) }.orEmpty()
+
     /** Shows an album's new cover without reading the whole library again. */
     fun coverChanged(album: String, thumb: String): List<Album>? = synchronized(this) {
         val was = saved?.takeIf { it.owner == owner } ?: return null

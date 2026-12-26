@@ -396,6 +396,11 @@ private fun MenusPart(model: AppModel) = Plain {
         ),
         look.popLayout,
     ) { v -> model.customize { it.copy(popLayout = v) } }
+    val layouts = listOf(
+        Choice("same", "As the others"), Choice("list", "List"), Choice("quick", "Three big buttons"), Choice("two", "Two columns"), Choice("song", "Cover on top"), Choice("bubble", "Bubble"), Choice("strip", "Row of icons"),
+    )
+    Pick("Layout of Add to playlist", layouts, look.popPl) { v -> model.customize { it.copy(popPl = v) } }
+    Pick("Layout of Guest DJ", layouts, look.popDj) { v -> model.customize { it.copy(popDj = v) } }
     Pick("Size", listOf(Choice("s", "Small"), Choice("m", "Medium"), Choice("l", "Large")), look.popSize) { v -> model.customize { it.copy(popSize = v) } }
     Pick("Corners", listOf(Choice("soft", "Slightly round"), Choice("round", "Round"), Choice("extra", "Extra round")), look.popRound) { v -> model.customize { it.copy(popRound = v) } }
     Pick("Icons", listOf(Choice("plain", "Plain"), Choice("color", "Coloured"), Choice("none", "None")), look.popIcons) { v -> model.customize { it.copy(popIcons = v) } }
@@ -415,6 +420,11 @@ private fun MenusPart(model: AppModel) = Plain {
 }
 
 // ---------- Home ----------
+
+private val moves = listOf(
+    "" to "Plain", "spot" to "Spotlight", "deck" to "Deck", "curve" to "Curved wall", "ferris" to "Ferris wheel", "fold" to "Folding doors",
+    "wave" to "Wave", "focus" to "Focus", "rise" to "Rise", "elastic" to "Elastic", "zip" to "Zipper",
+)
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -447,6 +457,7 @@ private fun HomeParts(model: AppModel) {
                     Chips("Rows", (1..6).map { it to "$it" }, h.rows ?: s.rows) { v -> change(id) { it.copy(rows = v) } }
                     Chips("Across", (0..5).map { it to if (it == 0) "As many as fit" else "$it" }, h.cols ?: 0) { v -> change(id) { it.copy(cols = v) } }
                 }
+                if (id != "flow" && (h.look ?: s.look) == "row") Chips("As it scrolls", moves, h.move ?: "") { v -> change(id) { it.copy(move = v.ifEmpty { null }) } }
                 Chips("Size", listOf(0.75f to "Small", 1f to "Medium", 1.4f to "Large"), h.wide ?: 1f) { v -> change(id) { it.copy(wide = v, cols = if (id == "flow") null else 0) } }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton({ naming = true }) { Text("Rename") }

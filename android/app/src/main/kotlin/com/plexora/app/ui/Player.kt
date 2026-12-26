@@ -43,6 +43,9 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -93,7 +96,8 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
     val look = model.look
     val at = position(model, state)
     var sleeping by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth()) {
+    DisposableEffect(Unit) { onDispose { model.dropPlace = null } }
+    Column(modifier.fillMaxWidth().onGloballyPositioned { model.dropPlace = it.boundsInRoot() }) {
         val total = model.player.durationMs
         LinearProgressIndicator(
             { if (total > 0) (at.toFloat() / total).coerceIn(0f, 1f) else 0f },
@@ -391,7 +395,7 @@ private fun DjMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
         "Guest DJ", "Plays songs of its own choosing between yours",
         listOf(MenuItem(mark(mode == null), "Off") { model.player.setDj(null) }) +
             DjMode.entries.map { m -> MenuItem(mark(m == mode), m.title, about = m.about) { model.player.setDj(m) } },
-        onClose,
+        onClose, own = model.look.popDj,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (n in 1..3) FilterChip(n == every, { model.player.setDj(mode, n) }, { Text(if (n == 1) "After each song" else "Every $n songs") })

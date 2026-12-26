@@ -36,8 +36,9 @@ import com.plexora.app.Page
 import com.plexora.core.Browsed
 import com.plexora.core.Pinned
 import com.plexora.core.Track
+import com.plexora.core.various
 
-private val fields = mapOf("genre" to "Genres", "mood" to "Moods", "style" to "Styles", "year" to "Years")
+private val fields = mapOf("genre" to "Genres", "mood" to "Moods", "style" to "Styles", "year" to "Years", "compilations" to "Compilations")
 
 fun browseTitle(field: String) = fields[field].orEmpty()
 
@@ -50,6 +51,8 @@ internal fun BrowseList(model: AppModel) = LazyColumn(Modifier.fillMaxSize(), co
     item { row("Moods", "Albums that suit how you feel", Icons.Heart, Page.Browse("mood")) }
     item { row("Styles", "Finer than genres", Icons.Palette, Page.Browse("style")) }
     item { row("Years", "Newest first", Icons.History, Page.Browse("year")) }
+    item { row("Compilations", "Albums by several artists", Icons.Copies, Page.BrowseAlbums(Browsed("compilations", "", "Compilations"))) }
+    item { row("New songs", "The ones added last", Icons.Sparkle, Page.TopSongs("new")) }
     item { row("Most played", "Songs", Icons.Chart, Page.TopSongs("most")) }
     item { row("Top rated", "Songs", Icons.Star, Page.TopSongs("rated")) }
 }
@@ -98,17 +101,19 @@ private fun Values(model: AppModel, list: List<Pair<Browsed, String>>, none: Str
 fun BrowseAlbumsPage(model: AppModel, b: Browsed) {
     val albums by model.albums.collectAsState()
     val all = (albums as? Load.Ready)?.value.orEmpty()
-    val read = { if (b.field == "year") emptySet() else model.parts.library.browseAlbums(b.field, b.key) }
+    val read = { when (b.field) { "year" -> emptySet(); "compilations" -> model.parts.library.compilations(); else -> model.parts.library.browseAlbums(b.field, b.key) } }
     val keys by model.load("browse/${b.field}/${b.key}", read = read).collectAsState()
     if (albums !is Load.Ready) return Loaded(albums, model::refreshLibrary) {}
     Loaded(keys, { model.reload("browse/${b.field}/${b.key}", read) }) { set ->
-        val list = remember(all, set) { if (b.field == "year") all.filter { "${it.year}" == b.key } else all.filter { it.key in set } }
+        val list = remember(all, set) { all.filter { if (b.field == "year") "${it.year}" == b.key else it.key in set || b.field == "compilations" && it.various } }
         Column {
             Row(Modifier.padding(horizontal = gap), verticalAlignment = Alignment.CenterVertically) {
                 Text(count(list.size, "album"), Modifier.weight(1f), color = Colors.text2)
-                val pin = Pinned.browse(b)
-                val pinned = model.isPinned(pin)
-                Action(Icons.Pin, if (pinned) "Unpin from Home" else "Pin to Home", tint = if (pinned) Colors.accentText else Colors.text) { model.pin(pin) }
+                if (b.field != "compilations") {
+                    val pin = Pinned.browse(b)
+                    val pinned = model.isPinned(pin)
+                    Action(Icons.Pin, if (pinned) "Unpin from Home" else "Pin to Home", tint = if (pinned) Colors.accentText else Colors.text) { model.pin(pin) }
+                }
                 Action(Icons.Shuffle, "Shuffle", enabled = list.isNotEmpty()) {
                     val mine = list.mapTo(HashSet()) { it.key }
                     model.playFrom(shuffle = true) { model.parts.library.songs().filter { it.albumKey in mine } }
@@ -119,20 +124,26 @@ fun BrowseAlbumsPage(model: AppModel, b: Browsed) {
     }
 }
 
-/** The songs played most, or rated highest. */
+/** [songs] with the most plays ("most"), the best ratings ("rated") or the newest ("new") first. */
+internal fun top(songs: List<Track>, by: String): List<Track> = when (by) {
+    "new" -> songs.sortedByDescending { it.added }
+    "most" -> songs.filter { it.plays > 0 }.sortedByDescending { it.plays }
+    else -> songs.filter { it.rating > 0 }.sortedByDescending { it.rating }
+}
+
+/** The songs played most, rated highest or added last. */
 @Composable
 fun TopSongsPage(model: AppModel, by: String) {
     val read = { model.parts.library.songs() }
     val songs by model.load("songs", read = read).collectAsState()
     Loaded(songs, { model.reload("songs", read) }) { all ->
         val list = remember(all, by) {
-            val n: (Track) -> Int = if (by == "most") Track::plays else Track::rating
-            all.filter { n(it) > 0 }.sortedByDescending(n).take(200)
+            top(all, by).take(200)
         }
-        if (list.isEmpty()) Empty(if (by == "most") "Songs you play show here." else "Songs you give stars show here.")
+        if (list.isEmpty()) Empty(when (by) { "most" -> "Songs you play show here."; "new" -> "There are no songs in this library yet."; else -> "Songs you give stars show here." })
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
             itemsIndexed(list, key = { _, t -> t.key }) { i, t ->
-                SongRow(model, t, number = i + 1, subtitle = "${t.artist} • ${if (by == "most") count(t.plays, "play") else "${stars(t.rating)} stars"}") { model.player.play(list, i) }
+                SongRow(model, t, number = i + 1, subtitle = listOf(t.artist, when (by) { "most" -> count(t.plays, "play"); "new" -> t.album; else -> "${stars(t.rating)} stars" }).joinToString(" • ")) { model.player.play(list, i) }
             }
         }
     }

@@ -16,6 +16,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import com.plexora.app.LibraryTab
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +66,9 @@ fun homeSection(id: String): HomeSection = when (id) {
     "live" -> HomeSection("Friends listening now", "When there are any", Icons.People, fixed = true)
     "mixes" -> HomeSection("Mixes for you", "New every day", Icons.Sparkle)
     "pinned" -> HomeSection("Pinned", "What you pin with its \u22ee menu", Icons.Pin)
+    "quick" -> HomeSection("Quick picks", "What you played lately, and what's new", Icons.Grid, "grid", "list", 4)
+    "heroes" -> HomeSection("Highlights", "Big cards about your library", Icons.Image, fixed = true)
+    "songs" -> HomeSection("New songs", "The ones added last", Icons.Tracks, "row", "list", 4)
     "flow" -> HomeSection("Cover Flow", "Covers to flick through: favourites, or all of them", Icons.Album)
     "favorites" -> HomeSection("Favourite playlists", "What you make a favourite with its \u22ee menu", Icons.Heart, "grid", "list", 4)
     "favArtists" -> HomeSection("Favourite artists", "What you make a favourite with its \u22ee menu", Icons.Heart)
@@ -153,6 +168,24 @@ private fun Section(model: AppModel, part: HomePart, all: List<Album>, lists: Li
             SectionTitle(title)
             for (l in model.listening) ListeningRow(model, l)
         }
+        "quick" -> {
+            val heard by model.player.heard.collectAsState()
+            val favs = if (model.look.home.any { it.id == "favorites" && it.on }) model.favourites.pl else emptyList()
+            Cards(part, title, remember(heard, all, lists, favs) {
+                val by = all.associateBy { it.key }
+                val albums = ArrayDeque((heard.map { it.track.albumKey }.distinct().mapNotNull(by::get).take(12) + all.sortedByDescending { it.added }.take(24)).distinct())
+                val more = ArrayDeque(lists.filter { it.key !in favs })
+                buildList {
+                    // (a playlist after every two albums)
+                    while (size < 24 && (albums.isNotEmpty() || more.isNotEmpty())) {
+                        if (more.isNotEmpty() && (size % 3 == 2 || albums.isEmpty())) add(playlistCards(model, listOf(more.removeFirst())).single())
+                        else if (albums.isNotEmpty()) add(albumCards(model, listOf(albums.removeFirst())).single())
+                        else break
+                    }
+                }
+            })
+        }
+        "heroes" -> if (all.isNotEmpty()) Highlights(model, part, all, lists)
         "flow" -> {
             val favs = model.favourites
             CoverFlow(remember(part.src, part.pick, favs, all, lists) { flowCards(model, part, favs, all, lists).distinctBy { it.key }.take(200) }, title, part.wide ?: 1f)
@@ -197,14 +230,13 @@ private fun Section(model: AppModel, part: HomePart, all: List<Album>, lists: Li
             }
             Cards(part, title, cards)
         }
-        "most", "rated" -> {
+        "most", "rated", "songs" -> {
             val read = { model.parts.library.songs() }
             val songs by model.load("songs", read = read).collectAsState()
             val list = (songs as? Load.Ready)?.value.orEmpty()
             Cards(part, title, remember(list, part.id) {
-                val by: (Track) -> Int = if (part.id == "most") Track::plays else Track::rating
-                songCards(model, list.filter { by(it) > 0 }.sortedByDescending(by).take(24))
-            }, "See all") { model.open(Page.TopSongs(part.id)) }
+                songCards(model, top(list, if (part.id == "songs") "new" else part.id).take(24))
+            }, "See all") { model.open(Page.TopSongs(if (part.id == "songs") "new" else part.id)) }
         }
         "playlists" -> {
             val playlists by model.playlists.collectAsState()
@@ -244,6 +276,37 @@ private fun Shortcuts(model: AppModel) = Row(Modifier.horizontalScroll(rememberS
     one(Icons.People, "Friends", Page.Friends)
 }
 
+/** Big cards: the library, its playlists and its artists. */
+@Composable
+private fun Highlights(model: AppModel, part: HomePart, all: List<Album>, lists: List<Playlist>) {
+    class Big(val kind: String, val title: String, val about: String, val thumb: String, val open: () -> Unit)
+    val cards = remember(all, lists) {
+        val artists = all.distinctBy { it.artist }
+        val newest = all.maxBy { it.added }
+        listOfNotNull(
+            Big("Library", count(all.size, "album"), artists.take(8).joinToString(", ") { it.artist }, newest.thumb) { model.openMain(Page.Library()) },
+            lists.firstOrNull()?.let { l -> Big("Playlists", count(lists.size, "playlist"), lists.take(8).joinToString(", ") { it.title }, l.thumb) { model.openMain(Page.Playlists) } },
+            Big("Artists", count(artists.size, "artist"), artists.drop(8).ifEmpty { artists }.take(8).joinToString(", ") { it.artist }, artists.last().thumb) { model.openMain(Page.Library(LibraryTab.ARTISTS)) },
+        )
+    }
+    if (part.title != null) SectionTitle(part.title.orEmpty(), Modifier.padding(horizontal = gap))
+    BoxWithConstraints(Modifier.padding(bottom = 18.dp)) {
+        val width = minOf(maxWidth * 0.86f, 420.dp)
+        LazyRow(contentPadding = PaddingValues(horizontal = gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            items(cards, key = { it.kind }) { c ->
+                Box(Modifier.size(width, width * 0.46f).clip(RoundedCornerShape(16.dp)).clickable(onClick = c.open)) {
+                    CoverImage(c.thumb, 800, Modifier.fillMaxSize(), 0.dp)
+                    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.85f)))).padding(16.dp), Arrangement.Bottom) {
+                        Text(c.kind, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelLarge)
+                        Text(c.title, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        OneLine(c.about, color = Color.White.copy(alpha = 0.8f), small = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** A section's cards in the layout picked for it. */
 @Composable
 private fun Cards(part: HomePart, title: String, cards: List<Card>, more: String = "", onMore: () -> Unit = {}) {
@@ -268,9 +331,11 @@ private fun Cards(part: HomePart, title: String, cards: List<Card>, more: String
             } else {
                 // (a card that ends past the edge shows there's more to the side)
                 val width = part.cols?.takeIf { it > 0 }?.let { (room - gap * it) / (it + 0.25f) } ?: minOf(best, room * 0.86f)
-                LazyRow(contentPadding = PaddingValues(horizontal = gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    items(cards.chunked(rows), key = { it[0].key }) { column ->
-                        Column(Modifier.width(width), Arrangement.spacedBy(if (list) 0.dp else gap)) { for (c in column) One(c, list, Modifier.fillMaxWidth()) }
+                val state = rememberLazyListState()
+                val lean = if (part.move == "elastic") leaning(state) else null
+                LazyRow(state = state, contentPadding = PaddingValues(horizontal = gap), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    itemsIndexed(cards.chunked(rows), key = { _, c -> c[0].key }) { i, column ->
+                        Column(Modifier.width(width).moves(part.move, state, i, lean), Arrangement.spacedBy(if (list) 0.dp else gap)) { for (c in column) One(c, list, Modifier.fillMaxWidth()) }
                     }
                 }
             }

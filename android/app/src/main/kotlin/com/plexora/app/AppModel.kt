@@ -12,7 +12,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.plexora.app.ui.Visual
 import com.plexora.core.Account
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import com.plexora.app.ui.playlistDownload
 import com.plexora.core.Album
+import com.plexora.core.AutoDownload
 import com.plexora.core.Browsed
 import com.plexora.core.Favourites
 import com.plexora.core.Backup
@@ -70,7 +74,7 @@ sealed interface Page {
     /** The library's genres, moods, styles or years. */
     data class Browse(val field: String) : Page
     data class BrowseAlbums(val what: Browsed) : Page
-    /** The songs played most ("most") or rated highest ("rated"). */
+    /** The songs played most ("most") rated highest ("rated") or added last ("new"). */
     data class TopSongs(val by: String) : Page
     /** Changing the look: the list of what can be, or one part of it. */
     data class Customize(val part: String = "") : Page
@@ -270,7 +274,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun keepFavourites(f: Favourites) {
         favourites = f
-        act { withContext(keeper) { parts.kept.keep(favourites = f) } }
+        act {
+            withContext(keeper) { parts.kept.keep(favourites = f) }
+            if (autoDownload.on) reloadPlaylists()
+        }
     }
 
     /** Makes it a favourite, or takes that away. Its section on Home comes on when it was off. */
@@ -283,6 +290,28 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             customize { l -> l.copy(home = l.home.map { if (it.id == section) it.copy(on = true) else it }) }
         }
         say("${p.name} is a favourite")
+    }
+
+    /** Whether favourite playlists are downloaded by themselves. */
+    var autoDownload by mutableStateOf(parts.kept.auto)
+        private set
+
+    fun keepFavouritesDownloaded(a: AutoDownload) {
+        autoDownload = a
+        act {
+            withContext(keeper) { parts.kept.keep(auto = a) }
+            if (a.on) reloadPlaylists()
+        }
+    }
+
+    /** A song held and dragged, and where the finger is on the screen. Let go over [dropPlace], it plays next. */
+    var dragged by mutableStateOf<Pair<Track, Offset>?>(null)
+    var dropPlace by mutableStateOf<Rect?>(null)
+
+    fun drop() {
+        val (t, at) = dragged ?: return
+        dragged = null
+        if (dropPlace?.inflate(24f)?.contains(at) == true) queueNext(listOf(t))
     }
 
     /** The player's colour for the albums that were given one of their own. */
@@ -314,7 +343,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     suspend fun backUp(): Pair<String, List<String>> {
         val left = ArrayList<String>()
         val b = Backup(
-            look, savedLooks, visual?.id.orEmpty(), lastVisual.id, visualColor.orEmpty(), player.sound, player.state.value.dj, pins, favourites, albumColors,
+            look, savedLooks, visual?.id.orEmpty(), lastVisual.id, visualColor.orEmpty(), player.sound, player.state.value.dj, pins, favourites, albumColors, autoDownload,
             parts.wishlist.state.value.list.map { it.music }, parts.settings.lyricsOnline,
             io { banner.pictures(left) }, BuildConfig.VERSION_NAME, "Android",
         )
@@ -336,6 +365,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         b.pins?.let(::keepPins)
         b.favourites?.let(::keepFavourites)
         b.colors?.let(::keepAlbumColors)
+        b.auto?.let(::keepFavouritesDownloaded)
         b.sound?.let { player.sound = it }
         b.dj?.let { player.setDj(it.mode, it.every) }
         b.lyricsOnline?.let { on -> io { parts.settings.setLyricsOnline(on) } }
@@ -535,6 +565,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Downloaded playlists that have changed are downloaded again. */
     private fun readPlaylists() = parts.playlists.all().also {
         parts.downloads.follow(it)
+        val auto = parts.kept.auto
+        if (auto.on) for (key in parts.kept.favourites.pl) {
+            val p = it.find { p -> p.key == key && p.songs > 0 }
+            if (p != null && parts.downloads.state.items.none { d -> d.kind == DownloadKind.PLAYLIST && d.key == key }) parts.downloads.want(playlistDownload(p).copy(mp3 = auto.quality == "mp3"))
+        }
         parts.downloader.go()
     }
 

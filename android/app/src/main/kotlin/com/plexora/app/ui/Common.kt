@@ -176,7 +176,7 @@ fun SongRow(
     val rating = ratings[t.key] ?: t.rating
     val downloads by model.downloads.collectAsState()
     ItemRow(
-        t.title, subtitle, modifier,
+        t.title, subtitle, modifier.held(model, t) { open = true },
         lead = {
             if (number != null) {
                 Text(if (number > 0) "$number" else "", Modifier.width(28.dp), color = Colors.text3, textAlign = TextAlign.Center)
@@ -185,7 +185,6 @@ fun SongRow(
             }
         },
         highlight = player.track?.key == t.key,
-        onLongClick = { open = true },
         trail = {
             if (t.key in downloads.saved) Icon(Icons.Download, "Downloaded", Modifier.size(16.dp), tint = Colors.text3)
             if (rating > 0) OneLine("★ ${stars(rating)}", Modifier.padding(horizontal = 6.dp), Colors.text2, small = true)

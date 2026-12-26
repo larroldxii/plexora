@@ -34,6 +34,7 @@ class Backup(
     val favourites: Favourites? = null,
     /** The player's colour for some albums (see [KeptStore.colors]). */
     val colors: Map<String, String>? = null,
+    val auto: AutoDownload? = null,
     val wishes: List<Music> = emptyList(),
     val lyricsOnline: Boolean? = null,
     val pictures: List<OwnPicture> = emptyList(),
@@ -70,6 +71,7 @@ class Backup(
             dj?.let { keep("mh-dj", buildJsonObject { put("mode", JsonPrimitive(it.mode?.name?.lowercase() ?: "off")); put("every", JsonPrimitive(it.every)) }) }
             pins?.let { keep("mh-pins", json.encodeToJsonElement(it)) }
             favourites?.let { keep("mh-favs", json.encodeToJsonElement(it)) }
+            auto?.let { keep("mh-autodl", json.encodeToJsonElement(it)) }
             colors?.let { keep("mh-np-colors", json.encodeToJsonElement(it)) }
         }
         val root = buildJsonObject {
@@ -149,6 +151,7 @@ class Backup(
                     fun list(k: String) = f[k].items.map { it.text }.filter { it.isNotEmpty() }
                     Favourites(list("pl"), list("ar"), list("al"))
                 },
+                auto = (of("mh-autodl") as? JsonObject)?.let { AutoDownload(it["on"].flag, it["quality"].text.takeIf { q -> q == "mp3" } ?: "original") },
                 colors = (of("mh-np-colors") as? JsonObject)?.mapValues { it.value.text.lowercase() }?.filterValues { it == "black" || Regex("#[0-9a-f]{6}").matches(it) },
                 wishes = root["wish"].items.filter { it["title"].text.isNotEmpty() }.map {
                     Music(it["kind"].text == "album", it["title"].text, it["artist"].text, it["album"].text, it["duration"].number ?: 0.0, it["tracks"].long.toInt(), web(it["cover"].text), web(it["url"].text))

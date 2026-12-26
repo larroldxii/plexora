@@ -44,6 +44,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.plexora.app.player.PlaybackService
 import com.plexora.app.ui.Visual
+import com.plexora.app.ui.top
 import com.plexora.core.Music
 import com.plexora.core.Track
 import org.junit.Assert.assertEquals
@@ -110,11 +111,18 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         waitFor("Cover Flow")
     }
 
-    /** Scrolls Home to what isn't on the screen yet. */
+    /** Scrolls Home to what isn't on the screen yet, once it's loaded. */
     protected fun onHome(text: String) {
         waitFor("Cover Flow")
-        compose.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Cover Flow"))).performScrollToNode(hasText(text) or hasAnyDescendant(hasText(text)))
-        waitFor(text)
+        compose.waitUntil(8_000) {
+            compose.waitForIdle()
+            try {
+                compose.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Cover Flow") or hasText("Edit Home"))).performScrollToNode(hasText(text) or hasAnyDescendant(hasText(text)))
+                true
+            } catch (e: AssertionError) {
+                false // (it isn't there yet: the search ends at the bottom of the page)
+            }
+        }
     }
 
     protected fun tab(text: String) = compose.onNode(hasText(text) and isSelectable()).performClick()
@@ -850,6 +858,61 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         waitFor("This is how they look now")
     }
 
+    protected fun moreOfHome() {
+        atHome()
+        val model = compose.activity.model()
+        compose.runOnIdle {
+            model.customize { l -> l.copy(home = l.home.map { it.copy(on = it.id in listOf("quick", "heroes", "songs", "recent")) }) }
+        }
+        waitFor("Quick picks")
+        waitFor("9 albums", "10 albums", "11 albums", "12 albums")
+        picture("90-quick-picks")
+        // Every way a row can move, at rest and scrolled.
+        for (m in com.plexora.core.Look.MOVES) {
+            compose.runOnIdle { model.customize { l -> l.copy(home = l.home.map { if (it.id == "recent") it.copy(on = true, move = m) else it.copy(on = false) }) } }
+            waitFor("Recently added")
+            compose.onAllNodes(hasScrollToNodeAction()).onLast().performTouchInput { swipeLeft(right * 0.8f, right * 0.45f) }
+            compose.waitForIdle()
+            picture("91-$m")
+            compose.runOnIdle { model.customize { l -> l.copy(home = l.home.map { it.copy(on = false) }) } }
+            compose.waitForIdle()
+        }
+
+        // Compilations and the newest songs.
+        compose.runOnIdle { model.open(Page.BrowseAlbums(com.plexora.core.Browsed("compilations", "", "Compilations"))) }
+        waitFor("2 albums")
+        compose.runOnIdle { model.open(Page.TopSongs("new")) }
+        waitFor("Paper Boats")
+
+        // A song held shows its menu; dragged onto the small player, it plays next.
+        val songs = (model.load("songs") { model.parts.library.songs() }.value as Load.Ready).value
+        compose.runOnIdle { model.player.play(songs.take(2)) }
+        compose.waitUntil(5000) { compose.waitForIdle(); model.dropPlace != null }
+        val first = top(songs, "new").first()
+        val shown = compose.onAllNodesWithText(first.title).onFirst()
+        shown.performTouchInput { longClick() }
+        waitFor("Play next")
+        compose.runOnIdle { (ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(5000) { compose.waitForIdle(); compose.onAllNodesWithText("Play next").fetchSemanticsNodes().isEmpty() }
+        val from = compose.onAllNodesWithText(first.title).onFirst().fetchSemanticsNode().boundsInRoot
+        val to = model.dropPlace!!.center
+        val page = compose.onAllNodes(isRoot()).onFirst()
+        page.performTouchInput { down(from.center) }
+        compose.mainClock.advanceTimeBy(800)
+        page.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, 60f)); moveTo(to) }
+        waitFor("Drop here to play next")
+        picture("92-dragged")
+        page.performTouchInput { up() }
+        compose.waitUntil(5000) { compose.waitForIdle(); state().queue.upNext.firstOrNull()?.track?.key == first.key }
+        assertEquals(null, model.dragged)
+
+        // Favourite playlists download by themselves.
+        compose.runOnIdle { model.keepFavouritesDownloaded(com.plexora.core.AutoDownload(true)) }
+        val list = (model.playlists.value as Load.Ready).value.first { it.title == "Late drive" }
+        compose.runOnIdle { model.favour(com.plexora.core.Pinned.playlist(list)) }
+        compose.waitUntil(8000) { compose.waitForIdle(); model.downloads.value.items.any { it.key == list.key } }
+    }
+
     protected fun visualizers() {
         openPlaylist()
         val model = compose.activity.model()
@@ -1067,6 +1130,12 @@ class FavouritesOpenTest : ScreenTest("open") {
 class MenusTest : ScreenTest("closed") {
     @Test
     fun everyLayoutWorks() = menus()
+}
+
+@Config(qualifiers = CLOSED)
+class MoreOfHomeTest : ScreenTest("closed") {
+    @Test
+    fun picksRowsAndDragging() = moreOfHome()
 }
 
 @Config(qualifiers = CLOSED)

@@ -38,6 +38,8 @@ data class HomePart(
     /** What Cover Flow shows, "pl" (playlists), "ar" (artists) or "al" (albums), and "fav" (the favourites) or "all" of them. */
     val src: String? = null,
     val pick: String? = null,
+    /** How a row's cards move as it's scrolled (see [Look.MOVES]). */
+    val move: String? = null,
     /** A name of the user's own. */
     val title: String? = null,
 )
@@ -75,6 +77,10 @@ data class Look(
     val popLook: String = "dark",
     /** "list", "quick" (the first three big, on top), "two" (columns), "song" (what it's about, big, on top), "bubble" (small, in the middle) or "strip" (a row of icons). */
     val popLayout: String = "list",
+    /** The layout of Guest DJ's, Add to playlist's and Play on's (kept for the Tauri app's backups): "same" as the others, or one of [popLayout]'s. */
+    val popDj: String = "same",
+    val popPl: String = "same",
+    val popCast: String = "same",
     val popSize: String = "m",
     val popRound: String = "round",
     val popIcons: String = "plain",
@@ -106,6 +112,7 @@ data class Look(
                     wide = it.wide?.coerceIn(0.6f, 2.2f),
                     src = it.src?.takeIf { s -> s in listOf("pl", "ar", "al") },
                     pick = it.pick?.takeIf { p -> p == "fav" || p == "all" },
+                    move = it.move?.takeIf { m -> m in MOVES },
                     title = it.title?.trim()?.take(60)?.ifEmpty { null },
                 )
             },
@@ -113,6 +120,9 @@ data class Look(
             bannerPos = bannerPos.coerceIn(0, 100),
             popLook = ok(popLook, d.popLook, POPS.getValue("popLook")),
             popLayout = ok(popLayout, d.popLayout, POPS.getValue("popLayout")),
+            popDj = ok(popDj, d.popDj, POPS.getValue("popLayout") + "same"),
+            popPl = ok(popPl, d.popPl, POPS.getValue("popLayout") + "same"),
+            popCast = ok(popCast, d.popCast, POPS.getValue("popLayout") + "same"),
             popSize = ok(popSize, d.popSize, POPS.getValue("popSize")),
             popRound = ok(popRound, d.popRound, POPS.getValue("popRound")),
             popIcons = ok(popIcons, d.popIcons, POPS.getValue("popIcons")),
@@ -131,6 +141,7 @@ data class Look(
         val PLACES = listOf("row", "tab", "bar", "top", "menu", "off")
         val STARTS = listOf("home", "library", "artists", "tracks", "playlists", "downloads", "search")
         val BANNER_H = 15..90
+        val MOVES = listOf("spot", "deck", "curve", "ferris", "fold", "wave", "focus", "rise", "elastic", "zip")
         val POPS = mapOf(
             "popLook" to listOf("dark", "clear", "black", "color"), "popLayout" to listOf("list", "quick", "two", "song", "bubble", "strip"), "popSize" to listOf("s", "m", "l"),
             "popRound" to listOf("soft", "round", "extra"), "popIcons" to listOf("plain", "color", "none"), "popBehind" to listOf("clear", "dim"),
@@ -147,7 +158,7 @@ data class Look(
             Spot("queue", "tab"), Spot("lyrics", "tab"), Spot("related", "tab"), Spot("history", "tab"),
         )
         val HOME = listOf("shortcuts", "flow", "live", "mixes", "favorites", "pinned", "recent", "played", "playlists").map { HomePart(it, true) } +
-            listOf("favArtists", "again", "most", "rated", "rediscover", "downloaded").map { HomePart(it, false) }
+            listOf("quick", "heroes", "favArtists", "songs", "again", "most", "rated", "rediscover", "downloaded").map { HomePart(it, false) }
 
         /** Reads what it can of a look: anything that isn't as it should be is as it comes. */
         fun of(saved: JsonElement?): Look {

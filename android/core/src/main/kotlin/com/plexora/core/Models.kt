@@ -28,6 +28,9 @@ data class Album(
     val thumb: String = "",
 )
 
+/** By several artists, as Plex names them. */
+val Album.various: Boolean get() = Regex("various( artists)?|va", RegexOption.IGNORE_CASE).matches(artist.trim())
+
 data class AlbumInfo(val summary: String, val genres: List<String>, val styles: List<String>, val label: String, val released: String)
 
 /** How an artist's top songs were picked. */

@@ -170,6 +170,9 @@ fun DownloadsPage(model: AppModel) {
             Text("${count(songs.size, "song")} • ${size(state.bytes)} on this phone", Modifier.padding(horizontal = 8.dp, vertical = 10.dp), color = Colors.text2)
         }
         item {
+            val auto = model.autoDownload
+            ItemRow("Keep favourite playlists downloaded", "Each one you make a favourite, and again when it changes", lines = 2, trail = { Switch(auto.on, { model.keepFavouritesDownloaded(auto.copy(on = it)) }) }) { model.keepFavouritesDownloaded(auto.copy(on = !auto.on)) }
+            if (auto.on) Pick("Their quality", listOf(Choice("original", "Original quality"), Choice("mp3", "MP3 320, smaller")), auto.quality) { model.keepFavouritesDownloaded(auto.copy(quality = it)) }
             ItemRow("Download on Wi-Fi only", "Mobile data isn't used for downloads", trail = { Switch(wifiOnly, ::set) }) { set(!wifiOnly) }
             Spacer(Modifier.height(8.dp))
         }

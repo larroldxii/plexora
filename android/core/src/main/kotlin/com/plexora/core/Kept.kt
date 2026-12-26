@@ -37,6 +37,10 @@ data class Pinned(val t: String, val id: String, val name: String = "", val sub:
     }
 }
 
+/** Favourite playlists kept downloaded, as the Tauri app has it (mh-autodl). [quality]: "original" or "mp3". */
+@Serializable
+data class AutoDownload(val on: Boolean = false, val quality: String = "original")
+
 /** Favourite playlists (by key), artists (by name) and albums ("plex:" and the number), in the order they were picked. As the Tauri app keeps them (mh-favs). */
 @Serializable
 data class Favourites(val pl: List<String> = emptyList(), val ar: List<String> = emptyList(), val al: List<String> = emptyList()) {
@@ -58,7 +62,7 @@ data class Searched(val kind: String, val id: String, val name: String, val abou
 /** What's pinned to Home and the last searches, on this device. */
 class KeptStore(private val file: File) {
     @Serializable
-    private data class All(val pins: List<Pinned> = emptyList(), val searches: List<Searched> = emptyList(), val favourites: Favourites = Favourites(), val colors: Map<String, String> = emptyMap())
+    private data class All(val pins: List<Pinned> = emptyList(), val searches: List<Searched> = emptyList(), val favourites: Favourites = Favourites(), val colors: Map<String, String> = emptyMap(), val auto: AutoDownload = AutoDownload())
 
     @Volatile
     private var all = try {
@@ -77,9 +81,11 @@ class KeptStore(private val file: File) {
     /** The player's colour for albums that were given one: "#rrggbb" or "black", by [albumColorKey]. */
     val colors: Map<String, String> get() = all.colors
 
+    val auto: AutoDownload get() = all.auto
+
     @Synchronized
-    fun keep(pins: List<Pinned> = this.pins, searches: List<Searched> = this.searches, favourites: Favourites = this.favourites, colors: Map<String, String> = this.colors) {
-        all = All(pins, searches, favourites, colors)
+    fun keep(pins: List<Pinned> = this.pins, searches: List<Searched> = this.searches, favourites: Favourites = this.favourites, colors: Map<String, String> = this.colors, auto: AutoDownload = this.auto) {
+        all = All(pins, searches, favourites, colors, auto)
         writeAtomic(file, json.encodeToString(All.serializer(), all))
     }
 }
