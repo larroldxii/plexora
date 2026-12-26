@@ -25,6 +25,12 @@ class SamplePlex : AutoCloseable {
     private val artists = albums.map { it.second }.distinct()
     private val playlists = linkedMapOf(900 to "Late drive", 901 to "Sunday morning", 902 to "Running")
     val inPlaylist = CopyOnWriteArrayList((1..14).map { 1000 + it * 7 % 120 })
+    /** What the friend's session says, for someone listening along. */
+    @Volatile var session: String? = null
+    /** What each friend's playlist says, by the friend's sign-in and its key. */
+    val theirs = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** The song a friend is playing in another app. */
+    @Volatile var friendPlays: Int? = null
     /** Doesn't answer, as when the phone is offline. */
     @Volatile var down = false
     val asked = CopyOnWriteArrayList<String>()
@@ -75,6 +81,7 @@ class SamplePlex : AutoCloseable {
         val u = r.requestUrl!!
         val p = u.pathSegments
         val none = MockResponse().setResponseCode(404)
+        r.getHeader("X-Plex-Token")?.takeIf { it.startsWith("friend") }?.let { return friends(it, r) }
         return when {
             u.encodedPath == "/api.deezer.com/playlist/77" -> MockResponse().setBody("""{"title":"Kitchen dancing","creator":{"name":"Noor"},"nb_tracks":5}""")
             u.encodedPath == "/api.deezer.com/playlist/77/tracks" -> MockResponse().setBody(
@@ -84,6 +91,20 @@ class SamplePlex : AutoCloseable {
             u.encodedPath == "/api.deezer.com/search/album" -> MockResponse().setBody("""{"data":[{"title":"Small Hours","artist":{"name":"Juno Field"},"nb_tracks":10,"link":"https://www.deezer.com/album/5"},{"title":"Pylon Songs","artist":{"name":"The Pylons"},"nb_tracks":9,"link":"https://www.deezer.com/album/6"}]}""")
             u.encodedPath == "/api.deezer.com/search/track" -> MockResponse().setBody("""{"data":[{"title":"Cold Tea","artist":{"name":"The Pylons"},"album":{"title":"Pylon Songs"},"duration":200,"link":"https://www.deezer.com/track/8"}]}""")
             u.encodedPath == "/itunes.apple.com/search" -> MockResponse().setBody("""{"results":[]}""")
+            u.encodedPath == "/accounts.spotify.com/api/token" -> MockResponse().setBody("""{"access_token":"a","expires_in":3600}""")
+            u.encodedPath == "/api.spotify.com/v1/search" -> MockResponse().setBody(
+                """{"tracks":{"items":[${listOf("Undertow" to "Vela Park", "Undertow" to "Juno Field", "Undertow" to "Mara Quill", "Undertow" to "Odd Weather", "Undertow" to "The Slow Harbour")
+                    .joinToString(",") { (t, a) -> """{"name":"$t","artists":[{"name":"$a"}],"external_urls":{"spotify":"https://open.spotify.com/track/u"}}""" }}]}}""",
+            )
+            u.encodedPath == "/api.spotify.com/v1/me/playlists" -> MockResponse().setBody("""{"id":"new","external_urls":{"spotify":"https://open.spotify.com/playlist/new"}}""")
+            u.encodedPath == "/api.spotify.com/v1/playlists/new/items" -> MockResponse().setBody("{}")
+            u.encodedPath == "/api/v2/user" -> MockResponse().setBody("""{"title":"Robin","username":"robin"}""")
+            u.encodedPath.startsWith("/api/servers/") -> MockResponse().setBody("""<MediaContainer><SharedServer userID="501" username="sam" accessToken="friend1"/><SharedServer userID="502" username="noor" accessToken="friend2"/></MediaContainer>""")
+            u.encodedPath == "/api/users" -> MockResponse().setBody("""<MediaContainer><User id="501" title="Sam" username="sam" home="1"/><User id="502" title="Noor" username="noor.k"/></MediaContainer>""")
+            u.encodedPath == "/status/sessions" -> list(
+                listOfNotNull(friendPlays).map { song(it).replaceFirst("{", """{"type":"track","viewOffset":30000,"User":{"id":"502","title":"Noor"},"Player":{"state":"playing","title":"Noor's phone"},""") },
+            )
+            u.encodedPath == "/playlists/950" -> session?.let { list(listOf(sessionList(it))) }.let { if (r.method == "PUT") MockResponse() else it ?: none }
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
             u.encodedPath.endsWith(".wav") -> MockResponse().setBody(wav(20))
@@ -98,7 +119,7 @@ class SamplePlex : AutoCloseable {
             u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("X-Plex-Container-Size") == "0" -> MockResponse().setBody("""{"MediaContainer":{"size":0,"totalSize":37}}""")
             u.encodedPath == "/library/sections/1/all" && r.method == "GET" -> list((1000 until 1120).map { song(it) })
             u.encodedPath == "/playlists" && r.method == "GET" -> list(
-                playlists.map { (k, t) -> """{"ratingKey":"$k","title":"$t","leafCount":${inPlaylist.size},"duration":3400000,"smart":${k == 902},"thumb":"/cover/${k - 890}","updatedAt":$k}""" },
+                playlists.map { (k, t) -> """{"ratingKey":"$k","title":"$t","leafCount":${inPlaylist.size},"duration":3400000,"smart":${k == 902},"thumb":"/cover/${k - 890}","updatedAt":$k}""" } + listOfNotNull(session?.let(::sessionList)),
             )
             u.encodedPath == "/playlists" && r.method == "POST" -> {
                 playlists[903] = u.queryParameter("title")!!
@@ -134,6 +155,24 @@ class SamplePlex : AutoCloseable {
                 }
             }
             else -> none
+        }
+    }
+
+    private fun sessionList(says: String) = """{"ratingKey":"950","title":"Listening with Ann","summary":${kotlinx.serialization.json.JsonPrimitive(says)}}"""
+
+    /** A friend's own account: their playlists. */
+    private fun friends(who: String, r: RecordedRequest): MockResponse {
+        val u = r.requestUrl!!
+        val key = u.pathSegments.getOrNull(1)
+        fun one(k: String) = """{"ratingKey":"${k.substringAfter('/')}","title":"","summary":${kotlinx.serialization.json.JsonPrimitive(theirs[k])}}"""
+        return when {
+            u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
+            r.method == "POST" -> list(listOf("""{"ratingKey":"70"}""")).also { theirs["$who/70"] = "" }
+            key == null -> list(emptyList())
+            !theirs.containsKey("$who/$key") -> MockResponse().setResponseCode(404)
+            r.method == "DELETE" -> MockResponse().also { theirs.remove("$who/$key") }
+            r.method == "PUT" -> MockResponse().also { theirs["$who/$key"] = u.queryParameter("summary").orEmpty() }
+            else -> list(listOf(one("$who/$key")))
         }
     }
 

@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import com.plexora.app.AppModel
+import com.plexora.app.Gift
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.PlaylistSort
@@ -212,6 +213,10 @@ fun PlaylistPageView(model: AppModel, p: Playlist) {
                     })
                 }
                 if (!list.isNullOrEmpty()) add(MenuItem(Icons.Share, "Share the song list") { shareText(context, songList(p.title, sorted.orEmpty().map { it.music() })) })
+                if (!list.isNullOrEmpty()) {
+                    add(MenuItem(Icons.People, "Share with a friend") { model.giving = Gift(p.title, one = false) { sorted.orEmpty().map { it.key } } })
+                    add(MenuItem(Icons.Globe, "Copy to Spotify") { model.copyToSpotify(p, sorted.orEmpty()) })
+                }
                 add(MenuItem(Icons.Edit, "Rename") { renaming = true })
                 add(MenuItem(Icons.Edit, if (p.summary.isEmpty()) "Add a description" else "Edit the description") { describing = true })
                 add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.PLAYLIST, p.key, p.title)) })

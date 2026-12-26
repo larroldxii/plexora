@@ -182,6 +182,11 @@ fun SettingsPage(model: AppModel) {
             model.act { model.io { model.parts.settings.setLyricsOnline(on) } }
         }
         ItemRow("Look on LRCLIB", "When Plex has no lyrics in time with the song. It's sent the title, artist, album and length.", trail = { Switch(online, ::set) }) { set(!online) }
+        SectionTitle("Other services")
+        ItemRow(
+            "Spotify", if (model.spotify.connected) listOf("Connected", model.spotify.userName).filter { it.isNotEmpty() }.joinToString(" as ") else "To copy your playlists there",
+            lead = { Icon(Icons.Globe, null) },
+        ) { model.open(Page.Spotify) }
         SectionTitle("Updates")
         if (model.updating) {
             var auto by remember { mutableStateOf(model.parts.updates.auto) }

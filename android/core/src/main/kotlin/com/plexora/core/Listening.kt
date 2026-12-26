@@ -53,6 +53,9 @@ class PlayedLately(private val file: File, private val server: () -> String) {
     }
 }
 
+/** Plex numbers the owner's account on their own server 1. */
+internal const val OWNER = "1"
+
 /** One play from Plex's history, by any Plex app. */
 data class Play(
     val key: String,
@@ -104,8 +107,6 @@ class PlayHistory(private val plex: PlexClient) {
     }
 
     private companion object {
-        /** Plex numbers the owner's account on their own server 1. */
-        const val OWNER = "1"
         const val PAGE = 1000
         const val MOST = 40_000
     }

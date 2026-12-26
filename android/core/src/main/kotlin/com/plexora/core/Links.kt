@@ -72,7 +72,7 @@ internal data class Pointer(val kind: String, val id: String)
 private class Found(val title: String, val by: String, val cover: String, val total: Int, val songs: List<Music>)
 
 /** Sharing music as links of the streaming services, finding the music of such links here, and searching a service's catalogue. */
-class Links(private val online: Online, private val library: Library) {
+class Links(private val online: Online, private val library: Library, private val spotify: Spotify? = null) {
     private fun shelves(songs: Boolean, albums: Boolean = true) =
         Shelves(if (songs) library.songs() else emptyList(), if (albums) library.savedAlbums() ?: library.refreshAlbums() else emptyList())
 
@@ -84,9 +84,10 @@ class Links(private val online: Online, private val library: Library) {
         return v
     }
 
-    /** Its page on [service], or null when it surely isn't found there. Spotify and the rest can't be asked. */
+    /** Its page on [service], or null when it surely isn't found there. Spotify can be asked once it's connected; the rest can't. */
     fun find(service: Service, m: Music): String? {
         if (m.title.isBlank() || m.artist.isBlank()) return null
+        if (service == Service.SPOTIFY) return spotify?.takeIf { it.connected }?.find(m)
         // (a live or remixed song's notes are part of what to look for)
         val title = if (m.isAlbum || version(m.title).isEmpty()) baseTitle(m.title) else m.title
         val q = "${firstArtist(m.artist)} $title".replace(Regex("[:\"\\s]+"), " ").trim()

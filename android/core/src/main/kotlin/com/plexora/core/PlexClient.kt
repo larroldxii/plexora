@@ -58,7 +58,13 @@ class PlexClient(
         return headers(h)
     }
 
-    private fun plexTv(method: String, path: String, query: List<Pair<String, String>> = emptyList(), token: String = ""): JsonElement {
+    private fun plexTv(method: String, path: String, query: List<Pair<String, String>> = emptyList(), token: String = ""): JsonElement =
+        parse(plexTvText(method, path, query, token))
+
+    /** An answer of plex.tv's to the signed-in account, as it is: the older ones are XML. */
+    internal fun plexTvText(path: String): String = plexTvText("GET", path, emptyList(), signedIn())
+
+    private fun plexTvText(method: String, path: String, query: List<Pair<String, String>>, token: String): String {
         val url = (plexTv + path).toHttpUrl().with(query)
         val body = if (method == "POST") ByteArray(0).toRequestBody() else null
         val request = headers(Request.Builder().url(url), token, settings.plex.clientId).method(method, body).build()
@@ -70,7 +76,7 @@ class PlexClient(
         response.use {
             if (it.code == 401) throw PlexException("Plex rejected the sign-in. Sign in to Plex again.")
             if (!it.isSuccessful) throw PlexException("plex.tv answered ${it.code}")
-            return parse(it.body?.string().orEmpty())
+            return it.body?.string().orEmpty()
         }
     }
 
@@ -87,6 +93,8 @@ class PlexClient(
         query: List<Pair<String, String>>,
         clientId: String?,
         content: RequestBody? = null,
+        /** A friend's, to do it in their account. */
+        token: String? = null,
         read: (okhttp3.Response) -> T,
     ): T {
         var base = ""
@@ -96,8 +104,10 @@ class PlexClient(
             if (base.isEmpty() || s.accessToken.isEmpty()) throw PlexException("Connect to your Plex server first.")
             val url = (base + path).toHttpUrlOrNull()?.with(query) ?: throw PlexException("$base isn't a server address.")
             val body = content ?: if (method == "PUT" || method == "POST") ByteArray(0).toRequestBody() else null
-            val request = headers(Request.Builder().url(url), s.accessToken, clientId ?: s.clientId).method(method, body).build()
+            val request = headers(Request.Builder().url(url), token ?: s.accessToken, clientId ?: s.clientId).method(method, body).build()
             http.newCall(request).execute().use {
+                if (it.code == 401 && token != null) throw PlexException("Plex didn't let you into your friend's account. Refresh your friends and try again.")
+                if (it.code == 404) throw NotThereException("Plex answered 404 for $path")
                 if (it.code == 401) throw PlexException("Plex rejected the sign-in. Sign in to Plex again.")
                 if (!it.isSuccessful) throw PlexException("Plex answered ${it.code} for $path")
                 return read(it)
@@ -128,10 +138,10 @@ class PlexClient(
     private fun neverConnected(e: IOException) =
         e is java.net.ConnectException || e is java.net.UnknownHostException || e is java.net.NoRouteToHostException
 
-    internal fun call(method: String, path: String, vararg query: Pair<String, String>, clientId: String? = null): JsonElement =
-        send(method, path, query.toList(), clientId) { parse(it.body?.string().orEmpty()) }
+    internal fun call(method: String, path: String, vararg query: Pair<String, String>, clientId: String? = null, token: String? = null): JsonElement =
+        send(method, path, query.toList(), clientId, token = token) { parse(it.body?.string().orEmpty()) }
 
-    internal fun get(path: String, vararg query: Pair<String, String>): JsonElement = call("GET", path, *query)
+    internal fun get(path: String, vararg query: Pair<String, String>, token: String? = null): JsonElement = call("GET", path, *query, token = token)
 
     internal fun bytes(path: String): ByteArray = send("GET", path, emptyList(), null) { it.body?.bytes() ?: ByteArray(0) }
 
@@ -147,10 +157,10 @@ class PlexClient(
     }
 
     /** Every item of a list, read 500 at a time. */
-    internal fun paged(path: String, vararg query: Pair<String, String>): List<JsonElement> {
+    internal fun paged(path: String, vararg query: Pair<String, String>, token: String? = null): List<JsonElement> {
         val out = ArrayList<JsonElement>()
         while (true) {
-            val v = get(path, *query, "X-Plex-Container-Start" to "${out.size}", "X-Plex-Container-Size" to "$PAGE")
+            val v = get(path, *query, "X-Plex-Container-Start" to "${out.size}", "X-Plex-Container-Size" to "$PAGE", token = token)
             val items = itemsOf(v)
             out += items
             val total = v["MediaContainer"]["totalSize"].number?.toInt()

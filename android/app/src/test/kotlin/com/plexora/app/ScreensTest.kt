@@ -13,7 +13,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -27,6 +29,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
@@ -222,7 +225,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     /** A song's page is looked up on the services; the one held stays at the top. */
     protected fun shareSong() {
         waitFor("Harbour Lights")
-        compose.runOnIdle { compose.activity.model().sharing = Music(false, "Cold Tea", "The Pylons", "Pylon Songs", 200.0) }
+        compose.runOnIdle { compose.activity.model().sharing = Sharing(Music(false, "Cold Tea", "The Pylons", "Pylon Songs", 200.0)) }
         waitFor("Straight to the song")
         compose.onNodeWithText("Tidal").performTouchInput { longClick() }
         picture("26-share")
@@ -230,6 +233,113 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         assertTrue("Tidal" in shown.first().config.toString())
         compose.onNodeWithText("Deezer").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); sentText() == "https://www.deezer.com/track/8" }
+    }
+
+    /** The user's friends hear what plays here, until it's stopped; one gets a song. */
+    protected fun hostFriends() {
+        waitFor("Harbour Lights")
+        compose.runOnIdle { compose.activity.model().run { playFrom { parts.library.albumTracks("106") }; open(Page.Friends) } }
+        waitFor("Sam")
+        compose.waitUntil(8_000) { compose.waitForIdle(); state().track != null }
+        compose.onNodeWithText("Start").performClick()
+        waitFor("Listen together")
+        picture("27-invite")
+        compose.onAllNodesWithText("Start").onLast().performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); plex.theirs.size == 2 && plex.theirs.values.all { "\"key\":\"1060\"" in it && "\"playing\":true" in it } }
+        assertTrue("\"next\":\"1061\"" in plex.theirs["friend1/70"]!!)
+        waitFor("Listening together")
+        plex.theirs["friend1/70"] = plex.theirs["friend1/70"]!!.dropLast(1) + ",\"heard\":${System.currentTimeMillis()}}"
+        compose.runOnIdle { ApplicationProvider.getApplicationContext<TestApp>().parts.player.toggle() }
+        compose.waitUntil(8_000) { compose.waitForIdle(); plex.theirs.values.all { "\"playing\":false" in it } }
+        waitFor("1 friend listening with you")
+        picture("28-friends")
+        compose.onAllNodesWithText("Stop").onFirst().performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); plex.theirs.isEmpty() }
+        compose.runOnIdle { compose.activity.model().share(state().track!!) }
+        waitFor("A friend on Plex")
+        compose.onNodeWithText("A friend on Plex").performClick()
+        waitFor("It's added to a playlist \"From Robin\" in their Plex.")
+        compose.onAllNodesWithText("Noor").onLast().performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); plex.asked.any { it.startsWith("POST /playlists") && "From%20Robin" in it && it.endsWith("metadata%2F1060") || "metadata/1060" in it && it.startsWith("POST") } }
+    }
+
+    /** A friend's music plays here as they play it, until it's paused here or something else is played. */
+    protected fun followAFriend() {
+        val player by lazy { ApplicationProvider.getApplicationContext<TestApp>().parts.player }
+        var n = System.currentTimeMillis()
+        fun says(key: Int, next: Int, seconds: Int, playing: Boolean = true) {
+            plex.session = """{"plexhub":1,"host":"Ann","n":${++n},"at":${System.currentTimeMillis()},"key":"$key","title":"Paper Boats","artist":"Juno Field","pos":$seconds.0,"playing":$playing,"next":"$next"}"""
+        }
+        fun until(what: () -> Boolean) = try {
+            compose.waitUntil(10_000) { compose.waitForIdle(); compose.runOnIdle(what) }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("It plays ${state().queue.items.map { it.track.key }} at ${state().queue.index}, playing: ${state().playing}", e)
+        }
+        waitFor("Harbour Lights")
+        says(1061, 1062, 40)
+        compose.runOnIdle { compose.activity.model().run { act { lookForFriends() } } }
+        waitFor("Ann is playing music: Paper Boats")
+        assertTrue(compose.onAllNodesWithText("Listening with Ann").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Listen along").performClick()
+        until { state().track?.key == "1061" && state().playing }
+        assertTrue(player.positionMs >= 40_000)
+        assertEquals(listOf("1061", "1062"), state().queue.items.map { it.track.key })
+        waitFor("Listening with Ann")
+        picture("29-following")
+        says(1075, 1080, 5, playing = false)
+        until { state().track?.key == "1075" && !state().playing }
+        // The one after it changes.
+        says(1075, 1081, 6)
+        until { state().playing && state().queue.upNext.map { it.track.key } == listOf("1081") }
+        compose.runOnIdle { player.toggle() }
+        waitFor("Paused here")
+        says(1081, 0, 9)
+        Thread.sleep(2500)
+        until { state().track?.key == "1075" && !state().playing }
+        says(1081, 0, 12)
+        compose.onNodeWithText("Catch up").performClick()
+        until { state().track?.key == "1081" && state().playing }
+        compose.runOnIdle { compose.activity.model().run { playFrom { parts.library.albumTracks("103") } } }
+        waitFor("You left Ann's music to play your own.")
+        until { state().queue.items.first().track.key == "1030" } // (it may have moved on: these songs have no sound)
+        // Someone playing in another app.
+        plex.friendPlays = 1044
+        plex.session = null
+        compose.runOnIdle { compose.activity.model().run { act { lookForFriends() } } }
+        waitFor("Friends listening now")
+        picture("30-listening-now")
+        compose.onNodeWithText("Listen along").performClick()
+        until { state().track?.key == "1044" }
+        plex.friendPlays = 1050
+        until { state().track?.key == "1050" }
+        compose.onAllNodesWithText("Leave").onFirst().performClick()
+        compose.runOnIdle { assertEquals(null, compose.activity.model().together.following) }
+    }
+
+    private fun chooseCopy() {
+        openPlaylist()
+        waitFor("My order")
+        compose.onNodeWithContentDescription("More").performClick()
+        waitFor("Play next")
+        compose.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Play next"))).performScrollToNode(hasText("Copy to Spotify"))
+        compose.onNodeWithText("Copy to Spotify").performClick()
+    }
+
+    protected fun setUpSpotify() {
+        chooseCopy()
+        waitFor("Copy the address")
+        picture("31-spotify")
+        compose.onNodeWithText("Client ID").performScrollTo().performTextInput("not an id")
+        compose.onNodeWithText("Connect").performScrollTo().performClick()
+        waitFor("That didn't work")
+    }
+
+    /** A playlist is copied to Spotify, saying which songs weren't found there. */
+    protected fun copyToSpotify() {
+        chooseCopy()
+        waitFor("Open in Spotify")
+        picture("32-copied")
+        assertTrue(plex.asked.any { it.startsWith("POST /api.spotify.com/v1/playlists/new/items") })
     }
 
     private fun sentText(): String? = shadowOf(compose.activity).nextStartedActivity?.takeIf { it.action == Intent.ACTION_CHOOSER }
@@ -496,6 +606,30 @@ class ShareSongTest : ScreenTest("closed") {
 class WidgetTest : ScreenTest("closed") {
     @Test
     fun theWidgetAndShortcutsWork() = widgetAndShortcuts()
+}
+
+@Config(qualifiers = CLOSED)
+class HostTest : ScreenTest("closed") {
+    @Test
+    fun friendsHearWhatPlaysHere() = hostFriends()
+}
+
+@Config(qualifiers = OPEN)
+class FollowTest : ScreenTest("open") {
+    @Test
+    fun aFriendsMusicPlaysHere() = followAFriend()
+}
+
+@Config(qualifiers = CLOSED)
+class SpotifySetupTest : ScreenTest("closed") {
+    @Test
+    fun copyingAsksToConnectFirst() = setUpSpotify()
+}
+
+@Config(qualifiers = CLOSED)
+class SpotifyCopyTest : ScreenTest("closed", { it.parts.settings.updateSpotify { s -> s.copy(clientId = "c", refreshToken = "r", userName = "Robin") } }) {
+    @Test
+    fun aPlaylistIsCopied() = copyToSpotify()
 }
 
 @Config(qualifiers = CLOSED)

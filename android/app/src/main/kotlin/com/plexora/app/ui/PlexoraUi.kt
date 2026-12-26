@@ -79,6 +79,10 @@ fun PlexoraUi(model: AppModel) = PlexoraTheme {
         model.adding?.let { AddToPlaylist(model, it) }
         model.downloading?.let { PickQuality(model, it) }
         model.sharing?.let { ShareSheet(model, it) { model.sharing = null } }
+        model.giving?.let { GiveSheet(model, it) }
+        model.copying?.let { CopyingDialog(it, model::stopCopying) }
+        model.copied?.let { CopiedDialog(model, it) }
+        model.problem?.let { Problem(it) { model.problem = null } }
         if (model.setup == Setup.DONE) model.shared?.let { SharedSheet(model, it) }
         model.news?.let { WhatsNew(it) { model.news = null } }
     }
@@ -105,6 +109,7 @@ private fun Shell(model: AppModel) {
                     Pages(model)
                 }
             }
+            TogetherBar(model)
             val bottom = WindowInsets.navigationBars.union(WindowInsets.ime)
             if (wide) {
                 MiniPlayer(model, Modifier.windowInsetsPadding(bottom.only(WindowInsetsSides.Bottom)))
@@ -133,6 +138,8 @@ private fun TopBar(model: AppModel) = Row(Modifier.padding(horizontal = 4.dp), v
         Page.Search -> "Search"
         Page.Settings -> "Settings"
         Page.Wishlist -> "Wishlist"
+        Page.Friends -> "Friends"
+        Page.Spotify -> "Spotify"
         Page.Sound -> "Sound"
         Page.Stats -> "Your stats"
         Page.Recap -> "Your year"
@@ -158,6 +165,8 @@ private fun Pages(model: AppModel) {
             Page.Search -> SearchPage(model)
             Page.Settings -> SettingsPage(model)
             Page.Wishlist -> WishlistPage(model)
+            Page.Friends -> FriendsPage(model)
+            Page.Spotify -> SpotifyPage(model)
             Page.Sound -> SoundPage(model)
             Page.Stats -> StatsPage(model)
             Page.Recap -> RecapPage(model)

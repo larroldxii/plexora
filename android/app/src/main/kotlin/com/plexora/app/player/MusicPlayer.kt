@@ -150,12 +150,12 @@ class MusicPlayer(
 
     // ---------- what the screens ask for ----------
 
-    fun play(tracks: List<Track>, start: Int? = 0, shuffle: Boolean = false) {
+    fun play(tracks: List<Track>, start: Int? = 0, shuffle: Boolean = false, positionMs: Long = 0, paused: Boolean = false) {
         fader.drop()
         val q = queue.play(tracks, start, shuffle)
         show(q)
-        load(q, 0)
-        exo.play()
+        load(q, positionMs)
+        if (paused) exo.pause() else exo.play()
     }
 
     fun toggle() {
@@ -213,8 +213,9 @@ class MusicPlayer(
     fun toggleShuffle() = edit(if (queue.shuffled) queue.unshuffle() else queue.shuffle())
     fun rated(key: String, rating: Int) = show(queue.rated(key, rating))
 
-    fun cycleRepeat() {
-        val r = Repeat.entries[(queue.repeat.ordinal + 1) % Repeat.entries.size]
+    fun cycleRepeat() = repeat(Repeat.entries[(queue.repeat.ordinal + 1) % Repeat.entries.size])
+
+    fun repeat(r: Repeat) {
         show(queue.copy(repeat = r))
         exo.repeatMode = mode(r)
     }
@@ -330,6 +331,9 @@ class MusicPlayer(
         _heard.value = playedLately.songs
     }
 
+    /** Listening along with a friend: what's next is up to them. */
+    var djRests = false
+
     private val djThread = Executors.newSingleThreadExecutor { Thread(it, "plexora-dj") }
     private var sinceDj = 0
 
@@ -348,7 +352,7 @@ class MusicPlayer(
     private fun askDj(item: QueueItem) {
         val (mode, every) = guestDj.settings
         fun wanted() = guestDj.settings.mode == mode && queue.current?.id == item.id && queue.repeat != Repeat.ONE && queue.upNext.firstOrNull()?.dj != true
-        if (mode == null || item.dj || !wanted() || ++sinceDj < every) return
+        if (mode == null || djRests || item.dj || !wanted() || ++sinceDj < every) return
         sinceDj = 0
         val next = queue.next()?.current?.track?.key
         val avoid = HashSet<String>().apply {

@@ -15,6 +15,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import com.google.common.util.concurrent.ListenableFuture
 import com.plexora.app.player.PlaybackService
 import com.plexora.app.ui.PlexoraUi
@@ -37,6 +41,7 @@ class MainActivity : ComponentActivity() {
             goTo(intent)
             setShortcuts(this)
         }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.watchFriends() } }
     }
 
     override fun onNewIntent(intent: Intent) {

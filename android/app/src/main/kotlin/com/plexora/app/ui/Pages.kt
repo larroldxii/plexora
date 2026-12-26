@@ -97,10 +97,19 @@ fun HomePage(model: AppModel) {
                         Spacer(Modifier.width(8.dp))
                         Text("Wishlist")
                     }
+                    FilledTonalButton({ model.open(Page.Friends) }, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                        Icon(Icons.People, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Friends")
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
             }
             model.update?.let { item { UpdateRow(model, it) } }
+            if (model.listening.isNotEmpty()) {
+                item { SectionTitle("Friends listening now") }
+                items(model.listening, key = { "friend/${it.userId}/${it.player}" }) { ListeningRow(model, it) }
+            }
             (mixes as? Load.Ready)?.value?.ifEmpty { null }?.let { list ->
                 item {
                     SectionTitle("Mixes for you") { TextButton({ model.newMixes() }) { Text("New mixes") } }

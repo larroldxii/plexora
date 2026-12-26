@@ -2,10 +2,17 @@ package com.plexora.core
 
 import kotlinx.serialization.json.JsonElement
 
-/** The music playlists on the server. Smart ones are filled by Plex, so their songs can't be edited. */
-class Playlists(private val plex: PlexClient) {
-    fun all(): List<Playlist> = plex.itemsOf(plex.get("/playlists", "playlistType" to "audio"))
-        .filterNot { Wishlist.isBox(it["title"].text, it["summary"].text) }
+/**
+ * The music playlists on the server. Smart ones are filled by Plex, so their songs can't be edited.
+ * With a friend's [token], theirs.
+ */
+class Playlists internal constructor(private val plex: PlexClient, private val token: String?) {
+    constructor(plex: PlexClient) : this(plex, null)
+
+    /** The ones to show: some are only where Plexora keeps things. */
+    fun all(): List<Playlist> = raw().filterNot { Wishlist.isBox(it.title, it.summary) || Friends.isSession(it) }
+
+    internal fun raw(): List<Playlist> = plex.itemsOf(get("/playlists", "playlistType" to "audio"))
         .map {
             Playlist(
                 key = it["ratingKey"].text,
@@ -21,7 +28,7 @@ class Playlists(private val plex: PlexClient) {
 
     fun tracks(key: String): List<Track> = items(key).map(::track)
 
-    private fun items(key: String): List<JsonElement> = plex.paged("/playlists/${id(key)}/items")
+    private fun items(key: String): List<JsonElement> = plex.paged("/playlists/${id(key)}/items", token = token)
 
     /** Adds songs at the end, in this order, leaving out ones it has already. Returns how many. */
     fun add(key: String, songs: List<String>): Int {
@@ -35,7 +42,7 @@ class Playlists(private val plex: PlexClient) {
     private fun append(key: String, songs: List<String>) {
         if (songs.isEmpty()) return
         val server = machineId()
-        songs.chunked(PART).forEach { plex.call("PUT", "/playlists/${id(key)}/items", "uri" to songsUri(server, it)) }
+        songs.chunked(PART).forEach { call("PUT", "/playlists/${id(key)}/items", "uri" to songsUri(server, it)) }
     }
 
     /** Makes a playlist of these songs (Plex needs at least one) and returns its key. */
@@ -43,7 +50,7 @@ class Playlists(private val plex: PlexClient) {
         val name = named(title)
         val list = songs.distinct()
         if (list.isEmpty()) throw PlexException("Pick a song to start the playlist with.")
-        val made = plex.call(
+        val made = call(
             "POST", "/playlists",
             "type" to "audio", "title" to name, "smart" to "0", "uri" to songsUri(machineId(), list.take(PART)),
         ).metadata.firstOrNull()["ratingKey"].text
@@ -53,13 +60,13 @@ class Playlists(private val plex: PlexClient) {
     }
 
     fun remove(key: String, itemId: String) {
-        plex.call("DELETE", "/playlists/${id(key)}/items/${id(itemId)}")
+        call("DELETE", "/playlists/${id(key)}/items/${id(itemId)}")
     }
 
     /** Moves an entry to just after another one, or to the top. */
     fun move(key: String, itemId: String, after: String?) {
         val q = if (after.isNullOrEmpty()) emptyArray() else arrayOf("after" to after)
-        plex.call("PUT", "/playlists/${id(key)}/items/${id(itemId)}/move", *q)
+        call("PUT", "/playlists/${id(key)}/items/${id(itemId)}/move", *q)
     }
 
     /** Removes songs one by one, as Plex does. Gives the ones it removed: it may stop part way. */
@@ -100,11 +107,18 @@ class Playlists(private val plex: PlexClient) {
     }
 
     fun rename(key: String, title: String) {
-        plex.call("PUT", "/playlists/${id(key)}", "title" to named(title))
+        call("PUT", "/playlists/${id(key)}", "title" to named(title))
     }
 
     fun describe(key: String, text: String) {
-        plex.call("PUT", "/playlists/${id(key)}", "summary" to text.trim())
+        call("PUT", "/playlists/${id(key)}", "summary" to text.trim())
+    }
+
+    /** Its description now, or null when there's no such playlist any more. */
+    internal fun description(key: String): String? = try {
+        get("/playlists/${id(key)}").metadata.firstOrNull()["summary"].text
+    } catch (e: NotThereException) {
+        null
     }
 
     /** How many songs fit the rules now. */
@@ -116,14 +130,17 @@ class Playlists(private val plex: PlexClient) {
     /** Makes a playlist that Plex fills by these rules, and gives its key. */
     fun createSmart(title: String, r: SmartRules): String {
         val uri = "server://${machineId()}/com.plexapp.plugins.library${r.address(plex.section)}"
-        return plex.call("POST", "/playlists", "type" to "audio", "title" to named(title), "smart" to "1", "uri" to uri)
+        return call("POST", "/playlists", "type" to "audio", "title" to named(title), "smart" to "1", "uri" to uri)
             .metadata.firstOrNull()["ratingKey"].text.ifEmpty { throw PlexException("Plex didn't make the playlist.") }
     }
 
     /** Deletes the playlist for good (its songs stay in the library). */
     fun delete(key: String) {
-        plex.call("DELETE", "/playlists/${id(key)}")
+        call("DELETE", "/playlists/${id(key)}")
     }
+
+    private fun call(method: String, path: String, vararg query: Pair<String, String>) = plex.call(method, path, *query, token = token)
+    private fun get(path: String, vararg query: Pair<String, String>) = plex.get(path, *query, token = token)
 
     private fun named(title: String) = title.trim().ifEmpty { throw PlexException("Give the playlist a name.") }
 

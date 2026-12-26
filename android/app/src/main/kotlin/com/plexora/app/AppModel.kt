@@ -12,8 +12,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.plexora.core.Album
 import com.plexora.core.ArtKind
+import com.plexora.core.Copied
 import com.plexora.core.Download
 import com.plexora.core.DownloadKind
+import com.plexora.core.Friend
+import com.plexora.core.Invite
+import com.plexora.core.Listening
 import com.plexora.core.Mix
 import com.plexora.core.Music
 import com.plexora.core.NoServerException
@@ -22,10 +26,12 @@ import com.plexora.core.Release
 import com.plexora.core.Service
 import com.plexora.core.SmartRules
 import com.plexora.core.Track
+import com.plexora.core.music
 import com.plexora.core.wishId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -45,6 +51,8 @@ sealed interface Page {
     data object Search : Page
     data object Settings : Page
     data object Wishlist : Page
+    data object Friends : Page
+    data object Spotify : Page
     data object Sound : Page
     data object Stats : Page
     data object Recap : Page
@@ -81,6 +89,15 @@ sealed interface Load<out T> {
 
 /** [button] does [run]: undoing, or going to see it. */
 class Message(val text: String, val button: String = "", val run: () -> Unit = {})
+
+/** Songs for a friend's Plex: one, for the playlist of songs from you, or a list, as a new playlist. */
+class Gift(val title: String, val one: Boolean, val songs: () -> List<String>)
+
+/** Something to share: on the services, and when it's in the library, with a friend on Plex. */
+class Sharing(val music: Music, val gift: Gift? = null)
+
+/** A playlist on its way to Spotify. */
+data class Copying(val title: String, val done: Int, val total: Int)
 
 /** How far setting up has come. */
 enum class Setup { SIGN_IN, SERVER, LIBRARY, DONE }
@@ -309,6 +326,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun signOut() {
+        together.stop()
+        together.leave("")
+        invites = emptyList()
+        listening = emptyList()
         player.play(emptyList())
         act {
             io { parts.settings.signOut() }
@@ -501,7 +522,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // ---------- links and the Wishlist ----------
 
     /** The song or album being shared, while it's picked where. */
-    var sharing by mutableStateOf<Music?>(null)
+    var sharing by mutableStateOf<Sharing?>(null)
+
+    fun share(t: Track) {
+        sharing = Sharing(t.music(), Gift(t.title, one = true) { listOf(t.key) })
+    }
+
+    fun share(a: Album) {
+        sharing = Sharing(a.music(), Gift(a.title, one = false) { parts.library.albumTracks(a.key).map { it.key } })
+    }
 
     /** The service at the top of the list. */
     var shareFirst by mutableStateOf(prefs.getString("share_first", null)?.let { n -> Service.entries.find { it.name == n } } ?: Service.SPOTIFY)
@@ -580,6 +609,129 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- friends ----------
+
+    val together get() = parts.together
+    val friends: StateFlow<Load<List<Friend>>> get() = load("friends", read = parts.friends::all)
+    fun reloadFriends() = reload("friends", parts.friends::all)
+
+    /** How the user's friends see who something is from. */
+    val fromMe: StateFlow<Load<String>> get() = load("from me") { "From ${parts.friends.me()}" }
+
+    /** What's being given to a friend, while it's picked whom. */
+    var giving by mutableStateOf<Gift?>(null)
+
+    fun give(g: Gift, to: Friend) = act {
+        val title = io {
+            val songs = g.songs()
+            if (songs.isEmpty()) throw IOException("There are no songs to share.")
+            val from = "From ${parts.friends.me()}"
+            (if (g.one) from else "$from: ${g.title}").also { parts.friends.give(to.id, it, songs, append = g.one) }
+        }
+        say("Shared with ${to.name}. It's in their Plex as \"$title\".")
+    }
+
+    /** The listening sessions the user is invited to. */
+    var invites by mutableStateOf<List<Invite>>(emptyList())
+        private set
+
+    /** What friends are playing from the server now, in any Plex app. */
+    var listening by mutableStateOf<List<Listening>>(emptyList())
+        private set
+
+    private val told = HashSet<String>()
+
+    /** While the app is on the screen: who's playing something, and new invites, each told once. */
+    suspend fun watchFriends() {
+        while (true) {
+            if (setup == Setup.DONE) lookForFriends()
+            delay(30_000)
+        }
+    }
+
+    suspend fun lookForFriends() {
+        fun <T> orNone(f: () -> List<T>) = try {
+            f()
+        } catch (e: IOException) {
+            emptyList() // (offline, or not the server's owner)
+        }
+        listening = io { orNone(parts.friends::listening) }
+        if (together.hosting != null || together.following != null) return
+        invites = io { orNone(parts.friends::invites) }
+        told.retainAll(invites.mapTo(HashSet()) { it.playlist })
+        for (i in invites) if (told.add(i.playlist)) {
+            val what = i.session.title.let { if (it.isEmpty()) "" else ": $it" }
+            say("${i.session.host} is playing music$what", "Listen along") { together.join(i) }
+        }
+    }
+
+    fun invite(ids: List<String>) = act {
+        val n = together.invite(ids)
+        say(if (n < ids.size) "$n of ${ids.size} friends can listen along now. The others couldn't be reached." else "They can listen along now, in Plexora on their phone")
+    }
+
+    // ---------- Spotify ----------
+
+    /** Waiting for the browser to come back from Spotify. */
+    var connecting by mutableStateOf(false)
+        private set
+    var spotify by mutableStateOf(parts.settings.spotify)
+        private set
+
+    fun connectSpotify(clientId: String, open: (String) -> Unit) {
+        if (connecting) return
+        connecting = true
+        viewModelScope.launch {
+            try {
+                if (io { parts.spotify.connect(clientId, { a -> viewModelScope.launch { open(a) } }, { connecting }) }) say("Connected to Spotify")
+            } catch (e: IOException) {
+                problem = e.message
+            } finally {
+                connecting = false
+                spotify = parts.settings.spotify
+            }
+        }
+    }
+
+    fun stopConnecting() {
+        connecting = false
+    }
+
+    fun disconnectSpotify() = act {
+        io { parts.spotify.disconnect() }
+        spotify = parts.settings.spotify
+    }
+
+    /** What went wrong, when it takes more than a line to say. */
+    var problem by mutableStateOf<String?>(null)
+    var copying by mutableStateOf<Copying?>(null)
+        private set
+    var copied by mutableStateOf<Copied?>(null)
+
+    fun copyToSpotify(p: Playlist, songs: List<Track>) {
+        if (copying != null) return
+        if (!spotify.connected) {
+            say("Connect to Spotify first. It's done once.")
+            open(Page.Spotify)
+            return
+        }
+        copying = Copying(p.title, 0, songs.size)
+        viewModelScope.launch {
+            try {
+                copied = io { parts.spotify.copy(p.title, songs) { n -> copying?.also { copying = it.copy(done = n) } != null } }
+                if (copied == null) say("Stopped. Nothing was added to Spotify.")
+            } catch (e: IOException) {
+                problem = e.message
+            } finally {
+                copying = null
+            }
+        }
+    }
+
+    fun stopCopying() {
+        copying = null
+    }
+
     // ---------- updates ----------
 
     /** A newer version, once it's been found. */
@@ -627,6 +779,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     init {
         if (setup == Setup.DONE) refreshLibrary()
         player.onMessage = ::say
+        together.onMessage = ::say
+        if (setup == Setup.DONE) together.tidy()
         parts.downloader.go()
         shareWishes(join = true)
         if (updating) lookForUpdate()

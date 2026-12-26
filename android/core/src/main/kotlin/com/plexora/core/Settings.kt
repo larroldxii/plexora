@@ -45,6 +45,16 @@ data class PlexSettings(
     val base: String get() = cleanUrl(serverUrl)
 }
 
+/** Copying playlists to Spotify, through a developer app of the user's own. */
+@Serializable
+data class SpotifySettings(
+    @SerialName("client_id") val clientId: String = "",
+    @SerialName("refresh_token") val refreshToken: String = "",
+    @SerialName("user_name") val userName: String = "",
+) {
+    val connected: Boolean get() = clientId.isNotEmpty() && refreshToken.isNotEmpty()
+}
+
 @Serializable
 private data class Secrets(
     @SerialName("plex_token") val plexToken: String = "",
@@ -55,18 +65,21 @@ private data class Secrets(
 
 /**
  * settings.json, in the same place and format as the Tauri app keeps it, so this app can take over
- * from that one signed in. What this app doesn't use (Spotify, say) is kept as it was found. The
- * sign-ins are sealed together under "sealed".
+ * from that one signed in. What this app doesn't use is kept as it was found. The sign-ins are
+ * sealed together under "sealed".
  */
 class SettingsStore(private val file: File, private val box: SecretBox?) {
     private var rest: JsonObject = JsonObject(emptyMap())
-    private var spotifyToken = ""
 
     /** Sealed sign-ins that couldn't be opened: kept until there are new ones to replace them. */
     private var unreadable: String? = null
 
     @Volatile
     var plex: PlexSettings = PlexSettings()
+        private set
+
+    @Volatile
+    var spotify: SpotifySettings = SpotifySettings()
         private set
 
     @Volatile
@@ -89,7 +102,7 @@ class SettingsStore(private val file: File, private val box: SecretBox?) {
             rest = JsonObject(root - SEALED)
             plex = decode<PlexSettings>(root["plex"]) ?: PlexSettings()
             lyricsOnline = root["lyrics_online"]?.flag ?: true
-            spotifyToken = root["spotify"]["refresh_token"].text
+            spotify = decode<SpotifySettings>(root["spotify"]) ?: SpotifySettings()
             val sealed = root[SEALED].text
             if (sealed.isNotEmpty()) {
                 val open = fromHex(sealed)?.let { box?.open(it) }?.let { decode<Secrets>(it) }
@@ -97,7 +110,7 @@ class SettingsStore(private val file: File, private val box: SecretBox?) {
                     unreadable = sealed
                 } else {
                     plex = plex.copy(token = open.plexToken, serverToken = open.plexServerToken, playerToken = open.plexPlayerToken)
-                    spotifyToken = open.spotifyRefreshToken
+                    spotify = spotify.copy(refreshToken = open.spotifyRefreshToken)
                 }
             }
         }
@@ -109,13 +122,20 @@ class SettingsStore(private val file: File, private val box: SecretBox?) {
     @Synchronized
     fun update(change: (PlexSettings) -> PlexSettings) {
         val next = change(plex)
-        save(next, lyricsOnline)
+        save(next, spotify, lyricsOnline)
         plex = next
     }
 
     @Synchronized
+    fun updateSpotify(change: (SpotifySettings) -> SpotifySettings) {
+        val next = change(spotify)
+        save(plex, next, lyricsOnline)
+        spotify = next
+    }
+
+    @Synchronized
     fun setLyricsOnline(on: Boolean) {
-        save(plex, on)
+        save(plex, spotify, on)
         lyricsOnline = on
     }
 
@@ -126,8 +146,8 @@ class SettingsStore(private val file: File, private val box: SecretBox?) {
         update { PlexSettings(clientId = it.clientId, playerClientId = it.playerClientId, deviceName = it.deviceName) }
     }
 
-    private fun save(p: PlexSettings, online: Boolean) {
-        val secrets = Secrets(p.token, p.serverToken, p.playerToken, spotifyToken)
+    private fun save(p: PlexSettings, sp: SpotifySettings, online: Boolean) {
+        val secrets = Secrets(p.token, p.serverToken, p.playerToken, sp.refreshToken)
         val sealed = if (secrets == Secrets()) {
             unreadable
         } else {
@@ -138,8 +158,8 @@ class SettingsStore(private val file: File, private val box: SecretBox?) {
         val out = rest.toMutableMap()
         out["plex"] = merge(rest["plex"], json.encodeToJsonElement(bare))
         out["lyrics_online"] = JsonPrimitive(online)
-        if (rest["spotify"] is JsonObject) {
-            out["spotify"] = merge(rest["spotify"], JsonObject(mapOf("refresh_token" to JsonPrimitive(if (sealed == null) spotifyToken else ""))))
+        if (rest["spotify"] is JsonObject || sp != SpotifySettings()) {
+            out["spotify"] = merge(rest["spotify"], json.encodeToJsonElement(if (sealed == null) sp else sp.copy(refreshToken = "")))
         }
         if (sealed != null) out[SEALED] = JsonPrimitive(sealed)
         writeAtomic(file, json.encodeToString(JsonObject.serializer(), JsonObject(out)))

@@ -95,6 +95,11 @@ object Icons {
     val Copies by icon(Line("M9 7.5h10a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H9a1.5 1.5 0 0 1-1.5-1.5V9A1.5 1.5 0 0 1 9 7.5z"), Line("M4 16.5V5.5A1.5 1.5 0 0 1 5.5 4h11"))
     val Globe by icon(Line("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z"), Line("M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"))
     val Bookmark by icon(Line("M6.5 4h11v16.5L12 16.3l-5.5 4.2z"))
+    val People by icon(
+        Line("M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0z"),
+        Line("M2.5 20v-1.5a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5V20"),
+        Line("M16 4.8a3.5 3.5 0 0 1 0 6.4M18 13.9a5 5 0 0 1 3.5 4.6V20"),
+    )
     val Bell by icon(Line("M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2.2 2.2 0 0 0 4 0"))
     val Sync by icon(Line("M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5"), Line("M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"))
     val Moon by icon(Line("M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"))

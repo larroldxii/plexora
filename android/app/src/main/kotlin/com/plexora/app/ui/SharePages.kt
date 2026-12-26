@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
+import com.plexora.app.Sharing
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.openLink
@@ -51,8 +52,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Services that can be asked for a song's own page; the rest get a link that searches. */
-private val findable = setOf(Service.APPLE, Service.DEEZER)
+/** Whether the service can be asked for a song's own page; the rest get a link that searches. */
+private fun canFind(model: AppModel, s: Service) = s == Service.APPLE || s == Service.DEEZER || s == Service.SPOTIFY && model.spotify.connected
 
 /** The most songs in a list sent as text: more is too much for other apps to take. */
 private const val LIST_MAX = 1000
@@ -79,23 +80,27 @@ private fun MusicTop(m: Music, icon: androidx.compose.ui.graphics.vector.ImageVe
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(onClose: () -> Unit, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) =
+internal fun Sheet(onClose: () -> Unit, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) =
     ModalBottomSheet(onClose, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)), containerColor = Colors.raised, contentColor = Colors.text) {
         LazyColumn(Modifier.navigationBarsPadding(), content = content)
     }
 
-private val rowPadding = Modifier.padding(horizontal = 12.dp)
+internal val rowPadding = Modifier.padding(horizontal = 12.dp)
 
 /** Sends a song's or album's page on a streaming service, so a friend can play it on theirs. */
 @Composable
-fun ShareSheet(model: AppModel, m: Music, onClose: () -> Unit) {
+fun ShareSheet(model: AppModel, what: Sharing, onClose: () -> Unit) {
+    val m = what.music
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf<Service?>(null) }
     Sheet(onClose) {
         item { MusicTop(m) }
+        what.gift?.let { g ->
+            item { ItemRow("A friend on Plex", "Adds it to their Plex", rowPadding, lead = { Icon(Icons.People, null) }) { onClose(); model.giving = g } }
+        }
         items(Service.entries.sortedByDescending { it == model.shareFirst }) { s ->
-            val page = if (s in findable) model.pageOn(s, m).collectAsState().value else null
+            val page = if (canFind(model, s)) model.pageOn(s, m).collectAsState().value else null
             val hint = when {
                 page is Load.Loading -> "Looking…"
                 (page as? Load.Ready)?.value != null -> "Straight to the ${if (m.isAlbum) "album" else "song"}"

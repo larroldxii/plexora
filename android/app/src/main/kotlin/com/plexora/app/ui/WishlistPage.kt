@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import com.plexora.app.AppModel
+import com.plexora.app.Sharing
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.WishJob
@@ -186,7 +187,7 @@ private fun WishMenu(model: AppModel, w: Wish, has: Owned?, onSelect: () -> Unit
             }
             has?.album?.let { a -> add(MenuItem(Icons.Album, "Open album") { model.open(Page.AlbumPage(a)) }) }
             if (w.url.isNotEmpty()) add(MenuItem(Icons.Globe, Service.of(w.url)?.let { "Open in ${it.title}" } ?: "Open the link") { if (!openLink(context, w.url)) model.say("There's no app to open that link with.") })
-            add(MenuItem(Icons.Share, "Share") { model.sharing = w.music })
+            add(MenuItem(Icons.Share, "Share") { model.sharing = Sharing(w.music) })
             add(MenuItem(Icons.Check, "Select", onClick = onSelect))
             add(MenuItem(Icons.Trash, "Take off the Wishlist", danger = true) { model.unwish(setOf(w.id)) })
         },

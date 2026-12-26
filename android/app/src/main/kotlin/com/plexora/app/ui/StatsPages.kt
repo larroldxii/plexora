@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
+import com.plexora.app.Gift
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.RecapCard
@@ -306,6 +307,7 @@ fun MixPageView(model: AppModel, m: Mix) {
                 MenuItem(Icons.Plus, "Add to queue") { list?.let(model::queueLast) },
                 MenuItem(Icons.Playlist, "Save as a playlist") { list?.let { model.createPlaylist(m.title, it) } },
                 MenuItem(Icons.Share, "Share the song list") { list?.let { l -> shareText(context, songList(m.title, l.map { it.music() })) } },
+                MenuItem(Icons.People, "Share with a friend") { model.giving = Gift(m.title, one = false) { m.songs } },
             ),
             { menu = false },
         )

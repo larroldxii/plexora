@@ -220,7 +220,7 @@ fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onC
             add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(t.artistKey, t.artist)) })
         }
         add(downloadItem(model, songDownload(t)))
-        add(MenuItem(Icons.Share, "Share") { model.sharing = t.music() })
+        add(MenuItem(Icons.Share, "Share") { model.share(t) })
         addAll(extra)
     }
     Menu(t.title, listOf(t.artist, format(t)).filter { it.isNotEmpty() }.joinToString(" • "), items, onClose) {
@@ -328,7 +328,7 @@ fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
                 add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(a.artistKey, a.artist)) })
             }
             add(downloadItem(model, albumDownload(a)))
-            add(MenuItem(Icons.Share, "Share") { model.sharing = a.music() })
+            add(MenuItem(Icons.Share, "Share") { model.share(a) })
             add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.ALBUM, a.key, a.title, a.artist)) })
         },
         onClose,
