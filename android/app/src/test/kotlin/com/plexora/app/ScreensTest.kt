@@ -301,7 +301,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         ask("playback/pause")
         until { !state().playing }
         assertTrue("state=\"paused\"" in ask("timeline/poll?wait=0") && "volume=\"0\"" in ask("timeline/poll?wait=0"))
-        compose.onNodeWithText("Control this phone from others").performClick()
+        compose.onNodeWithText("Control this phone from others").performScrollTo().performClick()
         until { controlled.remote.address.isEmpty() && !controlled.remote.setUp }
     }
 
