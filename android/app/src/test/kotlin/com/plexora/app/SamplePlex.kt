@@ -28,6 +28,18 @@ class SamplePlex : AutoCloseable {
     /** Doesn't answer, as when the phone is offline. */
     @Volatile var down = false
     val asked = CopyOnWriteArrayList<String>()
+    /** Covers changed by the app. */
+    val picked = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+
+    /** Plays over this year, more of some songs and months than of others. */
+    private fun history(): List<String> {
+        val now = System.currentTimeMillis() / 1000
+        return (0 until 400).map { i ->
+            val s = 1000 + (i * i * 7 + i) % 120 / (1 + i % 4)
+            val a = (s - 1000) / 10
+            """{"type":"track","ratingKey":"$s","title":"${words[(s - 1000) % 10]}","grandparentTitle":"${albums[a].second}","grandparentKey":"/library/metadata/${artist(a)}","parentTitle":"${albums[a].first}","parentKey":"/library/metadata/${100 + a}","parentThumb":"/cover/$a","viewedAt":${now - i.toLong() * i * 180}}"""
+        }
+    }
 
     private val server = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
@@ -43,7 +55,7 @@ class SamplePlex : AutoCloseable {
     private fun artist(i: Int) = 500 + artists.indexOf(albums[i].second)
 
     private fun album(i: Int) = """{"ratingKey":"${100 + i}","title":"${albums[i].first}","parentTitle":"${albums[i].second}","parentRatingKey":"${artist(i)}",
-        "year":${2009 + i},"leafCount":10,"addedAt":${1700000000 + i * 5000},"thumb":"/cover/$i","Genre":[{"tag":"Indie pop"}],
+        "year":${2009 + i},"leafCount":10,"addedAt":${1700000000 + i * 5000},"thumb":"/cover/${picked[100 + i] ?: i}","Genre":[{"tag":"Indie pop"}],
         "summary":"Recorded over one winter in a borrowed house by the sea, with the windows open. The rain on the third song is real, and so is the dog. It was made quickly, on old machines, and mixed to be played loud in small rooms with friends around.","studio":"Tin Roof","originallyAvailableAt":"${2009 + i}-03-14"}"""
 
     private val words = listOf("Morning Static", "Paper Boats", "Half a Mile", "Winter Coat", "The Long Exhale", "Signal Fires", "Blue Hour", "Undertow", "Telephone Wire", "Leave the Light On")
@@ -73,9 +85,25 @@ class SamplePlex : AutoCloseable {
                     .mapIndexed { i, l -> "[00:%02d.00]%s".format(i * 5, l) }.joinToString("\n"),
             )
             u.encodedPath == "/library/sections/1/albums" -> list(albums.indices.map(::album))
-            u.encodedPath == "/library/sections/1/all" -> list((1000 until 1120).map { song(it) })
+            u.encodedPath == "/status/sessions/history/all" -> list(history())
+            u.encodedPath == "/library/sections/1/genre" -> MockResponse().setBody("""{"MediaContainer":{"Directory":[{"key":"7","title":"Indie pop"},{"key":"8","title":"Folk"}]}}""")
+            u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("X-Plex-Container-Size") == "0" -> MockResponse().setBody("""{"MediaContainer":{"size":0,"totalSize":37}}""")
+            u.encodedPath == "/library/sections/1/all" && r.method == "GET" -> list((1000 until 1120).map { song(it) })
             u.encodedPath == "/playlists" && r.method == "GET" -> list(
                 playlists.map { (k, t) -> """{"ratingKey":"$k","title":"$t","leafCount":${inPlaylist.size},"duration":3400000,"smart":${k == 902},"thumb":"/cover/${k - 890}","updatedAt":$k}""" },
+            )
+            u.encodedPath == "/playlists" && r.method == "POST" -> {
+                playlists[903] = u.queryParameter("title")!!
+                list(listOf("""{"ratingKey":"903"}"""))
+            }
+            p[0] == "playlists" && p.last() == "move" -> {
+                val song = p[3].toInt() - 5000
+                inPlaylist -= song
+                inPlaylist.add(u.queryParameter("after")?.let { inPlaylist.indexOf(it.toInt() - 5000) + 1 } ?: 0, song)
+                MockResponse()
+            }
+            p.last() == "posters" && r.method == "GET" -> list(
+                (20..24).map { """{"ratingKey":"${if (it == 20) "upload" else "media"}://posters/$it","thumb":"/cover/$it","selected":${it == 20}}""" },
             )
             p[0] == "playlists" && p.last() == "items" && r.method == "GET" -> list(inPlaylist.map { song(it, it + 5000) })
             p[0] == "playlists" && p.last() == "items" && r.method == "PUT" -> {
@@ -83,8 +111,10 @@ class SamplePlex : AutoCloseable {
                 MockResponse()
             }
             p[0] == "playlists" && r.method == "DELETE" && p.size == 4 -> MockResponse().also { inPlaylist -= p[3].toInt() - 5000 }
+            p.last() == "poster" -> MockResponse().also { picked[p[2].toInt()] = u.queryParameter("url")!!.substringAfterLast('/').toInt() }
             r.method == "PUT" -> MockResponse()
             p.size >= 3 && p[1] == "metadata" -> {
+                if (',' in p[2]) return list(p[2].split(',').map { song(it.toInt()) })
                 val k = p[2].toInt()
                 when {
                     p.last() == "children" -> list((0 until 10).map { song(1000 + (k - 100) * 10 + it) })

@@ -28,14 +28,20 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.plexora.core.DjMode
+import com.plexora.core.DjSettings
 import com.plexora.core.Downloads
 import com.plexora.core.Fade
+import com.plexora.core.GuestDj
+import com.plexora.core.Heard
 import com.plexora.core.Loudness
 import com.plexora.core.LoudnessFinder
 import com.plexora.core.PlayReporter
+import com.plexora.core.PlayedLately
 import com.plexora.core.Playing
 import com.plexora.core.PlexClient
 import com.plexora.core.Queue
+import com.plexora.core.QueueItem
 import com.plexora.core.Repeat
 import com.plexora.core.SavedQueue
 import com.plexora.core.SoundSettings
@@ -59,6 +65,7 @@ data class PlayerState(
     val sleepAt: Long? = null,
     /** It stops at the end of this song. */
     val sleepAtEnd: Boolean = false,
+    val dj: DjSettings = DjSettings(),
 ) {
     val track: Track? get() = queue.current?.track
 }
@@ -75,6 +82,8 @@ class MusicPlayer(
     private val downloads: Downloads,
     private val soundStore: SoundStore,
     private val loudness: LoudnessFinder,
+    private val playedLately: PlayedLately,
+    private val guestDj: GuestDj,
     private val sink: (Context, EqualizerProcessor) -> AudioSink,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -82,7 +91,7 @@ class MusicPlayer(
     private val reports = Handler(HandlerThread("plexora-reports").apply { start() }.looper)
     private val saved = SavedQueue(file)
 
-    private val _state = MutableStateFlow(PlayerState())
+    private val _state = MutableStateFlow(PlayerState(dj = guestDj.settings))
     val state: StateFlow<PlayerState> = _state
 
     /** Something to tell the user: a song that can't play, or why Plex stopped it. */
@@ -168,6 +177,7 @@ class MusicPlayer(
                 report = Runnable { reporter.tick(now, at) }.also(reports::post)
                 if (exo.isPlaying && at - savedAt > 10_000) save()
                 checkSleep(at)
+                queue.current?.let { if (exo.isPlaying && it.id != startedId) started(it) }
                 planFade()
                 main.postDelayed(this, 1000)
             }
@@ -242,6 +252,15 @@ class MusicPlayer(
 
     fun addNext(tracks: List<Track>) = edit(queue.addNext(tracks))
     fun addLast(tracks: List<Track>) = edit(queue.addLast(tracks))
+
+    /** Plays a song now; the queue goes on after it. */
+    fun playNow(t: Track) {
+        val had = queue.current != null
+        addNext(listOf(t))
+        if (had) next()
+        exo.play()
+    }
+
     fun remove(id: Long) = edit(queue.remove(id))
     fun move(from: Int, to: Int) = edit(queue.move(from, to))
     fun clearUpNext() = edit(queue.clearUpNext())
@@ -337,6 +356,69 @@ class MusicPlayer(
         }
     }
 
+    // ---------- what has played, and the Guest DJ ----------
+
+    private val _heard = MutableStateFlow(playedLately.songs)
+
+    /** The songs played here lately, newest first. */
+    val heard: StateFlow<List<Heard>> = _heard
+
+    /** The last song that has started, so that each play counts once. */
+    private var startedId = -1L
+
+    private fun started(item: QueueItem) {
+        startedId = item.id
+        val at = System.currentTimeMillis() / 1000
+        disk.post { _heard.value = playedLately.note(item.track, at) }
+        askDj(item)
+    }
+
+    /** Empties the history, or puts it back (undo). */
+    fun replaceHeard(songs: List<Heard>) {
+        _heard.value = songs
+        disk.post { playedLately.replace(songs) }
+    }
+
+    /** Another server's history isn't shown. */
+    fun serverChanged() {
+        _heard.value = playedLately.songs
+    }
+
+    private val djThread = Executors.newSingleThreadExecutor { Thread(it, "plexora-dj") }
+    private var sinceDj = 0
+
+    fun setDj(mode: DjMode?, every: Int = guestDj.settings.every) {
+        val before = guestDj.settings
+        guestDj.save(DjSettings(mode, every))
+        _state.value = _state.value.copy(dj = guestDj.settings)
+        if (mode == before.mode) return
+        edit(queue.withoutDj())
+        // (a new DJ picks its first song straight away)
+        sinceDj = every - 1
+        if (mode != null && exo.playWhenReady) queue.current?.let(::askDj)
+    }
+
+    /** Has the DJ add a song after this one, when it's the DJ's turn. */
+    private fun askDj(item: QueueItem) {
+        val (mode, every) = guestDj.settings
+        fun wanted() = guestDj.settings.mode == mode && queue.current?.id == item.id && queue.repeat != Repeat.ONE && queue.upNext.firstOrNull()?.dj != true
+        if (mode == null || item.dj || !wanted() || ++sinceDj < every) return
+        sinceDj = 0
+        val next = queue.next()?.current?.track?.key
+        val avoid = HashSet<String>().apply {
+            _heard.value.mapTo(this) { it.track.key }
+            queue.items.mapTo(this) { it.track.key }
+        }
+        djThread.execute {
+            val t = try {
+                guestDj.pick(mode, item.track.key, next, avoid)
+            } catch (e: IOException) {
+                null // (none this time)
+            }
+            if (t != null) main.post { if (wanted()) edit(queue.addFromDj(t)) }
+        }
+    }
+
     // ---------- keeping ExoPlayer's list the same as the queue ----------
 
     private fun show(q: Queue) {
@@ -406,9 +488,11 @@ class MusicPlayer(
         val q = queue
         savedAt = SystemClock.elapsedRealtime()
         val position = if (exo.mediaItemCount == 0) 0 else positionMs
-        disk.removeCallbacksAndMessages(null)
-        disk.post { saved.write(q, position) }
+        saving?.let(disk::removeCallbacks)
+        saving = Runnable { saved.write(q, position) }.also(disk::post)
     }
+
+    private var saving: Runnable? = null
 
     // ---------- where a song's sound comes from ----------
 

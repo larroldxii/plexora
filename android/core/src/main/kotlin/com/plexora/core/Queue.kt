@@ -8,7 +8,12 @@ enum class Repeat { OFF, ALL, ONE }
 
 /** A song in the queue. [id] tells two of the same song apart. */
 @Serializable
-data class QueueItem(val id: Long, val track: Track)
+data class QueueItem(
+    val id: Long,
+    val track: Track,
+    /** Put here by the Guest DJ. */
+    val dj: Boolean = false,
+)
 
 /**
  * What plays: the songs, which one is on, shuffle and repeat. It never changes; each edit gives a
@@ -86,6 +91,15 @@ data class Queue(
         val gone = upNext.mapTo(HashSet()) { it.id }
         return copy(items = items.take(index + 1), unshuffled = unshuffled?.filterNot { it in gone })
     }
+
+    /** The DJ's song, after the one playing. */
+    fun addFromDj(t: Track): Queue {
+        val q = addNext(listOf(t))
+        return q.copy(items = q.items.mapIndexed { i, it -> if (i == q.index + 1) it.copy(dj = true) else it })
+    }
+
+    /** Takes out the DJ's songs that haven't played yet. */
+    fun withoutDj(): Queue = upNext.filter { it.dj }.fold(this) { q, i -> q.remove(i.id) }
 
     fun jump(id: Long): Queue = items.indexOfFirst { it.id == id }.let { if (it < 0) this else copy(index = it) }
 

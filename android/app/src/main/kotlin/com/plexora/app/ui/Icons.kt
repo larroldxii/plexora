@@ -75,6 +75,24 @@ object Icons {
     )
     val Star by icon(Line("M12 3.6l2.6 5.3 5.8.85-4.2 4.1 1 5.8L12 16.9l-5.2 2.75 1-5.8-4.2-4.1 5.8-.85z"))
     val Queue by icon(Line("M4 6h12M4 11h12M4 16h7"), Line("M15 14.5v6l4.5-3z"))
+    val Dj by icon(
+        Line("M4 15v-3a8 8 0 0 1 16 0v3"),
+        Line("M4.5 14h1.5a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-1.5a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5z"),
+        Line("M18 14h1.5a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-1.5a1.5 1.5 0 0 1-1.5-1.5v-4a1.5 1.5 0 0 1 1.5-1.5z"),
+    )
+    val Chart by icon(Line("M5 20v-8M10 20V5M15 20v-6M20 20V9"))
+    val History by icon(Line("M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5"), Line("M3.5 4v4.5H8"), Line("M12 7.5V12l3 2"))
+    val Sparkle by icon(
+        Line("M12 3.5l1.9 5.6 5.6 1.9-5.6 1.9-1.9 5.6-1.9-5.6-5.6-1.9 5.6-1.9z"),
+        Line("M19 15.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"),
+    )
+    val Image by icon(
+        Line("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"),
+        Line("M7 10a2 2 0 1 0 4 0a2 2 0 1 0-4 0z"),
+        Line("m21 16-5-5-9 9"),
+    )
+    val Share by icon(Line("M12 15V3m0 0L7 8m5-5 5 5"), Line("M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"))
+    val Copies by icon(Line("M9 7.5h10a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H9a1.5 1.5 0 0 1-1.5-1.5V9A1.5 1.5 0 0 1 9 7.5z"), Line("M4 16.5V5.5A1.5 1.5 0 0 1 5.5 4h11"))
     val Moon by icon(Line("M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"))
     val Blank by icon(Line("M12 12"))
     val Close by icon(Line("M6 6l12 12M18 6 6 18"))

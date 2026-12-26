@@ -1,8 +1,8 @@
 package com.plexora.app.ui
 
+import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,11 +21,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +42,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,17 +49,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import com.plexora.app.AppModel
 import com.plexora.app.Load
 import com.plexora.app.player.PlayerState
+import com.plexora.core.DjMode
 import com.plexora.core.Lyrics
 import com.plexora.core.Repeat
 import com.plexora.core.Track
@@ -110,7 +109,7 @@ private fun PlayButton(state: PlayerState, size: Int, onClick: () -> Unit) = Box
     else Icon(if (state.playing) Icons.Pause else Icons.Play, if (state.playing) "Pause" else "Play", Modifier.size((size * 0.45f).dp), Colors.bg)
 }
 
-private enum class Side(val title: String) { QUEUE("Up next"), LYRICS("Lyrics"), RELATED("Related") }
+private enum class Side(val title: String) { QUEUE("Up next"), LYRICS("Lyrics"), RELATED("Related"), HISTORY("History") }
 
 @Composable
 fun PlayerScreen(model: AppModel) {
@@ -176,9 +175,16 @@ private fun PlayerMenu(model: AppModel, t: Track, state: PlayerState) {
     var open by remember { mutableStateOf(false) }
     var sleeping by remember { mutableStateOf(false) }
     Action(Icons.More, "More") { open = true }
+    var dj by remember { mutableStateOf(false) }
     if (open) {
-        SongMenu(model, t, listOf(MenuItem(Icons.Moon, if (state.sleepAt == null && !state.sleepAtEnd) "Sleep timer" else "Sleep timer (on)") { sleeping = true })) { open = false }
+        val more = listOf(
+            MenuItem(Icons.Dj, "Guest DJ" + state.dj.mode?.let { ": ${it.title}" }.orEmpty()) { dj = true },
+            MenuItem(Icons.Playlist, "Save the queue as a playlist") { model.adding = state.queue.items.map { it.track } },
+            MenuItem(Icons.Moon, if (state.sleepAt == null && !state.sleepAtEnd) "Sleep timer" else "Sleep timer (on)") { sleeping = true },
+        )
+        SongMenu(model, t, more) { open = false }
     }
+    if (dj) DjMenu(model, state) { dj = false }
     if (sleeping) {
         val times = listOf(15, 30, 45, 60, 90, 120).map { m -> MenuItem(Icons.Moon, "$m minutes") { model.player.sleep(m) } } +
             MenuItem(Icons.Moon, "At the end of this song") { model.player.sleepAtEnd() }
@@ -241,6 +247,24 @@ private fun SideList(model: AppModel, state: PlayerState, t: Track, side: Side, 
         Side.QUEUE -> UpNext(model, state)
         Side.LYRICS -> LyricsView(model, state, t)
         Side.RELATED -> Related(model, t)
+        Side.HISTORY -> HeardBefore(model, t)
+    }
+}
+
+/** Which DJ, and how often it plays. */
+@Composable
+private fun DjMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
+    val (mode, every) = state.dj
+    fun mark(on: Boolean) = if (on) Icons.Check else Icons.Blank
+    Menu(
+        "Guest DJ", "Plays songs of its own choosing between yours",
+        listOf(MenuItem(mark(mode == null), "Off") { model.player.setDj(null) }) +
+            DjMode.entries.map { m -> MenuItem(mark(m == mode), m.title, about = m.about) { model.player.setDj(m) } },
+        onClose,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (n in 1..3) FilterChip(n == every, { model.player.setDj(mode, n) }, { Text(if (n == 1) "After each song" else "Every $n songs") })
+        }
     }
 }
 
@@ -251,48 +275,30 @@ private fun UpNext(model: AppModel, state: PlayerState) {
     val list = rememberLazyListState()
     val first = queue.index + 1
     val next = queue.upNext
-    var moving by remember { mutableStateOf<Long?>(null) }
-    var shift by remember { mutableFloatStateOf(0f) }
-    val current by rememberUpdatedState(queue)
+    var dj by remember { mutableStateOf(false) }
+    val mover = rememberRowMover(list) { from, to ->
+        val items = model.player.state.value.queue.items
+        val a = items.indexOfFirst { it.id == from }
+        val b = items.indexOfFirst { it.id == to }
+        (a >= 0 && b >= 0).also { if (it) model.player.move(a, b) }
+    }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val left = next.sumOf { it.track.durationMs } / 1000
             OneLine(if (next.isEmpty()) "Nothing after this song" else "${count(next.size, "song")} • ${length(left)}", Modifier.weight(1f), Color.White.copy(alpha = 0.75f), small = true)
+            val mode = state.dj.mode
+            TextButton({ dj = true }) {
+                Icon(Icons.Dj, null, Modifier.size(18.dp), Color.White)
+                Text(mode?.title ?: "Guest DJ", Modifier.padding(start = 6.dp), color = Color.White, fontWeight = if (mode != null) FontWeight.Bold else null)
+            }
             if (next.isNotEmpty()) TextButton(model.player::clearUpNext) { Text("Clear", color = Color.White) }
         }
         LazyColumn(Modifier.fillMaxSize(), list) {
             itemsIndexed(next, key = { _, i -> i.id }) { _, item ->
-                val mine = moving == item.id
-                Row(
-                    Modifier.zIndex(if (mine) 1f else 0f).graphicsLayer { translationY = if (mine) shift else 0f }
-                        .background(if (mine) Colors.active else Color.Transparent, RoundedCornerShape(8.dp)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Menu, "Drag to move ${item.track.title}",
-                        Modifier.size(44.dp).padding(11.dp).pointerInput(item.id) {
-                            detectDragGestures(
-                                onDragStart = { moving = item.id; shift = 0f },
-                                onDragEnd = { moving = null },
-                                onDragCancel = { moving = null },
-                            ) { change, by ->
-                                change.consume()
-                                shift += by.y
-                                val rows = list.layoutInfo.visibleItemsInfo
-                                val me = rows.find { it.key == item.id } ?: return@detectDragGestures
-                                val middle = me.offset + shift + me.size / 2
-                                val over = rows.find { it.key != item.id && middle >= it.offset && middle < it.offset + it.size } ?: return@detectDragGestures
-                                val from = current.items.indexOfFirst { it.id == item.id }
-                                val to = current.items.indexOfFirst { it.id == over.key }
-                                if (from < 0 || to < 0) return@detectDragGestures
-                                shift += me.offset - over.offset
-                                model.player.move(from, to)
-                            }
-                        },
-                        tint = Color.White.copy(alpha = 0.6f),
-                    )
+                Row(Modifier.moving(mover, item.id), verticalAlignment = Alignment.CenterVertically) {
+                    MoveHandle(mover, item.id, item.track.title)
                     ItemRow(
-                        item.track.title, item.track.artist, Modifier.weight(1f),
+                        item.track.title, if (item.dj) "Guest DJ • ${item.track.artist}" else item.track.artist, Modifier.weight(1f),
                         lead = { CoverImage(item.track.thumb, 200, Modifier.size(42.dp), 6.dp) },
                         trail = { Action(Icons.Close, "Remove ${item.track.title}", tint = Color.White.copy(alpha = 0.6f)) { model.player.remove(item.id) } },
                     ) { model.player.jump(item.id) }
@@ -300,7 +306,33 @@ private fun UpNext(model: AppModel, state: PlayerState) {
             }
         }
     }
-    LaunchedEffect(first) { if (moving == null) list.scrollToItem(0) }
+    LaunchedEffect(first) { if (!mover.busy) list.scrollToItem(0) }
+    if (dj) DjMenu(model, state) { dj = false }
+}
+
+/** The songs played here before this one. Tapped, one plays now and the queue goes on after it. */
+@Composable
+private fun HeardBefore(model: AppModel, t: Track) {
+    val heard by model.player.heard.collectAsState()
+    val before = if (heard.firstOrNull()?.track?.key == t.key) heard.drop(1) else heard
+    if (before.isEmpty()) {
+        Empty("Songs you play show here, newest first.")
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OneLine("Tap a song to play it now", Modifier.weight(1f), Color.White.copy(alpha = 0.75f), small = true)
+                TextButton(model::clearHeard) { Text("Clear", color = Color.White) }
+            }
+        }
+        items(before) { h -> SongRow(model, h.track, subtitle = "${h.track.artist} • ${ago(h.at)}") { model.player.playNow(h.track) } }
+    }
+}
+
+private fun ago(at: Long): String {
+    val now = System.currentTimeMillis()
+    return if (now - at * 1000 < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(at * 1000, now, DateUtils.MINUTE_IN_MILLIS).toString()
 }
 
 @Composable
@@ -310,7 +342,7 @@ private fun Related(model: AppModel, t: Track) {
     Loaded(songs, { model.reload("related/${t.key}", read) }) { list ->
         if (list.isEmpty()) Empty("Plex hasn't found songs like this one. It needs sonic analysis turned on in your server's settings.")
         LazyColumn(Modifier.fillMaxSize()) {
-            itemsIndexed(list, key = { _, s -> s.key }) { _, s -> SongRow(model, s) { model.queueNext(listOf(s)) } }
+            itemsIndexed(list, key = { _, s -> s.key }) { _, s -> SongRow(model, s) { model.player.playNow(s) } }
         }
     }
 }

@@ -62,7 +62,7 @@ class Library(private val plex: PlexClient, private val cache: File) {
     private var songs: Pair<String, List<Track>>? = null
 
     /** The server and library the lists were read from. */
-    private val owner: String
+    internal val owner: String
         get() = plex.settings.plex.let { "${it.serverId.ifEmpty { it.base }}|${it.sectionKey}" }
 
     /** The albums as last read, or null when this library hasn't been read yet. */
@@ -153,6 +153,46 @@ class Library(private val plex: PlexClient, private val cache: File) {
     fun related(t: Track): List<Track> {
         val not = if (t.albumKey.isEmpty()) emptyArray() else arrayOf("excludeParentID" to t.albumKey)
         return plex.get("/library/metadata/${t.key}/nearest", "limit" to "30", "maxDistance" to "0.35", *not).metadata.map(::track)
+    }
+
+    /** Songs that sound like any of these, up to [per] for each. None when the server hasn't analysed them. */
+    fun similar(keys: List<String>, per: Int): List<Track> = keys.flatMap { k ->
+        try {
+            plex.get("/library/metadata/$k/nearest", "limit" to "$per", "maxDistance" to "0.4").metadata.map(::track)
+        } catch (e: NoServerException) {
+            throw e
+        } catch (e: PlexException) {
+            emptyList()
+        }
+    }.distinctBy { it.key }.filter { it.key.isNotEmpty() && it.key !in keys }
+
+    /** These songs, in this order, leaving out any that are gone. */
+    fun songs(keys: List<String>): List<Track> {
+        val found = keys.distinct().chunked(100).flatMap { part ->
+            try {
+                plex.itemsOf(plex.get("/library/metadata/${part.joinToString(",")}")).map(::track)
+            } catch (e: NoServerException) {
+                throw e
+            } catch (e: PlexException) {
+                emptyList() // (Plex answers 404 when none of them are there)
+            }
+        }.associateBy { it.key }
+        return keys.mapNotNull { found[it] }
+    }
+
+    fun genres(): List<Genre> = plex.get("/library/sections/${plex.section}/genre", "type" to "9")["MediaContainer"]["Directory"].items
+        .map { Genre(it["key"].text.substringAfterLast('='), it["title"].text.trim()) }
+        .filter { g -> g.title.isNotEmpty() && g.key.isNotEmpty() && g.key.all { it in '0'..'9' } }
+        .sortedBy { it.title.lowercase() }
+
+    /** Shows an album's new cover without reading the whole library again. */
+    fun coverChanged(album: String, thumb: String): List<Album>? = synchronized(this) {
+        val was = saved?.takeIf { it.owner == owner } ?: return null
+        val now = was.copy(albums = was.albums.map { if (it.key == album) it.copy(thumb = thumb) else it })
+        saved = now
+        songs = songs?.let { (o, l) -> o to l.map { if (it.albumKey == album) it.copy(thumb = thumb) else it } }
+        writeAtomic(cache, json.encodeToString(Saved.serializer(), now))
+        now.albums
     }
 
     private fun tags(m: JsonElement, name: String) = m[name].items.map { it["tag"].text }.filter { it.isNotEmpty() }

@@ -54,6 +54,7 @@ import com.plexora.app.Cover
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.core.Album
+import com.plexora.core.ArtKind
 import com.plexora.core.Track
 import java.util.Locale
 
@@ -267,14 +268,25 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
         }
     }
 
+class Choice<T>(val value: T, val name: String, val about: String = "")
+
+/** A setting with a few choices, picked from a list. */
 @Composable
-fun NameDialog(title: String, start: String, button: String, onClose: () -> Unit, onDone: (String) -> Unit) {
+fun <T> Pick(title: String, choices: List<Choice<T>>, value: T, set: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val now = choices.first { it.value == value }
+    ItemRow(title, now.name) { open = true }
+    if (open) Menu(title, now.about, choices.map { c -> MenuItem(if (c.value == value) Icons.Check else Icons.Blank, c.name, about = c.about) { set(c.value) } }, { open = false })
+}
+
+@Composable
+fun NameDialog(title: String, start: String, button: String, onClose: () -> Unit, label: String = "Name", long: Boolean = false, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(start) }
     AlertDialog(
         onClose,
         title = { Text(title) },
-        text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
-        confirmButton = { TextButton({ onClose(); onDone(name) }, enabled = name.isNotBlank()) { Text(button) } },
+        text = { OutlinedTextField(name, { name = it }, label = { Text(label) }, singleLine = !long, minLines = if (long) 3 else 1) },
+        confirmButton = { TextButton({ onClose(); onDone(name) }, enabled = long || name.isNotBlank()) { Text(button) } },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
 }
@@ -314,6 +326,7 @@ fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
                 add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(a.artistKey, a.artist)) })
             }
             add(downloadItem(model, albumDownload(a)))
+            add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.ALBUM, a.key, a.title, a.artist)) })
         },
         onClose,
     )

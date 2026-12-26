@@ -48,6 +48,7 @@ import com.plexora.app.AppModel
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.Setup
+import com.plexora.core.ArtKind
 
 private class Place(val title: String, val icon: ImageVector, val page: Page, val has: (Page) -> Boolean)
 
@@ -128,7 +129,11 @@ private fun TopBar(model: AppModel) = Row(Modifier.padding(horizontal = 4.dp), v
         Page.Search -> "Search"
         Page.Settings -> "Settings"
         Page.Sound -> "Sound"
-        is Page.AlbumPage, is Page.ArtistPage, is Page.PlaylistPage -> ""
+        Page.Stats -> "Your stats"
+        Page.Recap -> "Your year"
+        Page.NewSmartPlaylist -> "New smart playlist"
+        is Page.ArtworkPage -> if (p.kind == ArtKind.ARTIST) "Change photo" else "Change cover"
+        is Page.AlbumPage, is Page.ArtistPage, is Page.PlaylistPage, is Page.MixPage -> ""
     }
     OneLine(title, Modifier.weight(1f).padding(12.dp), bold = true)
     if (model.page != Page.Settings) Action(Icons.Settings, "Settings", tint = Colors.text2) { model.open(Page.Settings) }
@@ -148,6 +153,11 @@ private fun Pages(model: AppModel) {
             Page.Search -> SearchPage(model)
             Page.Settings -> SettingsPage(model)
             Page.Sound -> SoundPage(model)
+            Page.Stats -> StatsPage(model)
+            Page.Recap -> RecapPage(model)
+            Page.NewSmartPlaylist -> SmartPlaylistPage(model)
+            is Page.MixPage -> MixPageView(model, page.mix)
+            is Page.ArtworkPage -> ArtworkPageView(model, page)
             is Page.AlbumPage -> AlbumPageView(model, page.album)
             is Page.ArtistPage -> ArtistPageView(model, page)
             is Page.PlaylistPage -> PlaylistPageView(model, page.playlist)
@@ -160,6 +170,8 @@ private fun id(p: Page): String = when (p) {
     is Page.ArtistPage -> "artist/${p.key}"
     is Page.PlaylistPage -> "playlist/${p.playlist.key}"
     is Page.Library -> "library"
+    is Page.MixPage -> "mix/${p.mix.title}"
+    is Page.ArtworkPage -> "artwork/${p.key}"
     else -> p.toString()
 }
 

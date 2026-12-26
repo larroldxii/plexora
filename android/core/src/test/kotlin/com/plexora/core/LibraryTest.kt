@@ -84,17 +84,17 @@ class LibraryTest {
     }
 
     @Test
-    fun takesASongOutAndPutsItBack() {
-        val p = Playlist(1, 2, 3)
+    fun takesSongsOutAndPutsThemBack() {
+        val p = Playlist(1, 2, 3, 2, 5)
         p.plex.use {
             val lists = Playlists(it.client())
-            lists.remove("9", "101")
-            assertEquals(listOf(1, 3), p.songs)
-            lists.putBack("9", "2", "100")
-            assertEquals(listOf(1, 2, 3), p.songs)
-            lists.remove("9", "100")
-            lists.putBack("9", "1", null)
-            assertEquals(listOf(1, 2, 3), p.songs)
+            for (out in listOf(listOf(1), listOf(0), listOf(4), listOf(0, 1, 3), listOf(0, 1, 2, 3, 4))) {
+                val was = lists.tracks("9")
+                assertEquals(out.size, lists.remove("9", out.map(was::get)).size)
+                assertEquals(was.filterIndexed { i, _ -> i !in out }.map { t -> t.key.toInt() }, p.songs)
+                lists.putBack("9", was, out.map(was::get))
+                assertEquals(listOf(1, 2, 3, 2, 5), p.songs)
+            }
         }
     }
 
@@ -124,5 +124,35 @@ class LibraryTest {
         assertEquals("Mine", p.title)
         assertEquals(true, p.smart)
         assertEquals("/c", p.thumb)
+    }
+
+    @Test
+    fun smartRulesBecomePlexsFilters() {
+        val r = SmartRules(4, Genre("12", "Pop"), 1990, 1999, PlayedRule.IDLE, 90, 30, SmartOrder.OLDEST, 50)
+        assertEquals(
+            "/library/sections/3/all?type=10&sort=lastViewedAt%3Aasc&userRating>>=7&album.genre=12&album.year>>=1989&album.year<<=2000&push=1&lastViewedAt<<=-90d&or=1&viewCount=0&pop=1&addedAt>>=-30d&limit=50",
+            r.address("3"),
+        )
+        assertEquals("Pop, 1990 to 1999, 4 stars and up, Not played lately, Added lately", r.name)
+        assertEquals("/library/sections/3/all?type=10&sort=random", SmartRules(limit = 0).address("3"))
+        assertThrows(PlexException::class.java) { SmartRules(fromYear = 2001, toYear = 1999).address("3") }
+    }
+
+    @Test
+    fun countsAndMakesASmartPlaylist() = FakePlex {
+        when (it.route) {
+            "GET /library/sections/1/all" -> """{"MediaContainer":{"size":0,"totalSize":142}}"""
+            "GET /identity" -> """{"MediaContainer":{"machineIdentifier":"abc"}}"""
+            "POST /playlists" -> list(listOf("""{"ratingKey":"77"}"""))
+            else -> null
+        }
+    }.use {
+        val lists = Playlists(it.client())
+        val r = SmartRules(stars = 5, played = PlayedRule.OFTEN, playedNumber = 10, limit = 25)
+        assertEquals(142, lists.smartCount(r))
+        assertThrows(PlexException::class.java) { lists.createSmart(" ", r) }
+        assertEquals("77", lists.createSmart("Best", r))
+        assertEquals("server://abc/com.plexapp.plugins.library/library/sections/1/all?type=10&sort=random&userRating>>=9&viewCount>>=9&limit=25", it.asked.last().param("uri"))
+        assertEquals("1", it.asked.last().param("smart"))
     }
 }

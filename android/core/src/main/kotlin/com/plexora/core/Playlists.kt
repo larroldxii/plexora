@@ -62,17 +62,62 @@ class Playlists(private val plex: PlexClient) {
         plex.call("PUT", "/playlists/${id(key)}/items/${id(itemId)}/move", *q)
     }
 
-    /** Puts a removed song back after the entry it followed (undo). */
-    fun putBack(key: String, song: String, after: String?) {
+    /** Removes songs one by one, as Plex does. Gives the ones it removed: it may stop part way. */
+    fun remove(key: String, songs: List<Track>): List<Track> {
+        songs.forEach { id(it.playlistItemId) }
+        val gone = ArrayList<Track>()
+        for (t in songs) {
+            try {
+                remove(key, t.playlistItemId)
+            } catch (e: PlexException) {
+                if (gone.isEmpty()) throw e
+                break
+            }
+            gone += t
+        }
+        return gone
+    }
+
+    /**
+     * Puts removed songs back where they were (undo); [was] is the playlist before. Plex adds them at
+     * the end, then each is moved to after the entry it followed, which can be another one put back.
+     */
+    fun putBack(key: String, was: List<Track>, removed: List<Track>) {
         val before = items(key).mapTo(HashSet()) { it["playlistItemID"].text }
-        append(key, listOf(song))
-        val new = items(key).lastOrNull { it["ratingKey"].text == song && it["playlistItemID"].text !in before }
-            ?: throw PlexException("Plex didn't add the song back")
-        move(key, new["playlistItemID"].text, after)
+        val back = removed.mapTo(HashSet()) { it.playlistItemId }
+        val songs = was.withIndex().filter { it.value.playlistItemId in back }
+        append(key, songs.map { it.value.key })
+        val new = items(key).filter { it["playlistItemID"].text !in before }.toMutableList()
+        val now = HashMap<String, String>() // the entry it was, and the one it is now
+        for ((i, t) in songs) {
+            val at = new.indexOfFirst { it["ratingKey"].text == t.key }
+            if (at < 0) throw PlexException("Plex didn't add ${t.title} back")
+            val item = new.removeAt(at)["playlistItemID"].text
+            val after = was.getOrNull(i - 1)?.playlistItemId
+            move(key, item, now[after] ?: after)
+            now[t.playlistItemId] = item
+        }
     }
 
     fun rename(key: String, title: String) {
         plex.call("PUT", "/playlists/${id(key)}", "title" to named(title))
+    }
+
+    fun describe(key: String, text: String) {
+        plex.call("PUT", "/playlists/${id(key)}", "summary" to text.trim())
+    }
+
+    /** How many songs fit the rules now. */
+    fun smartCount(r: SmartRules): Int {
+        val v = plex.get("/library/sections/${plex.section}/all", "type" to "10", *r.filters().toTypedArray(), "X-Plex-Container-Start" to "0", "X-Plex-Container-Size" to "0")
+        return (v["MediaContainer"]["totalSize"].number ?: v["MediaContainer"]["size"].number ?: 0.0).toInt()
+    }
+
+    /** Makes a playlist that Plex fills by these rules, and gives its key. */
+    fun createSmart(title: String, r: SmartRules): String {
+        val uri = "server://${machineId()}/com.plexapp.plugins.library${r.address(plex.section)}"
+        return plex.call("POST", "/playlists", "type" to "audio", "title" to named(title), "smart" to "1", "uri" to uri)
+            .metadata.firstOrNull()["ratingKey"].text.ifEmpty { throw PlexException("Plex didn't make the playlist.") }
     }
 
     /** Deletes the playlist for good (its songs stay in the library). */

@@ -60,18 +60,22 @@ import com.plexora.app.LibraryTab
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.core.Album
+import com.plexora.core.ArtKind
 import com.plexora.core.DownloadKind
 import com.plexora.core.Playlist
 import com.plexora.core.TopBy
 import com.plexora.core.Track
 
-private val gap = 14.dp
+internal val gap = 14.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomePage(model: AppModel) {
     val albums by model.albums.collectAsState()
     val playlists by model.playlists.collectAsState()
+    val mixes by model.mixes.collectAsState()
+    val heard by model.player.heard.collectAsState()
+    val played = remember(heard) { heard.map { it.track }.distinctBy { it.key }.take(20) }
     PullToRefreshBox(model.refreshing && albums is Load.Ready, model::refreshLibrary) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
             item {
@@ -81,8 +85,20 @@ fun HomePage(model: AppModel) {
                         Spacer(Modifier.width(8.dp))
                         Text("Shuffle my library")
                     }
+                    FilledTonalButton({ model.open(Page.Stats) }) {
+                        Icon(Icons.Chart, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Your stats")
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
+            }
+            (mixes as? Load.Ready)?.value?.ifEmpty { null }?.let { list ->
+                item {
+                    SectionTitle("Mixes for you") { TextButton({ model.newMixes() }) { Text("New mixes") } }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(gap)) { items(list) { MixCard(it) { model.open(Page.MixPage(it)) } } }
+                    Spacer(Modifier.height(12.dp))
+                }
             }
             item {
                 SectionTitle("Recently added") { TextButton({ model.openMain(Page.Library()) }) { Text("See all") } }
@@ -91,6 +107,15 @@ fun HomePage(model: AppModel) {
                     if (recent.isEmpty()) Empty("There are no albums in this library yet.")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         items(recent, key = { it.key }) { AlbumCard(model, it, Modifier.width(148.dp)) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            if (played.isNotEmpty()) item {
+                SectionTitle("Played lately")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    itemsIndexed(played, key = { _, t -> t.key }) { i, t ->
+                        Tile(t.title, t.artist, t.thumb, Modifier.width(132.dp)) { model.player.play(played, i) }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -105,7 +130,7 @@ fun HomePage(model: AppModel) {
 }
 
 @Composable
-private fun PlaylistRow(model: AppModel, p: Playlist) = ItemRow(
+internal fun PlaylistRow(model: AppModel, p: Playlist) = ItemRow(
     p.title,
     listOf(count(p.songs, "song"), length(p.seconds)).joinToString(" • "),
     lead = { CoverImage(p.thumb, 200, Modifier.size(56.dp), placeholder = Icons.Playlist) },
@@ -165,7 +190,7 @@ private fun AlbumGrid(model: AppModel, albums: List<Album>) = LazyVerticalGrid(
 
 /** The top of an album's, artist's or playlist's page: its picture beside its name and buttons. */
 @Composable
-private fun Header(
+internal fun Header(
     title: String,
     thumb: String,
     lines: List<String>,
@@ -279,6 +304,7 @@ fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
     val all = { model.parts.library.artistTracks(p.key) }
     val artist by model.load("artist/${p.key}", read = read).collectAsState()
     val albums by model.albums.collectAsState()
+    var menu by remember { mutableStateOf(false) }
     val theirs = remember(albums) { (albums as? Load.Ready)?.value.orEmpty().filter { it.artistKey == p.key }.sortedByDescending { it.year } }
     LazyVerticalGrid(
         GridCells.Adaptive(148.dp),
@@ -296,7 +322,7 @@ fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
                         round = true, icon = Icons.Artist,
                         onPlay = { model.playFrom { all() } },
                         onShuffle = { model.playFrom(shuffle = true) { all() } },
-                        onMenu = null,
+                        onMenu = { menu = true },
                     )
                     Story(a.summary)
                     if (a.top.isNotEmpty()) {
@@ -309,92 +335,17 @@ fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
         if (theirs.isNotEmpty()) item(span = wide) { SectionTitle("Albums", Modifier.padding(top = 8.dp)) }
         items(theirs, key = { it.key }) { AlbumCard(model, it, Modifier.padding(bottom = gap), subtitle = "") }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PlaylistsPage(model: AppModel) {
-    val downloads by model.downloads.collectAsState()
-    val playlists by model.playlists.collectAsState()
-    PullToRefreshBox(false, { model.reloadPlaylists() }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
-            when (val p = playlists) {
-                is Load.Ready -> {
-                    if (p.value.isEmpty()) item { Empty("No playlists yet. Choose Add to playlist in a song's menu to make one.") }
-                    items(p.value, key = { it.key }) { PlaylistRow(model, it) }
-                }
-                else -> {
-                    item { Loaded(p, { model.reloadPlaylists() }) {} }
-                    val here = downloads.items.filter { it.kind == DownloadKind.PLAYLIST }
-                    if (p is Load.Failed && here.isNotEmpty()) {
-                        item { SectionTitle("On this phone") }
-                        items(here, key = { it.id }) { DownloadRow(model, downloads, it) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PlaylistPageView(model: AppModel, p: Playlist) {
-    val songs by model.playlistTracks(p.key).collectAsState()
-    var menu by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
-    val list = (songs as? Load.Ready)?.value
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
-        item {
-            Header(
-                p.title, p.thumb,
-                listOf(
-                    if (list == null) count(p.songs, "song") else "${count(list.size, "song")} • ${length(list.sumOf(Track::durationMs) / 1000)}",
-                    if (p.smart) "Smart playlist: Plex picks its songs" else "",
-                    p.summary,
-                ),
-                icon = Icons.Playlist,
-                onPlay = list?.ifEmpty { null }?.let { { model.player.play(it) } },
-                onShuffle = list?.ifEmpty { null }?.let { { model.player.play(it, null, shuffle = true) } },
-                onMenu = { menu = true },
-                download = { DownloadButton(model, playlistDownload(p)) },
-            )
-        }
-        when (val s = songs) {
-            is Load.Ready -> playlistSongs(model, p, s.value)
-            else -> item { Loaded(s, { model.playlistChanged(p.key) }) {} }
-        }
-    }
     if (menu) {
         Menu(
-            p.title, count(list?.size ?: p.songs, "song"),
-            buildList {
-                if (!list.isNullOrEmpty()) {
-                    add(MenuItem(Icons.Queue, "Play next") { model.queueNext(list) })
-                    add(MenuItem(Icons.Plus, "Add to queue") { model.queueLast(list) })
-                }
-                add(MenuItem(Icons.Edit, "Rename") { renaming = true })
-                add(MenuItem(Icons.Trash, "Delete playlist", danger = true) { deleting = true })
-            },
+            p.name, "",
+            listOf(
+                MenuItem(Icons.Queue, "Play next") { model.act { model.queueNext(model.io(all)) } },
+                MenuItem(Icons.Plus, "Add to queue") { model.act { model.queueLast(model.io(all)) } },
+                MenuItem(Icons.Playlist, "Add to playlist") { model.act { model.adding = model.io(all) } },
+                MenuItem(Icons.Image, "Change photo") { model.open(Page.ArtworkPage(ArtKind.ARTIST, p.key, p.name)) },
+            ),
             { menu = false },
         )
-    }
-    if (renaming) NameDialog("Rename playlist", p.title, "Rename", { renaming = false }) { model.rename(p, it) }
-    if (deleting) {
-        AlertDialog(
-            { deleting = false },
-            title = { Text("Delete ${p.title}?") },
-            text = { Text("It's deleted from Plex for good, on every device. Its songs stay in your library.") },
-            confirmButton = { TextButton({ deleting = false; model.delete(p) }) { Text("Delete", color = Colors.red) } },
-            dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
-        )
-    }
-}
-
-private fun LazyListScope.playlistSongs(model: AppModel, p: Playlist, list: List<Track>) {
-    if (list.isEmpty()) item { Empty("No songs yet. Choose Add to playlist in a song's menu.") }
-    itemsIndexed(list, key = { i, t -> t.playlistItemId.ifEmpty { "$i" } }) { i, t ->
-        val remove = if (p.smart) emptyList() else listOf(MenuItem(Icons.Trash, "Remove from playlist", danger = true) { model.removeFrom(p.key, list, i) })
-        SongRow(model, t, menu = remove) { model.player.play(list, i) }
     }
 }
 

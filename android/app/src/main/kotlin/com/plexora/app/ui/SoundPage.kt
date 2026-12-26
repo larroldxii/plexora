@@ -53,8 +53,6 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private class Choice<T>(val value: T, val name: String, val about: String)
-
 private val transitions = listOf(
     Choice(Transition.SWEET, "Sweet fades", "A song that fades out overlaps the next one, going by Plex's loudness analysis. Others follow with no gap, as songs of one album always do."),
     Choice(Transition.CROSSFADE, "Crossfade", "Every song overlaps the next, except songs of one album."),
@@ -74,15 +72,6 @@ private val qualities = listOf(
     Choice(192, "MP3 192", "About 6 MB a song"),
     Choice(128, "MP3 128", "About 4 MB a song"),
 )
-
-/** A setting with a few choices, picked from a list. */
-@Composable
-private fun <T> Pick(title: String, choices: List<Choice<T>>, value: T, set: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val now = choices.first { it.value == value }
-    ItemRow(title, now.name) { open = true }
-    if (open) Menu(title, now.about, choices.map { c -> MenuItem(if (c.value == value) Icons.Check else Icons.Blank, c.name, about = c.about) { set(c.value) } }, { open = false })
-}
 
 @Composable
 fun SoundPage(model: AppModel) {

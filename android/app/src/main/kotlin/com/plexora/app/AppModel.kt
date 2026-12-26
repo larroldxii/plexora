@@ -1,17 +1,22 @@
 package com.plexora.app
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.plexora.core.Album
+import com.plexora.core.ArtKind
 import com.plexora.core.Download
 import com.plexora.core.DownloadKind
+import com.plexora.core.Mix
 import com.plexora.core.NoServerException
 import com.plexora.core.Playlist
+import com.plexora.core.SmartRules
 import com.plexora.core.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,8 +25,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.time.LocalDate
 
 /** A page of the app. */
 sealed interface Page {
@@ -32,12 +40,32 @@ sealed interface Page {
     data object Search : Page
     data object Settings : Page
     data object Sound : Page
+    data object Stats : Page
+    data object Recap : Page
+    data object NewSmartPlaylist : Page
+    data class MixPage(val mix: Mix) : Page
+    /** Changing a picture. An album's [artist] helps to find it online. */
+    data class ArtworkPage(val kind: ArtKind, val key: String, val title: String, val artist: String = "") : Page
     data class AlbumPage(val album: Album) : Page
     data class ArtistPage(val key: String, val name: String) : Page
     data class PlaylistPage(val playlist: Playlist) : Page
 }
 
 enum class LibraryTab(val title: String) { ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs") }
+
+/** How a playlist's songs are listed. */
+enum class PlaylistSort(val title: String, val order: Comparator<Track>?) {
+    MINE("My order", null),
+    TITLE("Title", compareBy { sortName(it.title) }),
+    ARTIST("Artist", compareBy<Track> { sortName(it.artist) }.then(byAlbum)),
+    ALBUM("Album", byAlbum),
+    // (Plex numbers a playlist's entries as they're added)
+    NEWEST("Newest added", compareByDescending { it.playlistItemId.toLongOrNull() ?: 0 }),
+}
+
+private val articles = Regex("^(the|an|a) ")
+private fun sortName(s: String) = s.lowercase().replace(articles, "")
+private val byAlbum get() = compareBy<Track>({ sortName(it.album) }, { it.disc }, { it.track })
 
 sealed interface Load<out T> {
     data object Loading : Load<Nothing>
@@ -101,9 +129,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // ---------- what's read from Plex ----------
 
     private val loads = HashMap<String, MutableStateFlow<Load<Any?>>>()
+    private val readAt = HashMap<String, Long>()
 
     /** Forgets what was read, so that pages read it again. */
     internal fun forget() = loads.clear()
+
+    private fun forget(what: (String) -> Boolean) {
+        loads.keys.removeAll(what)
+    }
+
+    /** Reads it again when it was read more than [minutes] ago. */
+    fun <T> refreshAfter(minutes: Int, key: String, read: () -> T) {
+        val at = readAt[key] ?: return
+        if (SystemClock.elapsedRealtime() - at > minutes * 60_000L) reload(key, read)
+    }
+
+    /** Shows a change at once, before Plex has it. */
+    private fun show(key: String, value: Any?) {
+        loads[key]?.value = Load.Ready(value)
+    }
 
     /** What a page shows, read once and kept while the app is open, until it's read again. [first] is shown until then. */
     @Suppress("UNCHECKED_CAST")
@@ -111,19 +155,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         loads[key]?.let { return it as StateFlow<Load<T>> }
         val flow = MutableStateFlow<Load<Any?>>(if (first == null) Load.Loading else Load.Ready(first))
         loads[key] = flow
-        read(flow, read)
+        read(key, flow, read)
         return flow as StateFlow<Load<T>>
     }
 
     /** Reads it again, showing what's there meanwhile. */
     fun <T> reload(key: String, read: () -> T): Job? = loads[key]?.let {
         if (it.value is Load.Failed) it.value = Load.Loading
-        read(it, read)
+        read(key, it, read)
     }
 
-    private fun read(flow: MutableStateFlow<Load<Any?>>, read: () -> Any?) = viewModelScope.launch {
+    private fun read(key: String, flow: MutableStateFlow<Load<Any?>>, read: () -> Any?) = viewModelScope.launch {
         flow.value = try {
-            Load.Ready(io(read))
+            Load.Ready(io(read)).also { readAt[key] = SystemClock.elapsedRealtime() }
         } catch (e: IOException) {
             // (what was there is better than an error in its place)
             if (flow.value is Load.Ready) {
@@ -161,6 +205,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 io { parts.plex.preferBest() }
                 _albums.value = Load.Ready(io { parts.library.refreshAlbums() })
                 offline = false
+                if (mixes.value is Load.Failed) reload("mixes/${LocalDate.now()}", ::readMixes)
             } catch (e: IOException) {
                 offline = true
                 val m = e.message.orEmpty()
@@ -239,6 +284,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         parts.downloader.go()
         if (setup == Setup.DONE && before != Setup.DONE) {
             forget()
+            player.serverChanged()
             _albums.value = Load.Loading
             openMain(Page.Home)
             refreshLibrary()
@@ -327,22 +373,122 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reloadPlaylists()
     }
 
-    fun removeFrom(key: String, tracks: List<Track>, at: Int) = act {
-        val t = tracks[at]
-        io { parts.playlists.remove(key, t.playlistItemId) }
-        playlistChanged(key)
-        say("Removed ${t.title}") {
+    /** The order each playlist is listed in, while the app is open. */
+    val sorts = mutableStateMapOf<String, PlaylistSort>()
+
+    /** Takes songs of the playlist's [list] out of it. */
+    fun removeFrom(p: Playlist, list: List<Track>, songs: List<Track>) = act {
+        val out = songs.mapTo(HashSet()) { it.playlistItemId }
+        show("playlist/${p.key}", list.filter { it.playlistItemId !in out })
+        val gone = try {
+            io { parts.playlists.remove(p.key, songs) }
+        } finally {
+            playlistChanged(p.key)
+        }
+        val what = if (gone.size == 1) gone[0].title else if (gone.size < songs.size) "only ${gone.size} of ${songs.size} songs" else "${gone.size} songs"
+        say("Removed $what") {
             act {
-                io { parts.playlists.putBack(key, t.key, tracks.getOrNull(at - 1)?.playlistItemId) }
-                playlistChanged(key)
+                try {
+                    io { parts.playlists.putBack(p.key, list, gone) }
+                } finally {
+                    playlistChanged(p.key)
+                }
             }
         }
     }
 
+    /** Changes to a playlist's order go to Plex one after the other. */
+    private val moves = Mutex()
+
+    /** The song at [at] of the playlist's new order [list] was moved there. */
+    fun moved(p: Playlist, list: List<Track>, at: Int) {
+        show("playlist/${p.key}", list)
+        act {
+            moves.withLock {
+                try {
+                    io { parts.playlists.move(p.key, list[at].playlistItemId, list.getOrNull(at - 1)?.playlistItemId) }
+                } catch (e: IOException) {
+                    playlistChanged(p.key)
+                    throw e
+                }
+            }
+            reloadPlaylists()
+        }
+    }
+
+    fun describe(p: Playlist, text: String) = act {
+        io { parts.playlists.describe(p.key, text) }
+        changePage(p.copy(summary = text.trim()))
+        reloadPlaylists()
+    }
+
+    /** The playlist's page, if it's open, with what has changed. */
+    private fun changePage(p: Playlist) {
+        for (i in pages.indices) if ((pages[i] as? Page.PlaylistPage)?.playlist?.key == p.key) pages[i] = Page.PlaylistPage(p)
+    }
+
+    fun createSmart(title: String, rules: SmartRules) = act {
+        val key = io { parts.playlists.createSmart(title, rules) }
+        val made = io { parts.playlists.all() }.find { it.key == key }
+        reloadPlaylists()
+        back()
+        if (made != null) open(Page.PlaylistPage(made)) else say("Made $title")
+    }
+
+    // ---------- pictures ----------
+
+    /** Whether a new picture is on its way to Plex. */
+    var changingArt by mutableStateOf(false)
+        private set
+
+    /** [change] gives Plex the picture and returns its path there. */
+    fun changeArt(page: Page.ArtworkPage, change: () -> String) {
+        if (changingArt) return
+        changingArt = true
+        act {
+            try {
+                val thumb = io(change)
+                artChanged(page, thumb)
+                if (this.page == page) back()
+                say("Changed the ${if (page.kind == ArtKind.ARTIST) "photo" else "cover"} of ${page.title}")
+            } finally {
+                changingArt = false
+            }
+        }
+    }
+
+    private suspend fun artChanged(page: Page.ArtworkPage, thumb: String) {
+        forget { it == "art/${page.key}" }
+        when (page.kind) {
+            ArtKind.ALBUM -> {
+                io { parts.library.coverChanged(page.key, thumb) }?.let { _albums.value = Load.Ready(it) }
+                for (i in pages.indices) (pages[i] as? Page.AlbumPage)?.album?.let { if (it.key == page.key) pages[i] = Page.AlbumPage(it.copy(thumb = thumb)) }
+                forget { it == "album/${page.key}" || it == "songs" || it.startsWith("artist/") || it.startsWith("playlist/") }
+            }
+            ArtKind.ARTIST -> forget { it == "artist/${page.key}" }
+            ArtKind.PLAYLIST -> {
+                pages.firstNotNullOfOrNull { (it as? Page.PlaylistPage)?.playlist?.takeIf { p -> p.key == page.key } }?.let { changePage(it.copy(thumb = thumb)) }
+                reloadPlaylists()
+            }
+        }
+    }
+
+    // ---------- mixes and what was played ----------
+
+    val mixes: StateFlow<Load<List<Mix>>> get() = load("mixes/${LocalDate.now()}", read = ::readMixes)
+    private fun readMixes() = parts.mixes.of(LocalDate.now().toEpochDay())
+
+    fun newMixes() = reload("mixes/${LocalDate.now()}") { parts.mixes.of(LocalDate.now().toEpochDay(), anew = true) }
+
+    fun clearHeard() {
+        val was = player.heard.value
+        player.replaceHeard(emptyList())
+        say("Cleared the history") { player.replaceHeard(was) }
+    }
+
     fun rename(p: Playlist, title: String) = act {
         io { parts.playlists.rename(p.key, title) }
-        val i = pages.indexOfFirst { it is Page.PlaylistPage && it.playlist.key == p.key }
-        if (i >= 0) pages[i] = Page.PlaylistPage(p.copy(title = title.trim()))
+        changePage(p.copy(title = title.trim()))
         reloadPlaylists()
     }
 

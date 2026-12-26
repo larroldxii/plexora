@@ -7,6 +7,7 @@ import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
+import com.plexora.core.Artwork
 import com.plexora.core.Downloads
 import com.plexora.core.PlexClient
 import kotlinx.coroutines.Dispatchers
@@ -20,8 +21,8 @@ import java.io.File
 import java.io.IOException
 
 /** Reads [Cover]s from the Plex server, keeping them on disk by path and size. A download's are here already. */
-fun coverFetcher(plex: PlexClient, downloads: Downloads) =
-    Fetcher.Factory<Cover> { cover, options, loader -> CoverFetcher(cover, options, loader, plex, downloads) }
+fun coverFetcher(plex: PlexClient, downloads: Downloads, artwork: Artwork) =
+    Fetcher.Factory<Cover> { cover, options, loader -> CoverFetcher(cover, options, loader, plex, downloads, artwork) }
 
 private class CoverFetcher(
     private val cover: Cover,
@@ -29,6 +30,7 @@ private class CoverFetcher(
     private val loader: ImageLoader,
     private val plex: PlexClient,
     private val downloads: Downloads,
+    private val artwork: Artwork,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult = runInterruptible(Dispatchers.IO) {
         // (a cover's path changes when the cover does; the server's id keeps two servers' apart)
@@ -41,7 +43,7 @@ private class CoverFetcher(
             val saved = downloads.cover(cover.path)
             if (saved != null && cover.size <= Downloads.COVER_SIZE) return@runInterruptible fromFile(saved)
             val bytes = try {
-                plex.photo(cover.path, cover.size)
+                if (cover.path.startsWith("http")) artwork.small(cover.path) else plex.photo(cover.path, cover.size)
             } catch (e: IOException) {
                 return@runInterruptible fromFile(saved ?: throw e)
             }

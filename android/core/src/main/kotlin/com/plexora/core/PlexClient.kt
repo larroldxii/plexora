@@ -5,8 +5,10 @@ import kotlinx.serialization.json.JsonNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.io.InputStream
@@ -79,14 +81,21 @@ class PlexClient(
             JsonNull
         }
 
-    internal fun <T> send(method: String, path: String, query: List<Pair<String, String>>, clientId: String?, read: (okhttp3.Response) -> T): T {
+    internal fun <T> send(
+        method: String,
+        path: String,
+        query: List<Pair<String, String>>,
+        clientId: String?,
+        content: RequestBody? = null,
+        read: (okhttp3.Response) -> T,
+    ): T {
         var base = ""
         fun once(): T {
             val s = settings.plex
             base = s.base
             if (base.isEmpty() || s.accessToken.isEmpty()) throw PlexException("Connect to your Plex server first.")
             val url = (base + path).toHttpUrlOrNull()?.with(query) ?: throw PlexException("$base isn't a server address.")
-            val body = if (method == "PUT" || method == "POST") ByteArray(0).toRequestBody() else null
+            val body = content ?: if (method == "PUT" || method == "POST") ByteArray(0).toRequestBody() else null
             val request = headers(Request.Builder().url(url), s.accessToken, clientId ?: s.clientId).method(method, body).build()
             http.newCall(request).execute().use {
                 if (it.code == 401) throw PlexException("Plex rejected the sign-in. Sign in to Plex again.")
@@ -125,6 +134,8 @@ class PlexClient(
     internal fun get(path: String, vararg query: Pair<String, String>): JsonElement = call("GET", path, *query)
 
     internal fun bytes(path: String): ByteArray = send("GET", path, emptyList(), null) { it.body?.bytes() ?: ByteArray(0) }
+
+    internal fun upload(path: String, jpeg: ByteArray) = send("POST", path, emptyList(), null, jpeg.toRequestBody("image/jpeg".toMediaType())) {}
 
     /**
      * The items of an answer. A page that isn't Plex's (a hotel's Wi-Fi sign-in, say) is an error

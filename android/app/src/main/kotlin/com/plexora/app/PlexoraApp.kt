@@ -12,11 +12,16 @@ import com.plexora.app.downloads.Downloader
 import com.plexora.app.player.EqualizerProcessor
 import com.plexora.app.player.MusicPlayer
 import com.plexora.app.player.phoneSink
+import com.plexora.core.Artwork
 import com.plexora.core.DownloadKind
 import com.plexora.core.Downloads
+import com.plexora.core.GuestDj
 import com.plexora.core.Library
 import com.plexora.core.LoudnessFinder
 import com.plexora.core.LyricsFinder
+import com.plexora.core.Mixes
+import com.plexora.core.PlayHistory
+import com.plexora.core.PlayedLately
 import com.plexora.core.Playlists
 import com.plexora.core.PlexClient
 import com.plexora.core.SecretBox
@@ -24,7 +29,7 @@ import com.plexora.core.SettingsStore
 import com.plexora.core.SoundStore
 import java.io.File
 
-/** A cover: a picture on the server, by its path there, and how many pixels wide it's wanted. */
+/** A cover: a picture on the server, by its path there (or a web address), and how many pixels wide it's wanted. */
 data class Cover(val path: String, val size: Int)
 
 /** What the app is made of, for as long as it runs. */
@@ -50,7 +55,13 @@ class Parts(
         }
     }
     val downloader = Downloader(app, downloads)
-    val player by lazy { MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, sink) }
+    private val playedLately = PlayedLately(File(app.filesDir, "played.json")) { settings.plex.serverId }
+    val history = PlayHistory(plex)
+    val mixes = Mixes(plex, library, File(app.filesDir, "mixes.json")) { playedLately.songs }
+    val artwork = Artwork(plex, BuildConfig.VERSION_NAME)
+    val player by lazy {
+        MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), sink)
+    }
 }
 
 open class PlexoraApp : Application(), SingletonImageLoader.Factory {
@@ -61,7 +72,7 @@ open class PlexoraApp : Application(), SingletonImageLoader.Factory {
         ImageLoader.Builder(context)
             .components {
                 add(Keyer<Cover> { c, _ -> "${c.path}|${c.size}" })
-                add(coverFetcher(parts.plex, parts.downloads))
+                add(coverFetcher(parts.plex, parts.downloads, parts.artwork))
             }
             .build()
 }
