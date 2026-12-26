@@ -1,0 +1,128 @@
+package com.plexora.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import java.io.File
+
+class LibraryTest {
+    private fun list(items: List<String>, total: Int = items.size) =
+        """{"MediaContainer":{"totalSize":$total,"Metadata":[${items.joinToString(",")}]}}"""
+
+    @Test
+    fun readsAlbumsAPageAtATimeAndKeepsThem() = FakePlex { r ->
+        val start = r.param("X-Plex-Container-Start")!!.toInt()
+        if (r.route != "GET /library/sections/1/albums") null
+        else list((start until minOf(start + 500, 620)).map { """{"ratingKey":"$it","title":"T$it","parentTitle":"${if (it % 2 == 0) "beta" else "Alpha"}","year":2000,"leafCount":9}""" }, 620)
+    }.use { plex ->
+        val file = File(tempDir(), "albums.json")
+        val c = plex.client()
+        assertNull(Library(c, file).savedAlbums())
+        val albums = Library(c, file).refreshAlbums()
+        assertEquals(620, albums.size)
+        assertEquals("Alpha", albums.first().artist)
+        assertEquals(2, plex.asked.size)
+        assertEquals(albums, Library(c, file).savedAlbums())
+        c.settings.update { it.copy(sectionKey = "2") }
+        assertNull(Library(c, file).savedAlbums())
+    }
+
+    @Test
+    fun readsASong() = FakePlex {
+        list(listOf("""{"ratingKey":"7","title":"Song","grandparentTitle":"Various","originalTitle":"Singer","parentTitle":"Album","parentRatingKey":"3",
+            "index":2,"parentIndex":1,"duration":61000,"userRating":7.0,"parentThumb":"/t","Media":[{"audioCodec":"FLAC","container":"flac","audioChannels":2,
+            "Part":[{"key":"/library/parts/1/f.flac","Stream":[{"streamType":2,"samplingRate":96000,"bitDepth":24}]}]}]}"""))
+    }.use { plex ->
+        val t = Library(plex.client(), File(tempDir(), "a")).albumTracks("3").single()
+        assertEquals("Singer", t.artist)
+        assertEquals(61000, t.durationMs)
+        assertEquals(7, t.rating)
+        assertEquals("flac", t.codec)
+        assertEquals(96000, t.sampleRate)
+        assertEquals(24, t.bitDepth)
+        assertEquals("/t", t.thumb)
+    }
+
+    @Test
+    fun picksTheTopSongs() {
+        fun s(vararg f: Pair<String, Any>) = json.parseToJsonElement(f.joinToString(",", "{", "}") { (k, v) -> "\"$k\":" + if (v is String) "\"$v\"" else "$v" })
+        val a = s("title" to "Hit", "ratingCount" to 90)
+        val b = s("title" to "hit ", "ratingCount" to 80)
+        val c = s("title" to "Other", "ratingCount" to 5, "viewCount" to 50)
+        assertEquals(TopBy.POPULAR to listOf("Hit", "Other"), topSongs(listOf(c, b, a), 5).let { it.first to it.second.map(Track::title) })
+        val d = s("title" to "Mine", "viewCount" to 3)
+        val e = s("title" to "Loved", "userRating" to 10)
+        assertEquals(TopBy.PLAYED to listOf("Mine", "Loved"), topSongs(listOf(e, d), 5).let { it.first to it.second.map(Track::title) })
+        assertEquals(TopBy.NEWEST, topSongs(listOf(s("title" to "x")), 5).first)
+    }
+
+    /** A playlist whose entries are numbered as Plex numbers them. */
+    private class Playlist(vararg songs: Int) {
+        val entries = songs.mapIndexed { i, k -> k to 100 + i }.toMutableList()
+        private var next = 500
+        val plex = FakePlex { r ->
+            val path = r.requestUrl!!.pathSegments
+            when {
+                r.route == "GET /identity" -> """{"MediaContainer":{"machineIdentifier":"srv"}}"""
+                r.route == "GET /playlists/9/items" ->
+                    """{"MediaContainer":{"Metadata":[${entries.joinToString(",") { """{"ratingKey":"${it.first}","playlistItemID":${it.second}}""" }}]}}"""
+                r.route == "PUT /playlists/9/items" -> "".also {
+                    r.param("uri")!!.substringAfterLast('/').split(',').forEach { entries += it.toInt() to next++ }
+                }
+                r.method == "DELETE" && path.size == 4 -> "".also { entries.removeAll { it.second == path[3].toInt() } }
+                r.method == "PUT" && path.last() == "move" -> "".also {
+                    val e = entries.first { it.second == path[3].toInt() }
+                    entries.remove(e)
+                    val after = r.param("after")
+                    entries.add(if (after == null) 0 else entries.indexOfFirst { it.second == after.toInt() } + 1, e)
+                }
+                else -> null
+            }
+        }
+        val songs get() = entries.map { it.first }
+    }
+
+    @Test
+    fun takesASongOutAndPutsItBack() {
+        val p = Playlist(1, 2, 3)
+        p.plex.use {
+            val lists = Playlists(it.client())
+            lists.remove("9", "101")
+            assertEquals(listOf(1, 3), p.songs)
+            lists.putBack("9", "2", "100")
+            assertEquals(listOf(1, 2, 3), p.songs)
+            lists.remove("9", "100")
+            lists.putBack("9", "1", null)
+            assertEquals(listOf(1, 2, 3), p.songs)
+        }
+    }
+
+    @Test
+    fun addsOnlySongsItDoesntHave() {
+        val p = Playlist(1, 2)
+        p.plex.use {
+            assertEquals(401, Playlists(it.client()).add("9", listOf("2", "7", "7") + (1000 until 1400).map(Int::toString)))
+            assertEquals(listOf(1, 2, 7) + (1000 until 1400), p.songs)
+        }
+    }
+
+    @Test
+    fun neverSendsAnOddKey() = FakePlex { "" }.use {
+        val lists = Playlists(it.client())
+        assertThrows(PlexException::class.java) { lists.remove("9", "") }
+        assertThrows(PlexException::class.java) { lists.delete("") }
+        assertThrows(PlexException::class.java) { lists.delete("9/items") }
+        assertEquals(0, it.asked.size)
+    }
+
+    @Test
+    fun hidesTheWishlistsPlaylist() = FakePlex {
+        list(listOf("""{"ratingKey":"1","title":"Plexora Wishlist","summary":"x plexora-wish:1:abc"}""", """{"ratingKey":"2","title":"Mine","leafCount":3,"smart":true,"composite":"/c"}"""))
+    }.use {
+        val p = Playlists(it.client()).all().single()
+        assertEquals("Mine", p.title)
+        assertEquals(true, p.smart)
+        assertEquals("/c", p.thumb)
+    }
+}

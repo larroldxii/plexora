@@ -1,0 +1,438 @@
+package com.plexora.core
+
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+const val PRODUCT = "Plexora"
+
+/**
+ * Talks to plex.tv and the Plex server. Calls block, so they're made off the main thread. When the
+ * server can't be reached at its saved address, it's looked for at its other ones and asked again.
+ */
+class PlexClient(
+    val settings: SettingsStore,
+    private val version: String,
+    http: OkHttpClient = OkHttpClient(),
+    private val plexTv: String = "https://plex.tv",
+    private val platform: String = "Android",
+) {
+    internal val http: OkHttpClient = http.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val findLock = Any()
+    private var foundAt: Long? = null
+
+    // ---------- requests ----------
+
+    private fun headers(rb: Request.Builder, token: String, clientId: String): Request.Builder {
+        rb.header("Accept", "application/json")
+            .header("X-Plex-Client-Identifier", clientId)
+            .header("X-Plex-Product", PRODUCT)
+            .header("X-Plex-Version", version)
+            .header("X-Plex-Platform", platform)
+            .addUnsafeNonAscii("X-Plex-Device-Name", deviceName)
+        if (token.isNotEmpty()) rb.header("X-Plex-Token", token)
+        return rb
+    }
+
+    val deviceName: String
+        get() = settings.plex.deviceName.filterNot { it.isISOControl() }.trim().take(40).trim().ifEmpty { PRODUCT }
+
+    private fun Request.Builder.addUnsafeNonAscii(name: String, value: String): Request.Builder {
+        val h = build().headers.newBuilder().addUnsafeNonAscii(name, value).build()
+        return headers(h)
+    }
+
+    private fun plexTv(method: String, path: String, query: List<Pair<String, String>> = emptyList(), token: String = ""): JsonElement {
+        val url = (plexTv + path).toHttpUrl().with(query)
+        val body = if (method == "POST") ByteArray(0).toRequestBody() else null
+        val request = headers(Request.Builder().url(url), token, settings.plex.clientId).method(method, body).build()
+        val response = try {
+            http.newCall(request).execute()
+        } catch (e: IOException) {
+            throw PlexException("Couldn't reach plex.tv", e)
+        }
+        response.use {
+            if (it.code == 401) throw PlexException("Plex rejected the sign-in. Sign in to Plex again.")
+            if (!it.isSuccessful) throw PlexException("plex.tv answered ${it.code}")
+            return parse(it.body?.string().orEmpty())
+        }
+    }
+
+    private fun parse(text: String): JsonElement =
+        try {
+            if (text.isBlank()) JsonNull else json.parseToJsonElement(text)
+        } catch (e: IllegalArgumentException) {
+            JsonNull
+        }
+
+    internal fun <T> send(method: String, path: String, query: List<Pair<String, String>>, clientId: String?, read: (okhttp3.Response) -> T): T {
+        var base = ""
+        fun once(): T {
+            val s = settings.plex
+            base = s.base
+            if (base.isEmpty() || s.accessToken.isEmpty()) throw PlexException("Connect to your Plex server first.")
+            val url = (base + path).toHttpUrlOrNull()?.with(query) ?: throw PlexException("$base isn't a server address.")
+            val body = if (method == "PUT" || method == "POST") ByteArray(0).toRequestBody() else null
+            val request = headers(Request.Builder().url(url), s.accessToken, clientId ?: s.clientId).method(method, body).build()
+            http.newCall(request).execute().use {
+                if (it.code == 401) throw PlexException("Plex rejected the sign-in. Sign in to Plex again.")
+                if (!it.isSuccessful) throw PlexException("Plex answered ${it.code} for $path")
+                return read(it)
+            }
+        }
+        return try {
+            once()
+        } catch (e: PlexException) {
+            throw e
+        } catch (e: IOException) {
+            // A change isn't sent twice unless it can't have arrived the first time.
+            if (method != "GET" && !neverConnected(e)) throw PlexException("Plex stopped answering", e)
+            try {
+                findServer(base)
+            } catch (x: IOException) {
+                throw PlexException("Can't reach your Plex server", e)
+            }
+            try {
+                once()
+            } catch (x: PlexException) {
+                throw x
+            } catch (x: IOException) {
+                throw PlexException("Can't reach your Plex server", x)
+            }
+        }
+    }
+
+    private fun neverConnected(e: IOException) =
+        e is java.net.ConnectException || e is java.net.UnknownHostException || e is java.net.NoRouteToHostException
+
+    internal fun call(method: String, path: String, vararg query: Pair<String, String>, clientId: String? = null): JsonElement =
+        send(method, path, query.toList(), clientId) { parse(it.body?.string().orEmpty()) }
+
+    internal fun get(path: String, vararg query: Pair<String, String>): JsonElement = call("GET", path, *query)
+
+    internal fun bytes(path: String): ByteArray = send("GET", path, emptyList(), null) { it.body?.bytes() ?: ByteArray(0) }
+
+    /** Every item of a list, read 500 at a time. */
+    internal fun paged(path: String, vararg query: Pair<String, String>): List<JsonElement> {
+        val out = ArrayList<JsonElement>()
+        while (true) {
+            val v = get(path, *query, "X-Plex-Container-Start" to "${out.size}", "X-Plex-Container-Size" to "$PAGE")
+            val items = v.metadata
+            out += items
+            val total = v["MediaContainer"]["totalSize"].number?.toInt()
+            if (items.size < PAGE || total != null && out.size >= total) return out
+        }
+    }
+
+    internal val section: String
+        get() = settings.plex.sectionKey.ifEmpty { throw PlexException("Pick your Plex music library first.") }
+
+    // ---------- signing in ----------
+
+    /** Starts signing in: the page at [Pin.url] approves it, then [checkPin] says so. */
+    fun startPin(): Pin {
+        val v = plexTv("POST", "/api/v2/pins", listOf("strong" to "true"))
+        val id = v["id"].long
+        val code = v["code"].text
+        if (id == 0L || code.isEmpty()) throw PlexException("plex.tv didn't start the sign-in")
+        val query = "https://x/".toHttpUrl().newBuilder()
+            .addQueryParameter("clientID", settings.plex.clientId)
+            .addQueryParameter("code", code)
+            .addQueryParameter("context[device][product]", PRODUCT)
+            .build().encodedQuery
+        return Pin(id, code, "https://app.plex.tv/auth#?$query")
+    }
+
+    /** True once the sign-in has been approved (it's then saved). */
+    fun checkPin(id: Long): Boolean {
+        val token = plexTv("GET", "/api/v2/pins/$id")["authToken"].text
+        if (token.isEmpty()) return false
+        settings.update { it.copy(token = token) }
+        return true
+    }
+
+    fun account(): Account {
+        val v = plexTv("GET", "/api/v2/user", token = signedIn())
+        val username = v["username"].text
+        val name = listOf(v["friendlyName"].text, v["title"].text, username).firstOrNull { it.isNotBlank() }.orEmpty().trim()
+        return Account(name, username, v["thumb"].text)
+    }
+
+    private fun signedIn() = settings.plex.token.ifEmpty { throw PlexException("Sign in to Plex first.") }
+
+    fun servers(): List<Server> =
+        plexTv("GET", "/api/v2/resources", listOf("includeHttps" to "1", "includeRelay" to "1"), signedIn()).items
+            .filter { "server" in it["provides"].text }
+            .map { r ->
+                val connections = r["connections"].items.map {
+                    Connection(it["uri"].text, it["local"].flag, it["relay"].flag, it["address"].text, it["port"].long)
+                }
+                Server(
+                    r["clientIdentifier"].text, r["name"].text, r["owned"].flag, r["accessToken"].text,
+                    connections.sortedWith(compareBy({ it.relay }, { !it.local })),
+                )
+            }
+
+    // ---------- choosing the server ----------
+
+    /** Uses the best address of a server from [servers] that answers. */
+    fun useServer(server: Server) {
+        val token = server.token.ifEmpty { settings.plex.token }
+        val at = addressesOf(server).sortedBy { settings.plex.rank(it.second) }
+        val best = firstAnswering(at.map { it.first }, token, server.id, 6)
+            ?: throw PlexException("\"${server.name}\" doesn't answer. Is it on, and is this device online?")
+        switchTo(at[best].first, at[best].second, server)
+    }
+
+    /** Uses a server by an address typed in. */
+    fun useAddress(address: String) {
+        val url = cleanUrl(address).let { if ("://" in it) it else "http://$it" }
+        if (url.toHttpUrlOrNull() == null) throw PlexException("Enter the server's address, such as http://192.168.1.20:32400")
+        val listed = try {
+            servers()
+        } catch (e: PlexException) {
+            emptyList()
+        }
+        val id = identity(url, settings.plex.accessToken, 10) ?: throw PlexException("Can't reach a Plex server at $url")
+        val server = listed.find { it.id == id } ?: Server(id, "", false, "", emptyList())
+        check(url, server.token.ifEmpty { signedIn() })
+        switchTo(url, viaOf(url), server)
+    }
+
+    /** /identity answers anyone, so a server typed in is also asked something that needs the sign-in. */
+    private fun check(url: String, token: String) {
+        val request = headers(Request.Builder().url("$url/library/sections"), token, settings.plex.clientId).build()
+        try {
+            http.newCall(request).execute().use {
+                if (it.code == 401) throw PlexException("The server at $url didn't accept your sign-in.")
+                if (!it.isSuccessful) throw PlexException("$url answered ${it.code}")
+            }
+        } catch (e: PlexException) {
+            throw e
+        } catch (e: IOException) {
+            throw PlexException("Can't reach $url", e)
+        }
+    }
+
+    private fun switchTo(url: String, via: Via, server: Server?) = settings.update { s ->
+        val same = server == null || server.id.isEmpty() || s.serverId.isEmpty() || server.id == s.serverId
+        val old = s.base
+        var n = s.copy(
+            serverUrl = url,
+            serverVia = via.id,
+            serverUrlBefore = when {
+                !same -> ""
+                url != old -> old
+                else -> s.serverUrlBefore
+            },
+            // Another server's library and home addresses are no use for this one.
+            homeUrls = if (same) s.homeUrls else emptyList(),
+            sectionKey = if (same) s.sectionKey else "",
+            sectionTitle = if (same) s.sectionTitle else "",
+        )
+        if (server != null) {
+            n = n.copy(
+                serverId = server.id.ifEmpty { n.serverId },
+                serverName = server.name.ifEmpty { if (same) n.serverName else "" },
+                serverToken = when {
+                    server.token.isNotEmpty() -> if (server.token == s.token) "" else server.token
+                    same -> n.serverToken
+                    else -> ""
+                },
+            )
+        }
+        if (via == Via.HOME) n.rememberHome(url) else n
+    }
+
+    /** The machine identifier of the server at [url], or null when none answers there. */
+    private fun identity(url: String, token: String, seconds: Long): String? {
+        val address = "$url/identity".toHttpUrlOrNull() ?: return null
+        val quick = http.newBuilder().callTimeout(seconds, TimeUnit.SECONDS).build()
+        return try {
+            quick.newCall(headers(Request.Builder().url(address), token, settings.plex.clientId).build()).execute().use {
+                if (it.isSuccessful) parse(it.body?.string().orEmpty())["MediaContainer"]["machineIdentifier"].text.ifEmpty { null } else null
+            }
+        } catch (e: IOException) {
+            null
+        }
+    }
+
+    /**
+     * Of [urls], asked all at once, the first in the list where the server answers. With an [id],
+     * only that server counts: another network can have a different one at the same home address,
+     * and it shouldn't be sent this one's sign-in, so the token goes only to answers that match.
+     */
+    private fun firstAnswering(urls: List<String>, token: String, id: String, seconds: Long): Int? {
+        if (urls.isEmpty()) return null
+        val pool = Executors.newFixedThreadPool(urls.size)
+        try {
+            val tries = urls.map { u ->
+                pool.submit(Callable {
+                    val found = identity(u, if (id.isEmpty()) token else "", seconds)
+                    found != null && (id.isEmpty() || found == id)
+                })
+            }
+            return tries.indexOfFirst { it.get() }.takeIf { it >= 0 }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /**
+     * A server's addresses. Each home one is also tried as plain http to its IP: Plex gives them as
+     * `*.plex.direct` names, which some routers won't look up.
+     */
+    private fun addressesOf(server: Server): List<Pair<String, Via>> = server.connections.flatMap { c ->
+        val via = if (c.relay) Via.RELAY else if (c.local) Via.HOME else Via.OUTSIDE
+        val host = if (':' in c.address) "[${c.address}]" else c.address
+        listOfNotNull(
+            cleanUrl(c.uri).takeIf { it.isNotEmpty() }?.let { it to via },
+            if (via == Via.HOME && c.uri.startsWith("https://") && c.address.isNotEmpty() && c.port > 0) "http://$host:${c.port}" to via else null,
+        )
+    }.distinctBy { it.first }
+
+    private fun savedServer(): Server {
+        val s = settings.plex
+        val all = servers()
+        return all.find { s.serverId.isNotEmpty() && it.id == s.serverId }
+            ?: all.takeIf { s.serverId.isEmpty() }?.let { l ->
+                l.find { s.serverName.isNotEmpty() && it.name == s.serverName } ?: l.filter { it.owned }.singleOrNull()
+            }
+            ?: throw PlexException("Plex didn't list your server. Is it on, and signed in to the same Plex account?")
+    }
+
+    private fun candidates(): Pair<List<Pair<String, Via>>, Server?> {
+        val server = try {
+            savedServer()
+        } catch (e: PlexException) {
+            null
+        }
+        val listed = server?.let(::addressesOf).orEmpty()
+        val known = settings.plex.knownHomeUrls().map { u -> u to (listed.find { it.first == u }?.second ?: Via.HOME) }
+        return (known + listed).distinctBy { it.first } to server
+    }
+
+    /**
+     * Looks for the saved server at every address it may have, at most every 20 seconds. [failed] is
+     * the address that didn't answer: when another request has moved on from it, there's nothing to do.
+     */
+    fun findServer(failed: String = settings.plex.base): String = synchronized(findLock) {
+        if (settings.plex.base != failed) return settings.plex.base
+        val now = System.nanoTime()
+        foundAt?.let { if (now - it < TimeUnit.SECONDS.toNanos(20)) throw PlexException("Looked for the Plex server a moment ago.") }
+        val (all, server) = candidates()
+        val s = settings.plex
+        val sorted = all.sortedBy { s.rank(it.second) }
+        val i = firstAnswering(sorted.map { it.first }, server?.token?.ifEmpty { null } ?: s.accessToken, server?.id ?: s.serverId, 6)
+        foundAt = System.nanoTime()
+        if (i == null) throw PlexException("Can't reach your Plex server. Is it on, and is this device online?")
+        switchTo(sorted[i].first, sorted[i].second, server)
+        sorted[i].first
+    }
+
+    /** Moves to a better address (home rather than away or the relay) when one answers now. */
+    fun preferBest(): Boolean {
+        val s = settings.plex
+        val now = s.rank(s.currentVia)
+        if (s.token.isEmpty() || s.base.isEmpty() || now == 0) return false
+        val (all, server) = candidates()
+        val better = all.filter { s.rank(it.second) < now }.sortedBy { s.rank(it.second) }
+        val i = firstAnswering(better.map { it.first }, server?.token?.ifEmpty { null } ?: s.accessToken, server?.id ?: s.serverId, 3) ?: return false
+        switchTo(better[i].first, better[i].second, server)
+        return true
+    }
+
+    fun sections(): List<Section> = get("/library/sections")["MediaContainer"]["Directory"].items
+        .filter { it["type"].text == "artist" }
+        .map { Section(it["key"].text, it["title"].text) }
+
+    fun useSection(section: Section) = settings.update { it.copy(sectionKey = section.key, sectionTitle = section.title) }
+
+    // ---------- links ----------
+
+    private fun link(path: String, query: List<Pair<String, String>>): String {
+        val s = settings.plex
+        return (s.base + path).toHttpUrlOrNull()?.with(query + ("X-Plex-Token" to s.accessToken))?.toString().orEmpty()
+    }
+
+    /** A picture of the server's, [size] pixels square. Large ones are never blown up. */
+    fun photoUrl(path: String, size: Int): String {
+        if (path.isEmpty()) return ""
+        val large = size > 1000
+        val quality = if (large) listOf("quality" to "95") else emptyList()
+        return link(
+            "/photo/:/transcode",
+            listOf("width" to "$size", "height" to "$size", "minSize" to "1", "upscale" to if (large) "0" else "1") + quality + ("url" to path),
+        )
+    }
+
+    /** The original file. The client id ties it to the Now Playing reports (see [timeline]). */
+    fun streamUrl(t: Track): String =
+        if (t.part.isEmpty()) "" else link(t.part, listOf("X-Plex-Client-Identifier" to settings.plex.playerClientId, "X-Plex-Product" to PRODUCT))
+
+    /** The song as MP3 320, made by Plex: for formats that can't be played here, and over the relay. */
+    fun transcodeUrl(t: Track): String = link(
+        "/music/:/transcode/universal/start.mp3",
+        listOf(
+            "path" to "/library/metadata/${t.key}",
+            "mediaIndex" to "0",
+            "partIndex" to "0",
+            "protocol" to "http",
+            "directPlay" to "0",
+            "directStream" to "0",
+            "musicBitrate" to "320",
+            "X-Plex-Client-Identifier" to settings.plex.playerClientId,
+            "X-Plex-Product" to PRODUCT,
+            "X-Plex-Platform" to "Chrome",
+        ),
+    )
+
+    val overRelay: Boolean get() = settings.plex.currentVia == Via.RELAY
+
+    // ---------- telling Plex what's played ----------
+
+    enum class PlayState(val id: String) { PLAYING("playing"), PAUSED("paused"), BUFFERING("buffering"), STOPPED("stopped") }
+
+    /** Reports what's playing. Returns why, when playback was stopped from the server's Dashboard. */
+    fun timeline(key: String, state: PlayState, positionMs: Long, durationMs: Long): String? {
+        val v = call(
+            "GET", "/:/timeline",
+            "ratingKey" to key, "key" to "/library/metadata/$key", "state" to state.id,
+            "time" to "$positionMs", "duration" to "$durationMs", "hasMDE" to "1",
+            clientId = settings.plex.playerClientId,
+        )["MediaContainer"]
+        val why = v["terminationText"].text.trim()
+        return why.ifEmpty { if (v["terminationCode"].text.isEmpty()) null else "Your Plex server stopped this playback." }
+    }
+
+    /** Counts a play. */
+    fun scrobble(key: String) {
+        get("/:/scrobble", "key" to key, "identifier" to "com.plexapp.plugins.library")
+    }
+
+    /** Rates a song from 1 to 10 in half stars; 0 takes its rating away. */
+    fun rate(key: String, rating: Int) {
+        val r = rating.coerceIn(0, 10)
+        call("PUT", "/:/rate", "key" to key, "identifier" to "com.plexapp.plugins.library", "rating" to if (r == 0) "-1" else "$r")
+    }
+
+    private companion object {
+        const val PAGE = 500
+    }
+}
+
+internal fun HttpUrl.with(query: List<Pair<String, String>>): HttpUrl =
+    newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()

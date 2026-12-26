@@ -1,0 +1,110 @@
+package com.plexora.core
+
+import kotlinx.serialization.Serializable
+import kotlin.random.Random
+
+@Serializable
+enum class Repeat { OFF, ALL, ONE }
+
+/** A song in the queue. [id] tells two of the same song apart. */
+@Serializable
+data class QueueItem(val id: Long, val track: Track)
+
+/**
+ * What plays: the songs, which one is on, shuffle and repeat. It never changes; each edit gives a
+ * new queue. [items] is the order they play in. While shuffled, [unshuffled] remembers the ids in
+ * the order they were in, to go back to.
+ */
+@Serializable
+data class Queue(
+    val items: List<QueueItem> = emptyList(),
+    val index: Int = -1,
+    val repeat: Repeat = Repeat.OFF,
+    val unshuffled: List<Long>? = null,
+    private val nextId: Long = 1,
+) {
+    val current: QueueItem? get() = items.getOrNull(index)
+    val shuffled: Boolean get() = unshuffled != null
+    val upNext: List<QueueItem> get() = items.drop(index + 1)
+
+    private fun number(tracks: List<Track>) = tracks.mapIndexed { i, t -> QueueItem(nextId + i, t) }
+
+    /** Plays these songs from [start]; shuffled, it plays first (or any, when [start] is null). */
+    fun play(tracks: List<Track>, start: Int? = 0, shuffle: Boolean = false, random: Random = Random): Queue {
+        if (tracks.isEmpty()) return copy(items = emptyList(), index = -1, unshuffled = null)
+        val new = number(tracks)
+        val first = (start ?: if (shuffle) random.nextInt(tracks.size) else 0).coerceIn(tracks.indices)
+        val q = copy(items = new, index = first, unshuffled = null, nextId = nextId + new.size)
+        return if (shuffle) q.shuffle(random) else q
+    }
+
+    /** The songs still to come (and those before) in any order, after the one playing. */
+    fun shuffle(random: Random = Random): Queue {
+        val now = current ?: return this
+        return copy(items = listOf(now) + (items - now).shuffled(random), index = 0, unshuffled = unshuffled ?: items.map { it.id })
+    }
+
+    fun unshuffle(): Queue {
+        val order = unshuffled ?: return this
+        val place = order.withIndex().associate { (i, id) -> id to i }
+        val back = items.sortedBy { place[it.id] ?: Int.MAX_VALUE }
+        return copy(items = back, index = back.indexOfFirst { it.id == current?.id }, unshuffled = null)
+    }
+
+    fun addNext(tracks: List<Track>): Queue = insert(tracks, index + 1)
+
+    fun addLast(tracks: List<Track>): Queue = insert(tracks, items.size)
+
+    private fun insert(tracks: List<Track>, at: Int): Queue {
+        if (items.isEmpty()) return play(tracks)
+        val new = number(tracks)
+        val ids = new.map { it.id }
+        // Out of shuffle, "next" songs stay after the one they were put after.
+        val order = unshuffled?.let { o ->
+            val p = if (at == items.size) o.size else o.indexOf(current?.id) + 1
+            o.take(p) + ids + o.drop(p)
+        }
+        return copy(items = items.take(at) + new + items.drop(at), unshuffled = order, nextId = nextId + new.size)
+    }
+
+    /** Takes a song out. When it's the one playing, the one after it is on (or none is left). */
+    fun remove(id: Long): Queue {
+        val at = items.indexOfFirst { it.id == id }
+        if (at < 0) return this
+        val left = items - items[at]
+        val i = if (at < index) index - 1 else index
+        return copy(items = left, index = i.coerceAtMost(left.lastIndex), unshuffled = unshuffled?.minus(id))
+    }
+
+    fun move(from: Int, to: Int): Queue {
+        if (from !in items.indices || to !in items.indices || from == to) return this
+        val moved = items.toMutableList().apply { add(to, removeAt(from)) }
+        return copy(items = moved, index = moved.indexOfFirst { it.id == current?.id })
+    }
+
+    fun clearUpNext(): Queue {
+        val gone = upNext.mapTo(HashSet()) { it.id }
+        return copy(items = items.take(index + 1), unshuffled = unshuffled?.filterNot { it in gone })
+    }
+
+    fun jump(id: Long): Queue = items.indexOfFirst { it.id == id }.let { if (it < 0) this else copy(index = it) }
+
+    /** Where the queue goes when the song ends ([ended]) or Next is pressed; null at its end. */
+    fun next(ended: Boolean = false): Queue? = when {
+        items.isEmpty() -> null
+        ended && repeat == Repeat.ONE -> this
+        index < items.lastIndex -> copy(index = index + 1)
+        repeat == Repeat.ALL || repeat == Repeat.ONE -> copy(index = 0)
+        else -> null
+    }
+
+    fun previous(): Queue = when {
+        index > 0 -> copy(index = index - 1)
+        repeat == Repeat.ALL && items.isNotEmpty() -> copy(index = items.lastIndex)
+        else -> this
+    }
+
+    /** A song's new rating, wherever it is in the queue. */
+    fun rated(key: String, rating: Int): Queue =
+        copy(items = items.map { if (it.track.key == key) it.copy(track = it.track.copy(rating = rating)) else it })
+}
