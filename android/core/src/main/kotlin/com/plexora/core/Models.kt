@@ -24,7 +24,7 @@ data class Album(
     val songs: Int = 0,
     /** When Plex added it (seconds since 1970). */
     val added: Long = 0,
-    /** The cover, as a path on the server (see [PlexClient.photoUrl]). */
+    /** The cover, as a path on the server (see [PlexClient.photo]). */
     val thumb: String = "",
 )
 

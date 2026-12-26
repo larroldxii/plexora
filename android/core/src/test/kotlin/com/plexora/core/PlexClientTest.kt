@@ -112,8 +112,9 @@ class PlexClientTest {
         assertEquals("tok", s.queryParameter("X-Plex-Token"))
         assertEquals("player", s.queryParameter("X-Plex-Client-Identifier"))
         assertEquals("/library/metadata/5", c.transcodeUrl(t).toHttpUrl().queryParameter("path"))
-        assertEquals("/a?b=1&c", c.photoUrl("/a?b=1&c", 300).toHttpUrl().queryParameter("url"))
-        assertEquals("", c.photoUrl("", 300))
+        assertEquals("90", c.transcodeUrl(t, 90).toHttpUrl().queryParameter("offset"))
+        assertThrows(PlexException::class.java) { c.photo("/a?b=1&c", 300) }
+        assertEquals("/a?b=1&c", plex.asked.last().param("url"))
         assertEquals("", c.streamUrl(song(5)))
     }
 

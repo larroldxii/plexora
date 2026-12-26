@@ -97,7 +97,7 @@ class LyricsFinder(private val plex: PlexClient, private val lrclib: String = "h
 }
 
 /** [found] when it's the first lyrics, or synced where the ones so far aren't. */
-internal fun better(best: Lyrics?, found: Lyrics?): Lyrics? = when {
+fun better(best: Lyrics?, found: Lyrics?): Lyrics? = when {
     found == null || found.lines.isEmpty() && !found.instrumental -> best
     best == null || found.synced && !best.synced -> found
     else -> best

@@ -368,23 +368,20 @@ class PlexClient(
         return (s.base + path).toHttpUrlOrNull()?.with(query + ("X-Plex-Token" to s.accessToken))?.toString().orEmpty()
     }
 
-    /** A picture of the server's, [size] pixels square. Large ones are never blown up. */
-    fun photoUrl(path: String, size: Int): String {
-        if (path.isEmpty()) return ""
+    /** A picture of the server's as a JPEG, [size] pixels square. Large ones are never blown up. */
+    fun photo(path: String, size: Int): ByteArray {
         val large = size > 1000
-        val quality = if (large) listOf("quality" to "95") else emptyList()
-        return link(
-            "/photo/:/transcode",
-            listOf("width" to "$size", "height" to "$size", "minSize" to "1", "upscale" to if (large) "0" else "1") + quality + ("url" to path),
-        )
+        val query = listOf("width" to "$size", "height" to "$size", "minSize" to "1", "upscale" to if (large) "0" else "1") +
+            (if (large) listOf("quality" to "95") else emptyList()) + ("url" to path)
+        return send("GET", "/photo/:/transcode", query, null) { it.body?.bytes() ?: ByteArray(0) }
     }
 
     /** The original file. The client id ties it to the Now Playing reports (see [timeline]). */
     fun streamUrl(t: Track): String =
         if (t.part.isEmpty()) "" else link(t.part, listOf("X-Plex-Client-Identifier" to settings.plex.playerClientId, "X-Plex-Product" to PRODUCT))
 
-    /** The song as MP3 320, made by Plex: for formats that can't be played here, and over the relay. */
-    fun transcodeUrl(t: Track): String = link(
+    /** The song as MP3 320, made by Plex as it's read: for formats that can't be played here, and over the relay. */
+    fun transcodeUrl(t: Track, fromSeconds: Long = 0): String = link(
         "/music/:/transcode/universal/start.mp3",
         listOf(
             "path" to "/library/metadata/${t.key}",
@@ -397,7 +394,7 @@ class PlexClient(
             "X-Plex-Client-Identifier" to settings.plex.playerClientId,
             "X-Plex-Product" to PRODUCT,
             "X-Plex-Platform" to "Chrome",
-        ),
+        ) + if (fromSeconds > 0) listOf("offset" to "$fromSeconds") else emptyList(),
     )
 
     val overRelay: Boolean get() = settings.plex.currentVia == Via.RELAY

@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "plexora-android"
-include(":core")
+include(":core", ":app")

@@ -108,6 +108,18 @@ The Android project is `app\gen\android`. Plexora's own Android code is in `app\
 - `PlaybackService.kt`: the media notification, lock screen and keeping the music playing.
 - `PlaybackBridge.kt`: where the Rust side (`app\src\android.rs`) talks to Android.
 
+## The Kotlin app (in progress)
+
+`android/` is a new Android app written in Kotlin, being built beside the one above. It has its own
+id (`com.musichub.app.kotlin`), so both can be on a phone at once. `android/core` talks to Plex and
+keeps the library, playlists, lyrics and queue; `android/app` is the player and the screens.
+
+```
+cd android
+./gradlew :core:test :app:testDebugUnitTest   # its tests (add -Pscreenshots=DIR to save pictures of the screens)
+./gradlew :app:assembleRelease                # app/build/outputs/apk/release/app-release.apk
+```
+
 ## Install it on your phone
 
 1. Copy `Plexora-…-android.apk` to the phone, for example over USB, Google Drive or email to yourself.
@@ -181,6 +193,7 @@ core/        Rust engine: library scan (lofty), tags, art, organize, import, Mus
 app/         Tauri shell shared by both apps: commands/events for the UI (src/lib.rs),
              Android glue (src/android.rs), window config, icons
 app/gen/android/  The Android project (Gradle), with Plexora's Kotlin code
+android/     The new Android app in Kotlin (in progress; see above)
 ui/          The interface (HTML/CSS/JS, no build step), the same on both. Its code is in
              ui/js, in parts by area that index.html loads in order (01-base … 16-friends)
 scripts/     setup-android.ps1 (toolchain), build-android.ps1 (the .apk)

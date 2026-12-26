@@ -1,0 +1,110 @@
+package com.plexora.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** A pretend Plex server with made-up music, whose covers are drawn here. */
+class SamplePlex : AutoCloseable {
+    private val albums = listOf(
+        "Paper Lanterns" to "The Slow Harbour", "Night Bus" to "Odd Weather", "Kitchen Radio" to "Mara Quill", "Glasshouse" to "Odd Weather",
+        "Low Tide Letters" to "The Slow Harbour", "Neon Orchard" to "Vela Park", "Small Hours" to "Juno Field", "Copper Sky" to "Vela Park",
+        "Long Way Round" to "Bramble & Sons", "Static Garden" to "Kite Season", "Second Summer" to "Mara Quill", "Harbour Lights" to "Juno Field",
+    )
+    private val artists = albums.map { it.second }.distinct()
+    private val playlists = linkedMapOf(900 to "Late drive", 901 to "Sunday morning", 902 to "Running")
+    val inPlaylist = CopyOnWriteArrayList((1..14).map { 1000 + it * 7 % 120 })
+    val asked = CopyOnWriteArrayList<String>()
+
+    private val server = MockWebServer().apply {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                asked += "${request.method} ${request.path}"
+                return answer(request)
+            }
+        }
+        start()
+    }
+    val url = "http://127.0.0.1:${server.port}"
+
+    private fun artist(i: Int) = 500 + artists.indexOf(albums[i].second)
+
+    private fun album(i: Int) = """{"ratingKey":"${100 + i}","title":"${albums[i].first}","parentTitle":"${albums[i].second}","parentRatingKey":"${artist(i)}",
+        "year":${2009 + i},"leafCount":10,"addedAt":${1700000000 + i * 5000},"thumb":"/cover/$i","Genre":[{"tag":"Indie pop"}],
+        "summary":"Recorded over one winter in a borrowed house by the sea, with the windows open. The rain on the third song is real, and so is the dog. It was made quickly, on old machines, and mixed to be played loud in small rooms with friends around.","studio":"Tin Roof","originallyAvailableAt":"${2009 + i}-03-14"}"""
+
+    private val words = listOf("Morning Static", "Paper Boats", "Half a Mile", "Winter Coat", "The Long Exhale", "Signal Fires", "Blue Hour", "Undertow", "Telephone Wire", "Leave the Light On")
+
+    private fun song(key: Int, item: Int? = null): String {
+        val a = (key - 1000) / 10
+        val n = (key - 1000) % 10
+        return """{"ratingKey":"$key","title":"${words[n]}","grandparentTitle":"${albums[a].second}","grandparentRatingKey":"${artist(a)}","parentTitle":"${albums[a].first}","parentRatingKey":"${100 + a}",
+            "parentYear":${2009 + a},"index":${n + 1},"parentIndex":1,"duration":${150000 + key * 37 % 160 * 1000},"thumb":"/cover/$a","userRating":${if (n % 4 == 0) 9 else 0},"viewCount":${n * 3}
+            ${if (item != null) ""","playlistItemID":$item""" else ""},
+            "Media":[{"audioCodec":"flac","container":"flac","audioChannels":2,"bitrate":900,"Part":[{"key":"/library/parts/$key/1/file.flac","Stream":[{"streamType":2,"samplingRate":96000,"bitDepth":24},{"streamType":4,"key":"/lyrics","codec":"lrc"}]}]}]}"""
+    }
+
+    private fun list(items: List<String>) = MockResponse().setBody("""{"MediaContainer":{"totalSize":${items.size},"Metadata":[${items.joinToString(",")}]}}""")
+
+    private fun answer(r: RecordedRequest): MockResponse {
+        val u = r.requestUrl!!
+        val p = u.pathSegments
+        val none = MockResponse().setResponseCode(404)
+        return when {
+            u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
+            u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
+            u.encodedPath == "/lyrics" -> MockResponse().setBody(
+                listOf("Static on the morning line", "I can hear the kettle sing", "All the boats are made of paper", "", "Fold the map and throw it in", "Half a mile and we'll be home", "Leave the light on, leave the light on")
+                    .mapIndexed { i, l -> "[00:%02d.00]%s".format(i * 5, l) }.joinToString("\n"),
+            )
+            u.encodedPath == "/library/sections/1/albums" -> list(albums.indices.map(::album))
+            u.encodedPath == "/library/sections/1/all" -> list((1000 until 1120).map { song(it) })
+            u.encodedPath == "/playlists" && r.method == "GET" -> list(
+                playlists.map { (k, t) -> """{"ratingKey":"$k","title":"$t","leafCount":${inPlaylist.size},"duration":3400000,"smart":${k == 902},"thumb":"/cover/${k - 890}","updatedAt":$k}""" },
+            )
+            p[0] == "playlists" && p.last() == "items" && r.method == "GET" -> list(inPlaylist.map { song(it, it + 5000) })
+            p[0] == "playlists" && p.last() == "items" && r.method == "PUT" -> {
+                inPlaylist += u.queryParameter("uri")!!.substringAfterLast('/').split(',').map(String::toInt)
+                MockResponse()
+            }
+            p[0] == "playlists" && r.method == "DELETE" && p.size == 4 -> MockResponse().also { inPlaylist -= p[3].toInt() - 5000 }
+            r.method == "PUT" -> MockResponse()
+            p.size >= 3 && p[1] == "metadata" -> {
+                val k = p[2].toInt()
+                when {
+                    p.last() == "children" -> list((0 until 10).map { song(1000 + (k - 100) * 10 + it) })
+                    p.last() == "allLeaves" -> list(albums.indices.filter { artist(it) == k }.flatMap { a -> (0 until 10).map { song(1000 + a * 10 + it) } })
+                    p.last() == "nearest" -> list((0 until 12).map { song(1003 + it * 9) })
+                    k >= 1000 -> list(listOf(song(k)))
+                    k >= 500 -> list(listOf("""{"title":"${artists[k - 500]}","summary":"Two friends and a tape machine.","thumb":"/cover/${k - 480}","Genre":[{"tag":"Indie pop"}],"Country":[{"tag":"Ireland"}]}"""))
+                    else -> list(listOf(album(k - 100)))
+                }
+            }
+            else -> none
+        }
+    }
+
+    private fun cover(path: String, size: Int): MockResponse {
+        val n = path.substringAfterLast('/').toInt()
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val s = size.toFloat()
+        fun color(h: Int, sat: Float, v: Float) = Color.HSVToColor(floatArrayOf(((n * 47 + h) % 360).toFloat(), sat, v))
+        c.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, s, s, color(0, 0.75f, 0.85f), color(50, 0.8f, 0.35f), Shader.TileMode.CLAMP) })
+        c.drawCircle(s * (0.3f + n % 4 * 0.13f), s * 0.45f, s * 0.24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = color(160, 0.4f, 0.95f) })
+        val out = ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return MockResponse().setBody(Buffer().write(out.toByteArray()))
+    }
+
+    override fun close() = server.shutdown()
+}
