@@ -49,7 +49,6 @@ import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.jpegOf
 import com.plexora.core.ArtChoice
-import com.plexora.core.ArtKind
 import com.plexora.core.ArtSource
 import java.io.IOException
 

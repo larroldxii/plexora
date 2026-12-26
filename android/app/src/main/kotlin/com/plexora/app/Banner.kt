@@ -7,10 +7,13 @@ import android.webkit.MimeTypeMap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.plexora.core.Backup
+import com.plexora.core.OwnPicture
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
+import java.net.URLConnection
 
 /** A picture or video of the user's own, copied into the app. */
 class Media(val file: File) {
@@ -72,6 +75,23 @@ class Banner(private val app: Application) {
     fun use(m: Media?, what: String) {
         if (what == BANNER) media = m else face = m
         dir.listFiles().orEmpty().filter { it.name.startsWith("$what-") && it != m?.file }.forEach { it.delete() }
+    }
+
+    /** The pictures of the user's own for a backup. The names of those too big for it (or a video) go into [left]. */
+    fun pictures(left: MutableList<String>): List<OwnPicture> {
+        var room = Backup.PICTURES
+        return listOf(Triple("banner", media, "the banner"), Triple("avatar", face, "your picture")).mapNotNull { (key, m, name) ->
+            if (m == null) return@mapNotNull null
+            val size = m.file.length()
+            if (m.video || size > minOf(room, Backup.PICTURE)) {
+                left += name
+                return@mapNotNull null
+            }
+            room -= size
+            val bytes = m.file.readBytes()
+            val type = URLConnection.guessContentTypeFromStream(bytes.inputStream()) ?: if (String(bytes, 0, minOf(12, bytes.size), Charsets.ISO_8859_1).endsWith("WEBP")) "image/webp" else "image/jpeg"
+            OwnPicture(key, type, bytes)
+        }
     }
 
     companion object {

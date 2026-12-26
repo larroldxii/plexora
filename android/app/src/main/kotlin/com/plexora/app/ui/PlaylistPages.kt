@@ -1,7 +1,8 @@
 package com.plexora.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.horizontalScroll
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.plexora.app.AppModel
 import com.plexora.app.Gift
 import com.plexora.app.Load
+import com.plexora.app.writeTo
 import com.plexora.app.Page
 import com.plexora.app.PlaylistSort
 import com.plexora.app.shareText
@@ -57,7 +59,10 @@ import com.plexora.core.Playlist
 import com.plexora.core.SmartOrder
 import com.plexora.core.SmartRules
 import com.plexora.core.Track
+import com.plexora.core.Pinned
+import com.plexora.core.fileName
 import com.plexora.core.music
+import com.plexora.core.playlistCsv
 import kotlinx.coroutines.delay
 import java.io.IOException
 
@@ -97,6 +102,14 @@ fun PlaylistsPage(model: AppModel) {
 fun PlaylistPageView(model: AppModel, p: Playlist) {
     val context = LocalContext.current
     val songs by model.playlistTracks(p.key).collectAsState()
+    // (for tools that copy playlists to other services)
+    val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { to ->
+        if (to != null) model.act {
+            val list = model.io { model.parts.playlists.tracks(p.key) }
+            model.io { writeTo(context, to, playlistCsv(p.title, list)) }
+            model.say("Saved ${count(list.size, "song")} from ${p.title}")
+        }
+    }
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var describing by remember { mutableStateOf(false) }
@@ -218,6 +231,8 @@ fun PlaylistPageView(model: AppModel, p: Playlist) {
                     add(MenuItem(Icons.People, "Share with a friend") { model.giving = Gift(p.title, one = false) { sorted.orEmpty().map { it.key } } })
                     add(MenuItem(Icons.Globe, "Copy to Spotify") { model.copyToSpotify(p, sorted.orEmpty()) })
                 }
+                if (!list.isNullOrEmpty()) add(MenuItem(Icons.Download, "Save as a CSV file") { saveCsv.launch("${fileName(p.title)}.csv") })
+                add(pinItem(model, Pinned.playlist(p)))
                 add(MenuItem(Icons.Edit, "Rename") { renaming = true })
                 add(MenuItem(Icons.Edit, if (p.summary.isEmpty()) "Add a description" else "Edit the description") { describing = true })
                 add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.PLAYLIST, p.key, p.title)) })

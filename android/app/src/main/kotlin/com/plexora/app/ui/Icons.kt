@@ -94,6 +94,7 @@ object Icons {
     val Share by icon(Line("M12 15V3m0 0L7 8m5-5 5 5"), Line("M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"))
     val Copies by icon(Line("M9 7.5h10a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H9a1.5 1.5 0 0 1-1.5-1.5V9A1.5 1.5 0 0 1 9 7.5z"), Line("M4 16.5V5.5A1.5 1.5 0 0 1 5.5 4h11"))
     val Globe by icon(Line("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z"), Line("M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"))
+    val Pin by icon(Line("M9 3.5h6l-1 5.5 3.5 3v2h-11v-2L10 9z"), Line("M12 14v6.5"))
     val Bookmark by icon(Line("M6.5 4h11v16.5L12 16.3l-5.5 4.2z"))
     val People by icon(
         Line("M5.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0z"),

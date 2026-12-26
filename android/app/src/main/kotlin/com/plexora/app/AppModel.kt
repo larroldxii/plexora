@@ -13,6 +13,10 @@ import androidx.lifecycle.viewModelScope
 import com.plexora.app.ui.Visual
 import com.plexora.core.Account
 import com.plexora.core.Album
+import com.plexora.core.Backup
+import com.plexora.core.Pinned
+import com.plexora.core.Searched
+import com.plexora.core.with
 import com.plexora.core.ArtKind
 import com.plexora.core.Copied
 import com.plexora.core.Download
@@ -149,12 +153,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Opens a page on top of this one. */
     fun open(p: Page) {
         playerOpen = false
+        // (what's opened from a search is one of the recent ones)
+        if (page == Page.Search && finding.isNotBlank()) when (p) {
+            is Page.AlbumPage -> searched(Searched("album", p.album.key, p.album.title, "Album • ${p.album.artist}", p.album.thumb))
+            is Page.ArtistPage -> searched(Searched("artist", p.key, p.name, "Artist", albumsNow.firstOrNull { it.artistKey == p.key }?.thumb.orEmpty()))
+            is Page.PlaylistPage -> searched(Searched("playlist", p.playlist.key, p.playlist.title, "Playlist", p.playlist.thumb))
+            else -> {}
+        }
         if (page != p) pages += p
     }
 
     /** Opens one of the menu's pages: Back goes from it to Home. */
     fun openMain(p: Page) {
         playerOpen = false
+        if (p == Page.Search) finding = ""
         pages.clear()
         pages += Page.Home
         if (p != Page.Home) pages += p
@@ -212,6 +224,130 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     val banner = Banner(app)
+
+    // ---------- pins and searches ----------
+
+    private val albumsNow get() = (albums.value as? Load.Ready)?.value.orEmpty()
+
+    var pins by mutableStateOf(parts.kept.pins)
+        private set
+    var searches by mutableStateOf(parts.kept.searches)
+        private set
+
+    /** What's typed on the Search page. */
+    var finding by mutableStateOf("")
+
+    private fun keepPins(list: List<Pinned>) {
+        pins = list
+        act { withContext(keeper) { parts.kept.keep(pins = list) } }
+    }
+
+    fun isPinned(p: Pinned) = pins.any { it.t == p.t && it.id == p.id }
+
+    /** Pins it to Home, or takes it off. */
+    fun pin(p: Pinned) {
+        val before = pins
+        val rest = pins.filterNot { it.t == p.t && it.id == p.id }
+        if (rest.size < pins.size) {
+            keepPins(rest)
+            say("${p.name} is off Home") { keepPins(before) }
+        } else {
+            keepPins(listOf(p) + rest)
+            if (look.home.none { it.id == "pinned" && it.on }) customize { l -> l.copy(home = l.home.map { if (it.id == "pinned") it.copy(on = true) else it }) }
+            say("${p.name} is pinned to Home", "See") { openMain(Page.Home) }
+        }
+    }
+
+    fun keepSearches(list: List<Searched>) {
+        searches = list
+        act { withContext(keeper) { parts.kept.keep(searches = list) } }
+    }
+
+    /** Something that was found was opened, or the words were searched for. */
+    fun searched(what: Searched? = null) {
+        val words = finding.trim()
+        var list = searches
+        if (words.isNotEmpty()) list = list.with(Searched("words", words.lowercase(), words))
+        if (what != null) list = list.with(what)
+        if (list != searches) keepSearches(list)
+    }
+
+    // ---------- backing up ----------
+
+    /** What was chosen here, as a file, and the names of what's too big to go with it. */
+    suspend fun backUp(): Pair<String, List<String>> {
+        val left = ArrayList<String>()
+        val b = Backup(
+            look, savedLooks, visual?.id.orEmpty(), lastVisual.id, visualColor.orEmpty(), player.sound, player.state.value.dj, pins,
+            parts.wishlist.state.value.list.map { it.music }, parts.settings.lyricsOnline,
+            io { banner.pictures(left) }, BuildConfig.VERSION_NAME, "Android",
+        )
+        return io { b.write(parts.signIns()) } to left
+    }
+
+    /** Puts back what's in [b]. The Wishlist's are added to the ones here. */
+    fun restore(b: Backup) = act {
+        for (p in b.pictures) {
+            val what = if (p.key == "banner") Banner.BANNER else Banner.FACE
+            banner.use(io { banner.keep(p.bytes.inputStream(), p.type, what) }, what)
+        }
+        b.visual?.let { visual = Visual.of(it) }
+        b.lastVisual?.let { v -> Visual.of(v)?.let { lastVisual = it } }
+        b.visualColor?.let { visualColor = it.ifEmpty { null } }
+        b.looks?.let { savedLooks = it }
+        b.look?.let { look = it }
+        keepLook()
+        b.pins?.let(::keepPins)
+        b.sound?.let { player.sound = it }
+        b.dj?.let { player.setDj(it.mode, it.every) }
+        b.lyricsOnline?.let { on -> io { parts.settings.setLyricsOnline(on) } }
+        if (b.wishes.isNotEmpty()) wish(b.wishes, quiet = true)
+        openMain(Page.Home)
+        say("The backup is restored")
+    }
+
+    // ---------- when something's wrong ----------
+
+    /** What to send when something's wrong: about this phone and app, and what went wrong lately. No sign-ins or addresses. */
+    suspend fun diagnostics(): String {
+        fun yes(b: Boolean) = if (b) "yes" else "no"
+        val p = parts.settings.plex
+        val d = downloads.value
+        val s = player.state.value
+        return io {
+            parts.log.diagnostics(
+                listOf(
+                    "Plexora Kotlin ${BuildConfig.VERSION_NAME} on Android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL})",
+                    "Plex: signed in ${yes(p.token.isNotEmpty())}, server picked ${yes(p.base.isNotEmpty())}, reached via ${p.serverVia.ifEmpty { "unknown" }}, connection ${if (p.connect == "remote") "remote address" else "automatic"}, music library picked ${yes(p.sectionKey.isNotEmpty())}",
+                    "Remote control set up: ${yes(p.playerToken.isNotEmpty())}",
+                    "Spotify connected: ${yes(parts.settings.spotify.connected)}",
+                    "Downloads: ${d.items.size}, ${d.saved.size} songs",
+                    "Player: ${if (s.playing) "playing" else "not playing"}, ${s.track?.codec ?: "no song"}${if (s.cast != null) ", casting" else ""}, transitions ${player.sound.transition}",
+                ),
+            )
+        }
+    }
+
+    /** Whether only the server's remote address is used. */
+    var remoteOnly by mutableStateOf(parts.settings.plex.connect == "remote")
+        private set
+
+    fun useRemoteOnly(on: Boolean) = act {
+        remoteOnly = on
+        io {
+            parts.settings.update { it.copy(connect = if (on) "remote" else "") }
+            parts.plex.preferBest()
+        }
+        val via = parts.settings.plex.serverVia
+        say(
+            when {
+                on && via != "outside" -> "The server doesn't answer at its remote address now, so Plexora stays on this one. Is Remote Access on in Plex's settings?"
+                on -> "Now on the remote address"
+                via == "home" -> "Now on your home network"
+                else -> "Plexora uses your home network when the server answers there"
+            },
+        )
+    }
 
     /** Your name and picture on Plex. */
     val account: StateFlow<Load<Account>> get() = load("account") { parts.plex.account() }
@@ -282,8 +418,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         try {
             work()
         } catch (e: IOException) {
+            note(e)
             say(e.message ?: "That didn't work.")
         }
+    }
+
+    /** Into the log, with what it came from. */
+    private fun note(e: IOException) {
+        val why = generateSequence<Throwable>(e) { it.cause }.take(4).joinToString(" < ") { "${it.javaClass.simpleName}: ${it.message}" }
+        val at = e.stackTrace.firstOrNull { it.className.startsWith("com.plexora") }?.let { "${it.fileName}:${it.lineNumber}" }
+        viewModelScope.launch(Dispatchers.IO) { parts.log.add(at ?: "app", why) }
     }
 
     suspend fun <T> io(f: () -> T): T = withContext(Dispatchers.IO) { f() }
@@ -331,6 +475,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         flow.value = try {
             Load.Ready(io(read)).also { readAt[key] = SystemClock.elapsedRealtime() }
         } catch (e: IOException) {
+            note(e)
             // (what was there is better than an error in its place)
             if (flow.value is Load.Ready) {
                 say(e.message.orEmpty())

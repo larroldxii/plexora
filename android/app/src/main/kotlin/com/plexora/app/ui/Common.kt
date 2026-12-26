@@ -56,9 +56,9 @@ import com.plexora.app.Cover
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.core.Album
+import com.plexora.core.Pinned
 import com.plexora.core.ArtKind
 import com.plexora.core.Track
-import com.plexora.core.music
 import java.util.Locale
 
 fun time(ms: Long): String {
@@ -338,6 +338,7 @@ fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
             }
             add(downloadItem(model, albumDownload(a)))
             add(MenuItem(Icons.Share, "Share") { model.share(a) })
+            add(pinItem(model, Pinned.album(a)))
             add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.ALBUM, a.key, a.title, a.artist)) })
         },
         onClose,

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -57,6 +56,7 @@ import com.plexora.app.mainPage
 import com.plexora.core.ArtKind
 import com.plexora.core.Look
 import com.plexora.core.Shades
+import kotlinx.coroutines.flow.collectLatest
 
 /** A button of the bar along the bottom (or down the side of a wide screen). */
 internal class Place(val id: String, val title: String, val icon: ImageVector, val about: String = "")
@@ -85,7 +85,8 @@ fun PlexoraUi(model: AppModel) = Shaded(remember(model.look) { Shades.page(model
     StatusIcons(!model.playerOpen && LocalShades.current.light)
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
-        model.messages.collect {
+        // (a new one takes the place of the last: waiting its turn, an Undo would come too late)
+        model.messages.collectLatest {
             snack.currentSnackbarData?.dismiss()
             val has = it.button.isNotEmpty()
             val r = snack.showSnackbar(it.text, if (has) it.button else null, duration = if (has) SnackbarDuration.Long else SnackbarDuration.Short)

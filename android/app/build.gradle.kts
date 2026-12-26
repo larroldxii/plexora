@@ -19,8 +19,8 @@ android {
         applicationId = "com.musichub.app.kotlin"
         minSdk = 26
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.7.0"
+        versionCode = 9
+        versionName = "0.8.0"
     }
 
     signingConfigs {

@@ -21,7 +21,9 @@ import com.plexora.core.Downloads
 import com.plexora.core.Friends
 import com.plexora.core.GuestDj
 import com.plexora.core.Library
+import com.plexora.core.KeptStore
 import com.plexora.core.Links
+import com.plexora.core.Log
 import com.plexora.core.LookStore
 import com.plexora.core.LoudnessFinder
 import com.plexora.core.LyricsFinder
@@ -77,6 +79,13 @@ class Parts(
     val friends = Friends(plex)
     val wishlist = Wishlist(plex, links, library, File(app.filesDir, "wishlist.json"))
     val looks = LookStore(File(app.filesDir, "look.json"))
+    val kept = KeptStore(File(app.filesDir, "kept.json"))
+
+    /** What went wrong, for Settings → Diagnostics. */
+    val log = Log(File(app.filesDir, "plexora.log")) { signIns() }
+
+    /** Every sign-in there is: these never go into a file or the log. */
+    fun signIns() = settings.plex.run { listOf(token, serverToken, playerToken) } + settings.spotify.refreshToken
     val updates = Updates(online, File(app.filesDir, "updates.json"), BuildConfig.VERSION_NAME)
     val casting = Casting(plex)
     val player by lazy {
@@ -89,6 +98,19 @@ class Parts(
 
 open class PlexoraApp : Application(), SingletonImageLoader.Factory {
     open val parts by lazy { Parts(this, KeystoreBox) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // A crash is written down first, so that it's in the diagnostics.
+        val usual = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            try {
+                parts.log.add("crash", "${BuildConfig.VERSION_NAME}, ${thread.name}: ${e.stackTraceToString().take(6000)}")
+            } finally {
+                usual?.uncaughtException(thread, e)
+            }
+        }
+    }
 
     /** Covers are kept by their path, not their link: that changes with the server's address and has the sign-in in it. */
     override fun newImageLoader(context: coil3.PlatformContext): ImageLoader =

@@ -669,6 +669,68 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         assertEquals(1, com.plexora.core.LookStore(File(compose.activity.filesDir, "look.json")).saved.size)
     }
 
+    protected fun keeping() {
+        waitFor("Harbour Lights")
+        val model = compose.activity.model()
+        // Pinned from an album's menu: it's on Home, first among the albums.
+        compose.onAllNodesWithText("Harbour Lights").onFirst().performTouchInput { longClick() }
+        waitFor("Pin to Home")
+        press("Pin to Home")
+        waitFor("Pinned")
+        compose.runOnIdle { model.pin(com.plexora.core.Pinned.artist("Vela Park")) }
+        compose.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Pinned"))).performScrollToNode(hasText("Pinned"))
+        waitFor("Vela Park")
+        picture("60-pinned")
+
+        // What's opened from a search is there the next time.
+        tab("Search")
+        compose.onNode(hasSetTextAction()).performTextInput("harbour")
+        waitFor("Albums")
+        compose.onNodeWithText("Harbour Lights").performClick()
+        compose.waitUntil(5000) { model.page is Page.AlbumPage }
+        tab("Search")
+        waitFor("Recent searches")
+        assertEquals(listOf("album/Harbour Lights", "words/harbour"), model.searches.map { "${it.kind}/${it.name}" })
+        picture("61-searches")
+        compose.onNodeWithText("harbour").performClick()
+        waitFor("Albums")
+        compose.onNodeWithContentDescription("Clear").performClick()
+        compose.onNodeWithText("Clear all").performClick()
+        compose.waitUntil(5000) { model.searches.isEmpty() }
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntil(5000) { model.searches.size == 2 }
+
+        // Backed up, all of it changed, and put back.
+        val file = File(compose.activity.filesDir, "backup.json")
+        compose.runOnIdle {
+            model.customize { it.copy(accent = "#ec4899") }
+            model.act { writeTo(compose.activity, android.net.Uri.fromFile(file), model.backUp().first) }
+        }
+        compose.waitUntil(5000) { compose.waitForIdle(); file.length() > 0 }
+        compose.runOnIdle {
+            model.customize { com.plexora.core.Look() }
+            model.pins.forEach(model::pin)
+        }
+        assertEquals(0, model.pins.size)
+        compose.runOnIdle { model.restore(com.plexora.core.Backup.read(readFrom(compose.activity, android.net.Uri.fromFile(file), 1_000_000))) }
+        compose.waitUntil(5000) { compose.waitForIdle(); model.look.accent == "#ec4899" && model.pins.size == 2 }
+        assertEquals(2, com.plexora.core.KeptStore(File(compose.activity.filesDir, "kept.json")).pins.size)
+
+        // The diagnostics say what's what, and the settings have it all.
+        var said = ""
+        compose.runOnIdle { model.act { said = model.diagnostics() } }
+        compose.waitUntil(5000) { compose.waitForIdle(); said.isNotEmpty() }
+        assertTrue(said, "signed in yes" in said && "127.0.0.1" !in said)
+        compose.onNodeWithContentDescription("Settings").performClick()
+        waitFor("Backup")
+        compose.onNodeWithText("Send diagnostics").performScrollTo()
+        picture("62-backup")
+        // The only address there is isn't a remote one: it says so and goes on.
+        press("Remote address only")
+        compose.waitUntil(10_000) { compose.waitForIdle(); compose.onAllNodesWithText("Is Remote Access on", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(model.remoteOnly)
+    }
+
     protected fun visualizers() {
         openPlaylist()
         val model = compose.activity.model()
@@ -862,6 +924,12 @@ class CustomizeTest : ScreenTest("closed") {
 class CustomizeOpenTest : ScreenTest("open") {
     @Test
     fun theLookIsChangedAndKept() = customize()
+}
+
+@Config(qualifiers = CLOSED)
+class KeepingTest : ScreenTest("closed") {
+    @Test
+    fun pinsSearchesAndBackups() = keeping()
 }
 
 @Config(qualifiers = CLOSED)

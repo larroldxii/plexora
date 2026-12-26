@@ -30,7 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -40,6 +39,7 @@ import com.plexora.app.Page
 import com.plexora.core.Album
 import com.plexora.core.DownloadKind
 import com.plexora.core.HomePart
+import com.plexora.core.Pinned
 import com.plexora.core.Playlist
 import com.plexora.core.Track
 import java.time.LocalDate
@@ -52,6 +52,7 @@ fun homeSection(id: String): HomeSection = when (id) {
     "shortcuts" -> HomeSection("Buttons", "Shuffle, stats, Wishlist and friends", Icons.Shuffle, fixed = true)
     "live" -> HomeSection("Friends listening now", "When there are any", Icons.People, fixed = true)
     "mixes" -> HomeSection("Mixes for you", "New every day", Icons.Sparkle)
+    "pinned" -> HomeSection("Pinned", "What you pin with its \u22ee menu", Icons.Pin)
     "recent" -> HomeSection("Recently added", "Albums", Icons.Album)
     "played" -> HomeSection("Played lately", "Songs", Icons.History)
     "playlists" -> HomeSection("Playlists", "The ones changed last", Icons.Playlist, "grid", "list", 6)
@@ -76,6 +77,21 @@ private fun songCards(model: AppModel, list: List<Track>) = list.mapIndexed { i,
 private fun playlistCards(model: AppModel, list: List<Playlist>) = list.map { p ->
     Card(p.key, p.title, listOf(count(p.songs, "song"), length(p.seconds)).joinToString(" • "), p.thumb, Icons.Playlist) { model.open(Page.PlaylistPage(p)) }
 }
+
+/** What's pinned, while it's in the library. */
+private fun pinCard(model: AppModel, p: Pinned, all: List<Album>, lists: List<Playlist>): Card? = when (p.t) {
+    "album" -> all.find { it.key == p.key }?.let { albumCards(model, listOf(it)).single() }
+    "playlist" -> lists.find { it.key == p.id }?.let { l ->
+        playlistCards(model, listOf(l)).single().run { Card(key, title, about, thumb, icon, { close -> Menu(l.title, "", listOf(pinItem(model, p)), close) }, open) }
+    }
+    "artist" -> all.find { it.artist == p.id && it.artistKey.isNotEmpty() }?.let { a ->
+        Card(a.artistKey, a.artist, "Artist", a.thumb, Icons.Artist, { close -> Menu(a.artist, "", listOf(pinItem(model, p)), close) }) { model.open(Page.ArtistPage(a.artistKey, a.artist)) }
+    }
+    else -> null // (the Tauri app can pin genres and moods too: kept, for a backup)
+}
+
+/** The menu's choice to pin it to Home, or take it off. */
+fun pinItem(model: AppModel, p: Pinned) = MenuItem(Icons.Pin, if (model.isPinned(p)) "Unpin from Home" else "Pin to Home") { model.pin(p) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,6 +144,10 @@ private fun Section(model: AppModel, part: HomePart, all: List<Album>, lists: Li
                 SectionTitle(title, Modifier.padding(horizontal = gap))
                 Loaded(albums, model::refreshLibrary) {}
             }
+        }
+        "pinned" -> {
+            val pins = model.pins
+            Cards(part, title, remember(pins, all, lists) { pins.mapNotNull { pinCard(model, it, all, lists) } })
         }
         "rediscover" -> {
             val today = LocalDate.now().toEpochDay()

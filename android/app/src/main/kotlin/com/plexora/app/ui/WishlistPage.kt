@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import com.plexora.app.AppModel
 import com.plexora.app.Sharing
-import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.WishJob
 import com.plexora.app.openLink

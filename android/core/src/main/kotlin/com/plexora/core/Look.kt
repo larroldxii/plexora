@@ -122,7 +122,7 @@ data class Look(
             Spot("like", "row"), Spot("format", "row"), Spot("playlist", "row"), Spot("cast", "top"), Spot("dj", "menu"), Spot("sleep", "menu"), Spot("visual", "menu"),
             Spot("queue", "tab"), Spot("lyrics", "tab"), Spot("related", "tab"), Spot("history", "tab"),
         )
-        val HOME = listOf("shortcuts", "live", "mixes", "recent", "played", "playlists").map { HomePart(it, true) } +
+        val HOME = listOf("shortcuts", "live", "mixes", "pinned", "recent", "played", "playlists").map { HomePart(it, true) } +
             listOf("again", "most", "rated", "rediscover", "downloaded").map { HomePart(it, false) }
 
         /** Reads what it can of a look: anything that isn't as it should be is as it comes. */

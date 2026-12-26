@@ -1,9 +1,7 @@
 package com.plexora.app.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,8 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
@@ -26,22 +22,17 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,11 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
@@ -62,8 +49,8 @@ import com.plexora.app.LibraryTab
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.core.Album
+import com.plexora.core.Pinned
 import com.plexora.core.ArtKind
-import com.plexora.core.DownloadKind
 import com.plexora.core.Playlist
 import com.plexora.core.TopBy
 import com.plexora.core.Track
@@ -80,7 +67,7 @@ internal fun PlaylistRow(model: AppModel, p: Playlist) = ItemRow(
     lead = { CoverImage(p.thumb, 200, Modifier.size(56.dp), placeholder = Icons.Playlist) },
 ) { model.open(Page.PlaylistPage(p)) }
 
-private class ArtistEntry(val key: String, val name: String, val albums: List<Album>)
+internal class ArtistEntry(val key: String, val name: String, val albums: List<Album>)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,7 +105,7 @@ fun LibraryPage(model: AppModel, start: LibraryTab) {
 }
 
 @Composable
-private fun ArtistRow(model: AppModel, a: ArtistEntry) = ItemRow(
+internal fun ArtistRow(model: AppModel, a: ArtistEntry) = ItemRow(
     a.name, count(a.albums.size, "album"),
     lead = { CoverImage(a.albums.last().thumb, 200, Modifier.size(46.dp), 23.dp, Icons.Artist) },
 ) { if (a.key.isNotEmpty()) model.open(Page.ArtistPage(a.key, a.name)) else model.open(Page.AlbumPage(a.albums[0])) }
@@ -288,6 +275,7 @@ fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
                 MenuItem(Icons.Queue, "Play next") { model.act { model.queueNext(model.io(all)) } },
                 MenuItem(Icons.Plus, "Add to queue") { model.act { model.queueLast(model.io(all)) } },
                 MenuItem(Icons.Playlist, "Add to playlist") { model.act { model.adding = model.io(all) } },
+                pinItem(model, Pinned.artist(p.name)),
                 MenuItem(Icons.Image, "Change photo") { model.open(Page.ArtworkPage(ArtKind.ARTIST, p.key, p.name)) },
             ),
             { menu = false },
@@ -295,46 +283,3 @@ fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
     }
 }
 
-@Composable
-fun SearchPage(model: AppModel) {
-    var words by rememberSaveable { mutableStateOf("") }
-    val read = { model.parts.library.songs() }
-    val songs by model.load("songs", read = read).collectAsState()
-    val albums by model.albums.collectAsState()
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalFocusManager.current
-    LaunchedEffect(Unit) { if (words.isEmpty()) focus.requestFocus() }
-    Column {
-        OutlinedTextField(
-            words, { words = it },
-            Modifier.fillMaxWidth().padding(gap).focusRequester(focus),
-            placeholder = { Text("Songs, albums and artists") },
-            leadingIcon = { Icon(Icons.Search, null) },
-            trailingIcon = { if (words.isNotEmpty()) Action(Icons.Close, "Clear") { words = "" } },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }),
-        )
-        val wanted = words.lowercase().split(' ').filter { it.isNotEmpty() }
-        if (wanted.isEmpty()) return@Column
-        fun has(vararg s: String) = s.joinToString(" ").lowercase().let { text -> wanted.all { it in text } }
-        val allAlbums = (albums as? Load.Ready)?.value.orEmpty()
-        val artists = remember(wanted, allAlbums) {
-            allAlbums.filter { has(it.artist) && it.artistKey.isNotEmpty() }.groupBy { it.artistKey }.map { (k, a) -> ArtistEntry(k, a[0].artist, a) }.take(5)
-        }
-        val foundAlbums = remember(wanted, allAlbums) { allAlbums.filter { has(it.title, it.artist) }.sortedByDescending { has(it.title) }.take(20) }
-        val allSongs = (songs as? Load.Ready)?.value.orEmpty()
-        val foundSongs = remember(wanted, allSongs) { allSongs.filter { has(it.title, it.artist, it.album) }.sortedByDescending { has(it.title) }.take(100) }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = gap)) {
-            items(artists, key = { "artist${it.key}" }) { ArtistRow(model, it) }
-            if (foundAlbums.isNotEmpty()) item {
-                SectionTitle("Albums")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(gap)) { items(foundAlbums, key = { it.key }) { AlbumCard(model, it, Modifier.width(132.dp)) } }
-            }
-            if (foundSongs.isNotEmpty()) item { SectionTitle("Songs") }
-            itemsIndexed(foundSongs, key = { _, t -> t.key }) { i, t -> SongRow(model, t) { model.player.play(foundSongs, i) } }
-            if (songs !is Load.Ready) item { Loaded(songs, { model.reload("songs", read) }) {} }
-            else if (artists.isEmpty() && foundAlbums.isEmpty() && foundSongs.isEmpty()) item { Empty("Nothing found for \"${words.trim()}\".") }
-        }
-    }
-}

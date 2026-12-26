@@ -172,6 +172,10 @@ fun SettingsPage(model: AppModel) {
         ItemRow(plex.serverName.ifEmpty { "Your server" }, via, lead = { Icon(Icons.Plex, null) }) { model.setUpAgain(Setup.SERVER) }
         ItemRow(plex.sectionTitle.ifEmpty { "Music library" }, "Tap to pick another library", lead = { Icon(Icons.Album, null) }) { model.setUpAgain(Setup.LIBRARY) }
         ItemRow("Refresh the library", "Reads it from Plex again", lead = { Icon(Icons.Repeat, null) }) { model.refreshLibrary() }
+        ItemRow(
+            "Remote address only", "Never uses the home network's address, for a network that blocks it. It needs Remote Access on in Plex.",
+            trail = { Switch(model.remoteOnly, { model.useRemoteOnly(it) }) }, lines = 3,
+        ) { model.useRemoteOnly(!model.remoteOnly) }
         ItemRow("Sign out of Plex", "", lead = { Icon(Icons.Close, null) }) { model.signOut() }
         SectionTitle("Look")
         ItemRow("Customize", "Colours, the player's buttons, Home, the bar and more", lead = { Icon(Icons.Palette, null) }) { model.open(Page.Customize()) }
@@ -183,12 +187,13 @@ fun SettingsPage(model: AppModel) {
             online = on
             model.act { model.io { model.parts.settings.setLyricsOnline(on) } }
         }
-        ItemRow("Look on LRCLIB", "When Plex has no lyrics in time with the song. It's sent the title, artist, album and length.", trail = { Switch(online, ::set) }) { set(!online) }
+        ItemRow("Look on LRCLIB", "When Plex has no lyrics in time with the song. It's sent the title, artist, album and length.", lines = 3, trail = { Switch(online, ::set) }) { set(!online) }
         SectionTitle("Other services")
         ItemRow(
             "Spotify", if (model.spotify.connected) listOf("Connected", model.spotify.userName).filter { it.isNotEmpty() }.joinToString(" as ") else "To copy your playlists there",
             lead = { Icon(Icons.Globe, null) },
         ) { model.open(Page.Spotify) }
+        KeepingSettings(model)
         SectionTitle("Updates")
         if (model.updating) {
             var auto by remember { mutableStateOf(model.parts.updates.auto) }
