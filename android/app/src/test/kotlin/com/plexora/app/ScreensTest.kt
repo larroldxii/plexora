@@ -9,7 +9,9 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -40,7 +42,7 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(application = TestApp::class, sdk = [36])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-abstract class ScreenTest(private val name: String) {
+abstract class ScreenTest(private val name: String, private val before: (TestApp) -> Unit = {}) {
     protected val plex = SamplePlex()
     protected val compose = createAndroidComposeRule<MainActivity>()
 
@@ -49,6 +51,7 @@ abstract class ScreenTest(private val name: String) {
         override fun before() {
             val app = ApplicationProvider.getApplicationContext<TestApp>()
             app.signIn(plex)
+            before(app)
             // (services aren't really started here: the player is used without its own)
             shadowOf(app).declareComponentUnbindable(ComponentName(app, PlaybackService::class.java))
         }
@@ -72,7 +75,8 @@ abstract class ScreenTest(private val name: String) {
         File(dir, "$name-$what.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    protected fun tab(text: String) = compose.onAllNodesWithText(text).onLast().performClick()
+    /** (a heading on the page can have a tab's name) */
+    protected fun tab(text: String) = compose.onNode(hasText(text) and isSelectable()).performClick()
 
     private fun openPlaylist() {
         waitFor("Harbour Lights")
@@ -102,10 +106,10 @@ abstract class ScreenTest(private val name: String) {
         compose.runOnIdle { compose.activity.model().playerOpen = true }
         waitFor("Lyrics")
         picture("5-player")
-        tab("Up next")
+        compose.onNodeWithText("Up next").performClick()
         waitFor("Clear")
         picture("6-queue")
-        tab("Lyrics")
+        compose.onNodeWithText("Lyrics").performClick()
         waitFor("All the boats are made of paper")
         picture("7-lyrics")
         compose.onNodeWithContentDescription("Close the player").performClick()
@@ -278,7 +282,7 @@ abstract class ScreenTest(private val name: String) {
         assertTrue(state().queue.upNext[0].track.key !in mix.songs)
         picture("24-dj-queue")
         compose.runOnIdle { model.player.replaceHeard(state().queue.items.take(6).mapIndexed { i, q -> com.plexora.core.Heard(q.track, System.currentTimeMillis() / 1000 - i * 1500) }) }
-        tab("History")
+        compose.onNodeWithText("History").performClick()
         waitFor("Tap a song to play it now")
         picture("25-history")
         compose.runOnIdle { model.player.setDj(null) }
@@ -358,6 +362,21 @@ class ArtworkTest : ScreenTest("closed") {
 class MixAndDjTest : ScreenTest("open") {
     @Test
     fun theDjAddsToAMix() = mixAndDj()
+}
+
+/** The files an earlier version left behind (this queue is 0.2.0's) are read as the app opens. */
+@Config(qualifiers = CLOSED)
+class ReopenTest : ScreenTest("closed", { app ->
+    fun item(id: Int) = """{"id":$id,"track":{"key":"${1000 + id}","title":"Song $id","artist":"Someone","albumKey":"100","part":"/library/parts/$id/1/file.flac","codec":"flac","durationMs":200000}}"""
+    File(app.filesDir, "queue.json").writeText("""{"queue":{"items":[${item(1)},${item(2)},${item(3)}],"index":1,"nextId":4},"positionMs":42000}""")
+}) {
+    @Test
+    fun itOpensWithTheQueueFromLastTime() {
+        waitFor("Harbour Lights")
+        assertEquals("1002", state().track?.key)
+        assertEquals(42_000L, ApplicationProvider.getApplicationContext<TestApp>().parts.player.positionMs)
+        waitFor("Song 2")
+    }
 }
 
 @Config(qualifiers = CLOSED)

@@ -130,60 +130,6 @@ class MusicPlayer(
     val positionMs: Long get() = exo.currentPosition
     val durationMs: Long get() = exo.duration.takeIf { it > 0 && !isConverted(_state.value.track) } ?: _state.value.track?.durationMs ?: 0
 
-    init {
-        exo.addListener(object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                _state.value = _state.value.copy(
-                    playing = exo.playWhenReady && exo.playbackState != Player.STATE_ENDED && exo.playbackState != Player.STATE_IDLE,
-                    loading = exo.playWhenReady && exo.playbackState == Player.STATE_BUFFERING,
-                )
-            }
-
-            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                val id = item?.mediaId?.toLongOrNull() ?: return
-                if (id != queue.current?.id) show(queue.jump(id))
-                level(now = true)
-            }
-
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (!playWhenReady) fader.drop()
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleep(null)
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) = save()
-
-            override fun onPlayerError(error: PlaybackException) = failed(error)
-        })
-        saved.read()?.let { (q, position) ->
-            show(q)
-            load(q, position)
-        }
-        val reporter = PlayReporter(
-            send = {
-                try {
-                    plex.timeline(it.key, it.state, it.positionMs, it.durationMs)
-                } catch (e: IOException) {
-                    null // the next report tries again
-                }
-            },
-            onStopped = { why -> main.post { exo.pause(); onMessage(why) } },
-        )
-        main.post(object : Runnable {
-            override fun run() {
-                val now = nowPlaying()
-                val at = SystemClock.elapsedRealtime()
-                // (a slow answer mustn't leave a line of old reports behind it)
-                report?.let(reports::removeCallbacks)
-                report = Runnable { reporter.tick(now, at) }.also(reports::post)
-                if (exo.isPlaying && at - savedAt > 10_000) save()
-                checkSleep(at)
-                queue.current?.let { if (exo.isPlaying && it.id != startedId) started(it) }
-                planFade()
-                main.postDelayed(this, 1000)
-            }
-        })
-    }
-
     private fun nowPlaying(): Playing? {
         val t = _state.value.track ?: return null
         val s = when {
@@ -553,6 +499,61 @@ class MusicPlayer(
                 if (q != null && q.current?.id != item.id && q.index > queue.index) goTo(q)
             }
         }
+    }
+
+    // Last, once everything above is there: reading back the queue uses it straight away.
+    init {
+        exo.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                _state.value = _state.value.copy(
+                    playing = exo.playWhenReady && exo.playbackState != Player.STATE_ENDED && exo.playbackState != Player.STATE_IDLE,
+                    loading = exo.playWhenReady && exo.playbackState == Player.STATE_BUFFERING,
+                )
+            }
+
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                val id = item?.mediaId?.toLongOrNull() ?: return
+                if (id != queue.current?.id) show(queue.jump(id))
+                level(now = true)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) fader.drop()
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleep(null)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) = save()
+
+            override fun onPlayerError(error: PlaybackException) = failed(error)
+        })
+        saved.read()?.let { (q, position) ->
+            show(q)
+            load(q, position)
+        }
+        val reporter = PlayReporter(
+            send = {
+                try {
+                    plex.timeline(it.key, it.state, it.positionMs, it.durationMs)
+                } catch (e: IOException) {
+                    null // the next report tries again
+                }
+            },
+            onStopped = { why -> main.post { exo.pause(); onMessage(why) } },
+        )
+        main.post(object : Runnable {
+            override fun run() {
+                val now = nowPlaying()
+                val at = SystemClock.elapsedRealtime()
+                // (a slow answer mustn't leave a line of old reports behind it)
+                report?.let(reports::removeCallbacks)
+                report = Runnable { reporter.tick(now, at) }.also(reports::post)
+                if (exo.isPlaying && at - savedAt > 10_000) save()
+                checkSleep(at)
+                queue.current?.let { if (exo.isPlaying && it.id != startedId) started(it) }
+                planFade()
+                main.postDelayed(this, 1000)
+            }
+        })
     }
 
     private companion object {
