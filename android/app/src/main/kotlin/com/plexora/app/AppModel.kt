@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.plexora.app.ui.Visual
+import com.plexora.core.Account
 import com.plexora.core.Album
 import com.plexora.core.ArtKind
 import com.plexora.core.Copied
@@ -18,11 +20,13 @@ import com.plexora.core.DownloadKind
 import com.plexora.core.Friend
 import com.plexora.core.Invite
 import com.plexora.core.Listening
+import com.plexora.core.Look
 import com.plexora.core.Mix
 import com.plexora.core.Music
 import com.plexora.core.NoServerException
 import com.plexora.core.Playlist
 import com.plexora.core.Release
+import com.plexora.core.SavedLook
 import com.plexora.core.Service
 import com.plexora.core.SmartRules
 import com.plexora.core.Track
@@ -57,12 +61,30 @@ sealed interface Page {
     data object Stats : Page
     data object Recap : Page
     data object NewSmartPlaylist : Page
+    /** Changing the look: the list of what can be, or one part of it. */
+    data class Customize(val part: String = "") : Page
     data class MixPage(val mix: Mix) : Page
     /** Changing a picture. An album's [artist] helps to find it online. */
     data class ArtworkPage(val kind: ArtKind, val key: String, val title: String, val artist: String = "") : Page
     data class AlbumPage(val album: Album) : Page
     data class ArtistPage(val key: String, val name: String) : Page
     data class PlaylistPage(val playlist: Playlist) : Page
+}
+
+/** The page a button of the bottom bar opens. */
+fun mainPage(id: String): Page? = when (id) {
+    "home" -> Page.Home
+    "library" -> Page.Library()
+    "artists" -> Page.Library(LibraryTab.ARTISTS)
+    "tracks" -> Page.Library(LibraryTab.SONGS)
+    "playlists" -> Page.Playlists
+    "downloads" -> Page.Downloads
+    "search" -> Page.Search
+    "wishlist" -> Page.Wishlist
+    "friends" -> Page.Friends
+    "stats" -> Page.Stats
+    "settings" -> Page.Settings
+    else -> null
 }
 
 enum class LibraryTab(val title: String) { ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs") }
@@ -117,7 +139,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- pages ----------
 
-    val pages = mutableStateListOf<Page>(Page.Home)
+    val pages = mutableStateListOf<Page>().apply {
+        add(Page.Home)
+        mainPage(parts.looks.look.start)?.let { if (it != Page.Home) add(it) }
+    }
     val page: Page get() = pages.last()
     var playerOpen by mutableStateOf(false)
 
@@ -138,6 +163,58 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun back() {
         if (pages.size > 1) pages.removeAt(pages.lastIndex)
     }
+
+    // ---------- how it looks ----------
+
+    var look by mutableStateOf(parts.looks.look)
+        private set
+    var savedLooks by mutableStateOf(parts.looks.saved)
+        private set
+
+    /** The visualizer in the cover's place, if any, and the last one there was. */
+    var visual by mutableStateOf(Visual.of(parts.looks.visual))
+        private set
+    var lastVisual = Visual.of(parts.looks.lastVisual) ?: Visual.SPECTRUM
+        private set
+
+    /** The visualizers' colour, or null for the cover's. */
+    var visualColor by mutableStateOf(parts.looks.visualColor.ifEmpty { null })
+        private set
+
+    /** One at a time, so that what's picked last is what's kept. */
+    private val keeper = Dispatchers.IO.limitedParallelism(1)
+
+    private fun keepLook() {
+        val (l, s) = look to savedLooks
+        val rest = mapOf("visual" to visual?.id.orEmpty(), "lastVisual" to lastVisual.id, "visualColor" to visualColor.orEmpty())
+        act { withContext(keeper) { parts.looks.set(l, s, rest) } }
+    }
+
+    fun customize(change: (Look) -> Look) {
+        look = change(look).clean()
+        keepLook()
+    }
+
+    fun saveLooks(looks: List<SavedLook>) {
+        savedLooks = looks
+        keepLook()
+    }
+
+    fun show(v: Visual?) {
+        visual = v
+        if (v != null) lastVisual = v
+        keepLook()
+    }
+
+    fun colorVisuals(hex: String?) {
+        visualColor = hex
+        keepLook()
+    }
+
+    val banner = Banner(app)
+
+    /** Your name and picture on Plex. */
+    val account: StateFlow<Load<Account>> get() = load("account") { parts.plex.account() }
 
     /** Picking what the music plays on. */
     var casting by mutableStateOf(false)

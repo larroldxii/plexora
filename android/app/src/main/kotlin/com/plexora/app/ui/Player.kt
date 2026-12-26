@@ -1,6 +1,16 @@
 package com.plexora.app.ui
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,22 +92,29 @@ private fun position(model: AppModel, state: PlayerState): Long {
 fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
     val state by model.player.state.collectAsState()
     val t = state.track ?: return
+    val look = model.look
     val at = position(model, state)
-    Column(modifier.fillMaxWidth().background(Colors.dock)) {
+    var sleeping by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth()) {
         val total = model.player.durationMs
         LinearProgressIndicator(
             { if (total > 0) (at.toFloat() / total).coerceIn(0f, 1f) else 0f },
             Modifier.fillMaxWidth().height(2.dp), Colors.text, Colors.active, drawStopIndicator = {}, gapSize = 0.dp,
         )
         ItemRow(
-            t.title, state.cast?.let { "On ${it.name} • ${t.artist}" } ?: t.artist, Modifier.padding(horizontal = 6.dp),
+            t.title, state.cast?.let { "On ${it.name} • ${t.artist}" } ?: t.artist,
+            Modifier.padding(horizontal = 6.dp).swipes(onSide = { if (it > 0) model.player.next() else model.player.previous() }, onUp = { model.playerOpen = true }),
             lead = { CoverImage(t.thumb, 200, Modifier.size(46.dp), 6.dp) },
             trail = {
-                PlayButton(state, 44, model.player::toggle)
-                Action(Icons.Next, "Next song", enabled = state.queue.next() != null, onClick = model.player::next)
+                if (look.miniSleep) SleepButton(state) { sleeping = true }
+                if (look.miniCast) CastButton(model, state)
+                if (look.miniBtns == "both") Action(Icons.Previous, "Previous song", onClick = model.player::previous)
+                if (look.miniBtns != "none") PlayButton(state, 44, model.player::toggle)
+                if (look.miniBtns == "both" || look.miniBtns == "next") Action(Icons.Next, "Next song", enabled = state.queue.next() != null, onClick = model.player::next)
             },
-        ) { model.playerOpen = true }
+        ) { if (look.miniTap == "play") model.player.toggle() else model.playerOpen = true }
     }
+    if (sleeping) SleepMenu(model, state) { sleeping = false }
 }
 
 @Composable
@@ -109,7 +126,26 @@ private fun PlayButton(state: PlayerState, size: Int, onClick: () -> Unit) = Box
     else Icon(if (state.playing) Icons.Pause else Icons.Play, if (state.playing) "Pause" else "Play", Modifier.size((size * 0.45f).dp), Colors.bg)
 }
 
-private enum class Side(val title: String) { QUEUE("Up next"), LYRICS("Lyrics"), RELATED("Related"), HISTORY("History") }
+private val PlayerState.sleeping get() = sleepAt != null || sleepAtEnd
+
+@Composable
+private fun SleepButton(state: PlayerState, onClick: () -> Unit) =
+    Action(Icons.Moon, if (state.sleeping) "Sleep timer (on)" else "Sleep timer", tint = if (state.sleeping) Colors.accentText else Colors.text, onClick = onClick)
+
+@Composable
+private fun CastButton(model: AppModel, state: PlayerState) = Action(
+    Icons.Cast, state.cast?.let { "Playing on ${it.name}" } ?: "Play on something else",
+    tint = if (state.cast != null) Colors.accentText else Colors.text,
+) { model.casting = true }
+
+private enum class Side(val title: String, val icon: ImageVector) {
+    QUEUE("Up next", Icons.Queue), LYRICS("Lyrics", Icons.Lyrics), RELATED("Related", Icons.Sparkle), HISTORY("History", Icons.History);
+
+    val id: String get() = name.lowercase()
+}
+
+/** What the player's own buttons open. */
+private enum class Sheet { DJ, SLEEP, VISUALS }
 
 @Composable
 fun PlayerScreen(model: AppModel) {
@@ -119,95 +155,187 @@ fun PlayerScreen(model: AppModel) {
         LaunchedEffect(Unit) { model.playerOpen = false }
         return
     }
-    val tint = coverColor(LocalContext.current, t.thumb)
+    val look = model.look
+    val cover = coverColor(LocalContext.current, t.thumb)
+    val (top, bottom) = when (look.npColor) {
+        "accent" -> deep(Colors.accent).let { it to lerpDark(it, 0.55f) }
+        "plain" -> Colors.bg to Colors.bg
+        "black" -> Color.Black to Color.Black
+        else -> cover to lerpDark(cover, 0.55f)
+    }
     var side by rememberSaveable { mutableStateOf<Side?>(null) }
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
+    /** Where the cover goes: the visualizer takes its place, and spreads round it. */
+    var place by remember { mutableStateOf<Rect?>(null) }
+    fun side(id: String) = Side.entries.find { it.id == id }
+    fun press(id: String) {
+        when (id) {
+            "playlist" -> model.adding = listOf(t)
+            "cast" -> model.casting = true
+            "dj" -> sheet = Sheet.DJ
+            "sleep" -> sheet = Sheet.SLEEP
+            "visual" -> sheet = Sheet.VISUALS
+            else -> side(id)?.let { side = if (side == it) null else it }
+        }
+    }
     BoxWithConstraints(
         Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(tint, lerpDark(tint, 0.55f))))
+            .background(Brush.verticalGradient(listOf(top, bottom)))
             .pointerInput(Unit) {} // (taps don't fall through to the page under it)
-            .safeDrawingPadding(),
     ) {
         val wide = maxWidth >= 600.dp
-        Column {
+        // (something else makes the sound while casting: there's nothing here to draw)
+        val visual = model.visual.takeIf { state.cast == null }
+        if (visual != null && (wide || side == null)) Visualizer(model, state, t, visual, place, Modifier.matchParentSize())
+        Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Action(Icons.Down, "Close the player") { model.playerOpen = false }
                 OneLine(if (!wide && side != null) "${t.title} • ${t.artist}" else t.album, Modifier.weight(1f).padding(horizontal = 8.dp), Colors.text2, small = true)
-                Action(Icons.Cast, state.cast?.let { "Playing on ${it.name}" } ?: "Play on something else", tint = if (state.cast != null) Colors.accentText else Colors.text) { model.casting = true }
-                PlayerMenu(model, t, state)
+                for (id in look.spots("top")) SpotButton(id, model, state, t, side?.id == id) { press(id) }
+                PlayerMenu(model, t, state, ::press)
             }
+            val coverPlace: @Composable (Modifier) -> Unit = { m ->
+                CoverPlace(model, state, t, visual, m.onGloballyPositioned { place = it.boundsInRoot() }) { sheet = Sheet.VISUALS }
+            }
+            val tabs = look.spots("tab")
             if (wide) {
-                val shown = side ?: Side.QUEUE
+                // (there's always something beside the player)
+                val ids = tabs.takeIf { look.npTabs && it.any { id -> side(id) != null } } ?: Side.entries.map { it.id }
+                val shown = side ?: ids.firstNotNullOf(::side)
                 Row(Modifier.weight(1f).padding(horizontal = 24.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                     Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        BigCover(t, Modifier.weight(1f))
-                        Controls(model, state, t)
+                        coverPlace(Modifier.weight(1f))
+                        Controls(model, state, t, press = ::press)
                     }
                     Column(Modifier.weight(1f)) {
-                        Tabs(shown) { side = it }
+                        Tabs(ids, shown) { id -> side(id)?.let { side = it } ?: press(id) }
                         SideList(model, state, t, shown, Modifier.weight(1f))
                     }
                 }
             } else {
                 Column(Modifier.weight(1f).padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val s = side
-                    if (s == null) BigCover(t, Modifier.weight(1f)) else SideList(model, state, t, s, Modifier.weight(1f))
-                    Controls(model, state, t, names = s == null)
-                    Tabs(s) { side = if (side == it) null else it }
+                    if (s == null) coverPlace(Modifier.weight(1f)) else SideList(model, state, t, s, Modifier.weight(1f))
+                    Controls(model, state, t, names = s == null, press = ::press)
+                    val ids = if (look.npTabs) tabs else if (s != null) Side.entries.map { it.id } else emptyList()
+                    if (ids.isEmpty()) Action(Icons.Up, "Up next, lyrics and more") { side = Side.QUEUE }
+                    // (one opened from elsewhere has a tab while it's open, to close it with)
+                    else Tabs(if (s == null || s.id in ids) ids else ids + s.id, s, ::press)
                 }
             }
         }
     }
-}
-
-@Composable
-private fun BigCover(t: Track, modifier: Modifier) = Box(modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-    CoverImage(t.thumb, 1200, Modifier.widthIn(max = 560.dp).aspectRatio(1f, matchHeightConstraintsFirst = false).fillMaxSize(), 14.dp)
-}
-
-@Composable
-private fun Tabs(on: Side?, onPick: (Side) -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-    for (s in Side.entries) TextButton({ onPick(s) }) {
-        Text(s.title, color = if (s == on) Color.White else Color.White.copy(alpha = 0.7f), fontWeight = if (s == on) FontWeight.Bold else FontWeight.Medium)
+    when (sheet) {
+        Sheet.DJ -> DjMenu(model, state) { sheet = null }
+        Sheet.SLEEP -> SleepMenu(model, state) { sheet = null }
+        Sheet.VISUALS -> VisualMenu(model) { sheet = null }
+        null -> {}
     }
 }
 
-@Composable
-private fun PlayerMenu(model: AppModel, t: Track, state: PlayerState) {
-    var open by remember { mutableStateOf(false) }
-    var sleeping by remember { mutableStateOf(false) }
-    Action(Icons.More, "More") { open = true }
-    var dj by remember { mutableStateOf(false) }
-    if (open) {
-        val more = listOf(
-            MenuItem(Icons.Dj, "Guest DJ" + state.dj.mode?.let { ": ${it.title}" }.orEmpty()) { dj = true },
-            MenuItem(Icons.Playlist, "Save the queue as a playlist") { model.adding = state.queue.items.map { it.track } },
-            MenuItem(Icons.Moon, if (state.sleepAt == null && !state.sleepAtEnd) "Sleep timer" else "Sleep timer (on)") { sleeping = true },
-        )
-        SongMenu(model, t, more) { open = false }
-    }
-    if (dj) DjMenu(model, state) { dj = false }
-    if (sleeping) {
-        val times = listOf(15, 30, 45, 60, 90, 120).map { m -> MenuItem(Icons.Moon, "$m minutes") { model.player.sleep(m) } } +
-            MenuItem(Icons.Moon, "At the end of this song") { model.player.sleepAtEnd() }
-        val off = if (state.sleepAt == null && !state.sleepAtEnd) emptyList() else listOf(MenuItem(Icons.Close, "Turn off") { model.player.sleep(null) })
-        Menu("Stop the music in", "", off + times, { sleeping = false })
-    }
+/** The names of the player's buttons, and their icons. */
+internal fun spotTitle(id: String) = Side.entries.find { it.id == id }?.title ?: when (id) {
+    "like" -> "Rating"
+    "format" -> "Format"
+    "playlist" -> "Add to playlist"
+    "cast" -> "Play on something else"
+    "dj" -> "Guest DJ"
+    "sleep" -> "Sleep timer"
+    else -> "Visualizer"
+}
+
+internal fun spotIcon(id: String) = Side.entries.find { it.id == id }?.icon ?: when (id) {
+    "like" -> Icons.Star
+    "format" -> Icons.Tracks
+    "playlist" -> Icons.Playlist
+    "cast" -> Icons.Cast
+    "dj" -> Icons.Dj
+    "sleep" -> Icons.Moon
+    else -> Icons.Chart
 }
 
 @Composable
-private fun Controls(model: AppModel, state: PlayerState, t: Track, names: Boolean = true) = Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-    if (names) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(t.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                OneLine(t.artist, color = Color.White.copy(alpha = 0.75f))
-            }
-            Action(Icons.Playlist, "Add to playlist") { model.adding = listOf(t) }
+private fun SpotButton(id: String, model: AppModel, state: PlayerState, t: Track, open: Boolean, onClick: () -> Unit) {
+    val ratings by model.ratings.collectAsState()
+    when (id) {
+        "like" -> Stars(ratings[t.key] ?: t.rating) { model.rate(t, it) }
+        "format" -> OneLine(format(t), Modifier.padding(horizontal = 6.dp), Color.White.copy(alpha = 0.75f), small = true)
+        "cast" -> CastButton(model, state)
+        "sleep" -> SleepButton(state, onClick)
+        else -> {
+            val on = open || id == "dj" && state.dj.mode != null || id == "visual" && model.visual != null
+            Action(spotIcon(id), spotTitle(id), tint = if (on) Colors.accentText else Color.White, onClick = onClick)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Stars(t.rating) { model.rate(t, it) }
-            Spacer(Modifier.weight(1f))
-            OneLine(format(t), color = Color.White.copy(alpha = 0.75f), small = true)
+    }
+}
+
+/**
+ * The cover, or the open space a visualizer draws in. Swiped sideways, the cover skips and a visualizer
+ * gives way to the next one; swiped down, the player closes. Held, the cover becomes a visualizer, and
+ * a visualizer shows the list of them.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, visual: Visual?, modifier: Modifier, onList: () -> Unit) = Box(
+    modifier.fillMaxWidth().padding(vertical = 12.dp)
+        .swipes(
+            onSide = { if (visual != null) model.show(visual.step(it)) else if (it > 0) model.player.next() else model.player.previous() },
+            onDown = { model.playerOpen = false },
+        )
+        .combinedClickable(
+            remember { MutableInteractionSource() }, null,
+            onLongClickLabel = if (visual == null) "Show a visualizer" else "Pick a visualizer",
+            onLongClick = { if (visual == null && state.cast == null) model.show(model.lastVisual) else onList() },
+        ) {},
+    contentAlignment = Alignment.Center,
+) {
+    if (visual == null) CoverImage(t.thumb, 1200, Modifier.widthIn(max = 560.dp).aspectRatio(1f, matchHeightConstraintsFirst = false).fillMaxSize(), 14.dp)
+}
+
+@Composable
+private fun Tabs(ids: List<String>, on: Side?, onPick: (String) -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+    for (id in ids) TextButton({ onPick(id) }) {
+        Text(spotTitle(id), color = if (id == on?.id) Color.White else Color.White.copy(alpha = 0.7f), fontWeight = if (id == on?.id) FontWeight.Bold else FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun PlayerMenu(model: AppModel, t: Track, state: PlayerState, press: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Action(Icons.More, "More") { open = true }
+    if (!open) return
+    val mine = model.look.spots("menu")
+    // (the song's menu has its rating, its format and playlists already)
+    val more = mine.filter { it !in listOf("like", "format", "playlist") }.map { id ->
+        val now = when (id) {
+            "dj" -> state.dj.mode?.let { ": ${it.title}" }.orEmpty()
+            "sleep" -> if (state.sleeping) " (on)" else ""
+            "visual" -> model.visual?.let { ": ${it.title}" }.orEmpty()
+            else -> ""
+        }
+        MenuItem(spotIcon(id), spotTitle(id) + now) { press(id) }
+    } + MenuItem(Icons.Playlist, "Save the queue as a playlist") { model.adding = state.queue.items.map { it.track } } +
+        MenuItem(Icons.Palette, "Customize the player") { model.open(com.plexora.app.Page.Customize("buttons")) }
+    SongMenu(model, t, more) { open = false }
+}
+
+@Composable
+private fun SleepMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
+    val times = listOf(15, 30, 45, 60, 90, 120).map { m -> MenuItem(Icons.Moon, "$m minutes") { model.player.sleep(m) } } +
+        MenuItem(Icons.Moon, "At the end of this song") { model.player.sleepAtEnd() }
+    val off = if (state.sleeping) listOf(MenuItem(Icons.Close, "Turn off") { model.player.sleep(null) }) else emptyList()
+    Menu("Stop the music in", "", off + times, onClose)
+}
+
+@Composable
+private fun Controls(model: AppModel, state: PlayerState, t: Track, names: Boolean = true, press: (String) -> Unit) = Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+    val look = model.look
+    if (names) {
+        Text(t.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        OneLine(t.artist, color = Color.White.copy(alpha = 0.75f))
+        val row = look.spots("row")
+        if (row.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            for (id in row) SpotButton(id, model, state, t, false) { press(id) }
         }
     }
     val at = position(model, state)
@@ -222,10 +350,11 @@ private fun Controls(model: AppModel, state: PlayerState, t: Track, names: Boole
         },
         colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
     )
-    Row {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         val shown = dragged?.let { (it * total).toLong() } ?: at
         OneLine(time(shown), Modifier.weight(1f), Color.White.copy(alpha = 0.75f), small = true)
-        OneLine(time(total), color = Color.White.copy(alpha = 0.75f), small = true)
+        for (id in look.spots("bar")) SpotButton(id, model, state, t, false) { press(id) }
+        Text(time(total), Modifier.weight(1f), Color.White.copy(alpha = 0.75f), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         val dim = Color.White.copy(alpha = 0.6f)

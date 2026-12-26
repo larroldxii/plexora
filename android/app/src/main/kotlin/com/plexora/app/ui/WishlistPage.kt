@@ -96,6 +96,7 @@ fun WishlistPage(model: AppModel) {
                 trailingIcon = { if (words.isNotEmpty()) Action(Icons.Close, "Clear") { words = "" } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }),
             )
+            @Composable
             fun tint(on: Boolean) = if (on) Colors.accentText else Colors.text2
             Action(Icons.Sync, if (state.shared == true) "The same on all your devices" else "Keep it the same on all your devices", tint = tint(state.shared == true)) { sharing = true }
             Action(Icons.Bell, if (state.tell) "Notifications are on" else "Tell me when something turns up", tint = tint(state.tell), onClick = tell)

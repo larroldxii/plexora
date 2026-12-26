@@ -1,9 +1,11 @@
 package com.plexora.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -41,27 +43,46 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.plexora.app.AppModel
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.Setup
+import com.plexora.app.mainPage
 import com.plexora.core.ArtKind
+import com.plexora.core.Look
+import com.plexora.core.Shades
 
-private class Place(val title: String, val icon: ImageVector, val page: Page, val has: (Page) -> Boolean)
+/** A button of the bar along the bottom (or down the side of a wide screen). */
+internal class Place(val id: String, val title: String, val icon: ImageVector, val about: String = "")
 
-private val places = listOf(
-    Place("Home", Icons.Home, Page.Home) { it is Page.Home },
-    Place("Library", Icons.Album, Page.Library()) { it is Page.Library },
-    Place("Playlists", Icons.Playlist, Page.Playlists) { it is Page.Playlists },
-    Place("Downloads", Icons.Download, Page.Downloads) { it is Page.Downloads },
-    Place("Search", Icons.Search, Page.Search) { it is Page.Search },
+internal val places = listOf(
+    Place("home", "Home", Icons.Home),
+    Place("library", "Library", Icons.Album, "Albums, artists and songs"),
+    Place("artists", "Artists", Icons.Artist),
+    Place("tracks", "Songs", Icons.Tracks),
+    Place("playlists", "Playlists", Icons.Playlist),
+    Place("downloads", "Downloads", Icons.Download),
+    Place("search", "Search", Icons.Search),
+    Place("wishlist", "Wishlist", Icons.Bookmark),
+    Place("friends", "Friends", Icons.People),
+    Place("stats", "Stats", Icons.Chart),
+    Place("settings", "Settings", Icons.Settings),
 )
 
+private fun AppModel.bar(): List<Place> = look.bar.filter { it.on }.mapNotNull { b -> places.find { it.id == b.id } }.take(Look.BAR_MAX)
+
+/** Which of [bar] a page is under. */
+private fun placeOf(page: Page, bar: List<Place>): Place? = bar.find { mainPage(it.id) == page } ?: if (page is Page.Library) bar.find { it.id == "library" } else null
+
 @Composable
-fun PlexoraUi(model: AppModel) = PlexoraTheme {
+fun PlexoraUi(model: AppModel) = Shaded(remember(model.look) { Shades.page(model.look) }) {
+    StatusIcons(!model.playerOpen && LocalShades.current.light)
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
         model.messages.collect {
@@ -94,43 +115,66 @@ private fun Shell(model: AppModel) {
     val focus = LocalFocusManager.current
     BackHandler(model.pages.size > 1 || model.playerOpen) { if (model.playerOpen) model.playerOpen = false else model.back() }
     LaunchedEffect(model.playerOpen) { if (model.playerOpen) focus.clearFocus() }
-    val place = places.lastOrNull { p -> model.pages.any(p.has) }
+    val bar = model.bar()
+    val place = model.pages.asReversed().firstNotNullOfOrNull { placeOf(it, bar) }
+    val look = model.look
+    val playing by model.player.state.collectAsState()
+    val cover = if (look.glassTint == "off") null else playing.track?.let { coverColor(LocalContext.current, it.thumb).rgb }
+    val dock = remember(look, cover) { Shades.bar(look, "dock", cover) }
+    val below = remember(look, cover) { Shades.bar(look, "bar", cover) }
+    @Composable
+    fun Label(p: Place): (@Composable () -> Unit)? = if (look.barLabels) ({ Text(p.title, maxLines = 1) }) else null
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+        // (a banner runs up under the clock)
+        val under = !wide && look.banner && model.page == Page.Home
         Column {
-            Row(Modifier.weight(1f).windowInsetsPadding(sides)) {
-                if (wide) {
-                    NavigationRail(containerColor = Colors.bg, windowInsets = WindowInsets(0)) {
-                        for (p in places) NavigationRailItem(p === place, { model.openMain(p.page) }, { Icon(p.icon, null) }, label = { Text(p.title) })
+            Row(Modifier.weight(1f)) {
+                if (wide) Shaded(below) {
+                    NavigationRail(containerColor = if (look.colors["bar"] == null && cover == null) Color.Transparent else Colors.bg, windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Top)) {
+                        for (p in bar) NavigationRailItem(p === place, { mainPage(p.id)?.let(model::openMain) }, { Icon(p.icon, p.title.takeIf { !look.barLabels }) }, label = Label(p))
                     }
                 }
-                Column(Modifier.weight(1f)) {
-                    TopBar(model)
-                    Pages(model)
+                Column(Modifier.weight(1f).windowInsetsPadding(if (wide) WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Top) else if (under) sides.only(WindowInsetsSides.Horizontal) else sides)) {
+                    if (!under) TopBar(model, bar)
+                    Box(Modifier.weight(1f)) { Pages(model) }
                 }
             }
             TogetherBar(model)
             val bottom = WindowInsets.navigationBars.union(WindowInsets.ime)
-            if (wide) {
-                MiniPlayer(model, Modifier.windowInsetsPadding(bottom.only(WindowInsetsSides.Bottom)))
-            } else {
-                val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-                MiniPlayer(model, if (typing) Modifier.windowInsetsPadding(WindowInsets.ime) else Modifier)
-                if (!typing) {
-                    NavigationBar(containerColor = Colors.dock) {
-                        for (p in places) NavigationBarItem(p === place, { model.openMain(p.page) }, { Icon(p.icon, null) }, label = { Text(p.title) })
-                    }
+            val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+            Shaded(dock) {
+                val back = Modifier.background(Colors.bg)
+                MiniPlayer(model, if (wide) back.windowInsetsPadding(bottom.only(WindowInsetsSides.Bottom)) else if (typing) back.windowInsetsPadding(WindowInsets.ime) else back)
+            }
+            if (!wide && !typing) Shaded(below) {
+                NavigationBar(containerColor = Colors.bg) {
+                    for (p in bar) NavigationBarItem(p === place, { mainPage(p.id)?.let(model::openMain) }, { Icon(p.icon, p.title.takeIf { !look.barLabels }) }, label = Label(p))
                 }
             }
         }
-        AnimatedVisibility(model.playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) { PlayerScreen(model) }
+        AnimatedVisibility(model.playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+            Shaded(remember(look) { Shades.player(look) }) { PlayerScreen(model) }
+        }
+    }
+}
+
+/** The clock and the icons beside it: dark over a light page, light over a dark one. */
+@Composable
+private fun StatusIcons(dark: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    androidx.compose.runtime.SideEffect {
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            isAppearanceLightStatusBars = dark
+            isAppearanceLightNavigationBars = dark
+        }
     }
 }
 
 @Composable
-private fun TopBar(model: AppModel) = Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    if (places.none { it.has(model.page) }) Action(Icons.Back, "Back", onClick = model::back)
+private fun TopBar(model: AppModel, bar: List<Place>) = Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (model.pages.size > 1 && placeOf(model.page, bar) == null) Action(Icons.Back, "Back", onClick = model::back)
     val title = when (val p = model.page) {
         Page.Home -> "Home"
         is Page.Library -> "Library"
@@ -145,6 +189,7 @@ private fun TopBar(model: AppModel) = Row(Modifier.padding(horizontal = 4.dp), v
         Page.Stats -> "Your stats"
         Page.Recap -> "Your year"
         Page.NewSmartPlaylist -> "New smart playlist"
+        is Page.Customize -> customizeTitle(p.part)
         is Page.ArtworkPage -> if (p.kind == ArtKind.ARTIST) "Change photo" else "Change cover"
         is Page.AlbumPage, is Page.ArtistPage, is Page.PlaylistPage, is Page.MixPage -> ""
     }
@@ -172,6 +217,7 @@ private fun Pages(model: AppModel) {
             Page.Stats -> StatsPage(model)
             Page.Recap -> RecapPage(model)
             Page.NewSmartPlaylist -> SmartPlaylistPage(model)
+            is Page.Customize -> CustomizePage(model, page.part)
             is Page.MixPage -> MixPageView(model, page.mix)
             is Page.ArtworkPage -> ArtworkPageView(model, page)
             is Page.AlbumPage -> AlbumPageView(model, page.album)
@@ -185,7 +231,7 @@ private fun id(p: Page): String = when (p) {
     is Page.AlbumPage -> "album/${p.album.key}"
     is Page.ArtistPage -> "artist/${p.key}"
     is Page.PlaylistPage -> "playlist/${p.playlist.key}"
-    is Page.Library -> "library"
+    is Page.Library -> "library/${p.tab}"
     is Page.MixPage -> "mix/${p.mix.title}"
     is Page.ArtworkPage -> "artwork/${p.key}"
     else -> p.toString()

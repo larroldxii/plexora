@@ -18,7 +18,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -174,6 +173,8 @@ fun SettingsPage(model: AppModel) {
         ItemRow(plex.sectionTitle.ifEmpty { "Music library" }, "Tap to pick another library", lead = { Icon(Icons.Album, null) }) { model.setUpAgain(Setup.LIBRARY) }
         ItemRow("Refresh the library", "Reads it from Plex again", lead = { Icon(Icons.Repeat, null) }) { model.refreshLibrary() }
         ItemRow("Sign out of Plex", "", lead = { Icon(Icons.Close, null) }) { model.signOut() }
+        SectionTitle("Look")
+        ItemRow("Customize", "Colours, the player's buttons, Home, the bar and more", lead = { Icon(Icons.Palette, null) }) { model.open(Page.Customize()) }
         SectionTitle("Playback")
         ItemRow("Sound", "Fades, volume levelling, streaming quality and the equalizer", lead = { Icon(Icons.Tracks, null) }) { model.open(Page.Sound) }
         RemoteSettings(model)

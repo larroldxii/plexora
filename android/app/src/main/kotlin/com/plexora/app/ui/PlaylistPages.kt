@@ -135,6 +135,7 @@ fun PlaylistPageView(model: AppModel, p: Playlist) {
     }
     BackHandler(picked != null) { picked = null }
 
+    PageBack(model, p.thumb)
     Column {
         picked?.let { ids ->
             val chosen = sorted.orEmpty().filter { it.playlistItemId in ids }

@@ -11,7 +11,10 @@ import android.view.View
 import android.widget.TextView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
@@ -31,13 +34,16 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.plexora.app.player.PlaybackService
+import com.plexora.app.ui.Visual
 import com.plexora.core.Music
 import com.plexora.core.Track
 import org.junit.Assert.assertEquals
@@ -576,6 +582,132 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         assertTrue(state().queue.items.none { it.dj })
     }
 
+    /** Taps something on a page that may have to be scrolled to. */
+    private fun press(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+
+    protected fun customize() {
+        waitFor("Harbour Lights")
+        val model = compose.activity.model()
+        fun part(id: String) = compose.runOnIdle { model.openMain(Page.Home); model.open(Page.Customize(id)) }
+        compose.onNodeWithContentDescription("Settings").performClick()
+        waitFor("Customize")
+        compose.onNodeWithText("Customize").performClick()
+        waitFor("Reset everything")
+        picture("40-customize")
+        compose.onNodeWithText("Colours").performClick()
+        waitFor("Accent colour")
+        compose.onNodeWithContentDescription("Green").performClick()
+        assertEquals("#22c55e", model.look.accent)
+        compose.onAllNodesWithText("Background")[1].performClick()
+        waitFor("Suits OLED screens")
+        compose.onNodeWithText("Tinted").performClick()
+        assertEquals("tint", model.look.base)
+        press("Small player")
+        waitFor("Its number")
+        picture("41-any-colour")
+        compose.onNode(hasSetTextAction()).performTextReplacement("#ffe08a")
+        compose.onNodeWithText("Use it").performClick()
+        assertEquals("#ffe08a", model.look.colors["dock"])
+        picture("42-colours")
+
+        // A button less on the bar, and names off.
+        part("bar")
+        waitFor("Plexora opens on")
+        compose.onNode(hasText("Downloads") and !isSelectable()).performClick()
+        assertEquals(listOf("home", "library", "playlists", "search"), model.look.bar.filter { it.on }.map { it.id })
+        picture("43-bar")
+
+        part("buttons")
+        waitFor("Guest DJ")
+        compose.onNodeWithText("Guest DJ").performClick()
+        waitFor("Between the times")
+        compose.onAllNodesWithText("Under the song's name").onLast().performClick()
+        assertEquals("row", model.look.np.first { it.id == "dj" }.at)
+        picture("44-buttons")
+
+        part("looks")
+        waitFor("Save this look")
+        compose.onNodeWithText("Save this look").performClick()
+        compose.onNodeWithText("Save").performClick()
+        waitFor("In use")
+        picture("45-looks")
+        compose.runOnIdle { model.openMain(Page.Home); model.open(Page.Customize()) }
+        waitFor("Reset everything")
+        compose.onNodeWithText("Reset everything").performClick()
+        assertEquals(com.plexora.core.Look(), model.look)
+        part("looks")
+        waitFor("Look 1")
+        compose.onNodeWithText("Look 1").performClick()
+        assertEquals("#22c55e", model.look.accent)
+
+        part("home")
+        waitFor("Rediscover")
+        compose.onNodeWithText("Recently added").performClick()
+        waitFor("Grid")
+        picture("46-section")
+        compose.onNodeWithText("Grid").performClick()
+        assertEquals("grid", model.look.home.first { it.id == "recent" }.look)
+        compose.runOnIdle {
+            model.customize { l -> l.copy(banner = true, bannerH = 34, home = l.home.map { if (it.id in listOf("rediscover", "most", "rated")) it.copy(on = true) else it }.sortedBy { it.id != "recent" }) }
+            model.openMain(Page.Home)
+        }
+        waitFor("Good morning", "Good afternoon", "Good evening", "Up late")
+        waitFor("Harbour Lights")
+        compose.runOnIdle { model.playFrom { model.parts.library.albumTracks("103") } }
+        compose.waitUntil(10_000) { compose.waitForIdle(); state().track != null }
+        picture("47-home")
+
+        // Words stay readable on a light page.
+        compose.runOnIdle { model.customize { it.copy(banner = false, colors = mapOf("bg" to "#f4efe6"), accent = "#d946ef") } }
+        picture("48-light")
+        compose.runOnIdle { model.open(Page.AlbumPage((model.albums.value as Load.Ready).value[2])) }
+        compose.waitForIdle()
+        picture("49-light-album")
+
+        // It's all there the next time.
+        compose.waitUntil(5000) { model.parts.looks.look == model.look }
+        assertEquals(1, com.plexora.core.LookStore(File(compose.activity.filesDir, "look.json")).saved.size)
+    }
+
+    protected fun visualizers() {
+        openPlaylist()
+        val model = compose.activity.model()
+        // (songs that can really be heard)
+        val songs = List(3) { Track(key = "${2000 + it}", title = "Hum $it", artist = "Vela Park", albumKey = "103", thumb = "/library/metadata/103/thumb/1", codec = "pcm", part = "/library/parts/$it/a.wav", durationMs = 20_000) }
+        compose.runOnIdle { model.player.play(songs) }
+        compose.waitUntil(15_000) { compose.waitForIdle(); state().playing }
+        compose.runOnIdle { model.playerOpen = true }
+        waitFor("Lyrics")
+        val cover = hasAnyLongClick()
+        compose.onNode(cover).performTouchInput { longClick() }
+        compose.waitUntil(5000) { model.visual == Visual.SPECTRUM }
+        // It hears the song.
+        val sound = FloatArray(com.plexora.core.Spectrum.SIZE)
+        compose.waitUntil(20_000) {
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(20))
+            model.player.listener.hear(sound) && sound.any { it != 0f }
+        }
+        compose.onNode(cover).performTouchInput { swipeLeft() }
+        compose.waitUntil(5000) { model.visual == Visual.DOTS }
+        assertTrue(model.playerOpen)
+        picture("50-visualizer")
+        compose.onNode(cover).performTouchInput { longClick() }
+        waitFor("Bars and lines")
+        picture("51-visualizers")
+        compose.onNodeWithText("The cover").performClick()
+        assertEquals(null, model.visual)
+        // The cover is swiped to skip, and pulled down to close.
+        val was = state().track?.key
+        compose.onNode(cover).performTouchInput { swipeLeft() }
+        compose.waitUntil(5000) { compose.waitForIdle(); state().track?.key != was }
+        compose.onNode(cover).performTouchInput { swipeDown() }
+        compose.waitUntil(5000) { !model.playerOpen }
+    }
+
+    private fun hasAnyLongClick() = SemanticsMatcher("the cover") { n ->
+        n.config.getOrNull(SemanticsActions.OnLongClick)?.label in listOf("Show a visualizer", "Pick a visualizer")
+    }
+
     protected fun signOut() {
         waitFor("Harbour Lights")
         compose.runOnIdle { compose.activity.model().signOut() }
@@ -718,6 +850,24 @@ class CastTest : ScreenTest("closed") {
 class ControlledTest : ScreenTest("closed") {
     @Test
     fun otherDevicesPlayOnThisOne() = controlFromOutside()
+}
+
+@Config(qualifiers = CLOSED)
+class CustomizeTest : ScreenTest("closed") {
+    @Test
+    fun theLookIsChangedAndKept() = customize()
+}
+
+@Config(qualifiers = OPEN)
+class CustomizeOpenTest : ScreenTest("open") {
+    @Test
+    fun theLookIsChangedAndKept() = customize()
+}
+
+@Config(qualifiers = CLOSED)
+class VisualizerTest : ScreenTest("closed") {
+    @Test
+    fun theCoverBecomesAVisualizer() = visualizers()
 }
 
 @Config(qualifiers = CLOSED)

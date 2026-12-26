@@ -19,8 +19,8 @@ android {
         applicationId = "com.musichub.app.kotlin"
         minSdk = 26
         targetSdk = 37
-        versionCode = 7
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "0.7.0"
     }
 
     signingConfigs {
@@ -58,7 +58,7 @@ android {
         unitTests.all {
             it.maxHeapSize = "3g"
             it.setForkEvery(1)
-            it.maxParallelForks = 2
+            it.maxParallelForks = 3
             // Where to save pictures of the screens (ScreensTest); none are taken without it.
             it.systemProperty("plexora.screenshots", providers.gradleProperty("screenshots").getOrElse(""))
             providers.gradleProperty("robolectricRepo").orNull?.let { url -> it.systemProperty("robolectric.dependency.repo.url", url) }
@@ -78,6 +78,7 @@ dependencies {
     implementation("androidx.media3:media3-session:1.11.2")
     implementation("androidx.media3:media3-datasource-okhttp:1.11.2")
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-gif:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")

@@ -6,6 +6,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
 import coil3.ImageLoader
+import coil3.gif.AnimatedImageDecoder
+import coil3.gif.GifDecoder
 import coil3.SingletonImageLoader
 import coil3.key.Keyer
 import com.plexora.app.downloads.Downloader
@@ -20,6 +22,7 @@ import com.plexora.core.Friends
 import com.plexora.core.GuestDj
 import com.plexora.core.Library
 import com.plexora.core.Links
+import com.plexora.core.LookStore
 import com.plexora.core.LoudnessFinder
 import com.plexora.core.LyricsFinder
 import com.plexora.core.Mixes
@@ -67,12 +70,13 @@ class Parts(
     private val playedLately = PlayedLately(File(app.filesDir, "played.json")) { settings.plex.serverId }
     val history = PlayHistory(plex)
     val mixes = Mixes(plex, library, File(app.filesDir, "mixes.json")) { playedLately.songs }
-    private val online = Online(plex, BuildConfig.VERSION_NAME, sites)
+    val online = Online(plex, BuildConfig.VERSION_NAME, sites)
     val artwork = Artwork(plex, online)
     val spotify = Spotify(settings, hosts = sites)
     val links = Links(online, library, spotify)
     val friends = Friends(plex)
     val wishlist = Wishlist(plex, links, library, File(app.filesDir, "wishlist.json"))
+    val looks = LookStore(File(app.filesDir, "look.json"))
     val updates = Updates(online, File(app.filesDir, "updates.json"), BuildConfig.VERSION_NAME)
     val casting = Casting(plex)
     val player by lazy {
@@ -91,6 +95,7 @@ open class PlexoraApp : Application(), SingletonImageLoader.Factory {
         ImageLoader.Builder(context)
             .components {
                 add(Keyer<Cover> { c, _ -> "${c.path}|${c.size}" })
+                add(if (android.os.Build.VERSION.SDK_INT >= 28) AnimatedImageDecoder.Factory() else GifDecoder.Factory())
                 add(coverFetcher(parts.plex, parts.downloads, parts.artwork))
             }
             .build()

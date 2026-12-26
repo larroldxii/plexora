@@ -117,5 +117,5 @@ fun MoveHandle(mover: RowMover, key: Any, name: String) = Icon(
             mover.drag(by.y)
         }
     },
-    tint = Color.White.copy(alpha = 0.6f),
+    tint = Colors.text2,
 )

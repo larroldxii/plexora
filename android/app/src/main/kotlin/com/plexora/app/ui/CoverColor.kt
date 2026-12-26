@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -39,6 +40,31 @@ fun coverColor(context: Context, thumb: String): Color {
     }
     val shown by animateColorAsState(color, tween(500), label = "cover colour")
     return shown
+}
+
+/** A colour, dark enough for white words on it. */
+fun deep(c: Color): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(c.toArgb(), hsv)
+    hsv[1] = hsv[1].coerceAtMost(0.75f)
+    hsv[2] = hsv[2].coerceIn(0.25f, 0.42f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+private val tones = LruCache<String, Tones>(100)
+
+/** The two colours the visualizers take from a cover. */
+@Composable
+fun coverTones(context: Context, thumb: String): Tones {
+    var out by remember { mutableStateOf(tones[thumb] ?: Tones.usual) }
+    LaunchedEffect(thumb) {
+        out = tones[thumb] ?: run {
+            val request = ImageRequest.Builder(context).data(Cover(thumb, 200)).size(Size(48, 48)).allowHardware(false).build()
+            val result = if (thumb.isEmpty()) null else SingletonImageLoader.get(context).execute(request) as? SuccessResult
+            result?.let { Tones.of(it.image.toBitmap()) }?.also { tones.put(thumb, it) } ?: Tones.usual
+        }
+    }
+    return out
 }
 
 /** The hue with the most colour in it across the picture, or its grey. */

@@ -1,53 +1,73 @@
 package com.plexora.app.ui
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.plexora.core.Look
+import com.plexora.core.Shades
 
-/** Plexora's colours (ui/styles.css): near-black and neutral, so the covers bring the colour. */
+fun solid(rgb: Int) = Color(0xFF000000.toInt() or rgb)
+val Color.rgb: Int get() = toArgb() and 0xFFFFFF
+
+val LocalShades = staticCompositionLocalOf { Shades.page(Look()) }
+
+/** The colours here: the page's, or those of the bar or player this is in (ui/styles.css). */
 object Colors {
-    val bg = Color(0xFF0B0B0C)
-    val dock = Color(0xFF0D0D0E)
-    val surface = Color(0xFF141416)
-    val raised = Color(0xFF1C1C1F)
-    val active = Color(0xFF242427)
-    val line = Color(0xFF222225)
-    val text = Color(0xFFF5F5F7)
-    val text2 = Color(0xFFA1A1A6)
-    val text3 = Color(0xFF85858B)
-    val accent = Color(0xFF2F6FED)
-    val accentText = Color(0xFF9DBCFF)
-    val red = Color(0xFFFF7A73)
+    private val now: Shades @Composable @ReadOnlyComposable get() = LocalShades.current
+    val bg: Color @Composable @ReadOnlyComposable get() = solid(now.bg)
+    val surface: Color @Composable @ReadOnlyComposable get() = solid(now.surface)
+    val raised: Color @Composable @ReadOnlyComposable get() = solid(now.raised)
+    val active: Color @Composable @ReadOnlyComposable get() = solid(now.active)
+    val text: Color @Composable @ReadOnlyComposable get() = solid(now.text)
+    val text2: Color @Composable @ReadOnlyComposable get() = solid(now.text2)
+    val text3: Color @Composable @ReadOnlyComposable get() = solid(now.text3)
+    val accent: Color @Composable @ReadOnlyComposable get() = solid(now.accent)
+    val onAccent: Color @Composable @ReadOnlyComposable get() = solid(now.onAccent)
+    val accentText: Color @Composable @ReadOnlyComposable get() = solid(now.accentText)
+    val red: Color @Composable @ReadOnlyComposable get() = if (now.light) Color(0xFFC62828) else Color(0xFFFF7A73)
 }
 
+/** What's in it takes these colours. */
 @Composable
-fun PlexoraTheme(content: @Composable () -> Unit) = MaterialTheme(
-    colorScheme = darkColorScheme(
-        primary = Colors.text,
-        onPrimary = Colors.bg,
-        primaryContainer = Colors.accent,
-        onPrimaryContainer = Color.White,
-        secondary = Colors.text,
-        secondaryContainer = Colors.active,
-        onSecondaryContainer = Colors.text,
-        background = Colors.bg,
-        onBackground = Colors.text,
-        surface = Colors.bg,
-        onSurface = Colors.text,
-        surfaceVariant = Colors.raised,
-        onSurfaceVariant = Colors.text2,
-        surfaceContainerLowest = Colors.bg,
-        surfaceContainerLow = Colors.raised,
-        surfaceContainer = Colors.raised,
-        surfaceContainerHigh = Colors.raised,
-        surfaceContainerHighest = Colors.active,
-        inverseSurface = Colors.active,
-        inverseOnSurface = Colors.text,
-        inversePrimary = Colors.accentText,
-        outline = Colors.text3,
-        outlineVariant = Colors.line,
-        error = Colors.red,
-    ),
-    content = content,
-)
+fun Shaded(shades: Shades, content: @Composable () -> Unit) {
+    val scheme = remember(shades) {
+        with(shades) {
+            darkColorScheme(
+                primary = solid(text),
+                onPrimary = solid(bg),
+                primaryContainer = solid(accent),
+                onPrimaryContainer = solid(onAccent),
+                secondary = solid(text),
+                secondaryContainer = solid(active),
+                onSecondaryContainer = solid(text),
+                background = solid(bg),
+                onBackground = solid(text),
+                surface = solid(bg),
+                onSurface = solid(text),
+                surfaceVariant = solid(raised),
+                onSurfaceVariant = solid(text2),
+                surfaceContainerLowest = solid(bg),
+                surfaceContainerLow = solid(raised),
+                surfaceContainer = solid(raised),
+                surfaceContainerHigh = solid(raised),
+                surfaceContainerHighest = solid(active),
+                inverseSurface = solid(active),
+                inverseOnSurface = solid(text),
+                inversePrimary = solid(accentText),
+                outline = solid(text3),
+                outlineVariant = solid(line),
+                error = if (light) Color(0xFFC62828) else Color(0xFFFF7A73),
+            )
+        }
+    }
+    MaterialTheme(scheme) {
+        CompositionLocalProvider(LocalShades provides shades, LocalContentColor provides solid(shades.text), content = content)
+    }
+}

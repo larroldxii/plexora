@@ -51,6 +51,16 @@ class Online(plex: PlexClient, private val version: String, private val hosts: (
     internal fun picture(address: String, who: String): ByteArray =
         get(address.toHttpUrlOrNull() ?: throw PlexException("That isn't a picture's web address."), who) { whole(it, who) }
 
+    /** A picture or video at a link of the user's, and what kind it says it is ("image/gif"). */
+    fun media(link: String): Pair<ByteArray, String> {
+        val url = hosts(link.trim()).toHttpUrlOrNull() ?: throw PlexException("That isn't a link. One starts with https://")
+        return get(url, url.host) { r ->
+            val type = r.body?.contentType()?.let { "${it.type}/${it.subtype}" }.orEmpty()
+            if (!type.startsWith("image/") && !type.startsWith("video/")) throw PlexException("That link isn't to a picture or a video.")
+            whole(r, url.host) to type
+        }
+    }
+
     private fun <T> get(url: HttpUrl, who: String, read: (Response) -> T): T {
         val request = Request.Builder().url(url).header("User-Agent", "$PRODUCT/$version").build()
         try {

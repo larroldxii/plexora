@@ -70,81 +70,8 @@ import com.plexora.core.Track
 
 internal val gap = 14.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun HomePage(model: AppModel) {
-    val albums by model.albums.collectAsState()
-    val playlists by model.playlists.collectAsState()
-    val mixes by model.mixes.collectAsState()
-    val heard by model.player.heard.collectAsState()
-    val played = remember(heard) { heard.map { it.track }.distinctBy { it.key }.take(20) }
-    PullToRefreshBox(model.refreshing && albums is Load.Ready, model::refreshLibrary) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
-            item {
-                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                    Button(model::shuffleAll, contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        Icon(Icons.Shuffle, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Shuffle")
-                    }
-                    FilledTonalButton({ model.open(Page.Stats) }, contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        Icon(Icons.Chart, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Stats")
-                    }
-                    FilledTonalButton({ model.open(Page.Wishlist) }, contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        Icon(Icons.Bookmark, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Wishlist")
-                    }
-                    FilledTonalButton({ model.open(Page.Friends) }, contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        Icon(Icons.People, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Friends")
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-            model.update?.let { item { UpdateRow(model, it) } }
-            if (model.listening.isNotEmpty()) {
-                item { SectionTitle("Friends listening now") }
-                items(model.listening, key = { "friend/${it.userId}/${it.player}" }) { ListeningRow(model, it) }
-            }
-            (mixes as? Load.Ready)?.value?.ifEmpty { null }?.let { list ->
-                item {
-                    SectionTitle("Mixes for you") { TextButton({ model.newMixes() }) { Text("New mixes") } }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(gap)) { items(list) { MixCard(it) { model.open(Page.MixPage(it)) } } }
-                    Spacer(Modifier.height(12.dp))
-                }
-            }
-            item {
-                SectionTitle("Recently added") { TextButton({ model.openMain(Page.Library()) }) { Text("See all") } }
-                Loaded(albums, model::refreshLibrary) { list ->
-                    val recent = remember(list) { list.sortedByDescending { it.added }.take(30) }
-                    if (recent.isEmpty()) Empty("There are no albums in this library yet.")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        items(recent, key = { it.key }) { AlbumCard(model, it, Modifier.width(148.dp)) }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-            if (played.isNotEmpty()) item {
-                SectionTitle("Played lately")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    itemsIndexed(played, key = { _, t -> t.key }) { i, t ->
-                        Tile(t.title, t.artist, t.thumb, Modifier.width(132.dp)) { model.player.play(played, i) }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-            item { SectionTitle("Playlists") { TextButton({ model.openMain(Page.Playlists) }) { Text("See all") } } }
-            when (val p = playlists) {
-                is Load.Ready -> items(p.value.sortedByDescending { it.updated }.take(6), key = { it.key }) { PlaylistRow(model, it) }
-                else -> item { Loaded(p, { model.reloadPlaylists() }) {} }
-            }
-        }
-    }
-}
+/** How narrow an album's cover may get, from the size picked. */
+internal val AppModel.coverWidth get() = when (look.covers) { "s" -> 104.dp; "l" -> 200.dp; else -> 148.dp }
 
 @Composable
 internal fun PlaylistRow(model: AppModel, p: Playlist) = ItemRow(
@@ -198,7 +125,7 @@ private fun ArtistRow(model: AppModel, a: ArtistEntry) = ItemRow(
 
 @Composable
 private fun AlbumGrid(model: AppModel, albums: List<Album>) = LazyVerticalGrid(
-    GridCells.Adaptive(148.dp),
+    GridCells.Adaptive(model.coverWidth),
     Modifier.fillMaxSize(),
     contentPadding = PaddingValues(gap),
     horizontalArrangement = Arrangement.spacedBy(gap),
@@ -275,6 +202,7 @@ fun AlbumPageView(model: AppModel, a: Album) {
     var menu by remember { mutableStateOf(false) }
     val list = (songs as? Load.Ready)?.value
     val about = (info as? Load.Ready)?.value
+    PageBack(model, a.thumb)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
         item {
             Header(
@@ -323,8 +251,9 @@ fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
     val albums by model.albums.collectAsState()
     var menu by remember { mutableStateOf(false) }
     val theirs = remember(albums) { (albums as? Load.Ready)?.value.orEmpty().filter { it.artistKey == p.key }.sortedByDescending { it.year } }
+    PageBack(model, (artist as? Load.Ready)?.value?.thumb.orEmpty().ifEmpty { theirs.firstOrNull()?.thumb.orEmpty() })
     LazyVerticalGrid(
-        GridCells.Adaptive(148.dp),
+        GridCells.Adaptive(model.coverWidth),
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(gap),
         horizontalArrangement = Arrangement.spacedBy(gap),

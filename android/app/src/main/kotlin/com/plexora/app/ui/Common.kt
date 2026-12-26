@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.plexora.app.AppModel
 import com.plexora.app.Cover
@@ -281,13 +283,20 @@ fun <T> Pick(title: String, choices: List<Choice<T>>, value: T, set: (T) -> Unit
     if (open) Menu(title, now.about, choices.map { c -> MenuItem(if (c.value == value) Icons.Check else Icons.Blank, c.name, about = c.about) { set(c.value) } }, { open = false })
 }
 
+/**
+ * For a dialog with a text field: a width of its own. At the usual one Android tries two widths each
+ * time, the field asks to be laid out again after each, and that goes on for as long as it's open.
+ */
+val fieldDialog = DialogProperties(usePlatformDefaultWidth = false)
+val fieldDialogWidth = Modifier.padding(horizontal = 28.dp).widthIn(max = 480.dp)
+
 @Composable
 fun NameDialog(title: String, start: String, button: String, onClose: () -> Unit, label: String = "Name", long: Boolean = false, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(start) }
     AlertDialog(
-        onClose,
+        onClose, modifier = fieldDialogWidth, properties = fieldDialog,
         title = { Text(title) },
-        text = { OutlinedTextField(name, { name = it }, label = { Text(label) }, singleLine = !long, minLines = if (long) 3 else 1) },
+        text = { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = !long, minLines = if (long) 3 else 1) },
         confirmButton = { TextButton({ onClose(); onDone(name) }, enabled = long || name.isNotBlank()) { Text(button) } },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
