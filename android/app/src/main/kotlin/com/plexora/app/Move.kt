@@ -21,11 +21,8 @@ import java.io.IOException
 
 const val OLD_ID = "com.musichub.app"
 
-private const val RELEASES = "https://github.com/larroldxii/plexora/releases/download/v${BuildConfig.VERSION_NAME}/Plexora-${BuildConfig.VERSION_NAME}"
-
-/** This version of the new app, and of the one under the old id. */
-const val NEW_APK = "$RELEASES.apk"
-const val OLD_APK = "$RELEASES-old-android.apk"
+/** This version of the new app. */
+const val NEW_APK = "https://github.com/larroldxii/plexora/releases/download/v${BuildConfig.VERSION_NAME}/Plexora-${BuildConfig.VERSION_NAME}.apk"
 
 private const val SETTINGS = "files/settings.json"
 private const val DOWNLOADS = "files/downloads/"

@@ -134,7 +134,7 @@ class MoveTest {
         compose.setContent { MoveScreen(model, {}, {}, {}, {}) }
         model.look()
         compose.waitUntil(8_000) { shadowOf(app.mainLooper).idle(); model.at == MoveModel.At.OLD_FIRST }
-        compose.onNodeWithText("Get the update").assertExists()
+        compose.onNodeWithText("Check again").assertExists()
         picture("move-old-first")
     }
 
