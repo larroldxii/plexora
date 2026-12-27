@@ -18,8 +18,6 @@ A music player for your own **Plex** library, on **Android and Windows**. Gaples
 
 You need a [Plex Media Server](https://www.plex.tv/media-server-downloads/) with a music library. Plexora isn't on the Play Store, so Android may first ask you to allow installing apps from your browser or file manager. After that, Plexora tells you when a new version is out and updates from inside the app.
 
-If you have Plexora 0.5.0 or earlier on your phone, install the new one from here and sign in again. Android treats it as a new app, so remove the old one afterwards.
-
 ## Getting started
 
 1. Open **Plex** in the menu, choose **Sign in with Plex** and approve it in the browser.
