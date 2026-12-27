@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Plexora mini player</title>
+  <link rel="stylesheet" href="mini.css" />
+</head>
+<body>
+  <!-- The mini player's window (mini_open in app/src/lib.rs): what's playing, told by the page in
+       Plexora's own window (openMini in js/03-player.js). -->
+  <div class="bg" id="bg"></div>
+  <main class="mini">
+    <div class="art" id="art"></div>
+    <div class="what"><b id="title">Nothing playing</b><span id="artist"></span></div>
+    <div class="btns">
+      <button id="like" title="Like" aria-label="Like" hidden></button>
+      <button id="prev" title="Previous" aria-label="Previous"></button>
+      <button id="play" class="round" title="Play or pause (Space)" aria-label="Play or pause"></button>
+      <button id="next" title="Next" aria-label="Next"></button>
+      <button id="open" title="Back to Plexora (Esc)" aria-label="Back to Plexora"></button>
+    </div>
+  </main>
+  <div class="seek" id="seek"><div id="fill"></div></div>
+  <script src="js/mini.js"></script>
+</body>
+</html>
