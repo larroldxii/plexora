@@ -104,6 +104,42 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { closeDrawer(); S.source = 'none'; S.albums = []; S.albumById = new Map(); });
     for (const e of errs.splice(before)) problems.push(`${name}, a folder album: ${e}`);
   }
+  // Play songs like this: a queue from the song, and from the one playing without starting it again.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const was = S.settings.plex;
+      S.settings.plex = { section_key: '1' };
+      const song = (n) => ({ key: String(n), title: `Song ${n}`, artist: 'Artist', stream_url: `http://x/${n}`, codec: 'flac', duration: 200 });
+      const real = window.__TAURI__.core.invoke;
+      window.__TAURI__.core.invoke = (cmd, a) => (cmd === 'plex_songs_like' ? Promise.resolve({ songs: [Number(a.key), 11, 12].map(song), alike: true }) : real(cmd, a));
+      const item = likeItem(song(1))[0];
+      await playLike(song(1));
+      const first = P.queue.map((t) => t.key).join();
+      P.queue.push(song(5));
+      P.idx = 1;
+      const id = P.curId;
+      const cur = curTrack();
+      await playLike(cur);
+      // A library folder's song, known by its file.
+      const ratings = S.ratings;
+      S.ratings = new Map([[pathKey('C:\\Music\\7.flac'), { key: '7', rating: 0 }]]);
+      const file = { title: 'Song 7', local_path: 'C:\\Music\\7.flac' };
+      const second = P.queue.map((t) => t.key).join();
+      const same = curTrack() === cur && P.curId === id;
+      if (likeItem(file).length) await playLike(file);
+      S.ratings = ratings;
+      const out = { label: item?.label, first, second, same, file: P.queue.map((t) => t.key).join() };
+      window.__TAURI__.core.invoke = real;
+      S.settings.plex = was;
+      P.queue = [];
+      P.idx = -1;
+      renderDock();
+      return out;
+    }).catch((e) => ({ error: e.message }));
+    if (got.label !== 'Play songs like this' || got.first !== '1,11,12' || got.second !== '11,11,12' || !got.same || got.file !== '7,11,12') errs.push(JSON.stringify(got));
+    for (const e of errs.splice(before)) problems.push(`${name}, Play songs like this: ${e}`);
+  }
   // The wide layout: only in a wide window on Windows, and everything in Edit layout: the parts moved
   // and hidden, colours, undo, and a look saved, used, and there after a restart.
   {

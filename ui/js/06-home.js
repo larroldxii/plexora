@@ -1137,6 +1137,7 @@ async function hsSongMenu(id, i, anchor, x, y) {
     { icon: 'play', label: 'Play', run: () => hsPlaySongs(list, i) },
     { icon: 'next', label: 'Play next', run: () => add(true) },
     { icon: 'queue', label: 'Add to queue', run: () => add(false) },
+    ...likeItem(t),
     ...shareItem(t),
     '-',
     ...(a ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),

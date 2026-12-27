@@ -641,6 +641,17 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         picture("25-history")
         compose.runOnIdle { model.player.setDj(null) }
         assertTrue(state().queue.items.none { it.dj })
+        // Songs like the one playing, which goes on.
+        val on = state().queue.current
+        onButton("More options").performClick()
+        waitFor("Play songs like this")
+        picture("26-songs-like-menu")
+        press("Play songs like this")
+        compose.waitUntil(8_000) { compose.waitForIdle(); compose.onAllNodesWithText("Playing “${on!!.track.title}”, then", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        picture("26-songs-like")
+        assertEquals(on, state().queue.current)
+        assertEquals(0, state().queue.index)
+        assertTrue(state().queue.upNext.size >= 5)
     }
 
     /** Taps something on a page that may have to be scrolled to. */

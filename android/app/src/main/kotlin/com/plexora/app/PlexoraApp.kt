@@ -1,5 +1,6 @@
 package com.plexora.app
 
+import com.plexora.core.SongsLike
 import java.io.IOException
 import android.app.Application
 import android.content.Context
@@ -73,6 +74,7 @@ class Parts(
     val downloader = Downloader(app, downloads) { downloads.takeOver(old.dir) }
     val playedLately = PlayedLately(File(app.filesDir, "played.json")) { settings.plex.serverId }
     val history = PlayHistory(plex)
+    val songsLike = SongsLike(plex, library)
     val mixes = Mixes(plex, library, File(app.filesDir, "mixes.json")) { playedLately.songs }
     val online = Online(plex, BuildConfig.VERSION_NAME, sites)
     val artwork = Artwork(plex, online)

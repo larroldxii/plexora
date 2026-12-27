@@ -150,6 +150,7 @@ fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onP
         if (onPlay != null) add(MenuItem(Icons.Play, if (model.page is Page.AlbumPage || model.page is Page.PlaylistPage) "Play from here" else "Play", onClick = onPlay))
         add(MenuItem(Icons.Next, "Play next") { model.queueNext(listOf(t)) })
         add(MenuItem(Icons.Queue, "Add to queue") { model.queueLast(listOf(t)) })
+        add(MenuItem(Icons.Related, "Play songs like this") { model.playLike(t) })
         add(MenuItem(Icons.PlaylistAdd, "Add to playlist…") { model.adding = listOf(t) })
         if (ofAlbum && t.albumKey.isNotEmpty()) add(MenuItem(Icons.Playlist, "New Plex playlist from album…", stays = true) { naming = true })
         add(MenuItem(Icons.Share, "Share") { model.share(t) })

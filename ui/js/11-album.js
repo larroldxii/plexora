@@ -383,6 +383,7 @@ function viewAlbum(id) {
       { icon: 'play', label: 'Play from here', run: () => playFrom(i) },
       { icon: 'next', label: 'Play next', run: () => addOne(i, true) },
       { icon: 'queue', label: 'Add to queue', run: () => addOne(i, false) },
+      ...likeItem(t),
       ...(t.key ? [{ icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.ar-song[data-i="${i}"]`, $('#alSongs')), t) }] : []),
       ...shareItem(t),
     ]);
