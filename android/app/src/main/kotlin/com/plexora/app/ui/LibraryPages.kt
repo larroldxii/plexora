@@ -384,7 +384,7 @@ private fun TileMenu(model: AppModel, id: String, onClose: () -> Unit) {
     val name = if (id == "hero") "The banner" else libraryTile(id)?.name.orEmpty()
     val what = Banner.TILE + id
     var linking by remember { mutableStateOf(false) }
-    val pick = mediaPicker(model, what, onClose)
+    val pick = mediaPicker(model, what, onDone = onClose)
     fun show(on: Boolean) = model.customize { l -> if (id == "hero") l.copy(libHero = on) else l.copy(lib = l.lib.map { if (it.id == id) it.copy(on = on) else it }) }
     if (linking) return NameDialog("Picture from a link", "", "Use it", onClose, label = "A link to an image or GIF") { model.pictureFrom(it.trim(), what) }
     Menu(
@@ -443,14 +443,14 @@ private fun AlbumsPage(model: AppModel) = Paged(model, "Albums", "Library", Icon
     SqueezeBtn("Refresh", Icons.Sync) { model.refreshLibrary() }
 }) {
     val albums by model.albums.collectAsState()
-    var bare by rememberSaveable { mutableStateOf(false) }
+    val bare = model.bareAlbums
     val q = model.finding.trim().lowercase()
     Refreshable(model) {
         LoadedAlbums(model, albums) { all ->
             val shown = remember(all, q, bare) { all.filter { (!bare || it.thumb.isEmpty()) && (q.isEmpty() || q in "${it.artist} ${it.title} ${it.genre} ${it.year}".lowercase()) } }
             AlbumGrid(model, shown) {
                 Row(Modifier.padding(top = 4.dp, bottom = 2.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Pills(listOf(false to "All", true to "No cover"), bare) { bare = it }
+                    Pills(listOf(false to "All", true to "No cover"), bare) { model.bareAlbums = it }
                     if (shown.size != all.size) Words("%,d of %,d".format(shown.size, all.size), size = 12.5f, color = Colors.text2)
                 }
             }

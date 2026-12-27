@@ -220,8 +220,8 @@ data class Look(
             Spot("like", "row"), Spot("format", "row"), Spot("playlist", "row"), Spot("cast", "top"), Spot("dj", "menu"), Spot("sleep", "menu"), Spot("visual", "menu"),
             Spot("queue", "tab"), Spot("lyrics", "tab"), Spot("related", "tab"), Spot("history", "tab"),
         )
-        val HOME = listOf("quick", "flow", "heroes", "mixes", "favorites", "pinned", "live", "recent", "played", "playlists", "favArtists", "songs", "again", "most", "rated", "rediscover", "downloaded", "shortcuts")
-            .map { HomePart(it, it !in listOf("quick", "favArtists", "songs", "again", "most", "rated", "rediscover", "downloaded")) }
+        val HOME = listOf("quick", "flow", "heroes", "mixes", "favorites", "pinned", "live", "recent", "played", "playlists", "favArtists", "again", "most", "rated", "rediscover", "downloaded", "shortcuts")
+            .map { HomePart(it, it !in listOf("quick", "favArtists", "again", "most", "rated", "rediscover", "downloaded")) }
 
         /** Reads what it can of a look: anything that isn't as it should be is as it comes. */
         fun of(saved: JsonElement?): Look {

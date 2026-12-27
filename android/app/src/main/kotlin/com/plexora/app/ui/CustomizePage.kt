@@ -420,61 +420,11 @@ private fun MenusPart(model: AppModel) = Plain {
 
 // ---------- Home ----------
 
-private val moves = listOf(
-    "" to "Plain", "spot" to "Spotlight", "deck" to "Deck", "curve" to "Curved wall", "ferris" to "Ferris wheel", "fold" to "Folding doors",
-    "wave" to "Wave", "focus" to "Focus", "rise" to "Rise", "elastic" to "Elastic", "zip" to "Zipper",
-)
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeParts(model: AppModel) {
-    var editing by remember { mutableStateOf<String?>(null) }
-    fun change(id: String, f: (HomePart) -> HomePart) = model.customize { l -> l.copy(home = l.home.map { if (it.id == id) f(it) else it }) }
-    Moving(
-        model.look.home, { it.id }, { it.title ?: homeSection(it.id).title }, { l -> model.customize { it.copy(home = l) } },
-        { item { Note("Tap a section to change its layout or its name. Drag it by its handle to move it.") } },
-    ) { h, m ->
-        val s = homeSection(h.id)
-        ItemRow(
-            h.title ?: s.title, s.about, m, lead = { Icon(s.icon, null, tint = if (h.on) Colors.text else Colors.text3) },
-            trail = { Switch(h.on, { on -> change(h.id) { it.copy(on = on) } }) },
-        ) { if (s.fixed) change(h.id) { it.copy(on = !it.on) } else editing = h.id }
-    }
-    editing?.let { id ->
-        val h = model.look.home.first { it.id == id }
-        val s = homeSection(id)
-        var naming by remember { mutableStateOf(false) }
-        ModalBottomSheet({ editing = null }, containerColor = Colors.raised, contentColor = Colors.text) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 24.dp)) {
-                SectionTitle(h.title ?: s.title)
-                if (id == "flow") {
-                    Chips("Shows", listOf("pl" to "Playlists", "ar" to "Artists", "al" to "Albums"), h.src ?: "pl") { v -> change(id) { it.copy(src = v) } }
-                    Chips("Which", listOf("fav" to "Your favourites", "all" to "All of them"), h.pick ?: "fav") { v -> change(id) { it.copy(pick = v) } }
-                } else {
-                    Chips("Layout", listOf("row" to "Scrolls sideways", "grid" to "Grid"), h.look ?: s.look) { v -> change(id) { it.copy(look = v) } }
-                    Chips("Shown as", listOf("cover" to "Covers", "list" to "List"), h.card ?: s.card) { v -> change(id) { it.copy(card = v) } }
-                    Chips("Rows", (1..6).map { it to "$it" }, h.rows ?: s.rows) { v -> change(id) { it.copy(rows = v) } }
-                    Chips("Across", (0..5).map { it to if (it == 0) "As many as fit" else "$it" }, h.cols ?: 0) { v -> change(id) { it.copy(cols = v) } }
-                }
-                if (id != "flow" && (h.look ?: s.look) == "row") Chips("As it scrolls", moves, h.move ?: "") { v -> change(id) { it.copy(move = v.ifEmpty { null }) } }
-                Chips("Size", listOf(0.75f to "Small", 1f to "Medium", 1.4f to "Large"), h.wide ?: 1f) { v -> change(id) { it.copy(wide = v, cols = if (id == "flow") null else 0) } }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton({ naming = true }) { Text("Rename") }
-                    TextButton({ change(id) { HomePart(id, it.on) } }) { Text("As it comes") }
-                }
-            }
-        }
-        if (naming) NameDialog("Name this section", h.title ?: s.title, "Save", { naming = false }) { n -> change(id) { it.copy(title = n.trim().takeIf { t -> t != s.title }) } }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T> Chips(title: String, choices: List<Pair<T, String>>, value: T, set: (T) -> Unit) {
-    Text(title, Modifier.padding(top = 6.dp), color = Colors.text2, style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((v, name) in choices) androidx.compose.material3.FilterChip(v == value, { set(v) }, { Text(name) })
-    }
+private fun HomeParts(model: AppModel) = Plain {
+    var edit by remember { mutableStateOf<HomeEdit?>(null) }
+    HomeRows(model) { edit = it }
+    edit?.let { e -> HomeEditor(model, e) { edit = it.takeIf { n -> n != HomeEdit.All } } }
 }
 
 @Composable

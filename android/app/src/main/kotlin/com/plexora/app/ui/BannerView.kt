@@ -52,6 +52,26 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import com.plexora.core.Look
+import kotlin.math.roundToInt
 import coil3.compose.AsyncImage
 import com.plexora.app.AppModel
 import com.plexora.app.Banner
@@ -68,7 +88,11 @@ import java.time.LocalTime
 
 /** Lets the user pick a picture (or for the banner, a video too) from the phone. */
 @Composable
-fun mediaPicker(model: AppModel, what: String, onDone: () -> Unit = {}): () -> Unit {
+fun mediaPicker(
+    model: AppModel, what: String,
+    kind: PickVisualMedia.VisualMediaType = if (what == Banner.BANNER) PickVisualMedia.ImageAndVideo else PickVisualMedia.ImageOnly,
+    onDone: () -> Unit = {},
+): () -> Unit {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) model.act {
             val m = model.io { model.banner.copy(uri, what) }
@@ -76,7 +100,6 @@ fun mediaPicker(model: AppModel, what: String, onDone: () -> Unit = {}): () -> U
             onDone()
         }
     }
-    val kind = if (what == Banner.BANNER) PickVisualMedia.ImageAndVideo else PickVisualMedia.ImageOnly
     return { launcher.launch(PickVisualMediaRequest(kind)) }
 }
 
@@ -158,81 +181,130 @@ private fun greeting(hour: Int = LocalTime.now().hour) = when {
     else -> "Good evening"
 }
 
-/** Across the top of Home: the picture, the user's name and what's in their library. */
+/** The room the top bar takes with the banner under it, and the status bar's part of that. */
+private val meSize: Float @Composable get() = (LocalConfiguration.current.screenWidthDp * 0.056f).coerceIn(22f, 36f)
+
+/**
+ * Across the top of Home, fading into the page: the picture, the user with their server, and what's in their
+ * library (.hbanner in ui/styles.css). With glass it's [under] the top bar, clear until it has scrolled away.
+ */
 @Composable
-fun HomeBanner(model: AppModel, albums: List<Album>, playlists: List<Playlist>, downloads: List<Download>) {
+fun HomeBanner(model: AppModel, albums: List<Album>, playlists: List<Playlist>, downloaded: Int, under: UnderTop?, scroll: LazyListState) {
     val look = model.look
-    val tall = with(androidx.compose.ui.platform.LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * (look.bannerH / 100f)
+    val narrow = LocalNarrow.current
+    val bar = LocalBars.current.calculateTopPadding()
+    val me = (46 + maxOf(68f, 46 + 1.1f * meSize)).dp
+    val upstairs = under != null && narrow && look.navStyle == "bar"
+    val least = if (upstairs) maxOf(40.dp, me + 16.dp + WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - bar) else me + 20.dp
+    val tall = maxOf(least, with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * (look.bannerH / 100f))
+    val over = ((tall - least) * 0.5f).coerceIn(0.dp, if (narrow) 48.dp else 64.dp)
     val newest = remember(albums) { albums.filter { it.thumb.isNotEmpty() }.maxByOrNull { it.added } }
-    var menu by remember { mutableStateOf(false) }
-    val pick = mediaPicker(model, Banner.BANNER)
-    val face = mediaPicker(model, Banner.FACE)
-    Box(Modifier.fillMaxWidth().height(maxOf(tall, 150.dp))) {
-        // It fades into the page.
+    if (under != null) {
+        val density = LocalDensity.current
+        val ends = with(density) { (tall - minOf(70.dp, (tall + bar) * 0.2f)).toPx() }
+        LaunchedEffect(ends, scroll) { snapshotFlow { scroll.firstVisibleItemIndex > 0 || scroll.firstVisibleItemScrollOffset > ends }.collect { under.solid = it } }
+    }
+    val songs = remember(albums) { albums.sumOf { it.songs } }
+    Box(
+        // (the page's first section starts over its faded end)
+        Modifier.layout { m, c ->
+            val h = (tall + bar).roundToPx()
+            val p = m.measure(c.copy(minHeight = h, maxHeight = h))
+            layout(p.width, h - over.roundToPx()) { p.place(0, 0) }
+        }.fillMaxWidth().clipToBounds(),
+    ) {
         BannerMedia(
             model.banner.media, newest, look.bannerPos,
             Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
                 drawContent()
-                drawRect(Brush.verticalGradient(0.45f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                drawRect(Brush.verticalGradient(0.38f to Color.Black, 0.66f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
             },
         )
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Colors.bg.copy(alpha = 0.75f))))
-        Box(Modifier.align(Alignment.TopEnd).padding(8.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f))) {
-            Action(Icons.More, "Banner options", tint = Color.White) { menu = true }
-        }
-        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = gap), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Me(model)
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
-                Fact(Icons.Album, count(albums.size, "album")) { model.openMain(Page.Library()) }
-                Fact(Icons.Artist, count(albums.distinctBy { it.artist }.size, "artist")) { model.openMain(Page.Library(LibraryTab.ARTISTS)) }
-                if (playlists.isNotEmpty()) Fact(Icons.Playlist, count(playlists.size, "playlist")) { model.openMain(Page.Playlists) }
-                if (downloads.isNotEmpty()) Fact(Icons.Download, "%,d downloaded".format(downloads.size)) { model.openMain(Page.Downloads) }
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = pageSide).padding(bottom = over + 10.dp), Arrangement.spacedBy(14.dp)) {
+            Me(model, if (upstairs) Modifier.padding(end = 92.dp) else Modifier)
+            // (what doesn't fit whole is left out)
+            FlowRow(Modifier.height(32.dp).clipToBounds(), Arrangement.spacedBy(if (narrow) 6.dp else 8.dp), Arrangement.spacedBy(8.dp)) {
+                Fact(Icons.Album, count(albums.size, "album"))
+                Fact(Icons.Artist, count(albums.distinctBy { it.artist }.size, "artist"))
+                if (songs > 0) Fact(Icons.Tracks, count(songs, "song"))
+                if (playlists.isNotEmpty()) Fact(Icons.Playlist, count(playlists.size, "playlist"))
+                if (downloaded > 0) Fact(Icons.Download, "%,d downloaded".format(downloaded))
             }
         }
     }
-    if (menu) {
-        Menu(
-            "Banner", "",
-            listOf(
-                MenuItem(Icons.Image, "Picture or video", about = "From this phone. A video plays silently.", onClick = pick),
-                MenuItem(Icons.Artist, "Your picture", about = "The round one beside your name", onClick = face),
-                MenuItem(Icons.Palette, "More banner settings", about = "Its height, and the part of it that shows") { model.open(Page.Customize("banner")) },
-                MenuItem(Icons.Close, "Hide the banner") {
-                    model.customize { it.copy(banner = false) }
-                    model.say("The banner is off. Customize brings it back.") { model.customize { it.copy(banner = true) } }
-                },
-            ),
-            { menu = false },
-        )
+}
+
+/** The banner's ⋮: what it shows and how. */
+@Composable
+internal fun BannerMenu(model: AppModel, onHeight: () -> Unit, onClose: () -> Unit) {
+    var linking by remember { mutableStateOf(false) }
+    val done = {
+        model.say("That's the banner now.")
+        onClose()
+    }
+    val picture = mediaPicker(model, Banner.BANNER, PickVisualMedia.ImageOnly, done)
+    val video = mediaPicker(model, Banner.BANNER, PickVisualMedia.VideoOnly, done)
+    val face = mediaPicker(model, Banner.FACE, onDone = onClose)
+    if (linking) return NameDialog("Banner from a link", "", "Use it", onClose, label = "A link to an image, GIF or video") { model.bannerFrom(it.trim()) }
+    Menu(
+        "Banner", "",
+        buildList {
+            add(MenuItem(Icons.Image, "Image or GIF", about = "From this device", stays = true, onClick = picture))
+            add(MenuItem(Icons.Video, "Video", about = "Plays silently, on a loop", stays = true, onClick = video))
+            add(MenuItem(Icons.Link, "Paste a link", about = "To an image, GIF or video online", stays = true) { linking = true })
+            if (model.banner.media != null) add(MenuItem(Icons.Album, "Use the newest album cover", about = "Instead of yours") { model.banner.use(null, Banner.BANNER) })
+            add(MenuItem(Icons.Image, "Your picture", about = "The round one beside your name", stays = true, onClick = face))
+            add(MenuItem(Icons.Expand, "Height", about = "Drag a slider and watch it change", onClick = onHeight))
+            add(MenuItem(Icons.Palette, "More banner settings", about = "Customize › Home banner") { model.open(Page.Customize("banner")) })
+            add(MenuItem(Icons.Close, "Hide the banner") {
+                model.customize { it.copy(banner = false) }
+                model.say("The banner is off. Customize › Home banner brings it back.") { model.customize { it.copy(banner = true) } }
+            })
+        },
+        onClose,
+    )
+}
+
+/** The banner's height, set on Home itself: a slider under the top bar (.hb-adjust). */
+@Composable
+internal fun BannerHeight(model: AppModel, onClose: () -> Unit) = Box(Modifier.fillMaxSize().padding(top = LocalBars.current.calculateTopPadding() + 10.dp, start = 12.dp, end = 12.dp), Alignment.TopCenter) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().shadow(14.dp, shape).clip(shape).background(Color(0xF0121214)).border(1.dp, Color.White.copy(alpha = 0.14f), shape).padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Words("Height", size = 13f, weight = 600, color = Color.White)
+        Slide(model.look.bannerH.toFloat(), Look.BANNER_H.first.toFloat()..Look.BANNER_H.last.toFloat(), "Banner height", Modifier.weight(1f)) { v -> model.customize { it.copy(bannerH = v.roundToInt()) } }
+        Words("${model.look.bannerH}%", size = 13f, color = Color.White.copy(alpha = 0.8f))
+        Btn("Done", kind = Kind.PRIMARY, small = true, onClick = onClose)
     }
 }
 
+/** The library's size: a label, not a button. */
 @Composable
-private fun Fact(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) = Row(
-    Modifier.clip(CircleShape).background(Colors.active.copy(alpha = 0.8f)).clickable(onClick = onClick).heightIn(min = 40.dp).padding(horizontal = 12.dp),
-    Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+private fun Fact(icon: ImageVector, text: String) = Row(
+    Modifier.height(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f)).border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape).padding(horizontal = if (LocalNarrow.current) 10.dp else 13.dp),
+    Arrangement.spacedBy(if (LocalNarrow.current) 5.dp else 7.dp), Alignment.CenterVertically,
 ) {
-    Icon(icon, null, Modifier.size(16.dp), tint = Colors.text)
-    Text(text, style = MaterialTheme.typography.labelLarge, color = Colors.text)
+    Icon(icon, null, Modifier.size(if (LocalNarrow.current) 15.dp else 16.dp), Color.White)
+    Words(text, size = 13f, weight = 600, color = Color.White, lines = 1)
 }
 
+/** The user: their picture, a greeting, their name, and the server with how it's reached. */
 @Composable
-private fun Me(model: AppModel) {
+private fun Me(model: AppModel, modifier: Modifier) {
     val account by model.account.collectAsState()
-    val me = (account as? Load.Ready)?.value
     val plex = model.parts.settings.plex
-    val name = me?.name?.ifEmpty { null } ?: plex.serverName.ifEmpty { "Plexora" }
+    val name = (account as? Load.Ready)?.value?.name?.ifEmpty { null } ?: plex.serverName.ifEmpty { "Plexora" }
     val via = when (plex.serverVia) { "home" -> "At home"; "outside" -> "Away from home"; "relay" -> "Through Plex's relay"; else -> "" }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(64.dp).clip(CircleShape).background(Colors.accent).clickable(onClickLabel = "Your stats") { model.open(Page.Stats) }, contentAlignment = Alignment.Center) {
-            Text(name.take(1).uppercase(), color = Colors.onAccent, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            val picture: Any? = model.banner.face?.file ?: me?.thumb?.ifEmpty { null }
-            if (picture != null) AsyncImage(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        }
+    val shadow = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 2f), 24f))
+    Row(modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        MyPicture(model, 68.dp, 2.dp)
         Column {
-            Text(greeting(), style = MaterialTheme.typography.labelLarge, color = Colors.text)
-            Text(name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, maxLines = 1, color = Colors.text)
-            OneLine(listOf(plex.serverName, via).filter { it.isNotEmpty() && it != name }.joinToString(" • "), color = Colors.text, small = true)
+            Words(greeting(), size = 12.5f, weight = 600, color = Color.White.copy(alpha = 0.85f), style = shadow)
+            Words(name, Modifier.padding(top = 1.dp, bottom = 3.dp), meSize, 700, Color.White, 1, 1.1f, style = shadow)
+            val dot = if (plex.serverVia == "relay") Color(0xFFF5B700) else Color(0xFF3DDC84)
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(13.dp).clip(CircleShape).background(dot.copy(alpha = 0.25f)), Alignment.Center) { Box(Modifier.size(7.dp).clip(CircleShape).background(dot)) }
+                Words(listOf(plex.serverName.ifEmpty { "Plex" }, via).filter { it.isNotEmpty() }.joinToString(" • "), size = 13f, color = Color.White.copy(alpha = 0.85f), lines = 1, style = shadow)
+            }
         }
     }
 }

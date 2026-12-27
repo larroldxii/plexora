@@ -320,6 +320,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** What's typed on the Search page. */
     var finding by mutableStateOf("")
 
+    /** Whether the Albums page shows only the ones without a cover. */
+    var bareAlbums by mutableStateOf(false)
+
+    /** The playlist what's playing was started from. */
+    var playedFrom by mutableStateOf("")
+
     private fun keepPins(list: List<Pinned>) {
         pins = list
         act { withContext(keeper) { parts.kept.keep(pins = list) } }
@@ -353,6 +359,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Makes it a favourite, or takes that away. Its section on Home comes on when it was off. */
+    /** Makes it a favourite, or not one any more, without a word. */
+    fun keepFavourite(p: Pinned) = keepFavourites(favourites.toggle(p))
+
     fun favour(p: Pinned) {
         val before = favourites
         keepFavourites(before.toggle(p))

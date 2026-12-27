@@ -60,7 +60,10 @@ class Shell(
 val LocalShell = compositionLocalOf { Shell() }
 
 /** The top bar of a page that starts under it: clear until the page's own name has gone under it, then [color]. */
-class UnderTop {
+class UnderTop(
+    /** Over a banner: a lighter shade, and the name still shows. */
+    val soft: Boolean = false,
+) {
     var solid by mutableStateOf(false)
     var color by mutableStateOf<Color?>(null)
 }
@@ -94,7 +97,7 @@ fun Paged(
     SubcomposeLayout(Modifier.fillMaxSize()) { c ->
         val w = c.maxWidth
         val h = c.maxHeight
-        val top = subcompose("top") { Top(model, title, parent, icon, cover, big, back || under != null, beside || under != null, under, behind, actions) }.map { it.measure(Constraints(minWidth = w, maxWidth = w, maxHeight = h)) }
+        val top = subcompose("top") { Top(model, title, parent, icon, cover, big, back || under?.soft == false, beside || under != null, under, behind, actions) }.map { it.measure(Constraints(minWidth = w, maxWidth = w, maxHeight = h)) }
         val topH = top.maxOfOrNull { it.height } ?: 0
         val over = glass || under != null
         val bars = PaddingValues(top = if (over) topH.toDp() else 0.dp, bottom = outer.calculateBottomPadding())
@@ -121,6 +124,7 @@ private fun Top(
     val glass = look.glass != "off"
     val line = if (!glass || clear) Color.Transparent else Color.White.copy(alpha = if (look.glass == "clear") 0.18f else 0.07f)
     val back1 = when {
+        clear && under!!.soft -> Modifier.background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent)))
         clear -> Modifier.background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.72f), 0.55f to Color.Black.copy(alpha = 0.33f), 1f to Color.Transparent))
         under?.color != null && !glass -> Modifier.background(under.color!!)
         under?.color != null -> Modifier.frosted(behind, RectangleShape, 24.dp, 1.6f, Brush.verticalGradient(List(2) { under.color!!.copy(alpha = 0.62f) }))
@@ -133,13 +137,13 @@ private fun Top(
         Spacer(frame.heightIn(min = sat))
         return
     }
-    val round = under != null
-    Shaded(if (under == null) shades else remember(look) { Shades.player(look) }) {
+    val round = under?.soft == false
+    Shaded(if (under == null || under.soft && under.solid) shades else remember(look) { Shades.player(look) }) {
         if (narrow) Column(frame.padding(start = 6.dp, end = 12.dp, top = 8.dp + sat, bottom = 8.dp).heightIn(min = 40.dp), Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (back) IconBtn(Icons.Back, "Back", size = 40.dp, tint = Colors.text, back = if (round && clear) Color.Black.copy(alpha = 0.32f) else Color.Transparent, onClick = model::back)
                 else if (shell.toggle) IconBtn(Icons.Menu, "Menu", size = 42.dp, tint = Colors.text) { model.menuOpen = true }
-                if (!nameless) Crumb(model, title, parent, icon, cover, big, Modifier.weight(1f).padding(start = if (back || shell.toggle) 8.dp else 8.dp).alpha(if (clear) 0f else 1f))
+                if (!nameless) Crumb(model, title, parent, icon, cover, big, Modifier.weight(1f).padding(start = if (back || shell.toggle) 8.dp else 8.dp).alpha(if (clear && round) 0f else 1f))
                 else Spacer(Modifier.weight(1f))
                 if (beside) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { actions?.invoke(this) }
             }
@@ -147,10 +151,10 @@ private fun Top(
         } else Row(frame.padding(start = 18.dp, end = 28.dp, top = 14.dp + sat, bottom = 10.dp).heightIn(min = 44.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             if (shell.toggle) IconBtn(Icons.Menu, "Menu", size = 42.dp, tint = Colors.text) { model.menuOpen = true }
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                IconBtn(Icons.Back, "Back", size = if (round) 40.dp else 34.dp, enabled = model.canGoBack, back = if (clear) Color.Black.copy(alpha = 0.32f) else Color.Transparent, onClick = model::back)
+                IconBtn(Icons.Back, "Back", size = if (round) 40.dp else 34.dp, enabled = model.canGoBack, back = if (clear && round) Color.Black.copy(alpha = 0.32f) else Color.Transparent, onClick = model::back)
                 IconBtn(Icons.Forward, "Forward", size = if (round) 40.dp else 34.dp, enabled = model.canGoForward, onClick = model::forward)
             }
-            if (!nameless) Crumb(model, title, parent, icon, cover, big, Modifier.weight(1f).alpha(if (clear) 0f else 1f)) else Spacer(Modifier.weight(1f))
+            if (!nameless) Crumb(model, title, parent, icon, cover, big, Modifier.weight(1f).alpha(if (clear && round) 0f else 1f)) else Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { actions?.invoke(this) }
         }
     }
@@ -187,7 +191,7 @@ fun SqueezeBtn(text: String, icon: ImageVector, onClick: () -> Unit) {
 /** The search box in the top bar: as wide as there's room for on a phone. */
 @Composable
 fun RowScope.TopSearch(model: AppModel, hint: String = "Search", onDone: () -> Unit = {}) =
-    SearchBox(model.finding, { model.finding = it }, if (LocalNarrow.current) Modifier.weight(1f) else Modifier.width(260.dp), hint, onDone)
+    SearchBox(model.finding, { model.finding = it }, if (LocalNarrow.current) Modifier.weight(1f) else Modifier.width(if (LocalConfiguration.current.screenWidthDp < 900) 180.dp else 260.dp), hint, onDone)
 
 /** Covers, or a list (libViewBtn). */
 @Composable
