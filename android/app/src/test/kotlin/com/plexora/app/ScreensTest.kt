@@ -69,7 +69,7 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(application = TestApp::class, sdk = [36])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-abstract class ScreenTest(private val name: String, private val before: (TestApp) -> Unit = {}) {
+abstract class ScreenTest(private val name: String, private val left: (File) -> Unit = {}, private val before: (TestApp) -> Unit = {}) {
     protected val plex = SamplePlex()
     protected val compose = createAndroidComposeRule<MainActivity>()
 
@@ -77,6 +77,8 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
         override fun before() {
             val app = ApplicationProvider.getApplicationContext<TestApp>()
+            // (its files are read as its parts are made, which signing in does)
+            left(app.filesDir)
             app.signIn(plex)
             before(app)
             // (the player's one-time tip would be in the way of its tabs)
@@ -1093,11 +1095,12 @@ class MixAndDjTest : ScreenTest("open") {
     fun theDjAddsToAMix() = mixAndDj()
 }
 
-/** The files an earlier version left behind (this queue is 0.2.0's) are read as the app opens. */
+/** The files an earlier version left behind (this queue is 0.2.0's, the look 0.10.0's) are read as the app opens. */
 @Config(qualifiers = CLOSED)
-class ReopenTest : ScreenTest("closed", { app ->
+class ReopenTest : ScreenTest("closed", left = { files ->
     fun item(id: Int) = """{"id":$id,"track":{"key":"${1000 + id}","title":"Song $id","artist":"Someone","albumKey":"100","part":"/library/parts/$id/1/file.flac","codec":"flac","durationMs":200000}}"""
-    File(app.filesDir, "queue.json").writeText("""{"queue":{"items":[${item(1)},${item(2)},${item(3)}],"index":1,"nextId":4},"positionMs":42000}""")
+    File(files, "queue.json").writeText("""{"queue":{"items":[${item(1)},${item(2)},${item(3)}],"index":1,"nextId":4},"positionMs":42000}""")
+    ScreenTest::class.java.getResourceAsStream("/look-0.10.0.json")!!.use { File(files, "look.json").writeBytes(it.readBytes()) }
 }) {
     @Test
     fun itOpensWithTheQueueFromLastTime() {
@@ -1105,6 +1108,16 @@ class ReopenTest : ScreenTest("closed", { app ->
         assertEquals("1002", state().track?.key)
         assertEquals(42_000L, ApplicationProvider.getApplicationContext<TestApp>().parts.player.positionMs)
         waitFor("Song 2")
+        val look = compose.activity.model().look
+        assertEquals("#ff5533 two color l", "${look.accent} ${look.popLayout} ${look.popLook} ${look.covers}")
+        picture("0-reopened")
+        for (page in listOf(Page.Library(LibraryTab.BROWSE), Page.Search, Page.Customize(), Page.Settings())) {
+            compose.runOnIdle { compose.activity.model().openMain(page) }
+            compose.waitForIdle()
+        }
+        compose.runOnIdle { compose.activity.model().playerOpen = true }
+        compose.waitForIdle()
+        picture("0-reopened-player")
     }
 }
 
@@ -1145,7 +1158,7 @@ class SpotifySetupTest : ScreenTest("closed") {
 }
 
 @Config(qualifiers = CLOSED)
-class SpotifyCopyTest : ScreenTest("closed", { it.parts.settings.updateSpotify { s -> s.copy(clientId = "c", refreshToken = "r", userName = "Robin") } }) {
+class SpotifyCopyTest : ScreenTest("closed", before = { it.parts.settings.updateSpotify { s -> s.copy(clientId = "c", refreshToken = "r", userName = "Robin") } }) {
     @Test
     fun aPlaylistIsCopied() = copyToSpotify()
 }
