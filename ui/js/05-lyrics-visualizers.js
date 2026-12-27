@@ -599,8 +599,9 @@ const VIZ_DRAW = {
       st.at = now;
       const line = new Float32Array(m);
       for (let j = 0; j < m; j++) {
-        const d = Math.abs(j / (m - 1) - 0.5) * 2; // 0 in the middle, 1 at the edges
-        const win = Math.exp(-(d * d) / (2 * 0.28 * 0.28));
+        // 0 in the middle, 1 where the lines start to move: they're flat from there to the edges
+        const d = Math.min(1, Math.abs(j / (m - 1) - 0.5) * 2 / 0.78);
+        const win = (1 - d * d) ** 1.3;
         const v = lv[Math.min(31, Math.floor(d * 32))];
         line[j] = win * (v * 0.9 + 0.05 + Math.random() * 0.06 * (0.3 + v));
       }
