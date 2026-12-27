@@ -598,47 +598,226 @@ function renderSelbar() {
   $$('[data-act]', el).forEach((b) => (b.onclick = () => selAction(b.dataset.act)));
 }
 
+/* The Artists page: round photos, or another look (CUSTOM.arView), or a list like the other library
+   pages. The button beside the search opens arLookPanel, to change it with the page behind. */
+const AR_VIEWS = [['grid', 'Round'], ['records', 'Records'], ['shelf', 'Shelf'], ['glass', 'Glass'], ['posters', 'Posters'], ['list', 'List']];
+const AR = { hues: new Map(), out: new Map(), list: [], per: 0, tints: null, ro: null };
+const arView = () => (CUSTOM.libView === 'list' ? 'list' : CUSTOM.arView);
+const arKeys = () => (NARROW() ? ['arCols', 'arRows'] : ['arColsWide', 'arRowsWide']);
+const arGridOwn = () => arKeys().some((k) => CUSTOM[k]); // the round photos in columns or rows of your own
+const arPh = (id, icon = 'artist') => { const url = S.art.get(id); return url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${icon ? ic(icon) : ''}</div>`; };
+// A cover's colour as --ah and --as (its hue and saturation), once it's known.
+const arHue = (id) => { const h = AR.hues.get(id); return h ? `--ah:${h[0]};--as:${h[1]}%;` : ''; };
 function viewArtists() {
-  topbar({ icon: 'artist', parent: 'Library', title: 'Artists', search: true, actions: libViewBtn() });
-  bindLibView();
+  topbar({ icon: 'artist', parent: 'Library', title: 'Artists', search: true, actions: `<button class="iconbtn lib-view" id="tbArLook" title="Look and size" aria-label="Look and size">${ic('grid')}</button>` });
+  $('#tbArLook').onclick = arLookPanel;
   if (needLibrary()) return;
-  const draw = () => {
-    const q = S.q.trim().toLowerCase();
-    const by = new Map();
-    for (const a of S.albums) {
-      if (!by.has(a.artist)) by.set(a.artist, []);
-      by.get(a.artist).push(a);
-    }
-    const list = [...by.entries()].filter(([n]) => !q || n.toLowerCase().includes(q)).sort((a, b) => a[0].localeCompare(b[0]));
-    view().innerHTML = `<div class="albums" id="artistGrid">${list.map(([name, als]) => {
-      const withArt = als.find((a) => a.has_art) || als[0];
-      const url = S.art.get(withArt.id);
-      return `<div class="album artist" data-artist="${esc(name)}" tabindex="0"><div class="cover" data-art="${esc(withArt.id)}">${url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${ic('artist')}</div>`}</div>
-        <div class="t ellipsis">${esc(name)}</div><div class="a">${plural(als.length, 'album')}</div></div>`;
-    }).join('') || '<div class="empty" style="grid-column:1/-1"><p>No artists match.</p></div>'}</div>`;
-    const grid = $('#artistGrid');
-    grid.onclick = (e) => { const c = e.target.closest('[data-artist]'); if (c) go(`artist:${c.dataset.artist}`); };
-    grid.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.artist) go(`artist:${e.target.dataset.artist}`); };
-    grid.oncontextmenu = (e) => {
-      const c = e.target.closest('[data-artist]');
-      if (!c) return;
-      e.preventDefault();
-      const name = c.dataset.artist;
-      const ids = S.albums.filter((a) => a.artist === name).sort((a, b) => (a.year || 0) - (b.year || 0)).map((a) => a.id);
-      contextMenu(e.clientX, e.clientY, [
-        { icon: 'play', label: 'Play', run: () => playAlbums(ids) },
-        { icon: 'shuffle', label: 'Shuffle', run: () => playAlbums(ids, true) },
-        '-',
-        pinItem({ t: 'artist', id: name, name, sub: 'Artist' }),
-        artItem('artist', { artist: name, id: ids[0] }),
-        '-',
-        { icon: 'artist', label: 'Open artist', run: () => go(`artist:${name}`) },
-      ]);
-    };
-    observeArt(grid);
+  $('#tbSearch').oninput = debounce((e) => { S.q = e.target.value; arDraw(); }, 150);
+  arDraw();
+  // Sized again when the window (or the Fold) changes.
+  AR.ro?.disconnect();
+  AR.ro = new ResizeObserver(() => { if (S.route === 'artists' && $('#artistGrid')) arFit(); else AR.ro.disconnect(); });
+  AR.ro.observe($('#main'));
+}
+function arDraw() {
+  const q = S.q.trim().toLowerCase();
+  const by = new Map();
+  for (const a of S.albums) {
+    if (!by.has(a.artist)) by.set(a.artist, []);
+    by.get(a.artist).push(a);
+  }
+  AR.list = [...by.entries()].filter(([n]) => !q || n.toLowerCase().includes(q)).sort((a, b) => a[0].localeCompare(b[0]));
+  const look = arView();
+  view().innerHTML = `<div class="${['grid', 'list'].includes(look) ? 'albums' : `ar-look ar-${look}`}" id="artistGrid"></div>`;
+  const grid = $('#artistGrid');
+  AR.per = 0;
+  if (!AR.list.length) { grid.innerHTML = '<div class="empty" style="grid-column:1/-1"><p>No artists match.</p></div>'; return; }
+  if (look !== 'shelf') grid.innerHTML = AR.list.map(([name, als]) => arCard(look, name, als)).join('');
+  arFit();
+  grid.onclick = (e) => { const c = e.target.closest('[data-artist]'); if (c) arOpen(c); };
+  grid.onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.artist) arOpen(e.target); };
+  grid.oncontextmenu = (e) => {
+    const c = e.target.closest('[data-artist]');
+    if (!c) return;
+    e.preventDefault();
+    const name = c.dataset.artist;
+    const ids = S.albums.filter((a) => a.artist === name).sort((a, b) => (a.year || 0) - (b.year || 0)).map((a) => a.id);
+    contextMenu(e.clientX, e.clientY, [
+      { icon: 'play', label: 'Play', run: () => playAlbums(ids) },
+      { icon: 'shuffle', label: 'Shuffle', run: () => playAlbums(ids, true) },
+      '-',
+      pinItem({ t: 'artist', id: name, name, sub: 'Artist' }),
+      artItem('artist', { artist: name, id: ids[0] }),
+      '-',
+      { icon: 'artist', label: 'Open artist', run: () => go(`artist:${name}`) },
+    ]);
   };
-  $('#tbSearch').oninput = debounce((e) => { S.q = e.target.value; draw(); }, 150);
-  draw();
+  if (look !== 'shelf') arWatch(grid);
+}
+function arCard(look, name, als, out = false) {
+  const first = als.find((a) => a.has_art) || als[0];
+  const id = esc(first.id);
+  const n = plural(als.length, 'album');
+  const more = als.length > 1 ? `<div class="a">${n}</div>` : '';
+  const at = `data-artist="${esc(name)}" tabindex="0"`;
+  if (look === 'records') {
+    // Two more of their albums look out behind the first.
+    const back = als.filter((a) => a !== first).slice(0, 2);
+    return `<div class="ar-card" ${at}><div class="ar-sleeve" data-tint="${id}" style="${arHue(first.id)}">${back.map((a, i) => `<div class="ar-back b${i + 1}" data-art="${esc(a.id)}">${arPh(a.id, '')}</div>`).reverse().join('')}<div class="ar-disc"></div><div class="ar-pic" data-art="${id}">${arPh(first.id)}</div></div>
+      <div class="t ellipsis">${esc(name)}</div>${more}</div>`;
+  }
+  if (look === 'shelf') return `<div class="ar-spine${out ? ' out' : ''}" ${at} role="button" aria-label="${esc(name)}" title="${esc(name)}" data-art="${id}" data-tint="${id}" style="--d:${(name.length * 7) % 4 * 6 + 4}px;${arHue(first.id)}"><div class="ar-pic">${arPh(first.id)}</div><div class="ar-name"><span class="ellipsis">${esc(name)}</span></div><div class="ar-cap"><div class="t ellipsis">${esc(name)}</div>${more}</div></div>`;
+  if (look === 'glass') return `<div class="ar-card" ${at} data-art="${id}"><div class="ar-bg">${arPh(first.id, '')}</div><div class="ar-pic">${arPh(first.id)}</div><div class="t ellipsis">${esc(name)}</div><div class="a ellipsis">${als.length > 1 ? n : esc(first.genre || n)}</div></div>`;
+  if (look === 'posters') {
+    // The name as big as fits on two lines: by its longest word, and all of it.
+    const long = Math.max(...name.split(/\s+/).map((w) => [...w].length));
+    const paper = [...name].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 997, 7) % 3 === 0;
+    const size = Math.max(0.085, Math.min(0.2, 1 / (long * 0.86), 1.6 / ([...name].length * 0.68)));
+    return `<div class="ar-card${paper ? ' paper' : ''}" ${at} data-art="${id}" data-tint="${id}" style="--fs:${size.toFixed(3)};${arHue(first.id)}"><div class="ar-pic">${arPh(first.id)}</div><div class="t">${esc(name)}</div><div class="a"><span class="ellipsis">${esc(first.genre || '')}</span><span>${als.length > 1 || !first.year ? n : first.year}</span></div></div>`;
+  }
+  return `<div class="album artist" ${at}><div class="cover" data-art="${id}">${arPh(first.id)}</div>
+    <div class="t ellipsis">${esc(name)}</div><div class="a">${n}</div></div>`;
+}
+// A tap: their page. On the shelf, a spine comes out first (and the one that was out goes back).
+function arOpen(c) {
+  if (c.classList.contains('ar-spine') && !c.classList.contains('out')) {
+    const row = c.parentElement;
+    $('.out', row)?.classList.remove('out');
+    c.classList.add('out');
+    AR.out.set($('[data-artist]', row).dataset.artist, c.dataset.artist);
+    return;
+  }
+  go(`artist:${c.dataset.artist}`);
+}
+// The covers near the screen are fetched, and their colours read.
+function arWatch(grid) {
+  observeArt(grid);
+  AR.tints?.disconnect();
+  AR.tints = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      AR.tints.unobserve(en.target);
+      const id = en.target.dataset.tint;
+      const use = (f) => {
+        if (!f || f.failed) return;
+        const [h, s] = f.auto[1] < 16 && f.more[0] ? f.more[0] : f.auto; // (nearly grey: the cover's main colour)
+        AR.hues.set(id, [h, s]);
+        $$(`[data-tint="${CSS.escape(id)}"]`).forEach((el) => { el.style.setProperty('--ah', h); el.style.setProperty('--as', `${s}%`); });
+      };
+      wantArt(id).then((url) => { if (url) use(npFound(url, use)); });
+    }
+  }, { root: $('#main'), rootMargin: '500px' });
+  $$('[data-tint]', grid).forEach((el) => { if (!AR.hues.has(el.dataset.tint)) AR.tints.observe(el); });
+}
+// How many go across, and how big they are: from the size, or the columns and rows picked.
+function arFit() {
+  const grid = $('#artistGrid');
+  const look = arView();
+  if (!grid || !AR.list.length) return;
+  const narrow = NARROW();
+  const main = $('#main'), css = getComputedStyle(main);
+  const w = grid.clientWidth;
+  const h = main.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) - parseFloat(getComputedStyle(view()).paddingTop);
+  const size = CUSTOM.arSize / 100;
+  const covers = { s: 0.78, m: 1, l: 1.35 }[CUSTOM.covers];
+  const set = (o) => { for (const [k, v] of Object.entries(o)) grid.style.setProperty(k, v); };
+  if (look === 'list') return;
+  if (look === 'shelf') {
+    const high = Math.round(Math.min(w * 0.7, (narrow ? 184 : 190) * covers * size));
+    const spine = Math.max(26, Math.round(43 * Math.sqrt(covers * size)));
+    const per = Math.max(2, 1 + Math.floor((w - high - 12) / (spine + 2)));
+    set({ '--h': `${high}px`, '--sp': `${((w - high - 10) / (per - 1) - 2).toFixed(2)}px`, '--k': Math.min(1.35, Math.max(0.72, high / 184)).toFixed(2) });
+    if (per === AR.per) return;
+    AR.per = per;
+    let html = '';
+    for (let i = 0, row = 0; i < AR.list.length; i += per, row++) {
+      const part = AR.list.slice(i, i + per);
+      const was = part.findIndex(([n]) => n === AR.out.get(part[0][0]));
+      const out = was >= 0 ? was : (row * 5 + 3) % part.length; // (one of each row is out from the start)
+      html += `<div class="ar-row">${part.map(([n, als], j) => arCard('shelf', n, als, j === out)).join('')}</div>`;
+    }
+    grid.innerHTML = html;
+    arWatch(grid);
+    return;
+  }
+  if (look !== 'grid') {
+    const gap = narrow ? 14 : look === 'records' ? 20 : 16;
+    const least = { records: narrow ? 108 : 132, glass: 150, posters: 152 }[look] * covers * size;
+    const cols = Math.max(1, Math.floor((w + gap) / (least + gap)));
+    const cell = (w - gap * (cols - 1)) / cols;
+    grid.classList.toggle('small', cell < 130); // (a small poster: a smaller name, and no genre)
+    set({ '--pad': `${Math.min(12, Math.max(6, cell * 0.08)).toFixed(1)}px`, '--small': cell < 130 ? 0.84 : 1 });
+    set({ 'grid-template-columns': `repeat(${cols}, minmax(0, 1fr))`, gap: look === 'records' ? `${narrow ? 28 : 34}px ${gap}px` : `${gap}px`, '--cw': `${cell.toFixed(1)}px` });
+    return;
+  }
+  const [cols, rows] = arKeys().map((k) => CUSTOM[k]);
+  grid.classList.toggle('ar-own', !!(cols || rows));
+  grid.style.cssText = '';
+  if (!cols && !rows) {
+    const least = (narrow ? { s: 100, m: 140, l: 200 } : { s: 136, m: 176, l: 240 })[CUSTOM.covers];
+    if (size !== 1) set({ 'grid-template-columns': `repeat(auto-fill, minmax(min(100%, ${Math.round(least * size)}px), 1fr))` });
+    return;
+  }
+  const [gx, gy] = narrow ? [14, 18] : [22, 24];
+  const words = narrow ? 48 : 50; // the name and how many albums
+  const pic = rows ? Math.max(36, (h - gy * (rows - 1)) / rows - words) : 0;
+  const n = cols || Math.max(1, Math.min(narrow ? 8 : 12, Math.floor((w + gx) / (pic + gx))));
+  const cell = (w - gx * (n - 1)) / n;
+  set({ 'grid-template-columns': `repeat(${n}, minmax(0, 1fr))`, gap: `${gy}px ${gx}px`, '--pic': `${Math.floor(rows ? Math.min(cell, pic) : cell)}px`, 'grid-auto-rows': rows ? `${Math.floor(pic + words)}px` : 'auto' });
+}
+// After a change of look: the page as it is now, from the same place.
+function arRefresh() {
+  if (S.route !== 'artists' || !$('#artistGrid')) return;
+  const at = $('#main').scrollTop;
+  arDraw();
+  $('#main').scrollTop = at;
+}
+
+/* The look and size of the Artists page: here with the page behind, and in Customize › Library. */
+function arLookHtml(row) {
+  const v = arView();
+  const seg = (key, opts, now) => `<div class="seg" role="group">${opts.map(([k, l]) => `<button class="${now === k ? 'on' : ''}" data-ar="${key}:${k}" aria-pressed="${now === k}">${l}</button>`).join('')}</div>`;
+  const some = (key) => seg(key, [[0, 'Auto'], ...Array.from({ length: AR_MAX[key] }, (_, i) => [i + 1, i + 1])], CUSTOM[key]);
+  const [cols, rows] = arKeys();
+  const own = v === 'grid' && arGridOwn();
+  return `${row('Look', seg('view', AR_VIEWS, v))}
+    ${v === 'list' ? '' : row('Size', `<div class="cu-range"><input type="range" data-ar-size min="${AR_SIZE.min}" max="${AR_SIZE.max}" step="5" value="${CUSTOM.arSize}" aria-label="Size of the artists"><output>${own ? 'Auto' : `${CUSTOM.arSize}%`}</output></div>${own ? '<div class="hint">Your columns and rows set the size now. Move this to size them freely again.</div>' : ''}`)}
+    ${v === 'grid' ? row('Columns', some(cols)) + row('Rows on the screen', `${some(rows)}<div class="hint">${NARROW() ? 'For a small screen or window. A wider one, such as an open Fold, has its own.' : 'For a wide screen or window. A small one, such as a closed Fold, has its own.'}</div>`) : ''}`;
+}
+// Its buttons and slider, in either place. `after` draws them again.
+function arLookBind(el, after) {
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ar]');
+    if (!b) return;
+    const [key, val] = b.dataset.ar.split(':');
+    setCustom((x) => {
+      if (key !== 'view') { x[key] = +val; return; }
+      x.libView = val === 'list' ? 'list' : 'covers';
+      if (val !== 'list') x.arView = val;
+    }, `[data-ar="${b.dataset.ar}"]`);
+    after?.(`[data-ar="${b.dataset.ar}"]`);
+  });
+  // The size shows while it's dragged, and is kept when let go.
+  const size = (x, v) => { x.arSize = v; if (x.arView === 'grid') for (const k of arKeys()) x[k] = 0; };
+  el.addEventListener('input', (e) => {
+    if (!e.target.matches('[data-ar-size]')) return;
+    size(CUSTOM, +e.target.value);
+    e.target.nextElementSibling.textContent = `${e.target.value}%`;
+    if (S.route === 'artists') arFit();
+  });
+  el.addEventListener('change', (e) => {
+    if (!e.target.matches('[data-ar-size]')) return;
+    setCustom((x) => size(x, +e.target.value), '[data-ar-size]');
+    after?.('[data-ar-size]');
+  });
+}
+function arLookPanel() {
+  const draw = () => `${arLookHtml((k, body) => `<div class="pl-look-row"><span class="k">${k}</span>${body}</div>`)}<p class="hint">It's also in Customize › Library.</p>`;
+  const m = modal('Artists', draw(), '<button class="btn primary" data-close>Done</button>');
+  m.classList.add('np-colpanel');
+  S.modal[0].classList.add('clear'); // no dark scrim: the page shows behind
+  const body = $('.modal-body', m);
+  arLookBind(body, (focus) => { body.innerHTML = draw(); $(focus, body)?.focus(); });
 }
 
 /* An artist's page, as streaming apps lay them out: their photo big, on a backdrop in its colour,

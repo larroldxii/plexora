@@ -81,6 +81,14 @@ data class Look(
     val playBtn: String = "round",
     /** The library's pages: "covers" or "list". */
     val libView: String = "covers",
+    /** The Artists page as covers: "grid" (round photos), "records", "shelf", "glass" or "posters", and how big, in %. */
+    val arView: String = "grid",
+    val arSize: Int = 100,
+    /** How many of the round ones go across, and down the screen at once (0: as they fit), on a narrow screen and on a wide one. */
+    val arCols: Int = 0,
+    val arRows: Int = 0,
+    val arColsWide: Int = 0,
+    val arRowsWide: Int = 0,
     val libHero: Boolean = true,
     val lib: List<Entry> = LIB,
     /** The full-screen player's name and buttons go away while lyrics play. */
@@ -142,6 +150,12 @@ data class Look(
             barShape = ok(barShape, d.barShape, listOf("round", "soft")),
             playBtn = ok(playBtn, d.playBtn, listOf("round", "plain")),
             libView = ok(libView, d.libView, listOf("covers", "list")),
+            arView = ok(arView, d.arView, listOf("grid", "records", "shelf", "glass", "posters")),
+            arSize = arSize.coerceIn(AR_SIZE),
+            arCols = arCols.coerceIn(0, AR_COLS),
+            arRows = arRows.coerceIn(0, AR_ROWS),
+            arColsWide = arColsWide.coerceIn(0, AR_COLS_WIDE),
+            arRowsWide = arRowsWide.coerceIn(0, AR_ROWS),
             lib = merge(lib, LIB, Entry::id),
             bar = merge(bar, BAR, Entry::id).let { b -> if (b.any { it.on }) b else BAR },
             miniBtns = ok(miniBtns, d.miniBtns, listOf("next", "both", "play", "none")),
@@ -190,7 +204,16 @@ data class Look(
 
     fun spots(at: String): List<String> = np.filter { it.at == at }.map { it.id }
 
+    /** The Artists page's columns and rows on a screen this wide. */
+    fun artistGrid(narrow: Boolean): Pair<Int, Int> = if (narrow) arCols to arRows else arColsWide to arRowsWide
+
+    fun withArtistGrid(narrow: Boolean, cols: Int, rows: Int): Look = if (narrow) copy(arCols = cols, arRows = rows) else copy(arColsWide = cols, arRowsWide = rows)
+
     companion object {
+        val AR_SIZE = 50..200
+        const val AR_COLS = 8
+        const val AR_COLS_WIDE = 12
+        const val AR_ROWS = 6
         val BASES = listOf("dark", "black", "dim", "tint")
 
         private val ON_OFF = listOf("on", "off")

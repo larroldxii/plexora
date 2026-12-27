@@ -288,6 +288,67 @@ h2.sec-title:first-child { margin-top: 10px; }
 .dl-btn.on { color: var(--blue-text); }
 .artist .cover { border-radius: 50%; }
 .artist .t, .artist .a { text-align: center; }
+/* ---------- the Artists page's looks (08-library.js: arFit sizes them) ---------- */
+#artistGrid.ar-own .cover { width: var(--pic); margin: 0 auto; }
+.ar-look { --ah: 240; --as: 6%; }
+.ar-look > .ar-card, .ar-spine { cursor: pointer; outline: none; min-width: 0; position: relative; }
+.ar-look img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ar-look .ph { width: 100%; height: 100%; display: grid; place-items: center; background: var(--surface-2); color: var(--text-3); }
+.ar-look .ph svg.i { width: 34%; height: 34%; stroke-width: 1.2; }
+.ar-look .t { font-weight: 600; font-size: 14.5px; line-height: 1.3; }
+.ar-look .a { color: var(--text-2); font-size: 13px; }
+.ar-look > .ar-card:focus-visible, .ar-spine:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.ar-records, .ar-glass, .ar-posters { display: grid; }
+/* Records: the cover square, a record in its colour sliding out, more albums behind. */
+.ar-records { padding-top: 12px; }
+.ar-sleeve { position: relative; aspect-ratio: 1; margin-right: 17%; }
+.ar-sleeve .ar-pic, .ar-sleeve .ar-back { position: absolute; inset: 0; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px #ffffff14, 3px 0 10px #000a; }
+.ar-back { transform-origin: 50% 100%; }
+.ar-back.b1 { transform: translateY(-13%) scale(.92); filter: brightness(.72); }
+.ar-back.b2 { transform: translateY(-26%) scale(.84); filter: brightness(.5); }
+.ar-disc { position: absolute; top: 3%; bottom: 3%; right: -20%; width: 94%; border-radius: 50%; box-shadow: 0 0 0 1px #ffffff30; transition: transform .25s;
+  background: conic-gradient(from 60deg, #fff0, #fff6, #fff0 25% 50%, #fff4 60%, #fff0 75%), repeating-radial-gradient(circle, #0000 0 2.5px, #0004 3px 4px), hsl(var(--ah) var(--as) 42%); }
+.ar-card:hover .ar-disc { transform: translateX(4%) rotate(35deg); }
+.ar-records .t { margin-top: 9px; }
+/* Shelf: spines in their covers' colours, one of each row pulled out. */
+.ar-shelf { padding-top: 8px; }
+.ar-row { display: flex; align-items: flex-end; gap: 2px; height: var(--h); margin-bottom: 32px; position: relative; }
+.ar-row::after { content: ""; position: absolute; left: -32px; right: -32px; bottom: -11px; height: 11px; background: linear-gradient(var(--line-2), var(--surface-2)); box-shadow: 0 10px 16px #0008; }
+.ar-spine { flex: 0 0 var(--sp); height: calc(100% - var(--d)); border-radius: 3px; overflow: hidden; background: hsl(var(--ah) var(--as) 25%); color: #fff; transition: flex-basis .28s ease, height .28s ease, margin .28s ease, background .4s; }
+.ar-spine::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 2px 0 0 #ffffff24, inset -3px 0 5px #0006; pointer-events: none; }
+.ar-spine .ar-pic { position: absolute; left: 0; right: 0; bottom: 0; height: calc(34px * var(--k)); transition: height .28s ease; }
+.ar-spine .ar-name { position: absolute; inset: 0 0 calc(42px * var(--k)); writing-mode: vertical-rl; transform: rotate(180deg); display: flex; align-items: center; justify-content: flex-end; padding: 9px 0; font-weight: 700; font-size: calc(15px * var(--k)); letter-spacing: -.02em; transition: opacity .15s; }
+.ar-spine .ar-name span { max-height: 100%; }
+.ar-spine .ar-cap { position: absolute; left: 0; bottom: 0; width: var(--h); padding: 54px 12px 10px; background: linear-gradient(#0000, #000c 55%, #000e); opacity: 0; transition: opacity .2s; }
+.ar-spine .ar-cap .t { font-weight: 700; font-size: calc(18px * var(--k)); }
+.ar-spine .ar-cap .a { color: #ffffffc4; }
+.ar-spine.out { flex-basis: var(--h); height: 100%; margin: 0 5px; }
+.ar-spine.out:first-child { margin-left: 0; margin-right: 10px; }
+.ar-spine.out:last-child:not(:first-child) { margin-right: 0; margin-left: 10px; }
+.ar-spine.out .ar-pic { height: 100%; }
+.ar-spine.out .ar-name { opacity: 0; }
+.ar-spine.out .ar-cap { opacity: 1; }
+.ar-spine:not(.out):hover { filter: brightness(1.2); }
+/* Glass: frosted cards glowing with the cover. */
+.ar-glass > .ar-card { border-radius: 24px; overflow: hidden; padding: 20px 12px 15px; text-align: center; color: #fff; background: #242427; }
+.ar-glass .ar-bg { position: absolute; inset: -30%; filter: blur(26px) saturate(1.5) brightness(.6); }
+.ar-glass > .ar-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(160deg, #ffffff38, #ffffff08 40%, #0003); box-shadow: inset 0 1px 0 #ffffff5c, inset 0 0 0 1px #ffffff2c; pointer-events: none; }
+.ar-glass .ar-pic { position: relative; z-index: 1; width: 62%; aspect-ratio: 1; margin: 0 auto; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 3px #ffffff40, 0 10px 26px #0008; }
+.ar-glass .t { position: relative; z-index: 1; margin-top: 13px; font-size: 15.5px; font-weight: 700; }
+.ar-glass .a { position: relative; z-index: 1; color: #ffffffc8; }
+.ar-glass > .ar-card:hover { filter: brightness(1.1); }
+/* Posters. */
+.ar-posters > .ar-card { aspect-ratio: .62; display: flex; flex-direction: column; padding: var(--pad, 12px); border-radius: 4px; overflow: hidden; background: hsl(var(--ah) var(--as) 24%); color: #fff; }
+.ar-posters > .ar-card.paper { background: #efe9dc; color: #141210; }
+.ar-posters .ar-pic { width: 100%; aspect-ratio: 1; flex: none; overflow: hidden; border-radius: 2px; }
+.ar-posters .t { flex: 1; min-height: 0; margin-top: 10px; font: 900 calc((var(--cw) - 2 * var(--pad, 12px)) * var(--fs) * var(--small, 1)) / .98 var(--font-display); letter-spacing: -.04em; text-transform: uppercase; overflow: hidden; overflow-wrap: anywhere; }
+.ar-posters .a { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; padding-top: 6px; border-top: 1.5px solid; color: inherit; opacity: .75; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.ar-posters.small .t { margin-top: 5px; }
+.ar-posters.small .a span:first-child { display: none; }
+.ar-posters > .ar-card:hover img { filter: brightness(1.08); }
+@media (max-width: 760px) { .ar-row::after { left: -14px; right: -14px; } }
+@media (prefers-reduced-motion: reduce) { .ar-spine, .ar-spine *, .ar-disc { transition: none; } }
+
 .selbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; align-items: center; background: #1c1c1ff0; backdrop-filter: blur(10px); border-radius: var(--r-lg); padding: 8px 10px 8px 16px; margin-bottom: 18px; }
 
 /* ---------- track table ---------- */

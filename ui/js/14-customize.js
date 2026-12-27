@@ -20,6 +20,7 @@ function setCustom(mutate, focus = '') {
   renderNav();
   renderNow();
   dkRefresh();
+  arRefresh();
   if (NP.open) renderNowPlaying();
   if (onCustomize()) {
     drawCustomize();
@@ -45,7 +46,7 @@ const CU_SECTIONS = [
   ['popups', 'levels', 'Pop-ups', 'How menus, Guest DJ, Add to playlist and Play on look and open'],
   ['banner', 'image', 'Home banner', 'Your own picture or video, and its height'],
   ['home', 'home', 'Home sections', 'What shows on Home, its order and layout'],
-  ['library', 'library', 'Library', 'Cover size, and the Library page\'s tiles'],
+  ['library', 'library', 'Library', 'Cover size, the Artists page, and the Library page\'s tiles'],
   ['pages', 'album', 'Album, artist and playlist pages', 'Background, and the glass behind the songs'],
 ];
 const onCustomize = () => routeHead(S.route) === 'customize';
@@ -216,6 +217,7 @@ function drawCustomize() {
     library: () => `
     ${grp('Album covers', 'How big they are on the Albums page and wherever albums show.', `
       <div class="prow"><span class="k">Size</span><div>${seg('covers', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], c.covers)}</div></div>`)}
+    ${grp('Artists', 'How the Artists page looks. The button beside its search changes it with the page behind.', `<div class="cu-artists">${arLookHtml((k, body) => `<div class="prow"><span class="k">${k}</span><div>${body}</div></div>`)}</div>`)}
     ${grp('Library page', 'The banner and the tiles on the Library page, top to bottom. On the page itself, hold a tile and drag it to move it, or hold it and let go to give it a picture of your own.', `
       <div class="prow"><span class="k">Banner</span><div><label class="check"><input type="checkbox" id="cuLibHero" ${c.libHero ? 'checked' : ''}> Show the banner (how many songs you have)</label></div></div>
       <div class="cu-list">${libRows}</div>`)}`,
@@ -316,6 +318,7 @@ function drawCustomize() {
     else if (t.matches('[data-plglass-any]')) setCustom((x) => { x.plGlass = t.value.toLowerCase(); });
   };
   v.oninput = dkInput;
+  if ($('.cu-artists')) arLookBind($('.cu-artists'));
   // The colour picker shows its colour while it's being dragged (and saves it when let go).
   if ($('#cuAny')) $('#cuAny').oninput = (e) => { CUSTOM.accent = e.target.value.toLowerCase(); applyCustom(); };
   // The banner's height: its number follows the slider (saved when it's let go).

@@ -71,7 +71,7 @@ private val parts = listOf(
     Part("popups", Icons.Levels, "Pop-ups", "How menus, Guest DJ, Add to playlist and Play on look and open"),
     Part("banner", Icons.Image, "Home banner", "Your own picture or video, and its height"),
     Part("home", Icons.Home, "Home sections", "What shows on Home, its order and layout"),
-    Part("library", Icons.Library, "Library", "Cover size, and the Library page's tiles"),
+    Part("library", Icons.Library, "Library", "Cover size, the Artists page, and the Library page's tiles"),
     Part("pages", Icons.Album, "Album, artist and playlist pages", "Background, and the glass behind the songs"),
 )
 
@@ -546,6 +546,9 @@ private fun LibraryPart(model: AppModel) {
     val look = model.look
     SettingGroup("Album covers", "How big they are on the Albums page and wherever albums show.") {
         Setting("Size", last = true) { Seg(sizes, look.covers) { v -> model.customize { it.copy(covers = v) } } }
+    }
+    SettingGroup("Artists", "How the Artists page looks. The button beside its search changes it with the page behind.") {
+        ArtistChoices(model) { name, hint, body -> Setting(name, hint) { body() } }
     }
     SettingGroup("Library page", "The banner and the tiles on the Library page, top to bottom. On the page itself, hold a tile and drag it to move it, or hold it and let go to give it a picture of your own.") {
         Setting("Banner") { Check("Show the banner (how many songs you have)", look.libHero) { on -> model.customize { it.copy(libHero = on) } } }
