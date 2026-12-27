@@ -443,10 +443,12 @@ const S = {
   modal: null, drawer: null, menu: null, io: null, job: null, jobLabel: '', running: false,
   gridSource: null, tsort: { key: 'title', dir: 1 }, onScroll: null,
 };
-// Playlists downloaded to play offline (core/src/offline.rs): files: song key -> its saved file (the
-// player plays that instead of streaming); playlists: what's kept; busy: the playlist downloading
-// now; progress: how far it is ({ key, done, total }).
-const OFF = { files: new Map(), playlists: [], size: 0, busy: '', progress: null };
+// What's downloaded to play offline (core/src/offline.rs): files: song key -> its saved file (the
+// player plays that instead of streaming); all: what's kept, by its key (a playlist's own,
+// "album:<id>" or "song:<key>"), and the playlists of it; busy: the one downloading now; progress:
+// how far it is ({ key, done, total }); queue: the ones waiting for it ([{ p, quality }]); drained:
+// the last of those is the one downloading.
+const OFF = { files: new Map(), all: [], playlists: [], size: 0, busy: '', progress: null, queue: [], drained: false };
 
 /* ---------- the Plex sign-in, kept out of the page's storage ----------
    Song and picture links carry it. What the page keeps (queue, history, mixes...) holds a stand-in
@@ -656,6 +658,7 @@ const ICONS = {
   speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3"/><circle cx="12" cy="7.5" r="1"/>',
   volume: '<path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
+  mini: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><rect x="11.5" y="11.5" width="6.5" height="5" rx="1" fill="currentColor"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   collapse: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
   viz: '<path d="M4 20v-5M8 20V9M12 20V4M16 20v-8M20 20v-3"/>',
@@ -737,6 +740,7 @@ function contextMenu(x, y, items, onClose) {
   const r = el.getBoundingClientRect();
   el.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
   el.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
+  POP.at = [x, y]; // (where a menu opened from this one goes: dlMenu)
   $$('button[data-i]', el).forEach((b) => (b.onclick = () => { const it = items[+b.dataset.i]; if (!sample && kind !== 'pick') popUsed(kind, it); closeMenu(); it.run(); }));
   S.menu = { el, onClose };
   if (rich) S.menu.behind = popBehind(el);

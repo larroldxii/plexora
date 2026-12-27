@@ -11,7 +11,8 @@ core/        Rust engine: library scan (lofty), tags, art, organize, import, Mus
 app/         The Windows app's Tauri shell: commands/events for the UI (src/lib.rs), window config, icons
 android/     The Android app, in Kotlin
 ui/          The Windows app's interface (HTML/CSS/JS, no build step). Its code is in
-             ui/js, in parts by area that index.html loads in order (01-base … 16-friends)
+             ui/js, in parts by area that index.html loads in order (01-base … 16-friends);
+             the mini player's window is mini.html
 scripts/     setup-android.ps1 (toolchain), build-android.ps1 (the .apk), release.ps1
 tests/ui/    The page check: opens the Windows interface with sample music in a browser
 docs/        The guide, this page and the README's previews
