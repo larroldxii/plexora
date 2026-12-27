@@ -574,6 +574,22 @@ class PlexClient(
         return why.ifEmpty { if (v["terminationCode"].text.isEmpty()) null else "Your Plex server stopped this playback." }
     }
 
+    /**
+     * Counts a play from when the server couldn't be told. It counts one when it's told of a place in the
+     * song's first half and then of its end (see [MissedPlays]), and puts it in the history, which
+     * [scrobble] doesn't, at the time it's told. (As the usual client: what plays now has its own.)
+     */
+    fun played(m: MissedPlay) {
+        for ((state, at) in listOf(PlayState.PLAYING to m.durationMs / 4, PlayState.STOPPED to m.durationMs)) {
+            get(
+                "/:/timeline",
+                "ratingKey" to m.key, "key" to "/library/metadata/${m.key}", "state" to state.id,
+                "time" to "$at", "duration" to "${m.durationMs}", "hasMDE" to "1",
+                "offline" to "1", "updated" to "${m.at}",
+            )
+        }
+    }
+
     /** Counts a play. */
     fun scrobble(key: String) {
         get("/:/scrobble", "key" to key, "identifier" to "com.plexapp.plugins.library")

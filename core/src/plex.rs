@@ -294,7 +294,7 @@ fn remember_home(s: &mut Settings, url: &str) {
 
 /// Whether a request failed because the server couldn't be reached at all (no answer at that
 /// address), rather than answering with an error.
-fn unreachable(e: &anyhow::Error) -> bool {
+pub(crate) fn unreachable(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_connect() || r.is_timeout()))
 }
 
