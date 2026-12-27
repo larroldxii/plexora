@@ -180,11 +180,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val player get() = parts.player
     private val prefs = app.getSharedPreferences("plexora", Application.MODE_PRIVATE)
 
-    /**
-     * Whether it looks for new versions. The ones on GitHub are Plexora's, so this app does once it
-     * has taken over that id; the test version beside it doesn't.
-     */
-    val updating = BuildConfig.APPLICATION_ID == "com.musichub.app"
+    /** Whether it looks for new versions. The ones on GitHub are Plexora's; the test version beside it doesn't. */
+    val updating = BuildConfig.REAL
+
+    /** The app under the old id tells of the new one, each time it's opened. */
+    var tellOfNew by mutableStateOf(BuildConfig.OLD)
 
     // ---------- pages ----------
 

@@ -3,7 +3,7 @@
   "productName": "Plexora",
   "mainBinaryName": "Plexora",
   "version": "0.5.0",
-  "identifier": "com.musichub.desktop",
+  "identifier": "com.plexora.desktop",
   "build": {
     "frontendDist": "../ui"
   },

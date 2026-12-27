@@ -1258,6 +1258,15 @@ fn start_background(app: AppHandle, core: Arc<Core>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[allow(unused_mut)]
+    let mut context: tauri::Context = tauri::generate_context!();
+    // Before the window is made, as its web view opens the folder.
+    #[cfg(windows)]
+    if let (Some(local), Some(roaming)) = (std::env::var_os("LOCALAPPDATA"), std::env::var_os("APPDATA")) {
+        if !mh::newid::take_over(local.as_ref(), roaming.as_ref()) {
+            context.config_mut().identifier = mh::newid::OLD.into();
+        }
+    }
     tauri::Builder::default()
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
@@ -1459,6 +1468,6 @@ pub fn run() {
             sync_run,
             eject_device,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Plexora");
 }

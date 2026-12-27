@@ -6,11 +6,13 @@ plugins {
     kotlin("plugin.serialization")
 }
 
-// Two apps come out of this. Built with -Pplexora.real (scripts/build-android.ps1 does) it's Plexora:
-// it installs over the one that was made with Tauri, so its id, signing key and version numbers go on
-// from there. Otherwise it's "Plexora Kotlin", to try things out beside it, signed with the key of the
+// Three apps come out of this. Built with -Pplexora.real (scripts/build-android.ps1 does) it's Plexora.
+// With -Pplexora.old it's the same app under the id it had up to 0.5: Android takes a new id for another
+// app, so this one is what the phones that have the old one update to, and it hands everything it has to
+// the new one (Move.kt). Its signing key and version numbers go on from the app made with Tauri. Otherwise it's "Plexora Kotlin", to try things out beside it, signed with the key of the
 // machine building it (PLEXORA_TEST_KEYSTORE) or Android's debug key.
-val real = providers.gradleProperty("plexora.real").isPresent
+val old = providers.gradleProperty("plexora.old").isPresent
+val real = old || providers.gradleProperty("plexora.real").isPresent
 val testKey: String? = providers.environmentVariable("PLEXORA_TEST_KEYSTORE").orNull
 
 // Made by scripts/build-android.ps1 the first time. Updates have to be signed with the same key.
@@ -27,12 +29,18 @@ android {
     }
 
     defaultConfig {
-        applicationId = if (real) "com.musichub.app" else "com.plexora.app.kotlin"
+        applicationId = if (old) "com.musichub.app" else if (real) "com.plexora.app" else "com.plexora.app.kotlin"
         minSdk = 26
         targetSdk = 37
         versionCode = if (real) realVersion.let { (major, minor, patch) -> major * 1_000_000 + minor * 1000 + patch } else 15
         versionName = if (real) realVersion.joinToString(".") else "0.13.0"
-        resValue("string", "app_name", if (real) "Plexora" else "Plexora Kotlin")
+        resValue("string", "app_name", if (old) "Plexora (old)" else if (real) "Plexora" else "Plexora Kotlin")
+        buildConfigField("boolean", "REAL", "$real")
+        buildConfigField("boolean", "OLD", "$old")
+        // The icon and the widget on the home screen are kept by these names, so the old app's stay.
+        manifestPlaceholders["names"] = if (old) "com.musichub.app" else "com.plexora.app"
+        manifestPlaceholders["launcher"] = if (old) "com.musichub.app.MainActivity" else "com.plexora.app.Launcher"
+        manifestPlaceholders["old"] = "$old"
     }
 
     signingConfigs {

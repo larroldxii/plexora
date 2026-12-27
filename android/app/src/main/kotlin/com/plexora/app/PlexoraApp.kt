@@ -88,7 +88,7 @@ class Parts(
 
     /** Every sign-in there is: these never go into a file or the log. */
     fun signIns() = settings.plex.run { listOf(token, serverToken, playerToken) } + settings.spotify.refreshToken
-    val updates = Updates(online, File(app.filesDir, "updates.json"), BuildConfig.VERSION_NAME)
+    val updates = Updates(online, File(app.filesDir, "updates.json"), BuildConfig.VERSION_NAME, old = BuildConfig.OLD)
     val casting = Casting(plex)
     val player by lazy {
         MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), casting, sink)
@@ -108,10 +108,13 @@ class Parts(
 }
 
 open class PlexoraApp : Application(), SingletonImageLoader.Factory {
-    open val parts by lazy { Parts(this, KeystoreBox) }
+    open val box: SecretBox get() = KeystoreBox
+    open val parts by lazy { Parts(this, box) }
 
     override fun onCreate() {
         super.onCreate()
+        // Before anything reads its files.
+        Move.finish(this)
         // A crash is written down first, so that it's in the diagnostics.
         val usual = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->

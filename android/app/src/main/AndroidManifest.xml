@@ -12,6 +12,15 @@
     <!-- Android 17 keeps apps off the home network, where the Plex server is, until the user allows it. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
+    <!-- Offering to remove the app under the old id, once everything is here (Move.kt). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
+    <!-- The app under the old id and the one under the new: they look for each other (Move.kt). -->
+    <queries>
+        <package android:name="com.musichub.app" />
+        <package android:name="com.plexora.app" />
+    </queries>
+
     <!-- Backups would hold the server's address, and sign-ins that can't be opened elsewhere.
          Plex servers at home are often plain http. -->
     <application
@@ -34,10 +43,10 @@
             </intent-filter>
         </activity>
 
-        <!-- What the launcher opens. It and the widget have the names they had in the Tauri app, so
-             that an icon or a widget on the home screen stays there. -->
+        <!-- What the launcher opens. Under the old id, it and the widget have the names they had in
+             the Tauri app, so that an icon or a widget on the home screen stays there. -->
         <activity-alias
-            android:name="com.musichub.app.MainActivity"
+            android:name="${launcher}"
             android:exported="true"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -47,7 +56,7 @@
         </activity-alias>
 
         <receiver
-            android:name="com.musichub.app.NowPlayingWidget"
+            android:name="${names}.NowPlayingWidget"
             android:exported="false"
             android:label="Now playing">
             <intent-filter>
@@ -57,6 +66,19 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_now_playing_info" />
         </receiver>
+
+        <!-- The first start under the new id, on a phone that has the old one. -->
+        <activity
+            android:name=".MoveActivity"
+            android:exported="false"
+            android:launchMode="singleTask" />
+
+        <!-- Gives the new app what the old one has. It answers only an app signed with the same key. -->
+        <provider
+            android:name=".HandOver"
+            android:authorities="${applicationId}.handover"
+            android:enabled="${old}"
+            android:exported="true" />
 
         <service
             android:name=".WishJob"

@@ -47,7 +47,6 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
-import com.musichub.app.NowPlayingWidget
 import com.plexora.app.player.PlaybackService
 import com.plexora.app.ui.Visual
 import com.plexora.app.ui.top
