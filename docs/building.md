@@ -60,7 +60,7 @@ The installer updates an existing Plexora in place and keeps its settings. Up to
    ```
    powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1
    ```
-   The app appears in `dist\Plexora-<version>.apk`. Beside it is `Plexora-<version>-old-android.apk`, the same app under its old ID (below).
+   The app appears in `dist\Plexora-<version>.apk`.
 
 The first build makes a signing key in `signing\`. **Back up that folder and keep it private.** Android only installs an update over the app when it's signed with the same key. Without the key you'd have to uninstall, and lose the app's settings, before installing a new version.
 
@@ -72,9 +72,7 @@ cd android
 ./gradlew :app:assembleRelease                # "Plexora Kotlin", to try changes beside the real one (com.plexora.app.kotlin)
 ```
 
-**The app's ID** is `com.plexora.app`. Up to 0.5.0 it was `com.musichub.app`, and Android takes a new ID for another app. So each release also has the app under the old ID. Phones with the old one update to that, and it offers the new one, which copies the sign-in, looks, Wishlist and downloads from it at its first start (`Move.kt`). Both have to be signed with the same key.
-
-The app under the old ID also installs over the Android app that was made with Tauri (up to 0.4.60), and takes over its settings, sign-ins and downloads at the first start (`OldApp.kt`).
+**The app's ID** is `com.plexora.app`. Up to 0.5.0 it was `com.musichub.app`, and Android takes a new ID for another app. Only 0.6.0 was also published under the old ID. A phone that still has that one can hand its sign-in, looks, Wishlist and downloads to the new app at its first start (`Move.kt`), as both are signed with the same key. Building with `-Pplexora.old` still makes it.
 
 ## Releasing
 
