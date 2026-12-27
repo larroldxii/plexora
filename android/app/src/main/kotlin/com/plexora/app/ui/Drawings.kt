@@ -402,18 +402,18 @@ class Drawing(val visual: Visual) {
             ridges += FloatArray(m) { j ->
                 val d = abs(j / (m - 1f) - 0.5f) * 2 // 0 in the middle, 1 at the edges
                 val v = lv[min(31, (d * 32).toInt())]
-                1.15f * exp(-(d * d) / (2 * 0.34f * 0.34f)) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
+                1.6f * exp(-(d * d) / (2 * 0.34f * 0.34f)) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
             }
             if (ridges.size > rows) ridges.removeFirst()
         }
         val tall = b.ry * 1.8f
         val high = tall / rows * 5.5f
-        val gap = (tall - high * 0.25f) / rows // (leaves room at the top for the highest)
+        val gap = (tall - high * 0.6f) / rows // (leaves room at the top for the highest)
         val x0 = b.cx - b.rx
         val under = Path()
         width = 1.4f * px
         ridges.forEachIndexed { r, line ->
-            val y0 = b.cy - tall / 2 + high * 0.75f + (r + rows - ridges.size) * gap
+            val y0 = b.cy - tall / 2 + high * 1.1f + (r + rows - ridges.size) * gap
             begin()
             line.forEachIndexed { j, v -> to(x0 + j / (m - 1f) * b.rx * 2, y0 - v * high, j == 0) }
             under.set(path)
