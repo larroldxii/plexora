@@ -48,7 +48,7 @@ const stub = `
   const answers = ${JSON.stringify(ANSWERS)};
   window.__TAURI__ = {
     core: { invoke: (cmd) => { window.__cmds.add(cmd); return Promise.resolve(cmd in answers ? structuredClone(answers[cmd]) : null); } },
-    event: { listen: () => Promise.resolve(() => {}) },
+    event: { listen: (name, fn) => { (window.__on ||= {})[name] = fn; return Promise.resolve(() => {}); } },
   };`;
 
 // Pages that open without an album, artist, playlist or device to show.
@@ -225,6 +225,39 @@ for (const name of ['desktop', 'wide', 'phone']) {
     if (!(await page.evaluate(() => !S.modal && CUSTOM.banner && BANNER.name === 'a b.png' && !!document.querySelector('.cu-ban-prev img')))) errs.push('the picture is not the banner');
     await page.evaluate(async () => { await bannerClear(); setCustom((x) => { x.banner = false; }); });
     for (const e of errs.splice(before)) problems.push(`${name}, a banner from a link: ${e}`);
+  }
+  // Cast to from a Plexora on a phone, which shuffles the queue itself: the button shows it, and the
+  // songs play in the order they came. Pressed here, the phone hears of it and sends its order.
+  {
+    const before = errs.length;
+    const is = async (what, fn) => { const r = await page.evaluate(fn); if (r !== true) errs.push(`${what} (${JSON.stringify(r)})`); };
+    await page.evaluate(() => {
+      window.__ctx = null;
+      const core = window.__TAURI__.core, was = core.invoke;
+      core.invoke = (cmd, args) => { if (cmd === 'remote_context') window.__ctx = args.ctx; return was(cmd, args); };
+      window.__song = (n) => ({ key: String(n), title: `Song ${n}`, artist: 'A', album: 'B', duration: 200, stream_url: `http://a.test/${n}`, queue_item_id: String(900 + n) });
+      window.__send = (payload) => window.__on.remote({ payload });
+      __send({ cmd: 'playMedia', queue: { id: '7', version: 1 }, tracks: [1, 2, 3, 4].map(__song), start: 0, offset: 0, shuffle: false, repeat: 0 });
+    });
+    const lit = () => page.evaluate(() => document.querySelector('#pShuf')?.classList.contains('on'));
+    if (await lit()) errs.push('shuffle is lit at first');
+    await page.evaluate(() => __send({ cmd: 'queue', queue: { id: '7', version: 2 }, tracks: [1, 3, 4, 2].map(__song), shuffled: true }));
+    if (!(await lit())) errs.push('shuffle turned on from the phone is not lit');
+    await is('the phone\'s order is not kept', () => { const o = P.queue.map((t) => t.key).join(); return (o === '1,3,4,2' && !P.shuffle && __ctx.shuffle === true) || [o, P.shuffle, __ctx]; });
+    await page.evaluate(() => toggleShuffle());
+    if (await lit()) errs.push('shuffle turned off here is still lit');
+    await is('the phone is not told it is off', () => __ctx.shuffle === false);
+    await page.evaluate(() => toggleShuffle());
+    if (!(await lit())) errs.push('shuffle turned on here is not lit');
+    await page.evaluate(() => __send({ cmd: 'queue', queue: { id: '7', version: 3 }, tracks: [1, 4, 2, 3].map(__song), shuffled: true }));
+    await is('the phone\'s order does not replace the one made here', () => shuffleOn() && !P.shuffle && P.queue[P.idx + 1].key === '4');
+    await page.evaluate(() => __send({ cmd: 'setParameters', shuffle: '0' }));
+    if (await lit()) errs.push('shuffle turned off by a controller is still lit');
+    // Casting from here: shuffle and repeat changed on the player show here.
+    await page.evaluate(() => { CAST.on = true; CAST.player = { id: 'x', name: 'X' }; CAST.session = 5; CAST.modes = null; CAST.modesUntil = 0; window.__on.cast({ payload: { session: 5, state: 'playing', shuffle: false, repeat: 0 } }); window.__on.cast({ payload: { session: 5, state: 'playing', shuffle: true, repeat: 2 } }); });
+    await is('shuffle and repeat changed on the player do not show', () => P.shuffle && P.repeat === 'all');
+    await page.evaluate(() => { CAST.on = false; CAST.player = null; CAST.session = 0; P.shuffle = false; P.repeat = 'off'; P.remote = null; renderDock(); });
+    for (const e of errs.splice(before)) problems.push(`${name}, shuffle while casting: ${e}`);
   }
   // Downloads: an album from its page (the quality asked first), a song asked for meanwhile waits its
   // turn, and the Downloads page lists both. A music link pasted opens; another link doesn't. And the

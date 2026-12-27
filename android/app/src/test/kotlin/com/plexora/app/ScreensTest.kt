@@ -298,7 +298,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("Desk")
         compose.onNodeWithText("Desk").performClick()
         until { state().cast?.id == "desk" && plex.desk.state == "playing" }
-        waitFor("Plexamp · Playing now")
+        waitFor("Plexora · Playing now")
         until { compose.runOnIdle { player.out.deviceVolume } == 40 }
         compose.mainClock.advanceTimeBy(1000)
         picture("33-cast")
@@ -322,6 +322,29 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         plex.desk.version++
         until { state().queue.upNext.firstOrNull()?.track?.key == "1003" }
         assertEquals("1064", state().track?.key)
+
+        // Shuffle and repeat, from here and from there: both show it, and play in the same order.
+        fun next() = state().queue.upNext.map { it.track.key.toInt() }
+        fun theirs() = plex.desk.queue.drop(plex.desk.queue.indexOfFirst { it.second == 1064 } + 1).map { it.second }
+        val inOrder = next()
+        compose.runOnIdle { player.toggleShuffle() }
+        until { plex.desk.shuffled && next() == theirs() }
+        assertTrue(state().queue.shuffled && next() != inOrder)
+        // (what it says just after isn't listened to)
+        fun aWhile() {
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(5))
+            val heard = plex.asked.count { "timeline/poll" in it }
+            until { plex.asked.count { "timeline/poll" in it } > heard + 2 }
+        }
+        aWhile()
+        assertTrue(plex.desk.shuffled && state().queue.shuffled)
+        plex.desk.shuffled = false
+        until { !state().queue.shuffled && next() == inOrder && theirs() == inOrder }
+        compose.runOnIdle { player.repeat(com.plexora.core.Repeat.ONE) }
+        until { plex.desk.repeat == "1" }
+        aWhile()
+        plex.desk.repeat = "0"
+        until { state().queue.repeat == com.plexora.core.Repeat.OFF }
 
         compose.onNodeWithText("This phone").performClick()
         until { state().cast == null && plex.desk.state == "stopped" }
@@ -350,6 +373,13 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         plex.desk.queue = listOf(12 to 1006, 14 to 1009, 13 to 1007)
         ask("playback/refreshPlayQueue?playQueueID=7")
         until { state().queue.items.map { it.track.key } == listOf("1006", "1009", "1007") }
+        // Shuffled by whoever sent it: shown so, in the order it came in.
+        ask("playback/refreshPlayQueue?playQueueID=7&shuffled=1")
+        until { state().queue.shuffled }
+        assertEquals(listOf("1006", "1009", "1007"), state().queue.items.map { it.track.key })
+        until { "shuffle=\"1\"" in ask("timeline/poll?wait=0") }
+        ask("playback/setParameters?shuffle=0")
+        until { !state().queue.shuffled && "shuffle=\"0\"" in ask("timeline/poll?wait=0") }
         ask("playback/skipTo?playQueueItemID=14")
         until { state().track?.key == "1009" }
         ask("playback/setParameters?repeat=2&volume=0")

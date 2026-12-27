@@ -22,7 +22,7 @@ class Controlled(app: Application, plex: PlexClient, private val player: MusicPl
     private val audio = app.getSystemService(AudioManager::class.java)
 
     /** The play queue on the server that the songs came from: Plex's number for each song's place in it, by its id here. */
-    private class Theirs(val id: String, val version: Long, val shuffled: Boolean, val items: Map<Long, String>)
+    private class Theirs(val id: String, val version: Long, val items: Map<Long, String>)
 
     private var theirs: Theirs? = null
 
@@ -59,7 +59,7 @@ class Controlled(app: Application, plex: PlexClient, private val player: MusicPl
                 s.playing -> PlayState.PLAYING
                 else -> PlayState.PAUSED
             },
-            now?.track?.key.orEmpty(), player.positionMs, player.durationMs, volume(), s.queue.shuffled || item != null && from.shuffled, s.queue.repeat,
+            now?.track?.key.orEmpty(), player.positionMs, player.durationMs, volume(), s.queue.shuffled, s.queue.repeat,
             if (item == null) "" else from.id, if (item == null) 0 else from.version, item.orEmpty(),
         ) to SystemClock.elapsedRealtime()
     }
@@ -72,10 +72,11 @@ class Controlled(app: Application, plex: PlexClient, private val player: MusicPl
                 // (sent here, it plays here, not on what this was casting to)
                 player.castHome(play = false)
                 player.play(o.queue.songs.map { it.second }, o.start, false, o.offsetMs)
+                player.shuffled(o.shuffled)
                 o.repeat?.let(player::repeat)
                 came(o.queue, player.state.value.queue.items.map { it.id })
             }
-            is Order.QueueChanged -> changed(o.queue)
+            is Order.QueueChanged -> changed(o)
             Order.Play -> if (!player.state.value.playing) player.toggle()
             Order.Pause -> player.out.pause()
             Order.Next -> player.next()
@@ -92,10 +93,7 @@ class Controlled(app: Application, plex: PlexClient, private val player: MusicPl
                     if (player.state.value.cast != null) player.volume(it) else audio.setStreamVolume(MUSIC, (it * audio.getStreamMaxVolume(MUSIC) / 100f).roundToInt(), 0)
                 }
                 o.repeat?.let(player::repeat)
-                o.shuffle?.let { on ->
-                    theirs = theirs?.let { Theirs(it.id, it.version, on, it.items) }
-                    if (on != player.state.value.queue.shuffled) player.toggleShuffle()
-                }
+                if (o.shuffle != null && o.shuffle != player.state.value.queue.shuffled) player.toggleShuffle()
             }
         }
         look()
@@ -103,11 +101,12 @@ class Controlled(app: Application, plex: PlexClient, private val player: MusicPl
     }
 
     private fun came(q: ServerQueue, ids: List<Long>) {
-        theirs = if (q.id.isEmpty()) null else Theirs(q.id, q.version, q.shuffled, ids.zip(q.songs) { id, s -> id to s.first }.toMap())
+        theirs = if (q.id.isEmpty()) null else Theirs(q.id, q.version, ids.zip(q.songs) { id, s -> id to s.first }.toMap())
     }
 
     /** Someone added, moved or took out songs. */
-    private fun changed(q: ServerQueue) {
+    private fun changed(o: Order.QueueChanged) {
+        val q = o.queue
         val before = theirs?.takeIf { it.id == q.id } ?: return
         val now = player.state.value.queue.current ?: return
         val ids = before.items.entries.associate { it.value to it.key }
@@ -116,6 +115,7 @@ class Controlled(app: Application, plex: PlexClient, private val player: MusicPl
         val gone = songs.none { it.first == now.id }
         if (gone) songs = listOf(now.id to now.track) + songs
         player.adopt(Adopted(songs, songs.indexOfFirst { it.first == now.id }, before.items.keys))
+        (o.shuffled ?: true.takeIf { q.shuffled })?.let(player::shuffled)
         val on = player.state.value.queue
         val first = on.index - songs.indexOfFirst { it.first == now.id }
         came(q, on.items.drop(first + if (gone) 1 else 0).take(q.songs.size).map { it.id })

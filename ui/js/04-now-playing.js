@@ -2953,7 +2953,7 @@ function renderNowPlaying() {
           <div class="np-times ${mid ? 'mid' : ''}"><span id="npCur">${fmtDur(P.audio.currentTime)}</span>${mid ? `<span class="np-mid">${mid}</span>` : ''}<span id="npDur">${fmtDur(trackDuration())}</span></div>
         </div></div></div>
         <div class="np-btns">
-          <button class="ctl dim ${P.shuffle ? 'on' : ''}" id="npShuf" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button>
+          <button class="ctl dim ${shuffleOn() ? 'on' : ''}" id="npShuf" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button>
           <div class="main">
             <button class="ctl solid" id="npPrev" title="Previous" aria-label="Previous">${ic('prev')}</button>
             <button class="round" id="npPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button>

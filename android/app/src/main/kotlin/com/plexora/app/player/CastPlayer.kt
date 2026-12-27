@@ -40,6 +40,10 @@ class CastPlayer(
     private val songs: (Long) -> QueueItem?,
     /** The other side has changed its queue: gives the songs' ids here, once it has been taken over. */
     private val onQueue: (Adopted) -> Unit,
+    private val shuffled: () -> Boolean,
+    /** Shuffle was turned on or off there. The order is made here, and sent over. */
+    private val onShuffle: () -> Unit,
+    private val onRepeat: (Repeat) -> Unit,
     private val onProblem: (String) -> Unit,
     /** It can't be reached any more, or ([taken]) plays something else. */
     private val onGone: (taken: Boolean) -> Unit,
@@ -80,6 +84,12 @@ class CastPlayer(
     private var skipUntil = 0L
     private var changeUntil = 0L
     private var volumeUntil = 0L
+
+    /** Shuffle and repeat, as last sent there, and as it last said: only a change there counts. */
+    private var sentModes: Pair<Boolean, Repeat>? = null
+    private var saidShuffled: Boolean? = null
+    private var saidRepeat: Repeat? = null
+    private var modesUntil = 0L
 
     @Volatile private var over = false
 
@@ -201,6 +211,12 @@ class CastPlayer(
         return done()
     }
 
+    /** Shuffle was turned on or off here, which may have left the songs as they were. */
+    fun modeChanged() {
+        edited = true
+        done()
+    }
+
     override fun handleStop(): ListenableFuture<*> {
         status = STATE_IDLE
         send = false
@@ -261,23 +277,28 @@ class CastPlayer(
         if (i < 0) return
         val r = repeats()
         val ms = position
+        val sh = shuffled()
+        if (sentModes != sh to r) {
+            sentModes = sh to r
+            modesUntil = now() + 4000
+        }
         when {
             send -> if (wanted) {
                 send = false
                 sounding = true
                 skipUntil = now() + 8000
-                tell(playing = true) { play(items, i, ms, r) }
+                tell(playing = true) { shuffled(sh); play(items, i, ms, r) }
             } else if (sounding) {
                 sounding = false
                 tell { pause() }
             }
             skip -> {
                 skipUntil = now() + 5000
-                tell { skipTo(items, i, r); update(items, i, r) }
+                tell { shuffled(sh); skipTo(items, i, r); update(items, i, r) }
                 if (toggled && !link.led) tell { resume() }
             }
             else -> {
-                if (edited) tell { update(items, i, r) }
+                if (edited) tell { shuffled(sh); update(items, i, r) }
                 if (seek) tell { seek(ms) }
                 if (toggled) if (wanted) tell { resume() } else tell { pause() }
                 if (seek || toggled) changeUntil = now() + 2500
@@ -377,6 +398,18 @@ class CastPlayer(
             else -> follow(s, i, time)
         }
         changed()
+        modes(s, time)
+    }
+
+    /** Shuffle or repeat was changed there. */
+    private fun modes(s: Said, time: Long) {
+        if (busy > 0 || time < modesUntil) return
+        val shuffle = s.shuffled != null && saidShuffled != null && s.shuffled != saidShuffled && s.shuffled != shuffled()
+        val again = s.repeat?.takeIf { saidRepeat != null && it != saidRepeat && it != repeats() }
+        saidShuffled = s.shuffled ?: saidShuffled
+        saidRepeat = s.repeat ?: saidRepeat
+        if (shuffle) onShuffle()
+        again?.let(onRepeat)
     }
 
     private fun follow(s: Said, i: Int, time: Long) {

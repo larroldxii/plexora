@@ -40,7 +40,7 @@ class CastingTest {
                       {"uri":"http://10.255.0.1:1","local":false},{"uri":"http://127.0.0.1:2/","local":true},{"uri":"https://relay","relay":true}]}]"""
                 r.route == "GET /resources" -> "<MediaContainer/>"
                 path[0] == "player" && path.last() == "poll" -> "<MediaContainer><Timeline type=\"video\" state=\"stopped\"/>$timeline</MediaContainer>"
-                path[0] == "player" -> "".also { told += path.last() + listOf("offset", "playQueueItemID", "volume", "repeat").mapNotNull { k -> r.param(k)?.let { " $k=$it" } }.joinToString("") }
+                path[0] == "player" -> "".also { told += path.last() + listOf("offset", "playQueueItemID", "volume", "repeat", "shuffled").mapNotNull { k -> r.param(k)?.let { " $k=$it" } }.joinToString("") }
                 r.route == "POST /playQueues" -> {
                     queue = keys(r).toMutableList()
                     id++
@@ -87,7 +87,7 @@ class CastingTest {
         var q = queue(6).jump(2)
         link.play(q, 5000)
         assertEquals(listOf(101, 102, 103, 104, 105), h.songs)
-        assertEquals("playMedia offset=5000 repeat=0", h.told.single())
+        assertEquals("playMedia offset=5000 repeat=0 shuffled=0", h.told.single())
 
         fun changed(new: Queue, what: String) {
             q = new
@@ -101,12 +101,21 @@ class CastingTest {
         val before = h.changes()
         changed(q.move(2, 6), "moved")
         assertEquals(1, h.changes() - before)
-        assertEquals("refreshPlayQueue", h.told.last())
+        assertEquals("refreshPlayQueue shuffled=0", h.told.last())
         // On to the next: what has played stays there.
         val told = h.told.size
         changed(q.next()!!, "next")
         assertEquals(told, h.told.size)
+        link.shuffled(true)
         changed(q.shuffle(kotlin.random.Random(3)), "shuffled")
+        assertEquals("refreshPlayQueue shuffled=1", h.told.last())
+        // Told too when the songs stay as they are, and only once.
+        link.shuffled(false)
+        link.update(q)
+        assertEquals("refreshPlayQueue shuffled=0", h.told.last())
+        val all = h.told.size
+        link.update(q)
+        assertEquals(all, h.told.size)
         changed(q.clearUpNext(), "cleared")
 
         link.skipTo(q.items, q.index, q.repeat)

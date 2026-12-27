@@ -42,10 +42,10 @@ class ServerQueue(val id: String, val version: Long, val shuffled: Boolean, val 
 
 /** What someone asks of this player. */
 sealed interface Order {
-    data class PlayQueue(val queue: ServerQueue, val start: Int, val offsetMs: Long, val repeat: Repeat?) : Order
+    data class PlayQueue(val queue: ServerQueue, val start: Int, val offsetMs: Long, val repeat: Repeat?, val shuffled: Boolean = queue.shuffled) : Order
 
     /** Songs were added to, moved in or taken from the queue that plays. */
-    data class QueueChanged(val queue: ServerQueue) : Order
+    data class QueueChanged(val queue: ServerQueue, /** Whether it's shuffled now, when that's said. */ val shuffled: Boolean? = null) : Order
     data object Play : Order
     data object Pause : Order
     data object Next : Order
@@ -247,6 +247,8 @@ class RemoteControl(
     private fun order(a: Ask): Order? {
         val q = a.query
         val on = q["shuffle"]?.let { it == "1" }
+        // (a Plexora says it apart: it has put them in that order itself)
+        val shuffled = q["shuffled"]?.let { it == "1" }
         return when (a.path.removePrefix("/player/playback/")) {
             "playMedia" -> {
                 val key = q["key"].orEmpty().removePrefix("/library/metadata/")
@@ -257,13 +259,13 @@ class RemoteControl(
                 }
                 // (the song named, when it's in the queue, else the queue's own pick)
                 val start = queue.selected.takeIf { queue.songs.getOrNull(it)?.second?.key == key } ?: queue.songs.indexOfFirst { it.second.key == key }.takeIf { it >= 0 } ?: queue.selected
-                Order.PlayQueue(queue, start, q["offset"]?.toDoubleOrNull()?.toLong() ?: 0, repeatOf(q["repeat"]))
+                Order.PlayQueue(queue, start, q["offset"]?.toDoubleOrNull()?.toLong() ?: 0, repeatOf(q["repeat"]), shuffled ?: queue.shuffled)
             }
             "createPlayQueue" -> {
                 val made = plex.call("POST", "/playQueues", "type" to "audio", "uri" to q["uri"].orEmpty(), "shuffle" to if (on == true) "1" else "0", "continuous" to "0")
                 read(made).let { Order.PlayQueue(it, it.selected, 0, null) }
             }
-            "refreshPlayQueue" -> Order.QueueChanged(read(plex.get("/playQueues/${q["playQueueID"].orEmpty().filter { it.isDigit() }}", "own" to "1", "window" to "200")))
+            "refreshPlayQueue" -> Order.QueueChanged(read(plex.get("/playQueues/${q["playQueueID"].orEmpty().filter { it.isDigit() }}", "own" to "1", "window" to "200")), shuffled)
             "play" -> Order.Play
             "pause", "stop" -> Order.Pause
             "skipNext" -> Order.Next
