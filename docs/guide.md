@@ -23,7 +23,7 @@ How each part of Plexora works, on Windows and Android. New here? Start with the
 
 1. Get `Plexora-<version>.apk` from the [Releases](https://github.com/larroldxii/plexora/releases/latest) page on the phone, or copy it there over USB or Google Drive.
 2. Open it. Android asks to allow installing apps from that source (your browser, Files, Drive…). Allow it, then choose **Install**.
-3. Later versions install from inside the app (Settings → Updates), and settings are kept. Coming from 0.5.0 or earlier, see [the steps in the README](../README.md#download).
+3. Later versions install from inside the app (Settings → Updates), and settings are kept. Version 0.5.0 and earlier count as another app: install this one, sign in again, and remove the old one.
 
 It runs on Android 8 and later, on phones and tablets, both 64-bit and older 32-bit ones such as many Rockchip tablets and car units.
 

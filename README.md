@@ -13,23 +13,12 @@ A music player for your own **Plex** library, on **Android and Windows**. Gaples
 
 | For | File |
 |---|---|
-| **Android** 8 or later | `Plexora-<version>.apk` (the one without `old` in its name) |
+| **Android** 8 or later | `Plexora-<version>.apk` |
 | **Windows** | `Plexora-<version>-windows-setup.exe` |
 
 You need a [Plex Media Server](https://www.plex.tv/media-server-downloads/) with a music library. Plexora isn't on the Play Store, so Android may first ask you to allow installing apps from your browser or file manager. After that, Plexora tells you when a new version is out and updates from inside the app.
 
-<details>
-<summary><b>Updating from 0.5.0 or earlier on Android</b></summary>
-
-Plexora has a new app ID since 0.6.0, so Android sees it as a new app. Don't uninstall the old one first.
-
-1. Update inside your current Plexora as usual, and open it once.
-2. It offers the new Plexora. Download, install and open that.
-3. Choose **Move my things**. Your sign-in, looks, pins, Wishlist, settings and downloads are copied over.
-4. Remove the old Plexora when the new one says everything is there. If you used its widget or icon on your home screen, add the new one's.
-
-On Windows, update as usual.
-</details>
+If you have Plexora 0.5.0 or earlier on your phone, install the new one from here and sign in again. Android treats it as a new app, so remove the old one afterwards.
 
 ## Getting started
 
