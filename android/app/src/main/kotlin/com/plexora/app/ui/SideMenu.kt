@@ -1,5 +1,6 @@
 package com.plexora.app.ui
 
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,14 +20,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -35,6 +41,15 @@ import com.plexora.app.LibraryTab
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.mainPage
+import com.plexora.core.Album
+import com.plexora.core.DownloadKind
+import com.plexora.core.Friends
+import com.plexora.core.Library
+import com.plexora.core.Playlist
+import com.plexora.core.Playlists
+import com.plexora.core.Wishlist
+import com.plexora.core.with
+import kotlinx.coroutines.flow.map
 
 /** The menu down the side, or in a drawer (renderNav in ui/js/02-shell.js). */
 @Composable
@@ -53,7 +68,9 @@ internal fun SideMenu(model: AppModel, modifier: Modifier = Modifier) = BoxWithC
             var making by remember { mutableStateOf(false) }
             Label("Playlists") { IconBtn(Icons.Plus, "New playlist", size = if (narrow) 32.dp else 22.dp, of = 16.dp, tint = Colors.text3) { making = true } }
             val all by model.playlists.collectAsState()
-            val lists = (all as? Load.Ready)?.value.orEmpty()
+            val kept by model.downloads.collectAsState()
+            // (the downloaded ones when Plex can't be reached)
+            val lists = (all as? Load.Ready)?.value ?: if (all is Load.Failed) kept.items.filter { it.kind == DownloadKind.PLAYLIST }.map(::playlistOf) else emptyList()
             for (p in lists.take(40)) Row(Item((model.page as? Page.PlaylistPage)?.playlist?.key == p.key) { model.openMain(Page.PlaylistPage(p)) }, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 CoverImage(p.thumb, 200, Modifier.size(if (narrow) 26.dp else 22.dp), 5.dp, Icons.Playlist)
                 Words(p.title, weight = 500, lines = 1)
@@ -95,6 +112,7 @@ private fun Entry(model: AppModel, id: String, icon: ImageVector, name: String) 
 @Composable
 internal fun NewPlaylistMenu(model: AppModel, onClose: () -> Unit) {
     var naming by remember { mutableStateOf(false) }
+    val narrow = LocalConfiguration.current.screenWidthDp <= 760
     if (naming) NameDialog("New playlist", "", "Create playlist", onClose) { model.newPlaylist(it) }
     else Menu(
         "New playlist", "",
@@ -103,7 +121,8 @@ internal fun NewPlaylistMenu(model: AppModel, onClose: () -> Unit) {
             MenuItem(Icons.Sparkle, "Smart playlist…", about = "Set the rules, Plex keeps it filled") { model.smartNew = true },
             MenuItem(Icons.Album, "From albums…", about = "Pick them on the Albums page") {
                 model.openMain(Page.Library(LibraryTab.ALBUMS))
-                model.say("Hold an album, then choose New playlist from it.")
+                if (!narrow) model.chosen = emptyList()
+                model.say(if (narrow) "Long-press an album, then choose New Plex playlist." else "Select albums with the circle on each cover, then choose Create Plex playlist.")
             },
         ),
         { if (!naming) onClose() },

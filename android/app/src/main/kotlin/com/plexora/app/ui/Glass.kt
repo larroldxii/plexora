@@ -5,6 +5,8 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
@@ -13,6 +15,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -74,8 +78,10 @@ fun Modifier.frosted(behind: Behind, shape: Shape, blur: Dp, saturation: Float, 
 @Composable
 fun Modifier.bar(look: Look, part: String, shades: Shades, tinted: Boolean, behind: Behind, shape: Shape, floats: Boolean): Modifier {
     val solid = solid(shades.bg)
+    // (from one song's colour to the next's it eases, only drawn again)
+    val eased = animateColorAsState(solid, tween(800), label = "bar colour")
     val own = !tinted && look.colors[part] != null
-    if (look.glass == "off") return clip(shape).background(solid).then(if (floats) Modifier.border(1.dp, solid(shades.line2), shape) else Modifier)
+    if (look.glass == "off") return clip(shape).drawBehind { drawRect(eased.value) }.then(if (floats) Modifier.border(1.dp, solid(shades.line2), shape) else Modifier)
     val ownPage = look.colors["bg"] != null && !tinted
     val edge = if (own) solid(shades.line2) else if (look.glass == "black") Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.32f)
     val black = look.glass == "black"
@@ -88,6 +94,6 @@ fun Modifier.bar(look: Look, part: String, shades: Shades, tinted: Boolean, behi
     }
     val pane = frosted(behind, shape, if (black) 24.dp else 18.dp, if (black) 1.6f else 1.8f, wash)
     return pane
-        .then(if (!black && tinted) Modifier.background(solid.copy(alpha = 0.24f)) else Modifier)
+        .then(if (!black && tinted) Modifier.drawBehind { drawRect(eased.value.copy(alpha = 0.24f)) } else Modifier)
         .then(if (floats) Modifier.border(1.dp, edge, shape) else Modifier)
 }

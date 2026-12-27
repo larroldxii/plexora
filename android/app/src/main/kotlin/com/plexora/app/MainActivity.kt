@@ -27,9 +27,7 @@ class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
     private var controller: ListenableFuture<MediaController>? = null
 
-    private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
-        if (answers[LOCAL_NETWORK] == true && model.setup == Setup.DONE) model.refreshLibrary()
-    }
+    private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
@@ -66,13 +64,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The home network (Android 17), and the notification with the playback controls (Android 13). */
+    /** The notification with the playback controls (Android 13). */
     private fun askPermissions() {
-        val wanted = listOfNotNull(
-            LOCAL_NETWORK.takeIf { Build.VERSION.SDK_INT >= 37 },
-            Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 },
-        ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (wanted.isNotEmpty()) ask.launch(wanted.toTypedArray())
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     // Connected while the app is on screen, so the playback service is there to take over when

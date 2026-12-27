@@ -1,13 +1,17 @@
 package com.plexora.app.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,10 +26,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,11 +42,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -71,10 +85,13 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onLongClick
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -82,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import coil3.request.Options
 import com.plexora.app.AppModel
 import com.plexora.app.ArtOf
 import com.plexora.app.Banner
@@ -92,14 +110,23 @@ import com.plexora.app.Page
 import com.plexora.core.Album
 import com.plexora.core.ArtKind
 import com.plexora.core.Browsed
+import com.plexora.core.Download
+import com.plexora.core.DownloadKind
+import com.plexora.core.Downloads
+import com.plexora.core.Library
 import com.plexora.core.Pinned
 import com.plexora.core.Playlist
+import com.plexora.core.Playlists
+import com.plexora.core.Stats
 import com.plexora.core.Track
+import com.plexora.core.Wishlist
 import com.plexora.core.various
-import kotlinx.coroutines.launch
+import com.plexora.core.with
 import java.text.Collator
 import java.text.Normalizer
 import java.time.LocalDate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 internal class ArtistEntry(val key: String, val name: String, val albums: List<Album>)
 
@@ -446,14 +473,23 @@ private fun AlbumsPage(model: AppModel) = Paged(model, "Albums", "Library", Icon
     val albums by model.albums.collectAsState()
     val bare = model.bareAlbums
     val q = model.finding.trim().lowercase()
+    val chosen = model.chosen
+    BackHandler(chosen != null) { model.chosen = null }
+    val narrow = LocalNarrow.current
+    // (only a wide screen's covers can be picked)
+    LaunchedEffect(narrow, model.look.libView) { if (narrow || model.look.libView == "list") model.chosen = null }
+    DisposableEffect(Unit) { onDispose { model.chosen = null } }
     Refreshable(model) {
         LoadedAlbums(model, albums) { all ->
             val shown = remember(all, q, bare) { all.filter { (!bare || it.thumb.isEmpty()) && (q.isEmpty() || q in "${it.artist} ${it.title} ${it.genre} ${it.year}".lowercase()) } }
-            AlbumGrid(model, shown) {
-                Row(Modifier.padding(top = 4.dp, bottom = 2.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Pills(listOf(false to "All", true to "No cover"), bare) { model.bareAlbums = it }
-                    if (shown.size != all.size) Words("%,d of %,d".format(shown.size, all.size), size = 12.5f, color = Colors.text2)
+            Box {
+                AlbumGrid(model, shown) {
+                    Row(Modifier.padding(top = if (chosen != null) 60.dp else 4.dp, bottom = 2.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        Pills(listOf(false to "All", true to "No cover"), bare) { model.bareAlbums = it }
+                        if (shown.size != all.size) Words("%,d of %,d".format(shown.size, all.size), size = 12.5f, color = Colors.text2)
+                    }
                 }
+                if (chosen != null) Box(Modifier.padding(LocalBars.current).padding(horizontal = 18.dp, vertical = 8.dp)) { ChosenBar(model, chosen) }
             }
         }
     }

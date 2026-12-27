@@ -366,6 +366,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Whether the Albums page shows only the ones without a cover. */
     var bareAlbums by mutableStateOf(false)
 
+    /** The albums picked, by their keys in the order they were, while some are. */
+    var chosen by mutableStateOf<List<String>?>(null)
+
+    fun choose(key: String) {
+        val now = chosen.orEmpty()
+        chosen = (if (key in now) now - key else now + key)
+    }
+
     /** Songs of a playlist are being picked: their buttons are where the player is. */
     var picking by mutableStateOf(false)
 
@@ -655,6 +663,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Android 17 asks before an app may use the home network, where speakers and players are. */
+    /** Asking for the home network: "" for the server, or the speaker to play on; null while it isn't asked. */
+    var homeNetworkFor by mutableStateOf<String?>(null)
+
+    /** Android's own question has been asked before. */
+    var homeNetworkAsked: Boolean
+        get() = prefs.getBoolean("home_network_asked", false)
+        set(v) = prefs.edit { putBoolean("home_network_asked", v) }
+
+    /** Once, when there's a server to reach (on the Plex page it can be allowed later). */
+    fun introduceHomeNetwork() {
+        if (setup == Setup.SIGN_IN || remoteOnly || homeNetworkAllowed() || prefs.getBoolean("home_network_intro", false)) return
+        prefs.edit { putBoolean("home_network_intro", true) }
+        homeNetworkFor = ""
+    }
+
     fun homeNetworkAllowed() = android.os.Build.VERSION.SDK_INT < 37 ||
         getApplication<Application>().checkSelfPermission(LOCAL_NETWORK) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
@@ -821,24 +844,43 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val relay = parts.settings.plex.serverVia == "relay"
         if (!explained.add(if (relay) "relay" else c.why) && !always) return
         if (relay) {
-            val more = if (remoteOnly) " Your server's remote address isn't answering: check Remote Access in Plex." else " At home it switches to the home address once that answers."
-            say("Playing Plex's MP3 conversion: Plexora is reaching your server through Plex's relay, which won't send the original files.$more", "Details") { playerOpen = false; openMain(Page.Plex) }
+            val kept = !remoteOnly && !homeNetworkAllowed()
+            val more = if (kept) " Android is keeping it off your home network: allow local network access." else if (remoteOnly) " Your server's remote address isn't answering: check Remote Access in Plex." else " At home it switches to the home address once that answers."
+            say("Playing Plex's MP3 conversion: Plexora is reaching your server through Plex's relay, which won't send the original files.$more", if (kept) "Allow" else "Details") { if (kept) homeNetworkFor = "" else { playerOpen = false; openMain(Page.Plex) } }
         } else say("Playing Plex's MP3 conversion: the original file couldn't be played.${if (c.why.isEmpty()) "" else " ${c.why.trimEnd('.')}."}")
     }
 
-    /** The albums kept from last time at once, then Plex's as they are now. */
-    fun refreshLibrary() {
+    /** The library is read again because it was asked for: how that goes is shown, and what came of it is said. */
+    var reading by mutableStateOf(false)
+        internal set
+    private var refresh: Job? = null
+
+    fun stopReading() {
+        refresh?.cancel()
+        say("Stopped refreshing.")
+    }
+
+    /** The albums kept from last time at once, then Plex's as they are now. [asked]: by a tap, not by the app itself. */
+    fun refreshLibrary(asked: Boolean = true) {
+        if (asked) reading = true
         if (refreshing) return
         refreshing = true
-        viewModelScope.launch {
+        refresh = viewModelScope.launch {
             try {
                 if (_albums.value !is Load.Ready) {
                     io { parts.library.savedAlbums() }?.let { _albums.value = Load.Ready(it) } ?: run { _albums.value = Load.Loading }
                 }
                 io { parts.plex.preferBest() }
                 tellAddress()
-                _albums.value = Load.Ready(io { parts.library.refreshAlbums() })
+                val old = (_albums.value as? Load.Ready)?.value?.mapTo(HashSet()) { it.key }
+                val now = io { parts.library.refreshAlbums() }
+                _albums.value = Load.Ready(now)
                 offline = false
+                if (reading) {
+                    val new = if (old == null) 0 else now.count { it.key !in old }
+                    val gone = if (old == null) 0 else old.size - (now.size - new)
+                    say("Library refreshed: ${if (now.size == 1) "1 album" else "%,d albums".format(now.size)}${if (new > 0) ", $new new" else ""}${if (gone > 0) ", $gone gone" else ""}.")
+                }
                 if (mixes.value is Load.Failed) reload("mixes/${LocalDate.now()}", ::readMixes)
                 checkWishes()
             } catch (e: IOException) {
@@ -847,6 +889,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (_albums.value is Load.Ready) say(m) else _albums.value = Load.Failed(m)
             } finally {
                 refreshing = false
+                reading = false
             }
         }
         reloadPlaylists()
@@ -917,7 +960,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             player.serverChanged()
             _albums.value = Load.Loading
             openMain(Page.Home)
-            refreshLibrary()
+            refreshLibrary(asked = false)
         }
     }
 
@@ -1445,7 +1488,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // Last, once everything above is there: some of it is used straight away.
     init {
-        if (setup == Setup.DONE) refreshLibrary()
+        if (setup == Setup.DONE) refreshLibrary(asked = false)
         parts.controlled.start()
         player.onMessage = ::say
         viewModelScope.launch { player.state.map { it.conversion }.distinctUntilChanged().collect { if (it?.needed == true) sayWhy(it, always = false) } }
@@ -1463,6 +1506,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         parts.downloader.go()
         shareWishes(join = true)
         if (updating) lookForUpdate()
-        parts.downloader.onNetwork = { if (offline && setup == Setup.DONE) refreshLibrary() }
+        parts.downloader.onNetwork = { if (offline && setup == Setup.DONE) refreshLibrary(asked = false) }
     }
 }

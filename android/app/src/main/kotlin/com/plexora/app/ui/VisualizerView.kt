@@ -1,29 +1,37 @@
 package com.plexora.app.ui
 
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.layout
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import android.graphics.Color as AndroidColor
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -31,20 +39,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
+import com.plexora.app.Cover
 import com.plexora.app.player.PlayerState
 import com.plexora.core.Spectrum
 import com.plexora.core.Track
-import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.max
 
 /** Draws what's heard over the whole player, round [place]: where the cover was. */
 @Composable
-fun Visualizer(model: AppModel, state: PlayerState, t: Track, visual: Visual, place: Rect?, modifier: Modifier) {
+fun Visualizer(model: AppModel, state: PlayerState, t: Track, visual: Visual, place: Rect?, turn: Int, modifier: Modifier) = AnimatedContent(visual, modifier, {
+    // The old one goes a little to the side as the next comes in from the other.
+    (slideInHorizontally(slide()) { (it * 0.3f * turn).toInt() } + fadeIn(slide())) togetherWith (slideOutHorizontally(slide()) { (it * -0.3f * turn).toInt() } + fadeOut(slide()))
+}, label = "visualizer") { Drawn(model, state, t, it, place) }
+
+private fun <T> slide() = tween<T>(320, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))
+
+@Composable
+private fun Drawn(model: AppModel, state: PlayerState, t: Track, visual: Visual, place: Rect?) {
     val listener = model.player.listener
     val cover = coverTones(LocalContext.current, t.thumb)
     val tones = remember(cover, model.visualColor) { model.visualColor?.let { Tones.of(AndroidColor.parseColor(it)) } ?: cover }
@@ -63,7 +78,7 @@ fun Visualizer(model: AppModel, state: PlayerState, t: Track, visual: Visual, pl
         name.snapTo(1f)
         name.animateTo(0f, tween(900, 1100))
     }
-    Box(modifier) {
+    Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
             val ms = frame
             val p = place ?: return@Canvas
@@ -109,43 +124,4 @@ fun VisualMenu(model: AppModel, onClose: () -> Unit) {
         add(MenuItem(if (own) Icons.Check else Icons.Edit, if (own) "Your colour (change…)" else "Choose a colour…", stays = true) { coloring = true })
     }
     Menu("Visualizers", "", items, { if (!coloring) onClose() })
-}
-
-/** Follows a finger that drags it, and tells which way it was let go: [onSide] gets 1 to the left, for the next. */
-@Composable
-fun Modifier.swipes(onSide: (Int) -> Unit, onDown: (() -> Unit)? = null, onUp: (() -> Unit)? = null): Modifier {
-    val sideways by rememberUpdatedState(onSide)
-    val down by rememberUpdatedState(onDown)
-    val up by rememberUpdatedState(onUp)
-    val scope = rememberCoroutineScope()
-    val x = remember { Animatable(0f) }
-    return graphicsLayer {
-        translationX = x.value * 0.6f
-        alpha = 1 - (abs(x.value) / size.width.coerceAtLeast(1f)).coerceIn(0f, 0.6f)
-    }.pointerInput(Unit) {
-        var dx = 0f
-        var dy = 0f
-        fun back() = scope.launch { x.animateTo(0f) }
-        detectDragGestures(
-            onDragStart = {
-                dx = 0f
-                dy = 0f
-            },
-            onDragCancel = { back() },
-            onDragEnd = {
-                val far = 56.dp.toPx()
-                when {
-                    abs(dx) > abs(dy) && abs(dx) > far -> sideways(if (dx < 0) 1 else -1)
-                    dy > far && abs(dy) > abs(dx) -> down?.invoke()
-                    dy < -far && abs(dy) > abs(dx) -> up?.invoke()
-                }
-                back()
-            },
-        ) { change, by ->
-            change.consume()
-            dx += by.x
-            dy += by.y
-            if (abs(dx) > abs(dy)) scope.launch { x.snapTo(dx) }
-        }
-    }
 }

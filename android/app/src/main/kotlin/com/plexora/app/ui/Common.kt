@@ -1,17 +1,19 @@
 package com.plexora.app.ui
 
-import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.border
 import androidx.annotation.OptIn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,15 +35,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -50,12 +56,14 @@ import coil3.compose.AsyncImage
 import com.plexora.app.AppModel
 import com.plexora.app.ArtOf
 import com.plexora.app.Cover
+import com.plexora.app.LibraryTab
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.player.PlayerState
 import com.plexora.app.share
 import com.plexora.core.Album
 import com.plexora.core.ArtKind
+import com.plexora.core.Library
 import com.plexora.core.Pinned
 import com.plexora.core.Playlist
 import com.plexora.core.Track
@@ -124,9 +132,11 @@ class MenuItem(
     val mark: Boolean = false,
     /** Not to pick: the heading of those after it. */
     val head: Boolean = false,
+    /** Its icon in the menus that have a look of their own, where the ✓ is at the end. */
+    val alt: ImageVector? = null,
     val onClick: () -> Unit,
 ) {
-    fun plainIcon() = MenuItem(icon, text, danger, about, stays, pic, true, false, onClick)
+    fun plainIcon() = MenuItem(icon, text, danger, about, stays, pic, true, false, alt, onClick)
 }
 
 /** The song's menu: playing it [onPlay], the queue, playlists, sharing it, its album and artist, and what its page adds. */
@@ -220,7 +230,18 @@ fun NameDialog(title: String, start: String, button: String, onClose: () -> Unit
 @Composable
 fun AlbumCard(model: AppModel, a: Album, modifier: Modifier = Modifier, subtitle: String = a.artist) {
     var open by remember { mutableStateOf(false) }
-    Tile(a.title, listOf(subtitle, if (a.year > 0) "${a.year}" else "").filter { it.isNotEmpty() }.joinToString(" • "), a.thumb, modifier, { open = true }) {
+    val chosen = model.chosen
+    if (chosen != null) {
+        val on = a.key in chosen
+        val blue = Colors.accent
+        Tile(a.title, listOf(subtitle, if (a.year > 0) "${a.year}" else "").filter { it.isNotEmpty() }.joinToString(" • "), a.thumb, modifier.semantics { selected = on }, { open = true }, over = {
+            Box(Modifier.matchParentSize().then(if (on) Modifier.border(3.dp, blue, RoundedCornerShape(4.dp)) else Modifier)) {
+                Box(Modifier.padding(8.dp).size(26.dp).clip(CircleShape).background(if (on) blue else Color.Black.copy(alpha = 0.6f)).border(2.dp, if (on) blue else Color.White, CircleShape), Alignment.Center) {
+                    if (on) Icon(Icons.Check, null, Modifier.size(16.dp), Color.White)
+                }
+            }
+        }) { model.choose(a.key) }
+    } else Tile(a.title, listOf(subtitle, if (a.year > 0) "${a.year}" else "").filter { it.isNotEmpty() }.joinToString(" • "), a.thumb, modifier, { open = true }) {
         model.open(Page.AlbumPage(a))
     }
     if (open) AlbumMenu(model, a) { open = false }
@@ -228,8 +249,11 @@ fun AlbumCard(model: AppModel, a: Album, modifier: Modifier = Modifier, subtitle
 
 /** Something with a cover over its name (.album). */
 @Composable
-fun Tile(title: String, subtitle: String, thumb: String, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) = Column(modifier.pressable(onClick, onLongClick)) {
-    CoverImage(thumb, 400, Modifier.fillMaxWidth().aspectRatio(1f), 4.dp, Icons.Album)
+fun Tile(title: String, subtitle: String, thumb: String, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, over: (@Composable BoxScope.() -> Unit)? = null, onClick: () -> Unit) = Column(modifier.pressable(onClick, onLongClick)) {
+    Box {
+        CoverImage(thumb, 400, Modifier.fillMaxWidth().aspectRatio(1f), 4.dp, Icons.Album)
+        over?.invoke(this)
+    }
     CardWords(title, subtitle)
 }
 
@@ -240,11 +264,56 @@ fun Modifier.pressable(onClick: () -> Unit, onHold: (() -> Unit)? = null): Modif
     combinedClickable(onLongClickLabel = if (onHold != null) "More" else null, onLongClick = onHold, onClick = onClick)
 
 @Composable
+internal fun NewFromAlbums(model: AppModel, keys: List<String>, onClose: () -> Unit) =
+    NameDialog("New Plex playlist", "", "Create playlist", onClose, "Playlist name", about = "A Plex playlist with ${count(keys.size, "album")}, in the order you picked them.") { n -> model.act { model.createPlaylist(n, model.io { songsOf(model, keys) }) } }
+
+private fun songsOf(model: AppModel, keys: List<String>) = keys.flatMap(model.parts.library::albumTracks)
+
+/** For the albums picked. */
+@Composable
+private fun ChosenMenu(model: AppModel, keys: List<String>, onClose: () -> Unit) {
+    var naming by remember { mutableStateOf(false) }
+    if (naming) return NewFromAlbums(model, keys, onClose)
+    Menu(
+        count(keys.size, "album"), "",
+        listOf(
+            MenuItem(Icons.Play, "Play ${keys.size} albums") { model.playChosen(keys) },
+            MenuItem(Icons.Shuffle, "Shuffle") { model.playFrom(shuffle = true) { songsOf(model, keys) } },
+            MenuItem(Icons.Next, "Play next") { model.act { model.queueNext(model.io { songsOf(model, keys) }) } },
+            MenuItem(Icons.Queue, "Add to queue") { model.act { model.queueLast(model.io { songsOf(model, keys) }) } },
+            MenuLine,
+            MenuItem(Icons.Playlist, "New Plex playlist…", stays = true) { naming = true },
+        ),
+        { if (!naming) onClose() },
+    )
+}
+
+/** Over the albums while some are picked (.selbar). */
+@Composable
+internal fun ChosenBar(model: AppModel, keys: List<String>) {
+    var naming by remember { mutableStateOf(false) }
+    FlowRow(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xF01C1C1F)).padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+        Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Words("${count(keys.size, "album")} selected", Modifier.weight(1f), weight = 600, color = Color.White, lines = 1)
+        Btn("Play", icon = Icons.Play, small = true, enabled = keys.isNotEmpty()) { model.playChosen(keys) }
+        Btn("Create Plex playlist", icon = Icons.Playlist, small = true, enabled = keys.isNotEmpty()) { naming = true }
+        Btn("Clear", kind = Kind.GHOST, small = true) { model.chosen = null }
+    }
+    if (naming) NewFromAlbums(model, keys) { naming = false }
+}
+
+private fun AppModel.playChosen(keys: List<String>) = playFrom { songsOf(this, keys) }
+
+@Composable
 private fun NewFromAlbum(model: AppModel, key: String, onClose: () -> Unit) =
     NameDialog("New Plex playlist", "", "Create playlist", onClose, "Playlist name", about = "A Plex playlist with this album's songs, in their order.") { n -> model.act { model.createPlaylist(n, model.io { model.parts.library.albumTracks(key) }) } }
 
 @Composable
 fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
+    model.chosen?.let { if (it.size > 1 && a.key in it) return ChosenMenu(model, it, onClose) }
+    val wide = LocalConfiguration.current.screenWidthDp > 760
     val songs = { model.parts.library.albumTracks(a.key) }
     var naming by remember { mutableStateOf(false) }
     if (naming) return NewFromAlbum(model, a.key, onClose)
@@ -270,6 +339,7 @@ fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
             }
             add(MenuItem(Icons.Image, "Change cover…") { model.artOf = ArtOf(ArtKind.ALBUM, a.key, a.title, a.artist) })
             add(MenuLine)
+            if (wide && model.chosen == null && model.page == Page.Library(LibraryTab.ALBUMS) && model.look.libView != "list") add(MenuItem(Icons.Copies, "Select several…") { model.chosen = listOf(a.key) })
             if (!here) add(MenuItem(Icons.Album, "Open album") { model.open(Page.AlbumPage(a)) })
             if (a.artistKey.isNotEmpty() && model.page !is Page.ArtistPage) add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(a.artistKey, a.artist)) })
         },

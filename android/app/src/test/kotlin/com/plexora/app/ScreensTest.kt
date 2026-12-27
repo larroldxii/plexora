@@ -1054,6 +1054,16 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         lift()
         compose.waitUntil(5000) { compose.waitForIdle(); model.playerOpen }
         still("66-open")
+        // Back goes up to the player from what's under it, then closes it.
+        if (compose.activity.resources.configuration.screenWidthDp <= 760) {
+            compose.onAllNodesWithText("RELATED").onFirst().performClick()
+            repeat(3) { compose.waitForIdle() }
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            repeat(3) { compose.waitForIdle() }
+            assertTrue(model.playerOpen)
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(5000) { compose.waitForIdle(); !model.playerOpen }
+        }
         compose.runOnIdle { model.playerOpen = false }
         repeat(3) { compose.waitForIdle() }
         if (model.look.navStyle != "bar" && compose.activity.resources.configuration.screenWidthDp > 760) return
@@ -1074,6 +1084,34 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         by(300f)
         lift()
         compose.waitUntil(5000) { compose.waitForIdle(); state().track == null }
+    }
+
+    /** Albums picked on a wide screen, reading the library again, and the question before Android's own. */
+    protected fun severalAlbums() {
+        atHome()
+        val model = compose.activity.model()
+        compose.runOnIdle { model.openMain(Page.Library(LibraryTab.ALBUMS)) }
+        compose.waitForIdle()
+        compose.runOnIdle { model.chosen = emptyList() }
+        val albums = (model.albums.value as Load.Ready).value
+        compose.onAllNodesWithText(albums[1].title).onLast().performClick()
+        compose.onAllNodesWithText(albums[0].title).onLast().performClick()
+        waitFor("2 albums selected")
+        picture("70-albums-picked")
+        assertEquals(listOf(albums[1].key, albums[0].key), model.chosen)
+        compose.onAllNodesWithText("Play").onFirst().performClick()
+        compose.waitUntil(5000) { compose.waitForIdle(); state().queue.items.size > 1 }
+        assertEquals(albums[1].title, state().track?.album)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(null, model.chosen)
+        compose.runOnIdle { model.refreshLibrary() }
+        compose.waitUntil(8_000) { compose.onAllNodesWithText("Library refreshed: ", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        picture("71-refreshed")
+        compose.runOnIdle { model.homeNetworkFor = "" }
+        waitFor("Let Plexora reach your home network")
+        picture("72-home-network")
+        compose.onNodeWithText("Not now").performClick()
     }
 
     /** A song sent smaller says so in the player, and why. */
@@ -1111,6 +1149,12 @@ class SheetClosedTest : ScreenTest("closed", before = { it.parts.looks.set(it.pa
 class SheetOpenTest : ScreenTest("open") {
     @Test
     fun thePlayerFoldsIntoTheBar() = sheet()
+}
+
+@Config(qualifiers = OPEN)
+class SeveralAlbumsTest : ScreenTest("open") {
+    @Test
+    fun albumsArePickedTogether() = severalAlbums()
 }
 
 internal const val CLOSED = "w384dp-h900dp-420dpi"

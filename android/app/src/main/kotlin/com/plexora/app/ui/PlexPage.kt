@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,13 +33,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.app.LOCAL_NETWORK
 import com.plexora.app.Load
+import com.plexora.app.Setup
 import com.plexora.core.Album
+import com.plexora.core.Library
+import com.plexora.core.Music
 import com.plexora.core.Server
+import com.plexora.core.with
 import java.io.IOException
+import kotlinx.coroutines.flow.map
 
 private const val HOW = "In Plex on the server, open Settings, then Remote Access: it should say \"Fully accessible outside your network\" (Enable Remote Access if it's off)."
 
@@ -64,7 +73,7 @@ fun PlexPage(model: AppModel) = Paged(model, "Plex", icon = Icons.Plex) {
         val plex = model.parts.settings.plex
         val far = model.remoteOnly
         val again = { model.act { model.io { model.parts.plex.preferBest() }; asked++ } }
-        if (!far) HomeNetwork(model, plex.serverVia == "relay") { model.refreshLibrary(); asked++ }
+        if (!far) HomeNetwork(model, plex.serverVia == "relay") { model.refreshLibrary(asked = false); asked++ }
         Group("Server") {
             Panel(pad = true) {
                 var change by rememberSaveable { mutableStateOf(false) }
@@ -135,6 +144,37 @@ fun PlexPage(model: AppModel) = Paged(model, "Plex", icon = Icons.Plex) {
             }
         }
         BareAlbums(model)
+    }
+}
+
+/** Before Android asks for the home network, why (lanIntro in ui/js/03-player.js). */
+@Composable
+internal fun HomeNetworkAsk(model: AppModel) {
+    val activity = LocalActivity.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) { if (model.setup == Setup.DONE) model.refreshLibrary(asked = false) }
+        else model.say("Without local network access, Plexora reaches your server through Plex's relay and songs play as MP3s. You can allow it on the Plex page.")
+    }
+    LaunchedEffect(model.setup) { model.introduceHomeNetwork() }
+    val player = model.homeNetworkFor ?: return
+    val blocked = model.homeNetworkAsked && activity?.shouldShowRequestPermissionRationale(LOCAL_NETWORK) != true
+    val close = { model.homeNetworkFor = null }
+    Modal("Let Plexora reach your home network", close, wide = 480.dp, foot = {
+        Btn("Not now", kind = Kind.GHOST, onClick = close)
+        Btn(if (blocked) "Open settings" else "Continue", kind = Kind.PRIMARY) {
+            close()
+            if (blocked) activity?.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)))
+            else {
+                model.homeNetworkAsked = true
+                ask.launch(LOCAL_NETWORK)
+            }
+        }
+    }) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Words("Android now asks before an app can reach devices on your home network" + if (player.isEmpty()) ", and your Plex server is one of them." else ", and $player is one of them. Plexora needs to reach it to play music there.")
+            Words(if (player.isEmpty()) "Without it, Plexora can only reach the server through Plex's relay, which is slower and won't send the original files: songs play as Plex's MP3 conversion." else "Once that's allowed, pick it again.")
+            Words(if (blocked) "Android won't ask again, so this opens Plexora's settings: Permissions → Nearby devices → Allow." else "Android asks next. It may call it \"Nearby devices\".", size = 12.5f, color = Colors.text2)
+        }
     }
 }
 

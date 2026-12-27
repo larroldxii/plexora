@@ -1,5 +1,6 @@
 package com.plexora.app.ui
 
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +31,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -36,7 +40,9 @@ import com.plexora.app.AppModel
 import com.plexora.app.LOCAL_NETWORK
 import com.plexora.app.Load
 import com.plexora.core.CastTarget
+import com.plexora.core.Look
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 
 private const val TARGETS = "cast/targets"
 
@@ -69,7 +75,7 @@ fun CastSheet(model: AppModel, onClose: () -> Unit) {
     ).filter { it.isNotEmpty() }.joinToString(" · ")
     fun name(t: CastTarget) = t.name.ifEmpty { t.product.ifEmpty { "Plex player" } }
     fun icon(t: CastTarget) = if (t.isSpeaker || t.product == "Plexamp") Icons.Speaker else Icons.Cast
-    fun play(t: CastTarget) = if (t.uris.isEmpty()) model.say("Plex doesn't know where ${t.name} is. Is it on, and signed in to your Plex account?") else model.player.castTo(t)
+    fun play(t: CastTarget) = if (t.uris.isEmpty()) model.say("Plex doesn't know where ${t.name} is. Is it on, and signed in to your Plex account?") else if (t.isSpeaker && !model.homeNetworkAllowed()) model.homeNetworkFor = t.name.ifEmpty { "your speaker" } else model.player.castTo(t)
     val home = if (on != null) "Bring the music back here (or hold the cast button)" else ""
     val look = model.look
     // (in a layout of its own, as the other menus have)

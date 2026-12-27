@@ -2,6 +2,7 @@ package com.plexora.app.ui
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
@@ -54,8 +56,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +81,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -118,7 +123,6 @@ import com.plexora.core.albumColorKey
 import com.plexora.core.with
 import kotlin.math.abs
 import kotlin.math.sign
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -220,6 +224,9 @@ internal fun PlayerScreen(model: AppModel, sheet: PlayerSheet) {
             maxWidth, maxHeight, edges.calculateTopPadding(), edges.calculateBottomPadding(),
         )
         val full = with(LocalDensity.current) { maxHeight.toPx() }
+        // Back goes up to the player from what's under it, before it closes.
+        val low by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 40 } }
+        BackHandler(model.playerOpen && low && fit.lay != Lay.SIDE) { scope.launch { list.animateScrollToItem(0) } }
         val dense = LocalDensity.current.density
         fun dragOver(l: LazyListState) = SheetDrag(sheet, dense, { l.firstVisibleItemIndex == 0 && l.firstVisibleItemScrollOffset == 0 }) { sheet.release(it, model) }
         val drag = remember(sheet, list) { dragOver(list) }
@@ -354,12 +361,15 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
     }
     val tucked = fit.tall && lyrics && look.lyrTuck && peek == 0L && words !is Sung.None
     var place by remember { mutableStateOf<Rect?>(null) }
-    val swipe = remember { Animatable(0f) }
+    val swipe = remember { Swipe() }
     val tabs = if (look.npTabs) look.spots("tab") else emptyList()
     val over = visual != null || lyrics
 
     Box(modifier.pointerInput(Unit) { detectTapGestures { peek = SystemClock.uptimeMillis() } }) {
-        if (visual != null) Visualizer(model, state, t, visual, place, Modifier.sheetFades().matchParentSize().graphicsLayer { alpha = if (lyrics) 0.5f else 1f })
+        if (visual != null) Visualizer(model, state, t, visual, place, swipe.turn, Modifier.sheetFades().matchParentSize().graphicsLayer {
+            translationX = swipe.drawn.value * 0.45f
+            alpha = (if (lyrics) 0.5f else 1f) * (1 - abs(swipe.drawn.value) / 420.dp.toPx()).coerceAtLeast(0.3f)
+        })
         val art: @Composable (Modifier) -> Unit = { m ->
             CoverPlace(model, state, t, tone, fit, visual, m.spot("cover").then(LocalSheet.current?.coverPlace ?: Modifier).onGloballyPositioned { place = it.boundsInParent() }, swipe, { press("visual") }) {
                 if (lyrics) LyricsOver(model, state, words, tone, fit, visual != null)
@@ -440,6 +450,19 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
     }
 }
 
+/** What a finger swiping the cover's place moves. */
+private class Swipe {
+    val cover = Animatable(0f)
+    val drawn = Animatable(0f)
+
+    /** The song's name after a skip, from 1 (the right) or -1 (the left) to 0. */
+    val name = Animatable(0f)
+    var came = 0
+
+    /** Which way the visualizers go round. */
+    var turn by mutableIntStateOf(1)
+}
+
 private fun <T> fold(after: Int = 0) = tween<T>(650, after, CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
 
 /**
@@ -447,7 +470,7 @@ private fun <T> fold(after: Int = 0) = tween<T>(650, after, CubicBezierEasing(0.
  * beside it, or the next visualizer. Held, the cover becomes a visualizer, and a visualizer shows the list of them.
  */
 @Composable
-private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: PlayerTone, fit: Fit, visual: Visual?, modifier: Modifier, at: Animatable<Float, *>, onList: () -> Unit, over: @Composable () -> Unit) {
+private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: PlayerTone, fit: Fit, visual: Visual?, modifier: Modifier, swipe: Swipe, onList: () -> Unit, over: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val q = state.queue
@@ -456,9 +479,19 @@ private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: Play
     val now by rememberUpdatedState(Triple(before, next, visual))
     val holding by rememberUpdatedState { if (visual == null && state.cast == null && !model.lyricsOn) model.show(model.lastVisual) else onList() }
     var slides by remember { mutableStateOf(false) }
-    LaunchedEffect(q.current?.id) { at.snapTo(0f) }
+    val at = swipe.cover
+    val ease = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+    LaunchedEffect(q.current?.id) {
+        val from = swipe.came
+        swipe.came = 0
+        if (from != 0) swipe.name.snapTo(from.toFloat())
+        at.snapTo(0f)
+        if (from != 0) swipe.name.animateTo(0f, tween(280, easing = ease)) else swipe.name.snapTo(0f)
+    }
+    // Between one cover and the next, where they don't reach the screen's edges.
+    val gap = with(LocalDensity.current) { if (fit.tall) 0f else 24.dp.toPx() }
     Box(
-        modifier.semantics { onLongClick(if (visual == null) "Show a visualizer" else "Pick a visualizer") { holding(); true } }.pointerInput(Unit) {
+        modifier.then(if (gap > 0) Modifier.drawWithContent { if (at.value == 0f) drawContent() else clipRect(-gap, -size.height, size.width + gap, size.height * 2) { this@drawWithContent.drawContent() } } else Modifier).semantics { onLongClick(if (visual == null) "Show a visualizer" else "Pick a visualizer") { holding(); true } }.pointerInput(Unit) {
             detectTapGestures(onLongPress = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 holding()
@@ -472,18 +505,25 @@ private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: Play
                     began = SystemClock.uptimeMillis()
                     slides = true
                 },
-                onDragCancel = { scope.launch { at.animateTo(0f, tween(260)); slides = false } },
+                onDragCancel = {
+                    scope.launch { swipe.drawn.animateTo(0f, tween(260)) }
+                    scope.launch { at.animateTo(0f, tween(260)); slides = false }
+                },
                 onDragEnd = {
                     val (back, on, drawn) = now
                     val fast = abs(moved) / (SystemClock.uptimeMillis() - began).coerceAtLeast(1) > 0.5f * density && abs(moved) > 40.dp.toPx()
                     val far = abs(moved) > size.width * 0.3f || fast
                     scope.launch {
                         if (drawn != null) {
-                            if (far) model.show(drawn.step(if (moved < 0) 1 else -1))
-                            at.snapTo(0f)
+                            if (abs(moved) > 50.dp.toPx() || fast) {
+                                swipe.turn = if (moved < 0) 1 else -1
+                                model.show(drawn.step(swipe.turn))
+                            }
+                            swipe.drawn.animateTo(0f, tween(260, easing = ease))
                         } else if (far && (if (moved < 0) on else back) != null) {
                             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                            at.animateTo(sign(moved) * size.width, tween(260, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
+                            swipe.came = if (moved < 0) 1 else -1
+                            at.animateTo(sign(moved) * (size.width + gap), tween(260, easing = ease))
                             if (moved < 0) model.player.next() else model.player.back()
                         } else at.animateTo(0f, tween(260))
                         slides = false
@@ -494,14 +534,14 @@ private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: Play
                 moved += by
                 val (back, on, drawn) = now
                 val some = drawn == null && (if (moved < 0) on else back) != null
-                scope.launch { at.snapTo(if (some) moved.coerceIn(-size.width.toFloat(), size.width.toFloat()) else moved * 0.25f) }
+                scope.launch { if (drawn != null) swipe.drawn.snapTo(moved) else at.snapTo(if (some) moved.coerceIn(-size.width.toFloat(), size.width.toFloat()) else moved * 0.25f) }
             }
         },
     ) {
         if (visual == null) {
             if (slides || at.value != 0f) {
-                before?.let { Picture(it.track, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value - size.width }) }
-                next?.let { Picture(it.track, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value + size.width }) }
+                before?.let { Picture(it.track, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value - size.width - gap }) }
+                next?.let { Picture(it.track, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value + size.width + gap }) }
             } else next?.let { AsyncImage(Cover(it.track.thumb, 1200), null, Modifier.size(1.dp).graphicsLayer { alpha = 0f }) }
             Picture(t, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value })
         }
@@ -531,11 +571,12 @@ private fun Picture(t: Track, tone: PlayerTone, fit: Fit, lyrics: Boolean, modif
 
 /** The song's name, its artist, and the row of buttons under them. */
 @Composable
-private fun Named(model: AppModel, state: PlayerState, t: Track, fit: Fit, tone: PlayerTone, drawn: Boolean, swipe: Animatable<Float, *>, press: (String) -> Unit) {
+private fun Named(model: AppModel, state: PlayerState, t: Track, fit: Fit, tone: PlayerTone, drawn: Boolean, swipe: Swipe, press: (String) -> Unit) {
     val half = with(LocalDensity.current) { fit.w.toPx() } / 2
     Column(Modifier.graphicsLayer {
-        translationX = swipe.value * 0.35f
-        alpha = (1 - abs(swipe.value) / half).coerceIn(0f, 1f)
+        // (after a skip the new one slides in from the side it came from)
+        translationX = swipe.cover.value * 0.35f + swipe.name.value * 40.dp.toPx()
+        alpha = ((1 - abs(swipe.cover.value) / half) * (1 - abs(swipe.name.value))).coerceIn(0f, 1f)
     }) {
         val size = if (fit.low) 26f else if (fit.tall) (6 * fit.vw).coerceIn(28f, 80f) else (3.4f * fit.vw).coerceIn(30f, 72f)
         val small = if (fit.low) 15f else if (fit.tall) (3 * fit.vw).coerceIn(17f, 38f) else (1.5f * fit.vw).coerceIn(17f, 28f)
@@ -796,6 +837,15 @@ internal fun SleepMenu(model: AppModel, state: PlayerState, onClose: () -> Unit)
     )
 }
 
+private fun djIcon(m: DjMode) = when (m) {
+    DjMode.TWIN -> Icons.Levels
+    DjMode.BRIDGE -> Icons.Shuffle
+    DjMode.ERA -> Icons.Clock
+    DjMode.ARTIST -> Icons.Artist
+    DjMode.FAVORITES -> Icons.Star
+    DjMode.REDISCOVER -> Icons.History
+}
+
 /** Which DJ, and how often it plays. */
 @Composable
 internal fun DjMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
@@ -804,8 +854,8 @@ internal fun DjMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
     Menu(
         "Guest DJ", "",
         buildList {
-            add(MenuItem(mark(mode == null), "Off") { model.player.setDj(null) })
-            for (m in DjMode.entries) add(MenuItem(mark(m == mode), m.title, about = m.about) { model.player.setDj(m) })
+            add(MenuItem(mark(mode == null), "Off", alt = Icons.Close) { model.player.setDj(null) })
+            for (m in DjMode.entries) add(MenuItem(mark(m == mode), m.title, about = m.about, alt = djIcon(m)) { model.player.setDj(m) })
             add(MenuLine)
             add(menuHead("How often"))
             for (n in 1..3) add(MenuItem(mark(n == every), if (n == 1) "After each of your songs" else "Every $n songs") { model.player.setDj(mode, n) })

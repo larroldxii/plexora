@@ -1,5 +1,8 @@
 package com.plexora.app.ui
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.core.content.edit
+import android.content.Context
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
@@ -8,7 +11,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -41,11 +48,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -59,19 +70,24 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.plexora.core.Look
-import kotlinx.coroutines.launch
+import com.plexora.core.Shades
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /** How menus look, and the cover of the song playing for the ones that aren't about something with a cover. */
 data class MenuStyle(val look: Look = Look(), val thumb: String = "", /** Where the screen was touched last: a wide screen's menus open there. */ val touch: Touch = Touch())
@@ -119,7 +135,10 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
     val rich = layout != "list" || look.dressesMenus
     val z = Looks(rich, layout, look)
     val cover = if (rich && look.popLook == "color") coverColor(LocalContext.current, thumb.ifEmpty { style.thumb }) else Color.Black
+    val context = LocalContext.current
+    val uses = remember { Uses(context) }
     val pick: (MenuItem) -> Unit = {
+        uses.add(it.text)
         if (!it.stays) onClose()
         it.onClick()
     }
@@ -146,9 +165,20 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
             }
         }
         val open = if (!rich) "" else if (look.popOpen == "auto") if (bubble) "pop" else "" else look.popOpen
+        val density = LocalDensity.current.density
         val opened = remember { Animatable(if (open.isEmpty()) 1f else 0f) }
         LaunchedEffect(Unit) { opened.animateTo(1f, tween(if (open == "unfold") 300 else 260, easing = if (open == "pop") CubicBezierEasing(0.25f, 1.35f, 0.45f, 1f) else CubicBezierEasing(0.2f, 0.8f, 0.3f, 1f))) }
         val shades = LocalShades.current
+        // Pulled down by its head, it goes away.
+        val pulled = remember { Animatable(0f) }
+        val scope = rememberCoroutineScope()
+        var tall by remember { mutableIntStateOf(0) }
+        val grip = Modifier.draggable(rememberDraggableState { by -> scope.launch { pulled.snapTo((pulled.value + by).coerceAtLeast(0f)) } }, Orientation.Vertical, onDragStopped = { speed ->
+            if (pulled.value > 90 * density || pulled.value > 24 * density && speed > 500 * density) {
+                pulled.animateTo(tall * 1.1f, tween(190))
+                onClose()
+            } else pulled.animateTo(0f, tween(200))
+        })
         CompositionLocalProvider(LocalNarrow provides !wide, LocalTight provides true) {
             Shaded(if (rich) remember(look) { com.plexora.core.Shades.player(look) } else shades) {
                 Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = onClose).safeDrawingPadding().padding(8.dp)) {
@@ -159,7 +189,7 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
                             .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.74f).dp)
                     }
                     Box(
-                        place.graphicsLayer {
+                        place.onSizeChanged { tall = it.height }.graphicsLayer { translationY = pulled.value }.graphicsLayer {
                             val by = opened.value
                             if (open.isNotEmpty()) alpha = by.coerceIn(0f, 1f)
                             when (open) {
@@ -169,10 +199,23 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
                             }
                         }.shadow(20.dp, shape).clip(shape).then(back).border(1.dp, edge, shape).clickable(remember { MutableInteractionSource() }, null) {}.semantics { paneTitle = title }
                             .padding(if (rich && look.popRound == "extra") 9.dp else if (wide || bubble) 5.dp else 6.dp),
-                    ) { Inside(z, title, subtitle, thumb, items, choices, picking, wide, corner, pick, top) }
+                    ) { Inside(z, title, subtitle, thumb, items, choices, picking, wide, corner, pick, top, uses.all, grip) }
                 }
             }
         }
+    }
+}
+
+/** How often each choice is picked (mh-pop-uses). */
+private class Uses(context: Context) {
+    private val kept = context.getSharedPreferences("menus", Context.MODE_PRIVATE)
+    val all: Map<String, Int> = kept.all.mapNotNull { (k, v) -> (v as? Int)?.let { k to it } }.toMap()
+
+    fun add(name: String) = kept.edit {
+        val n = (all[name] ?: 0) + 1
+        putInt(name, n)
+        // (halved now and then, so what's used lately counts for more)
+        if (n > 30) for ((k, v) in all + (name to n)) if (v / 2 == 0) remove(k) else putInt(k, v / 2)
     }
 }
 
@@ -200,15 +243,17 @@ private fun Modifier.at(touch: Offset) = layout { m, c ->
 }
 
 @Composable
-private fun Inside(z: Looks, title: String, subtitle: String, thumb: String, items: List<MenuItem>, choices: List<MenuItem>, picking: Boolean, wide: Boolean, corner: androidx.compose.ui.unit.Dp, pick: (MenuItem) -> Unit, top: (@Composable () -> Unit)?) = Column {
+private fun Inside(z: Looks, title: String, subtitle: String, thumb: String, items: List<MenuItem>, choices: List<MenuItem>, picking: Boolean, wide: Boolean, corner: androidx.compose.ui.unit.Dp, pick: (MenuItem) -> Unit, top: (@Composable () -> Unit)?, uses: Map<String, Int>, grip: Modifier) = Column {
     val white = Color.White
     if (z.layout == "song") {
-        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp, bottom = 9.dp).size(40.dp, 5.dp).clip(CircleShape).background(white.copy(alpha = 0.34f)))
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) {
-            if (thumb.isNotEmpty()) CoverImage(thumb, 200, Modifier.size(54.dp), 9.dp)
-            Column {
-                Words(title, size = 17f, weight = 700, color = white, lines = 1, line = 1.3f)
-                if (subtitle.isNotEmpty()) Words(subtitle, size = 13.5f, color = white.copy(alpha = 0.66f), lines = 1)
+        Column(grip) {
+            Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp, bottom = 9.dp).size(40.dp, 5.dp).clip(CircleShape).background(white.copy(alpha = 0.34f)))
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) {
+                if (thumb.isNotEmpty()) CoverImage(thumb, 200, Modifier.size(54.dp), 9.dp)
+                Column {
+                    Words(title, size = 17f, weight = 700, color = white, lines = 1, line = 1.3f)
+                    if (subtitle.isNotEmpty()) Words(subtitle, size = 13.5f, color = white.copy(alpha = 0.66f), lines = 1)
+                }
             }
         }
         Rule(z)
@@ -228,7 +273,9 @@ private fun Inside(z: Looks, title: String, subtitle: String, thumb: String, ite
                 }
             }
             else -> {
-                val quick = if (z.layout == "quick") choices.filter { it.icon !== Icons.Trash && it.icon !== Icons.Close && it.icon !== Icons.Check }.take(3).takeIf { it.size == 3 }.orEmpty() else emptyList()
+                // The three used most, in the menu's own order; the first few until it's known.
+                val quick = if (z.layout != "quick") emptyList() else if (choices.size == 3) choices else choices.filter { it.icon !== Icons.Trash && it.icon !== Icons.Close && it.icon !== Icons.Check }
+                    .sortedByDescending { (uses[it.text] ?: 0) - if (it.icon === Icons.Plus) 0.5f else 0f }.take(3).takeIf { it.size == 3 }.orEmpty().sortedBy(choices::indexOf)
                 if (quick.isNotEmpty()) item { Quick(z, quick, pick) }
                 val rest = items.filter { it !in quick }.let { l -> l.filterIndexed { i, m -> m !== MenuLine || i > 0 && i < l.lastIndex && l[i - 1] !== MenuLine } }
                 items(rest) { if (it === MenuLine) Rule(z) else if (it.head) Words(it.text, Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp), 12f, 600, Colors.text3, 1) else OneChoice(z, it, choices.indexOf(it), wide, corner, Modifier, pick) }
@@ -241,11 +288,11 @@ private fun Inside(z: Looks, title: String, subtitle: String, thumb: String, ite
 private fun Rule(z: Looks) = Box(Modifier.padding(horizontal = 6.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(if (z.rich) Color.White.copy(alpha = 0.13f) else Color(0xFF333338)))
 
 @Composable
-private fun OneIcon(z: Looks, m: MenuItem, i: Int, size: androidx.compose.ui.unit.Dp = z.icon) = when {
+private fun OneIcon(z: Looks, m: MenuItem, i: Int, size: androidx.compose.ui.unit.Dp = z.icon) = (m.alt.takeIf { z.rich } ?: m.icon).let { icon -> when {
     m.pic != null -> CoverImage(m.pic, 100, Modifier.size(if (!z.rich) 26.dp else when (z.look.popSize) { "s" -> 28.dp; "l" -> 50.dp; else -> 38.dp }), if (z.look.popRound == "extra") 14.dp else 7.dp, m.icon)
-    z.icons == "color" && m.icon !== Icons.Check && m.icon !== Icons.Blank -> Box(Modifier.clip(RoundedCornerShape(10.dp)).background(hues[i.coerceAtLeast(0) % hues.size]).padding(6.dp)) { Icon(m.icon, null, Modifier.size(size), Color.White) }
-    else -> Icon(m.icon, null, Modifier.size(size), if (z.rich) Color.White.copy(alpha = 0.8f) else Colors.text2)
-}
+    z.icons == "color" && icon !== Icons.Check && icon !== Icons.Blank -> Box(Modifier.clip(RoundedCornerShape(10.dp)).background(hues[i.coerceAtLeast(0) % hues.size]).padding(6.dp)) { Icon(icon, null, Modifier.size(size), Color.White) }
+    else -> Icon(icon, null, Modifier.size(size), if (z.rich) Color.White.copy(alpha = 0.8f) else Colors.text2)
+} }
 
 @Composable
 private fun OneChoice(z: Looks, m: MenuItem, i: Int, wide: Boolean, corner: androidx.compose.ui.unit.Dp, modifier: Modifier, pick: (MenuItem) -> Unit) {
@@ -258,7 +305,7 @@ private fun OneChoice(z: Looks, m: MenuItem, i: Int, wide: Boolean, corner: andr
             .clickable { pick(m) }.semantics { if (on) selected = true }.padding(horizontal = side, vertical = up),
         Arrangement.spacedBy(if (z.rich && !tight) 14.dp else 11.dp), Alignment.CenterVertically,
     ) {
-        if (!(z.icons == "none" && !on && m.icon !== Icons.Blank) && !(z.rich && (on || m.icon === Icons.Blank))) OneIcon(z, m, i)
+        if (!(z.icons == "none" && !on && m.icon !== Icons.Blank) && !(z.rich && m.alt == null && (on || m.icon === Icons.Blank))) OneIcon(z, m, i)
         Column(Modifier.weight(1f)) {
             Words(m.text, size = if (z.text > 0) z.text else if (tight || z.layout == "two") 14.5f else if (wide) 14f else 15f, color = if (z.rich) Color.White else Colors.text, lines = if (z.layout == "two") 2 else 3)
             if (m.about.isNotEmpty()) Words(m.about, size = z.small, color = if (z.rich) Color.White.copy(alpha = 0.64f) else Colors.text2, line = 1.35f, lines = 4)

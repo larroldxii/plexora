@@ -1,17 +1,18 @@
 package com.plexora.app.ui
 
-import androidx.compose.ui.unit.toSize
+import androidx.compose.foundation.border
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -22,12 +23,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -81,12 +84,14 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import androidx.compose.ui.unit.toSize
 import androidx.core.view.WindowCompat
 import com.plexora.app.AppModel
 import com.plexora.app.LibraryTab
@@ -177,6 +182,7 @@ private fun Whole(model: AppModel) {
         model.downloading?.let { PickQuality(model, it) }
         model.sharing?.let { ShareSheet(model, it) { model.sharing = null } }
         if (model.casting) CastSheet(model) { model.casting = false }
+        HomeNetworkAsk(model)
         model.giving?.let { GiveSheet(model, it) }
         model.copying?.let { CopyingDialog(it, model::stopCopying) }
         model.copied?.let { CopiedDialog(model, it) }
@@ -251,6 +257,7 @@ private fun Everything(model: AppModel) {
                         BottomBar(model, bar, Modifier.onGloballyPositioned { sheet.navBar = Rect(it.positionInRoot(), it.size.toSize()) }.shadow(14.dp, round).bar(look, "bar", below, all != null, behind, round, true))
                     }
                 },
+                activity = { if (model.reading) Refreshing(model, narrow) },
             ) { Box(if (glass) Modifier.seenThrough(behind) else Modifier) { Pages(model) } }
             Drawer(model, !docked && model.menuOpen) { Shaded(sideShades) { SideMenu(model, Modifier.background(if (glass) Color.Black.copy(alpha = 0.86f) else Colors.bg).edge(look).safeDrawingPadding()) } }
         }
@@ -264,6 +271,31 @@ private fun Everything(model: AppModel) {
             if (narrow) Modifier.align(if (model.playerOpen) Alignment.TopCenter else Alignment.BottomCenter).then(if (model.playerOpen) Modifier.statusBarsPadding().padding(top = 12.dp) else Modifier.padding(bottom = if (typing) 10.dp else barHeight + foot)).padding(horizontal = 10.dp)
             else Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp),
         )
+    }
+}
+
+/** How reading the library again goes (.activity). */
+@Composable
+private fun Refreshing(model: AppModel, narrow: Boolean) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(Colors.surface).border(1.dp, Colors.line, shape).padding(start = 16.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+    ) {
+        Turning()
+        FlowRow(Modifier.weight(1f), Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Words("Refreshing from Plex", weight = 600, lines = 1)
+            Words("Reading your Plex library", size = 13f, color = Colors.text2, lines = 1)
+        }
+        val by = rememberInfiniteTransition(label = "reading").animateFloat(-1f, 3.6f, infiniteRepeatable(tween(1300)), label = "reading")
+        val track = Colors.track
+        val blue = Colors.accent
+        Box(Modifier.size(if (narrow) 56.dp else 240.dp, 4.dp).clip(CircleShape).drawBehind {
+            drawRect(track)
+            val w = size.width * 0.28f
+            drawRect(blue, Offset(w * by.value, 0f), size.copy(width = w))
+        })
+        Btn("Stop", kind = Kind.GHOST, small = true, onClick = model::stopReading)
     }
 }
 

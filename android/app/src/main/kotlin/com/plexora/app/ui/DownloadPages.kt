@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.app.Load
 import com.plexora.app.Page
+import com.plexora.app.share
 import com.plexora.core.Album
 import com.plexora.core.Download
 import com.plexora.core.DownloadKind
@@ -159,10 +160,12 @@ private fun DlRow(d: Download, state: DlState, menu: () -> Unit, onClick: () -> 
 private val dlBlue = Color(0xFF5B8FF5)
 
 /** Opens what was downloaded, or plays the song. */
+internal fun playlistOf(d: Download) = Playlist(d.key, d.title, d.tracks.size, d.tracks.sumOf(Track::durationMs) / 1000, d.smart, d.thumb, "", d.updated)
+
 private fun open(model: AppModel, d: Download) {
     val t = d.tracks.firstOrNull()
     when (d.kind) {
-        DownloadKind.PLAYLIST -> model.open(Page.PlaylistPage(Playlist(d.key, d.title, d.tracks.size, d.tracks.sumOf(Track::durationMs) / 1000, d.smart, d.thumb, "", d.updated)))
+        DownloadKind.PLAYLIST -> model.open(Page.PlaylistPage(playlistOf(d)))
         DownloadKind.ALBUM -> model.open(Page.AlbumPage(Album(d.key, d.title, d.subtitle, t?.artistKey.orEmpty(), t?.year ?: 0, thumb = d.thumb)))
         DownloadKind.SONG -> model.player.play(d.tracks)
     }
