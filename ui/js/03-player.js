@@ -625,6 +625,7 @@ function updateProgress() {
   }
   // (Plays are counted by the Plex server from the Now Playing reports, core/src/nowplaying.rs.)
   if (!P.audio.paused && Date.now() - SAVED.at > 5000) savePos();
+  miniTell();
 }
 function bindSeek(el) {
   const fill = el.firstElementChild;
@@ -1337,7 +1338,37 @@ listen('media-key', (e) => {
   else if (action === 'pause') { if (!P.audio.paused) P.audio.pause(); }
   else if (action === 'play') { if (P.audio.paused) togglePlay(); }
   else if (action === 'toggle') togglePlay();
+  else if (action === 'like') toggleLike();
 });
+
+/* ---------- the mini player ----------
+   A small window that stays on top of the others (ui/mini.html, opened by mini_open in
+   app/src/lib.rs), with Plexora's own put away in the taskbar meanwhile. This page still runs the
+   music: it tells that window what's playing, and its buttons come back as "media-key" events. */
+const MINIWIN = { on: false, sig: '', at: 0, pos: 0, playing: false }; // what it was told last, and when
+function openMini() {
+  if (NP.open) closeNowPlaying();
+  call('mini_open').catch(() => {});
+}
+// What's playing, to the mini player: when that changes, and now and then for how far it is (the
+// window counts on by itself between).
+function miniTell(now = false) {
+  if (!MINIWIN.on) return;
+  const t = curTrack();
+  const m = t ? { title: t.title, artist: t.artist, art: t.art_url || '', playing: !P.audio.paused, liked: ratingOf(t) >= 9, canLike: !!t.key, pos: P.audio.currentTime || 0, dur: trackDuration() || 0 } : {};
+  const sig = [t ? P.curId : '', m.title, m.playing, m.liked, m.dur].join('|');
+  const expect = MINIWIN.pos + (MINIWIN.playing ? (Date.now() - MINIWIN.at) / 1000 : 0);
+  if (!now && sig === MINIWIN.sig && Date.now() - MINIWIN.at < 5000 && Math.abs((m.pos || 0) - expect) < 1) return;
+  Object.assign(MINIWIN, { sig, at: Date.now(), pos: m.pos || 0, playing: !!m.playing });
+  TAURI.event.emit('mini-state', { ...m, accent: CUSTOM.accent }).catch(() => {});
+}
+document.addEventListener('keydown', (e) => {
+  if (IS_ANDROID || !e.ctrlKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'm' || !curTrack()) return;
+  e.preventDefault();
+  openMini();
+});
+listen('mini-hello', () => { MINIWIN.on = true; miniTell(true); });
+listen('mini-closed', () => { MINIWIN.on = false; });
 document.addEventListener('keydown', (e) => {
   if (e.code !== 'Space' || e.target.closest('input, textarea, select, [contenteditable], .modal, .drawer, .ctx-menu')) return;
   if (!curTrack()) return;
@@ -1390,7 +1421,9 @@ async function outputMenu(anchor) {
 
 async function albumFromPlex(id, quiet = false) {
   if (needPlex()) return null;
-  try { return await call('plex_album_tracks', { id }, { quiet }); } catch { return null; }
+  // (no server, but downloaded: its songs as they were saved)
+  const kept = offlineOf(`album:${id}`);
+  try { return await call('plex_album_tracks', { id }, { quiet: quiet || !!kept }); } catch { return kept ? invoke('offline_tracks', { key: kept.key }).catch(() => null) : null; }
 }
 /* mode: 'play' | 'next' | 'queue'. onlyPath limits it to one track; startPath starts there. */
 async function playAlbum(id, mode = 'play', { startPath = '', onlyPath = '' } = {}) {

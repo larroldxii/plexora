@@ -80,10 +80,10 @@ The [guide](docs/guide.md) explains everything else.
 | Only on Android | Only on Windows |
 |---|---|
 | Lock screen, notification and headset controls | Tag and cover editing, with MusicBrainz |
-| Now playing widget | Import: names and files new albums into your library |
-| Open links and playlists from Spotify, Apple Music, Deezer and others in your own library | Cleanup: missing tags, missing art and duplicates |
-| Different streaming quality on Wi-Fi and mobile data | Sync to iPods with Rockbox, Walkmans, PSPs and other players |
-| | Wide layout with movable panels, and a choice of audio output |
+| Android Auto: your playlists, albums, artists and downloads on the car's screen | Import: names and files new albums into your library |
+| Now playing widget | Cleanup: missing tags, missing art and duplicates |
+| Open links and playlists from Spotify, Apple Music, Deezer and others in your own library | Sync to iPods with Rockbox, Walkmans, PSPs and other players |
+| Different streaming quality on Wi-Fi and mobile data | Wide layout with movable panels, and a choice of audio output |
 
 <details>
 <summary><b>More pictures</b></summary>

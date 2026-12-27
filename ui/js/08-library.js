@@ -105,12 +105,14 @@ function libDefaultArt() {
   for (const [id] of LIB_CATS) if (!picks[id]) picks[id] = next();
   const p = pl(S.plexPlaylists);
   if (p) picks.playlists = { url: p.art_url };
-  const d = pl(OFF.playlists);
+  const d = pl(OFF.all);
   if (d) picks.downloaded = { url: d.art_url };
   LIB_IMG.picks = picks;
   LIB_IMG.picksFor = `${day}|${S.albums.length}`;
   return picks;
 }
+// What's downloaded: "2 playlists", or "5 downloads" when there are albums or songs too.
+const dlWords = () => (OFF.all.length === OFF.playlists.length ? plural(OFF.all.length, 'playlist') : plural(OFF.all.length, 'download'));
 // A tile's (or the banner's) picture: yours, else its usual one. Resolves to an address or null.
 function libArt(id, size) {
   const mine = LIB_IMG.urls.get(id);
@@ -151,7 +153,7 @@ async function viewLibrary() {
     playlists: plural(pls, 'playlist'),
     years: plural(years, 'year'),
     wishlist: WISH.list.length ? `${WISH.list.length} saved` : 'Nothing yet',
-    downloaded: OFF.playlists.length ? `${plural(OFF.playlists.length, 'playlist')} • ${fmtBytes(OFF.size)}` : 'Nothing yet',
+    downloaded: OFF.all.length ? `${dlWords()} • ${fmtBytes(OFF.size)}` : 'Nothing yet',
   };
   const cats = CUSTOM.lib.filter((x) => x.on && libShown(x)).map((x) => LIB_CATS.find((c) => c[0] === x.id));
   const hero = !CUSTOM.libHero ? '' : `<div class="lib-hero" data-route="tracks" tabindex="0" role="link" aria-label="All ${plural(songs, 'track')}">
@@ -526,7 +528,7 @@ function albumMenu(x, y, id) {
       { icon: 'queue', label: 'Add to queue', run: () => (many ? ids.forEach((i) => playAlbum(i, 'queue')) : playAlbum(id, 'queue')) },
       '-',
       { icon: 'playlist', label: 'New Plex playlist…', run: () => selAction('playlist', ids) },
-      ...(many ? [] : [pinItem({ t: 'album', id, name: a.album, sub: a.artist }), { icon: 'share', label: 'Share', run: () => shareAlbum(a, () => call('plex_album_tracks', { id })) }, artItem('album', a)]),
+      ...(many ? [] : [pinItem({ t: 'album', id, name: a.album, sub: a.artist }), dlItem(dlAlbum(a)), { icon: 'share', label: 'Share', run: () => shareAlbum(a, () => call('plex_album_tracks', { id })) }, artItem('album', a)]),
       '-',
       { icon: 'album', label: 'Open album', run: () => openAlbum(id) },
       { icon: 'artist', label: 'Go to artist', run: () => go(`artist:${a.artist}`) },
@@ -545,7 +547,7 @@ function albumMenu(x, y, id) {
     '-',
     { icon: 'device', label: many ? `Put ${ids.length} albums on a device…` : 'Put on a device…', run: () => selAction('device', ids) },
     { icon: 'playlist', label: 'New Plex playlist…', run: () => selAction('playlist', ids) },
-    ...(many ? [] : [pinItem({ t: 'album', id, name: a.album, sub: a.artist }), { icon: 'share', label: 'Share', run: () => shareAlbum(a, () => call('plex_album_tracks', { id })) }]),
+    ...(many ? [] : [pinItem({ t: 'album', id, name: a.album, sub: a.artist }), dlItem(dlAlbum(a)), { icon: 'share', label: 'Share', run: () => shareAlbum(a, () => call('plex_album_tracks', { id })) }]),
     '-',
     { icon: 'album', label: 'Open album', run: () => openAlbum(id) },
     { icon: 'artist', label: 'Go to artist', run: () => go(`artist:${a.artist}`) },
@@ -748,6 +750,7 @@ function viewArtist(name) {
         { icon: 'play', label: 'Play', run: () => playTracks(a.top, i, false) },
         { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
         { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
+        ...dlSongItem(t),
         ...shareItem(t),
         ...(album ? ['-', { icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
       ]);

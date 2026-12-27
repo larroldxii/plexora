@@ -1,12 +1,13 @@
-//! Playlists kept on this device, to play with no server and without streaming ("Download" on a
-//! playlist's page). Each song is saved once in offline/ (named by its Plex ratingKey, so a song in
-//! two playlists is kept once): the original file, or Plex's MP3 320 when that's asked for (smaller)
-//! or the player can't decode the original. offline.json lists the playlists with their songs, so
+//! Playlists, albums and songs kept on this device, to play with no server and without streaming
+//! ("Download"). Which it is shows in its key: a playlist's own ratingKey, "album:<the album's id>"
+//! or "song:<ratingKey>". Each song is saved once in offline/ (named by its Plex ratingKey, so a song
+//! in two of them is kept once): the original file, or Plex's MP3 320 when that's asked for (smaller)
+//! or the player can't decode the original. offline.json lists the downloads with their songs, so
 //! their pages and the player work with no server, and the files.
 //!
 //! A download doesn't take the app's job slot (begin_job): it runs alongside the library refresh
-//! and the rest, one playlist at a time, and can be cancelled. Running it again for the same
-//! playlist brings it up to date: new songs are fetched, songs no longer in any kept playlist go.
+//! and the rest, one download at a time, and can be cancelled. Running it again for the same
+//! playlist brings it up to date: new songs are fetched, songs no longer in any download go.
 
 use crate::plex::PlexTrack;
 use crate::{util, Core, Emit};
@@ -32,11 +33,14 @@ pub struct OfflineCtl {
     lock: Mutex<()>,
 }
 
+/// Something kept on this device: a playlist, an album or a song (see its key).
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct OfflinePlaylist {
     pub key: String,
     pub title: String,
+    /// An album's or a song's artist.
+    pub artist: String,
     pub art_url: String,
     /// "original" or "mp3".
     pub quality: String,
@@ -68,11 +72,44 @@ struct Manifest {
     files: HashMap<String, OfflineFile>,
 }
 
-/// A kept playlist, for the UI.
+/// What to keep on this device, and how.
+#[derive(Clone, Debug, Default)]
+pub struct OfflineAsk {
+    pub key: String,
+    pub title: String,
+    /// An album's or a song's.
+    pub artist: String,
+    pub art_url: String,
+    /// "original" or "mp3".
+    pub quality: String,
+    /// How many songs Plex's list of playlists says it has (0: not known).
+    pub listed: u64,
+}
+
+/// What a download's key says it is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Wanted<'a> {
+    Playlist(&'a str),
+    Album(&'a str),
+    Song(&'a str),
+}
+
+fn wanted(key: &str) -> Wanted<'_> {
+    if let Some(id) = key.strip_prefix("album:") {
+        Wanted::Album(id)
+    } else if let Some(k) = key.strip_prefix("song:") {
+        Wanted::Song(k)
+    } else {
+        Wanted::Playlist(key)
+    }
+}
+
+/// A download, for the UI.
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct OfflineSummary {
     pub key: String,
     pub title: String,
+    pub artist: String,
     pub art_url: String,
     pub quality: String,
     /// Its songs, and how many of them are saved.
@@ -95,7 +132,7 @@ pub struct OfflineState {
     pub files: HashMap<String, String>,
     /// Bytes used in all.
     pub size: u64,
-    /// The playlist being downloaded now ("" when none).
+    /// The key of what's being downloaded now ("" when none).
     pub busy: String,
 }
 
@@ -144,7 +181,7 @@ fn no_file(e: &anyhow::Error) -> bool {
     e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()).is_some_and(|s| matches!(s.as_u16(), 404 | 410))
 }
 
-/// Deletes saved songs that no kept playlist has any more, and leftovers of broken downloads.
+/// Deletes saved songs that no download has any more, and leftovers of broken downloads.
 fn prune(m: &mut Manifest, dir: &Path) {
     let wanted: HashSet<&str> = m.playlists.iter().flat_map(|p| p.tracks.iter().map(|t| t.key.as_str())).collect();
     let gone: Vec<String> = m.files.keys().filter(|k| !wanted.contains(k.as_str())).cloned().collect();
@@ -203,6 +240,7 @@ impl Core {
                 OfflineSummary {
                     key: p.key.clone(),
                     title: p.title.clone(),
+                    artist: p.artist.clone(),
                     art_url: p.art_url.clone(),
                     quality: p.quality.clone(),
                     count: p.tracks.len(),
@@ -236,7 +274,7 @@ impl Core {
         }
     }
 
-    /// A kept playlist's songs, as they were when it was downloaded (for its page with no server).
+    /// A download's songs, as they were when it was downloaded (for its page with no server).
     pub fn offline_tracks(&self, key: &str) -> Option<Vec<PlexTrack>> {
         let _g = util::lock(&self.offline.lock);
         self.offline_read().playlists.into_iter().find(|p| p.key == key).map(|p| p.tracks)
@@ -246,7 +284,7 @@ impl Core {
         self.offline.cancel.store(true, Ordering::SeqCst);
     }
 
-    /// Stops keeping a playlist: its songs go, unless another kept playlist has them.
+    /// Stops keeping a playlist, an album or a song: its songs go, unless another download has them.
     pub fn offline_remove(&self, key: &str) -> Result<()> {
         if *util::lock(&self.offline.busy) == key {
             self.offline_cancel();
@@ -258,17 +296,30 @@ impl Core {
         })
     }
 
-    /// Saves a playlist's songs on this device (or brings a kept one up to date). `quality`:
-    /// "original" or "mp3"; `listed`: how many songs Plex's list of playlists says it has (0: not
-    /// known). Progress comes as "offline" events: { key, done, total, current }, and
+    /// What a download is of, read from Plex now.
+    fn offline_songs(&self, key: &str) -> Result<Vec<PlexTrack>> {
+        let (list, what) = match wanted(key) {
+            Wanted::Playlist(k) => return self.plex_playlist_tracks(k).context("Couldn't read the playlist from Plex"),
+            Wanted::Album(id) => (self.plex_album_tracks(id).context("Couldn't read the album from Plex")?, "album"),
+            Wanted::Song(k) => (self.plex_tracks(&[k.to_string()]).context("Couldn't read the song from Plex")?, "song"),
+        };
+        if list.is_empty() {
+            bail!("Plex doesn't have that {what} any more.");
+        }
+        Ok(list)
+    }
+
+    /// Saves the songs of a playlist, an album or one song on this device (or brings a kept one up
+    /// to date). Progress comes as "offline" events: { key, done, total, current }, and
     /// { key, finished: true } at the end.
-    pub fn offline_download(&self, key: &str, title: &str, art_url: &str, quality: &str, listed: u64, emit: &Emit) -> Result<DownloadResult> {
+    pub fn offline_download(&self, ask: &OfflineAsk, emit: &Emit) -> Result<DownloadResult> {
+        let OfflineAsk { key, title, artist, art_url, quality, listed } = ask;
         {
             let mut busy = util::lock(&self.offline.busy);
             if !busy.is_empty() {
-                bail!("Another playlist is downloading. Wait for it to finish, or cancel it.");
+                bail!("Something else is downloading. Wait for it to finish, or stop it.");
             }
-            *busy = key.to_string();
+            *busy = key.clone();
         }
         struct Idle<'a>(&'a Core);
         impl Drop for Idle<'_> {
@@ -280,22 +331,29 @@ impl Core {
         self.offline.cancel.store(false, Ordering::SeqCst);
         let mp3 = quality == "mp3";
         let quality = if mp3 { "mp3" } else { "original" };
-        let tracks = self.plex_playlist_tracks(key).context("Couldn't read the playlist from Plex")?;
+        let tracks = self.offline_songs(key)?;
+        // An album's and a song's cover is their songs' (the page may only have a picture of its own
+        // making for them).
+        let art_url = match (wanted(key), tracks.first()) {
+            (Wanted::Album(_) | Wanted::Song(_), Some(t)) => &t.art_url,
+            _ => art_url,
+        };
         let dir = self.offline_dir();
         std::fs::create_dir_all(&dir)?;
         // Listed straight away (not complete yet), so what's saved already plays from here.
         self.offline_edit(|m| {
             let p = OfflinePlaylist {
-                key: key.into(),
-                title: title.into(),
-                art_url: art_url.into(),
+                key: key.clone(),
+                title: title.clone(),
+                artist: artist.clone(),
+                art_url: art_url.clone(),
                 quality: quality.into(),
                 tracks: tracks.clone(),
                 complete: false,
                 saved_at: util::now_secs(),
-                listed,
+                listed: *listed,
             };
-            match m.playlists.iter_mut().find(|x| x.key == key) {
+            match m.playlists.iter_mut().find(|x| x.key == *key) {
                 Some(x) => *x = p,
                 None => m.playlists.push(p),
             }
@@ -360,7 +418,7 @@ impl Core {
         }
         let complete = !res.cancelled && res.failed == 0;
         self.offline_edit(|m| {
-            if let Some(p) = m.playlists.iter_mut().find(|p| p.key == key) {
+            if let Some(p) = m.playlists.iter_mut().find(|p| p.key == *key) {
                 p.complete = complete;
             }
             prune(m, &dir);
@@ -419,6 +477,10 @@ mod tests {
 
     fn track(key: &str, codec: &str, path: &str) -> PlexTrack {
         PlexTrack { key: key.into(), codec: codec.into(), server_path: path.into(), ..Default::default() }
+    }
+
+    fn ask(key: &str, title: &str, listed: u64) -> OfflineAsk {
+        OfflineAsk { key: key.into(), title: title.into(), artist: "Ann".into(), quality: "original".into(), listed, ..Default::default() }
     }
 
     #[test]
@@ -480,7 +542,7 @@ mod tests {
             }
         });
         let core = bx.core();
-        let r = core.offline_download("9", "Mine", "", "original", 4, &crate::testkit::quiet()).unwrap();
+        let r = core.offline_download(&ask("9", "Mine", 4), &crate::testkit::quiet()).unwrap();
         assert_eq!((r.downloaded, r.failed, r.gone), (2, 1, 1), "{}", r.error);
         assert_eq!(r.error, "Three: Plex can't find its file on the server.");
         // Plex counts four, and gives three: both are kept, to tell when it really changes.
@@ -491,6 +553,43 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&files["2"]).unwrap(), "second");
         assert!(!files.contains_key("3"));
         assert!(!asked.lock().unwrap().iter().any(|a| a.path.contains("/parts/bad/")));
+    }
+
+    #[test]
+    fn albums_and_songs_are_kept_like_playlists() {
+        use serde_json::json;
+        let song = |key: &str, title: &str| {
+            json!({ "ratingKey": key, "title": title, "grandparentTitle": "Ann", "parentTitle": "First", "parentRatingKey": "50", "duration": 200000,
+                "Media": [{ "audioCodec": "flac", "Part": [{ "key": format!("/library/parts/{key}/file.flac"), "file": format!("/music/{key}.flac") }] }] })
+        };
+        let (bx, _) = crate::testkit::plex("offline-album", move |a| {
+            let list = |v: Vec<serde_json::Value>| Some(json!({ "MediaContainer": { "Metadata": v } }).to_string());
+            match a.path.as_str() {
+                "/library/metadata/50/children" => list(vec![song("1", "One"), song("2", "Two")]),
+                "/library/metadata/2" => list(vec![song("2", "Two")]),
+                "/library/metadata/3" => list(vec![]),
+                p if p.starts_with("/library/parts/") => Some(p.into()),
+                _ => None,
+            }
+        });
+        let core = bx.core();
+        let quiet = crate::testkit::quiet();
+        let r = core.offline_download(&OfflineAsk { art_url: "data:image/jpeg;base64,xx".into(), ..ask("album:plex:50", "First", 0) }, &quiet).unwrap();
+        assert_eq!((r.downloaded, r.failed), (2, 0), "{}", r.error);
+        // A song of that album, downloaded by itself: it's here already.
+        let r = core.offline_download(&ask("song:2", "Two", 0), &quiet).unwrap();
+        assert_eq!((r.downloaded, r.kept), (0, 1));
+        let s = core.offline_state();
+        let has: Vec<_> = s.playlists.iter().map(|p| (p.key.as_str(), p.title.as_str(), p.artist.as_str(), p.count, p.complete)).collect();
+        assert_eq!(has, [("album:plex:50", "First", "Ann", 2, true), ("song:2", "Two", "Ann", 1, true)]);
+        assert!(!s.playlists[0].art_url.starts_with("data:"));
+        assert_eq!(core.offline_tracks("album:plex:50").unwrap().len(), 2);
+        // The album goes, and the song stays.
+        core.offline_remove("album:plex:50").unwrap();
+        assert_eq!(core.offline_state().files.keys().collect::<Vec<_>>(), ["2"]);
+        // One that's gone from Plex isn't listed as a download.
+        assert!(core.offline_download(&ask("song:3", "Three", 0), &quiet).is_err());
+        assert_eq!(core.offline_state().playlists.len(), 1);
     }
 
     #[test]

@@ -19,7 +19,7 @@ const lib = readFileSync(join(root, 'app', 'src', 'lib.rs'), 'utf8');
 const handlerList = lib.slice(lib.indexOf('generate_handler!['), lib.indexOf('])', lib.indexOf('generate_handler![')));
 const COMMANDS = new Set(handlerList.match(/[a-z_][a-z0-9_]*/g).filter((w) => w !== 'generate_handler'));
 const problems = [];
-const jsFiles = readFileSync(join(ui, 'index.html'), 'utf8').match(/js\/[\w-]+\.js/g);
+const jsFiles = ['index.html', 'mini.html'].flatMap((f) => readFileSync(join(ui, f), 'utf8').match(/js\/[\w-]+\.js/g));
 for (const f of jsFiles) {
   const src = readFileSync(join(ui, f), 'utf8');
   for (const m of src.matchAll(/\b(?:invoke|call)\(\s*'([a-z_0-9]+)'/g)) {
@@ -223,6 +223,60 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { CAST.on = false; CAST.player = null; CAST.session = 0; P.shuffle = false; P.repeat = 'off'; P.remote = null; renderDock(); });
     for (const e of errs.splice(before)) problems.push(`${name}, shuffle while casting: ${e}`);
   }
+  // Downloads: an album from its page (the quality asked first), a song asked for meanwhile waits its
+  // turn, and the Downloads page lists both. A music link pasted opens; another link doesn't. And the
+  // mini player is told what's playing.
+  if (!phone) {
+    const before = errs.length;
+    const is = async (what, fn) => { if (!(await page.evaluate(fn))) errs.push(what); };
+    await page.evaluate(() => {
+      const core = window.__TAURI__.core, was = core.invoke;
+      const song = (n) => ({ key: String(n), title: `Song ${n}`, artist: 'Artist', album: 'Album', album_key: '50', track: n, disc: 1, duration: 200, codec: 'flac', art_url: '', stream_url: 'http://x.test/a', transcode_url: '' });
+      window.__dl = []; window.__kept = []; window.__links = []; window.__told = [];
+      core.invoke = (cmd, args) => {
+        if (cmd === 'plex_album_tracks') return Promise.resolve([song(1), song(2)]);
+        if (cmd === 'offline_state') return Promise.resolve({ files: window.__kept.length ? { 1: 'C:\\1.flac', 2: 'C:\\2.flac' } : {}, playlists: window.__kept, size: 5, busy: '' });
+        if (cmd === 'offline_download') return new Promise((done) => window.__dl.push({ args, done: () => { window.__kept.push({ key: args.key, title: args.title, artist: args.artist, art_url: '', quality: args.quality, count: 1, saved: 1, size: 5, complete: true }); done({ downloaded: 1, kept: 0, failed: 0, gone: 0, error: '', cancelled: false, bytes: 5 }); } }));
+        if (cmd === 'share_open') { window.__links.push(args.link); return Promise.reject('Nothing there'); }
+        return was(cmd, args);
+      };
+      window.__TAURI__.event.emit = (n, p) => { window.__told.push([n, p]); return Promise.resolve(); };
+      S.source = 'plex';
+      S.settings.plex = { server_url: 'http://x.test', section_key: '1' };
+      go('album:plex:50');
+    });
+    await page.waitForTimeout(200);
+    const tap = async (sel) => { await page.click(sel, { timeout: 5000 }).catch((e) => errs.push(`${sel}: ${e.message.split('\n')[0]}`)); await page.waitForTimeout(80); };
+    await tap('#plDl');
+    await tap('.ctx-menu button:has-text("MP3 320")');
+    await is('the album is not downloading', () => window.__dl.length === 1 && window.__dl[0].args.key === 'album:plex:50' && window.__dl[0].args.quality === 'mp3');
+    await tap('#alSongs [data-more="1"]');
+    await tap('.ctx-menu button:has-text("Download…")');
+    await tap('.ctx-menu button:has-text("Original quality")');
+    await is('the song does not wait for the album', () => window.__dl.length === 1 && OFF.queue.length === 1);
+    await page.evaluate(() => window.__dl[0].done());
+    await page.waitForTimeout(150);
+    await is('the song does not download next', () => window.__dl[1]?.args.key === 'song:2' && !OFF.queue.length);
+    await is('the songs on this device are not marked', () => document.querySelectorAll('#alSongs .dl-mark').length === 2);
+    await page.evaluate(() => { window.__dl[1].done(); go('browse:downloaded'); });
+    await page.waitForTimeout(200);
+    await is('the Downloads page does not list both', () => !!document.querySelector('[data-route="album:plex:50"]') && !!document.querySelector('[data-dlplay="song:2"]'));
+    const paste = (text) => page.evaluate((t) => { const d = new DataTransfer(); d.setData('text', t); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, text);
+    await paste('https://example.com/track/1');
+    await is('a link that is not to music opened', () => !S.modal && !window.__links.length);
+    await paste('Listen: https://open.spotify.com/track/abc?si=1');
+    await is('a pasted music link did not open', () => !!S.modal && window.__links[0] === 'https://open.spotify.com/track/abc?si=1');
+    await page.evaluate(() => { closeModal(); document.querySelector('#toasts').innerHTML = ''; go('search'); });
+    await tap('#srLink');
+    await page.fill('#lkUrl', 'https://youtu.be/abc', { timeout: 5000 }).catch((e) => errs.push(e.message.split('\n')[0]));
+    await page.keyboard.press('Enter');
+    await is('Open a link did not open it', () => window.__links[1] === 'https://youtu.be/abc');
+    await page.evaluate(() => { closeModal(); MINIWIN.on = true; playTracks([{ key: '1', title: 'Song 1', artist: 'Artist', duration: 200, stream_url: 'http://x.test/a', codec: 'flac' }], 0, false); });
+    await page.waitForTimeout(150);
+    await is('the mini player is not told what is playing', () => window.__told.some(([n, p]) => n === 'mini-state' && p.title === 'Song 1' && p.playing));
+    await is('the player bar has no Mini player button', () => !!document.querySelector('#pMini'));
+    for (const e of errs.splice(before)) problems.push(`${name}, downloads, links and the mini player: ${e}`);
+  }
   for (const e of errs) problems.push(`${name}, at start: ${e}`);
   for (const e of await page.evaluate(() => window.__errs)) problems.push(`${name}: ${e}`);
   for (const c of await page.evaluate(() => [...window.__cmds])) {
@@ -230,6 +284,31 @@ for (const name of ['desktop', 'wide', 'phone']) {
   }
   console.log(`${name}: ${ROUTES.length + (phone ? 0 : DESKTOP_ONLY.length)} pages opened`);
   await ctx.close();
+}
+// The mini player's own page (mini.html): shows what it's told, and sends what's pressed.
+{
+  const page = await browser.newPage({ viewport: { width: 400, height: 96 } });
+  page.on('pageerror', (e) => problems.push(`mini player: ${e.stack || e.message}`));
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const file = join(ui, new URL(route.request().url()).pathname);
+    if (!existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+    route.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+  });
+  await page.addInitScript(() => {
+    window.__sent = [];
+    window.__TAURI__ = {
+      core: { invoke: (cmd) => { window.__sent.push(cmd); return Promise.resolve(); } },
+      event: { listen: (n, f) => { window.__state = f; return Promise.resolve(() => {}); }, emit: (n, p) => { window.__sent.push(p?.action || n); return Promise.resolve(); } },
+      window: { getCurrentWindow: () => ({ startDragging: () => window.__sent.push('drag') }) },
+    };
+  });
+  await page.goto(`${ORIGIN}/mini.html`);
+  await page.evaluate(() => window.__state({ payload: { title: 'A song', artist: 'Someone', art: '', playing: true, canLike: true, liked: false, pos: 50, dur: 200 } }));
+  for (const b of ['prev', 'play', 'next', 'like', 'open']) await page.click(`#${b}`, { timeout: 5000 }).catch((e) => problems.push(`mini player: ${e.message.split('\n')[0]}`));
+  await page.click('#title');
+  await page.click('#seek', { position: { x: 180, y: 5 } });
+  const got = await page.evaluate(() => [document.querySelector('#title').textContent, window.__sent.join()]);
+  if (got[0] !== 'A song' || got[1] !== 'mini-hello,previous,toggle,next,like,mini_close,drag,seek') problems.push(`mini player: ${got.join(' | ')}`);
 }
 await browser.close();
 

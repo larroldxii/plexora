@@ -79,20 +79,27 @@ async function loadPlaylists() {
   S.plexPlaylists = await invoke('plex_playlists').catch(() => null);
 }
 
-/* ---------- downloaded playlists (offline) ----------
-   A playlist's Download saves its songs on this device (the original files, or MP3 320 to save
-   room); they then play from there, never streamed, and the playlist's page and the player work
-   with no connection. Download again to bring it up to date. */
+/* ---------- downloads (offline) ----------
+   Download on a playlist, an album or a song saves its songs on this device (the original files, or
+   MP3 320 to save room); they then play from there, never streamed, and a downloaded playlist's or
+   album's page and the player work with no connection. Download again to bring it up to date. One is
+   fetched at a time; others asked for meanwhile wait for it (OFF.queue).
+   What's downloaded, as these take it: { key, title, artist?, art_url, count }, the key as in OFF. */
 async function loadOffline() {
   try {
     const s = await invoke('offline_state');
     OFF.files = new Map(Object.entries(s.files || {}));
-    OFF.playlists = s.playlists || [];
+    OFF.all = s.playlists || [];
+    OFF.playlists = OFF.all.filter((x) => dlKind(x.key) === 'playlist');
     OFF.size = s.size || 0;
     if (!OFF.busy) OFF.busy = s.busy || '';
   } catch { /* nothing kept */ }
 }
-const offlineOf = (key) => OFF.playlists.find((x) => x.key === key);
+const dlKind = (key) => (key.startsWith('album:') ? 'album' : key.startsWith('song:') ? 'song' : 'playlist');
+const offlineOf = (key) => OFF.all.find((x) => x.key === key);
+const dlWaits = (key) => OFF.queue.some((x) => x.p.key === key);
+const dlAlbum = (a) => ({ key: `album:${a.id}`, title: a.album, artist: a.artist || '', art_url: S.art.get(a.id) || '', count: a.tracks || 0 });
+const dlSong = (t) => ({ key: `song:${t.key}`, title: t.title, artist: t.artist || '', art_url: t.art_url || '', count: 1 });
 listen('offline', (e) => {
   const m = e.payload || {};
   if (m.finished) return;
@@ -101,13 +108,14 @@ listen('offline', (e) => {
   paintDl();
   if (S.route === BAR_ROUTE.downloads && !S.menu) browseDownloaded();
 });
-// The playlist page's Download button: what it shows now.
+// The Download button of a playlist's or an album's page: what it shows now.
 function dlState(key) {
   const k = offlineOf(key);
   if (OFF.busy === key) {
     const pr = OFF.progress?.key === key ? OFF.progress : null;
     return { icon: 'download', busy: true, text: pr?.total ? `Downloading ${pr.done} of ${pr.total}` : 'Downloading…', short: pr?.total ? `${pr.done}/${pr.total}` : '…' };
   }
+  if (dlWaits(key)) return { icon: 'clock', text: 'Waiting to download' };
   if (k) return { icon: 'check', text: k.complete ? 'Downloaded' : `Downloaded ${k.saved} of ${k.count}` };
   return { icon: 'download', text: 'Download' };
 }
@@ -122,42 +130,80 @@ function paintDl() {
   b.classList.toggle('busy', !!st.busy);
   b.classList.toggle('on', !!offlineOf(b.dataset.key));
 }
+// The mark before the name of a song that's on this device.
+const dlMark = (key) => (key && OFF.files.has(key) ? `<span class="dl-mark" title="On this device">${ic('download')}</span>` : '');
+// The songs listed on a playlist's or an album's page, once what's here has changed.
+function paintDlMarks() {
+  $$('.pl-song[data-key] .ar-st > b').forEach((b) => {
+    $('.dl-mark', b)?.remove();
+    b.insertAdjacentHTML('afterbegin', dlMark(b.closest('[data-key]').dataset.key));
+  });
+}
+// `anchor`: the button it's opened from (none: it goes where the menu it's a choice of was).
 function dlMenu(anchor, p) {
-  const r = anchor.getBoundingClientRect();
+  const r = anchor?.getBoundingClientRect();
   const k = offlineOf(p.key);
-  const items = OFF.busy === p.key ? [{ icon: 'stop', label: 'Stop downloading', hint: 'The songs saved so far stay', run: () => invoke('offline_cancel') }]
+  const kind = dlKind(p.key);
+  const items = OFF.busy === p.key ? [{ icon: 'stop', label: 'Stop downloading', hint: kind === 'song' ? '' : 'The songs saved so far stay', run: () => invoke('offline_cancel') }]
+    : dlWaits(p.key) ? [
+      { head: 'Waiting for another download' },
+      { icon: 'x', label: 'Don\'t download it', run: () => { OFF.queue = OFF.queue.filter((x) => x.p.key !== p.key); dlChanged(); } },
+    ]
     : k ? [
-      { head: k.complete ? `On this device: ${fmtBytes(k.size)}` : `${k.saved} of ${k.count} songs on this device`, },
-      { icon: 'sync', label: k.complete ? 'Update the download' : 'Finish the download', hint: 'Fetches songs added since, and drops ones taken out', run: () => downloadPlaylist(p, k.quality) },
-      { icon: 'x', label: 'Remove the download', hint: `Frees ${fmtBytes(k.size)}; it streams again`, run: () => removeDownload(p) },
+      { head: k.complete ? `On this device: ${fmtBytes(k.size)}` : `${k.saved} of ${plural(k.count, 'song')} on this device` },
+      ...(kind === 'song' && k.complete ? [] : [{ icon: 'sync', label: k.complete ? 'Update the download' : 'Finish the download', hint: kind === 'song' ? '' : 'Fetches songs added since, and drops ones taken out', run: () => downloadPlaylist(p, k.quality) }]),
+      { icon: 'x', label: 'Remove the download', hint: `Frees ${kind === 'playlist' ? '' : 'up to '}${fmtBytes(k.size)}; it streams again`, run: () => removeDownload(p) },
     ] : [
       { head: 'Download to play offline' },
-      { icon: 'download', label: 'Original quality', hint: 'The files as they are in Plex; lossless ones are big (about 30 MB a song)', run: () => downloadPlaylist(p, 'original') },
-      { icon: 'download', label: 'MP3 320', hint: 'Smaller (about 10 MB a song)', run: () => downloadPlaylist(p, 'mp3') },
+      { icon: 'download', label: 'Original quality', hint: kind === 'song' ? 'The file as it is in Plex; a lossless one is about 30 MB' : 'The files as they are in Plex; lossless ones are big (about 30 MB a song)', run: () => downloadPlaylist(p, 'original') },
+      { icon: 'download', label: 'MP3 320', hint: kind === 'song' ? 'Smaller (about 10 MB)' : 'Smaller (about 10 MB a song)', run: () => downloadPlaylist(p, 'mp3') },
     ];
-  contextMenu(Math.max(8, r.right - 280), r.bottom + 6, items);
+  if (r) contextMenu(Math.max(8, r.right - 280), r.bottom + 6, items);
+  else contextMenu(...(POP.at || [8, 8]), items);
+}
+// Download, as a choice in a song's or an album's menu.
+const dlItem = (p) => ({ icon: offlineOf(p.key) ? 'check' : 'download', label: OFF.busy === p.key ? 'Downloading…' : dlWaits(p.key) ? 'Waiting to download…' : offlineOf(p.key) ? 'Downloaded…' : 'Download…', run: () => dlMenu(null, p) });
+// (a song that isn't in Plex can't be downloaded)
+const dlSongItem = (t) => (t?.key && t.title ? [dlItem(dlSong(t))] : []);
+// Something was asked for, finished or taken off the list: everywhere that shows it.
+function dlChanged() {
+  paintDl();
+  if (S.route === BAR_ROUTE.downloads) browseDownloaded();
+}
+// The next one waiting.
+function dlNext() {
+  const n = OFF.queue.shift();
+  if (n) { OFF.drained = !OFF.queue.length; downloadPlaylist(n.p, n.quality); }
+  else if (OFF.drained) { OFF.drained = false; setTimeout(autoDlTick, 1000); } // (favourites stood aside for them)
 }
 // quiet: a favourite kept downloaded by itself (no word unless something goes wrong, and only once
-// for the same thing: DL_TOLD). Returns how it went (null: it couldn't be tried).
+// for the same thing: DL_TOLD). Returns how it went (null: it couldn't be tried, or it waits).
 const DL_TOLD = new Map();
 async function downloadPlaylist(p, quality, { quiet = false } = {}) {
-  if (OFF.busy) { if (!quiet) toast('Another playlist is downloading. Wait for it to finish, or stop it.', 'warn'); return null; }
+  if (OFF.busy) {
+    if (quiet || OFF.busy === p.key) return null;
+    if (!dlWaits(p.key)) OFF.queue.push({ p, quality });
+    toast(`"${p.title}" downloads next, after what's downloading now.`);
+    dlChanged();
+    return null;
+  }
   let res = null;
+  const song = dlKind(p.key) === 'song';
   const news = (text) => { const old = DL_TOLD.get(p.key) === text; DL_TOLD.set(p.key, text); return !quiet || !old; };
   OFF.busy = p.key;
   OFF.progress = { key: p.key, done: 0, total: p.count || 0 };
-  paintDl();
-  if (S.route === BAR_ROUTE.downloads) browseDownloaded();
+  dlChanged();
   if (IS_ANDROID && !quiet) toast(`Downloading "${p.title}". It goes on with the screen off, or in another app.`, 'info', 6000);
   try {
-    const r = await invoke('offline_download', { key: p.key, title: p.title, artUrl: p.art_url || '', quality, count: p.count || 0 });
+    const r = await invoke('offline_download', { key: p.key, title: p.title, artist: p.artist || '', artUrl: p.art_url || '', quality, count: dlKind(p.key) === 'playlist' ? p.count || 0 : 0 });
     res = r;
     if (!r.failed && !r.cancelled) DL_TOLD.delete(p.key);
-    if (r.cancelled) toast(`Stopped downloading "${p.title}". The songs saved so far play offline.`);
+    const again = { label: 'Try again', run: () => downloadPlaylist(p, quality) };
+    if (r.cancelled) toast(`Stopped downloading "${p.title}".${song ? '' : ' The songs saved so far play offline.'}`);
     else if (r.failed) {
-      if (news(`${r.failed} ${r.error}`)) toast(`"${p.title}": ${plural(r.failed, 'song')} couldn't be downloaded (the rest play offline). ${r.error}`, 'warn', 10000, { label: 'Try again', run: () => downloadPlaylist(p, quality) });
+      if (news(`${r.failed} ${r.error}`)) toast(song ? `Couldn't download ${r.error}` : `"${p.title}": ${plural(r.failed, 'song')} couldn't be downloaded (the rest play offline). ${r.error}`, 'warn', 10000, again);
     }
-    else if (!quiet) toast(r.downloaded ? `"${p.title}" is downloaded (${fmtBytes(r.bytes)}): it plays without streaming, even with no connection.` : `"${p.title}" is up to date.`, 'ok', 7000);
+    else if (!quiet) toast(r.downloaded ? `"${p.title}" is downloaded (${fmtBytes(r.bytes)}): it plays without streaming, even with no connection.` : dlKind(p.key) === 'playlist' ? `"${p.title}" is up to date.` : `"${p.title}" is on this device.`, 'ok', 7000);
   } catch (e) {
     if (news(String(e))) toast(`Couldn't download "${p.title}". ${e}`, 'error', 9000);
   }
@@ -165,14 +211,17 @@ async function downloadPlaylist(p, quality, { quiet = false } = {}) {
   OFF.progress = null;
   await loadOffline();
   paintDl();
+  paintDlMarks();
   renderNav();
   if (S.route === 'browse:downloaded' || S.route === 'playlists') go(S.route, false);
+  dlNext();
   return res;
 }
 async function removeDownload(p) {
   try { await call('offline_remove', { key: p.key }); } catch { return; }
   await loadOffline();
   paintDl();
+  paintDlMarks();
   renderNav();
   toast(`Removed the download of "${p.title}": it streams again.`);
   if (S.route === 'browse:downloaded' || S.route === 'playlists') go(S.route, false);
@@ -474,7 +523,7 @@ function homeStats() {
     ['artist', plural(artists, 'artist'), 'artists'],
     songs && ['tracks', plural(songs, 'song'), 'tracks'],
     S.plexPlaylists?.length && ['playlist', plural(S.plexPlaylists.length, 'playlist'), 'playlists'],
-    OFF.playlists.length && ['download', `${OFF.playlists.length.toLocaleString()} downloaded`, 'browse:downloaded'],
+    OFF.all.length && ['download', `${OFF.all.length.toLocaleString()} downloaded`, 'browse:downloaded'],
     hires && ['tracks', `${hires.toLocaleString()} hi-res`, 'albums'],
   ].filter(Boolean);
 }
@@ -1137,6 +1186,7 @@ async function hsSongMenu(id, i, anchor, x, y) {
     { icon: 'play', label: 'Play', run: () => hsPlaySongs(list, i) },
     { icon: 'next', label: 'Play next', run: () => add(true) },
     { icon: 'queue', label: 'Add to queue', run: () => add(false) },
+    ...dlSongItem(t),
     ...shareItem(t),
     '-',
     ...(a ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
