@@ -22,12 +22,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import com.plexora.app.CoverProvider
@@ -42,6 +46,7 @@ import com.plexora.core.GuestDj
 import com.plexora.core.Heard
 import com.plexora.core.Loudness
 import com.plexora.core.LoudnessFinder
+import com.plexora.core.MissedPlays
 import com.plexora.core.Picked
 import com.plexora.core.PlayReporter
 import com.plexora.core.PlayedLately
@@ -101,6 +106,7 @@ class MusicPlayer(
     private val playedLately: PlayedLately,
     private val guestDj: GuestDj,
     private val casting: Casting,
+    private val missed: MissedPlays,
     private val sink: (Context, EqualizerProcessor) -> AudioSink,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -161,7 +167,8 @@ class MusicPlayer(
     private val fader = Fader(main, exo, levels) { build(equalizers[1]).setAudioAttributes(MUSIC, false).build().apply { audioSessionId = session } }
 
     private fun build(eq: EqualizerProcessor, tap: (AudioSink) -> AudioSink = { it }) = ExoPlayer.Builder(app, Renderers(app) { tap(sink(it, eq)) })
-        .setMediaSourceFactory(DefaultMediaSourceFactory(source(), DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(source(), DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)).setLoadErrorHandlingPolicy(Patience()))
+        .setStuckBufferingDetectionTimeoutMs(Int.MAX_VALUE)
 
     private val queue: Queue get() = _state.value.queue
     val positionMs: Long get() = out.currentPosition
@@ -631,10 +638,59 @@ class MusicPlayer(
         return Conversion(kbps, t.key in converted || !t.playable || plex.overRelay, faults[t.key].orEmpty())
     }
 
+    /** The server stopped answering, and nothing has come from it since. */
+    @Volatile internal var lost = false
+        private set
+    private var stuckSince = 0L
+    private var saidLost = false
+
+    /**
+     * Keeps trying while the server can't be reached, so that the music carries on by itself. ExoPlayer
+     * goes on "buffering" meanwhile, which also keeps the app awake; after an error it would be put to
+     * sleep with its screen off. After an hour or more it's given up, as an error.
+     */
+    private inner class Patience : DefaultLoadErrorHandlingPolicy() {
+        override fun getMinimumLoadableRetryCount(dataType: Int) = Int.MAX_VALUE
+
+        override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            if (!unreachable(info.exception)) return if (info.errorCount > 3) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+            lost = true
+            return when {
+                info.errorCount > 240 -> C.TIME_UNSET
+                info.errorCount > 24 -> 15_000
+                else -> minOf(info.errorCount * 1000L, 5000)
+            }
+        }
+    }
+
+    private fun unreachable(e: IOException) = e is HttpDataSource.HttpDataSourceException &&
+        e.reason in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+
+    /** Says so, once, when the music has stopped for want of the server. */
+    private fun checkLost(at: Long) {
+        if (out !== exo || !lost || !exo.playWhenReady || exo.playbackState != Player.STATE_BUFFERING) {
+            stuckSince = 0
+            if (exo.playbackState == Player.STATE_READY) saidLost = false
+            return
+        }
+        if (stuckSince == 0L) stuckSince = at
+        if (saidLost || at - stuckSince < 3000) return
+        saidLost = true
+        onMessage("Can't reach your Plex server. The music carries on when it's back.")
+    }
+
+    /** Notes when the server answers again. */
+    private inner class Answers : TransferListener {
+        override fun onTransferInitializing(source: DataSource, spec: DataSpec, network: Boolean) = Unit
+        override fun onTransferStart(source: DataSource, spec: DataSpec, network: Boolean) { lost = false }
+        override fun onBytesTransferred(source: DataSource, spec: DataSpec, network: Boolean, bytes: Int) = Unit
+        override fun onTransferEnd(source: DataSource, spec: DataSpec, network: Boolean) = Unit
+    }
+
     /** Songs are given to ExoPlayer by key; their links are made as each one is opened. */
     private fun source(): DataSource.Factory {
         val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
-        return ResolvingDataSource.Factory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http))) { spec: DataSpec ->
+        return ResolvingDataSource.Factory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http).setTransferListener(Answers()))) { spec: DataSpec ->
             val t = songs[spec.uri.schemeSpecificPart] ?: throw IOException("That song isn't in the queue any more.")
             val file = downloads.file(t.key)?.takeIf { t.key !in converted }
             // How a song is sent is settled as it's opened: the rest of it has to be of the same kind.
@@ -644,6 +700,14 @@ class MusicPlayer(
                 else -> sound.kbpsFor(t, network.isActiveNetworkMetered)
             }
             opened[t.key] = kind
+            // Its address may have changed (looked for now and then only).
+            if (lost && kind != FROM_HERE) {
+                try {
+                    plex.findServer()
+                } catch (e: IOException) {
+                    // the old one, then
+                }
+            }
             when (kind) {
                 FROM_HERE -> spec.withUri(Uri.fromFile(file))
                 ORIGINAL -> spec.withUri(plex.streamUrl(t).toUri())
@@ -701,6 +765,16 @@ class MusicPlayer(
             level(now = true)
         }
 
+        /**
+         * What Plex converts has no known length, so when it broke off, ExoPlayer starts it over once
+         * it's back: on from where it was, then.
+         */
+        override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_INTERNAL && out === exo && old.mediaItemIndex == new.mediaItemIndex &&
+                new.positionMs < 1000 && old.positionMs > 1000 && isConverted(queue.current?.track)
+            ) exo.seekTo(old.positionMs)
+        }
+
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!playWhenReady) fader.drop()
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleptAtEnd()
@@ -722,8 +796,9 @@ class MusicPlayer(
         val reporter = PlayReporter(
             send = {
                 try {
-                    plex.timeline(it.key, it.state, it.positionMs, it.durationMs)
+                    plex.timeline(it.key, it.state, it.positionMs, it.durationMs).also { _ -> missed.told(it, true) }
                 } catch (e: IOException) {
+                    missed.told(it, false)
                     null // the next report tries again
                 }
             },
@@ -735,7 +810,12 @@ class MusicPlayer(
                 val at = SystemClock.elapsedRealtime()
                 // (a slow answer mustn't leave a line of old reports behind it)
                 report?.let(reports::removeCallbacks)
-                report = Runnable { reporter.tick(now, at) }.also(reports::post)
+                missed.watch(now, System.currentTimeMillis() / 1000)
+                report = Runnable {
+                    reporter.tick(now, at)
+                    sendMissed(now, at)
+                }.also(reports::post)
+                checkLost(at)
                 if (out.isPlaying && at - savedAt > 10_000) save()
                 checkSleep(at)
                 queue.current?.let { if (out.isPlaying && it.id != startedId) started(it) }
@@ -743,6 +823,15 @@ class MusicPlayer(
                 main.postDelayed(this, 1000)
             }
         })
+    }
+
+    private var sendMissedAt = 0L
+
+    /** Tells Plex of the plays it missed, when there are any and it may be reached. */
+    private fun sendMissed(now: Playing?, at: Long) {
+        missed.save()
+        if (at < sendMissedAt || missed.all.isEmpty() || network.activeNetwork == null) return
+        sendMissedAt = if (missed.send(now, plex::played)) 0 else at + 60_000
     }
 
     private companion object {

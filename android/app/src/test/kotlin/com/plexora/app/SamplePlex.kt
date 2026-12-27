@@ -87,11 +87,21 @@ class SamplePlex : AutoCloseable {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 asked += "${request.method} ${request.path}"
+                if (!down && breaks && request.requestUrl!!.encodedPath.let { "/library/parts/" in it || "/transcode/universal/" in it }) {
+                    breaks = false
+                    down = true
+                    return answer(request).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                }
                 return if (down) MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) else answer(request)
             }
         }
         start()
     }
+    /** The next song breaks off halfway, and the server is [down] from then on. */
+    @Volatile var breaks = false
+
+    /** What a conversion is, from a second of the song on, when it isn't just the song. */
+    @Volatile var mp3: ((Int) -> Buffer)? = null
     val url = "http://127.0.0.1:${server.port}"
 
     private fun artist(i: Int) = 500 + artists.indexOf(albums[i].second)
@@ -163,9 +173,11 @@ class SamplePlex : AutoCloseable {
                 listOfNotNull(friendPlays).map { song(it).replaceFirst("{", """{"type":"track","viewOffset":30000,"User":{"id":"502","title":"Noor"},"Player":{"state":"playing","title":"Noor's phone"},""") },
             )
             u.encodedPath == "/playlists/950" -> session?.let { list(listOf(sessionList(it))) }.let { if (r.method == "PUT") MockResponse() else it ?: none }
+            u.encodedPath == "/:/timeline" -> MockResponse()
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/avatar.png" -> cover("7", 200)
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
+            u.encodedPath.startsWith("/music/:/transcode/") && mp3 != null -> MockResponse().setChunkedBody(mp3!!(u.queryParameter("offset")?.toInt() ?: 0), 8000)
             u.encodedPath.endsWith(".wav") -> MockResponse().setBody(wav(20))
             "/library/parts/" in u.encodedPath || u.encodedPath.startsWith("/music/:/transcode/") -> MockResponse().setBody(song.clone())
             u.encodedPath == "/lyrics" -> MockResponse().setBody(
@@ -244,7 +256,7 @@ class SamplePlex : AutoCloseable {
     /** (longer than any of the songs says it is) */
     private val song by lazy { wav(320) }
 
-    private fun wav(seconds: Int): Buffer {
+    fun wav(seconds: Int): Buffer {
         val size = seconds * 16_000
         val b = Buffer().writeUtf8("RIFF").writeIntLe(36 + size).writeUtf8("WAVEfmt ").writeIntLe(16).writeShortLe(1).writeShortLe(1)
             .writeIntLe(8000).writeIntLe(16_000).writeShortLe(2).writeShortLe(16).writeUtf8("data").writeIntLe(size)

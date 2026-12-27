@@ -17,6 +17,7 @@ pub mod linkpic;
 pub mod listening;
 pub mod log;
 pub mod lyrics;
+mod missedplays;
 pub mod musicbrainz;
 pub mod newid;
 pub mod nowplaying;
