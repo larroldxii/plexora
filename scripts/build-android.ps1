@@ -1,5 +1,4 @@
-# Builds the Android app (an .apk to install on a phone) into dist\, twice: Plexora-<version>.apk, and
-# Plexora-<version>-old-android.apk, the same app under the id it had up to 0.5 (android/app/build.gradle.kts).
+# Builds the Android app (an .apk to install on a phone) into dist\Plexora-<version>.apk.
 #   powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1
 # Needs the Android toolchain once: scripts\setup-android.ps1.
 #
@@ -41,16 +40,14 @@ if (-not (Test-Path $props)) {
 $version = (Get-Content (Join-Path $root 'app\tauri.conf.json') -Raw | ConvertFrom-Json).version
 New-Item -ItemType Directory -Force (Join-Path $root 'dist') | Out-Null
 $made = Join-Path $root 'android\app\build\outputs\apk\release\app-release.apk'
-foreach ($app in @(@('plexora.real', "Plexora-$version.apk"), @('plexora.old', "Plexora-$version-old-android.apk"))) {
-    if (Test-Path $made) { Remove-Item $made }
-    Push-Location (Join-Path $root 'android')
-    try {
-        .\gradlew.bat ':app:assembleRelease' "-P$($app[0])=1" --console=plain
-        if ($LASTEXITCODE -ne 0) { throw "The Android build failed ($LASTEXITCODE)" }
-    } finally { Pop-Location }
-    if (-not (Test-Path $made)) { throw 'No APK was produced.' }
-    $out = Join-Path $root "dist\$($app[1])"
-    Copy-Item $made $out -Force
-    Write-Host ''
-    Write-Host "Android app: $out"
-}
+if (Test-Path $made) { Remove-Item $made }
+Push-Location (Join-Path $root 'android')
+try {
+    .\gradlew.bat ':app:assembleRelease' '-Pplexora.real=1' --console=plain
+    if ($LASTEXITCODE -ne 0) { throw "The Android build failed ($LASTEXITCODE)" }
+} finally { Pop-Location }
+if (-not (Test-Path $made)) { throw 'No APK was produced.' }
+$out = Join-Path $root "dist\Plexora-$version.apk"
+Copy-Item $made $out -Force
+Write-Host ''
+Write-Host "Android app: $out"

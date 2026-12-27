@@ -62,7 +62,7 @@ Check "The page check" $code
 Step "Android build"
 powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1
 Check "The Android build"
-foreach ($f in "dist\Plexora-$Version.apk", "dist\Plexora-$Version-old-android.apk") { if (-not (Test-Path $f)) { throw "The Android build made no $f" } }
+if (-not (Test-Path "dist\Plexora-$Version.apk")) { throw "The Android build made no dist\Plexora-$Version.apk" }
 
 Step "Windows build"
 cargo tauri build
