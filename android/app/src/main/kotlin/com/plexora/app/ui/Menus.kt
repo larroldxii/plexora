@@ -82,6 +82,9 @@ val LocalMenuStyle = staticCompositionLocalOf { MenuStyle() }
 
 private val hues = listOf(0xFFD9408F, 0xFF5B63E6, 0xFF129AA0, 0xFFD9702A, 0xFF7D4BE0, 0xFF2B9553).map { Color(it) }
 
+/** Whether menus look other than they come. */
+internal val Look.dressesMenus: Boolean get() = Look().let { d -> listOf(Look::popLook, Look::popSize, Look::popRound, Look::popIcons, Look::popBehind, Look::popOpen).any { it.get(this) != it.get(d) } }
+
 /** A line between a menu's choices. */
 val MenuLine = MenuItem(Icons.Blank, "") {}
 
@@ -104,7 +107,6 @@ private class Looks(val rich: Boolean, val layout: String, val look: Look) {
 fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> Unit, thumb: String = "", own: String = "same", top: (@Composable () -> Unit)? = null) {
     val style = LocalMenuStyle.current
     val look = style.look
-    val usual = Look()
     val picking = items.any { it.icon === Icons.Check && !it.mark || it.icon === Icons.Blank && it !== MenuLine && !it.head }
     val wide = LocalConfiguration.current.screenWidthDp > 760
     val wanted = if (picking && own == "same") if (look.popLayout == "bubble") "bubble" else "list" else if (own == "same") look.popLayout else own
@@ -114,7 +116,7 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
         wanted == "quick" && choices.size < 3 -> "list"
         else -> wanted
     }
-    val rich = layout != "list" || listOf(Look::popLook, Look::popSize, Look::popRound, Look::popIcons, Look::popBehind, Look::popOpen).any { it.get(look) != it.get(usual) }
+    val rich = layout != "list" || look.dressesMenus
     val z = Looks(rich, layout, look)
     val cover = if (rich && look.popLook == "color") coverColor(LocalContext.current, thumb.ifEmpty { style.thumb }) else Color.Black
     val pick: (MenuItem) -> Unit = {

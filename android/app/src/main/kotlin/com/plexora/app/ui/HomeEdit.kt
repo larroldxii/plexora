@@ -195,7 +195,7 @@ private fun LayoutSheet(model: AppModel, id: String, onDone: () -> Unit) {
 
 /** Picks favourites from a list, with a search box when it's long. They show in the order they're picked (favPick). */
 @Composable
-private fun FavouritePicker(model: AppModel, artists: Boolean, onDone: () -> Unit) {
+internal fun FavouritePicker(model: AppModel, artists: Boolean, onDone: () -> Unit) {
     val albums by model.albums.collectAsState()
     val playlists by model.playlists.collectAsState()
     val all = remember(albums, playlists, artists) {

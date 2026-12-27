@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -32,7 +31,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
@@ -100,14 +98,14 @@ internal fun Dragged(model: AppModel, t: Track, at: Offset) {
             ) {
                 val color = if (hot) Colors.onAccent else Colors.text
                 Icon(Icons.Queue, null, tint = color)
-                Text("Drop here to play next", Modifier.padding(start = 10.dp), color = color, fontWeight = FontWeight.SemiBold)
+                Words("Drop here to play next", Modifier.padding(start = 10.dp), 15f, 600, color)
             }
         }
     }
     Box(Modifier.offset { IntOffset((at.x - 40.dp.toPx()).toInt(), (at.y - 76.dp.toPx()).toInt()) }.clip(RoundedCornerShape(12.dp)).background(Colors.raised).widthIn(max = 240.dp).padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CoverImage(t.thumb, 200, Modifier.size(40.dp), 6.dp)
-            OneLine(t.title, Modifier.padding(horizontal = 10.dp), bold = true, small = true)
+            Words(t.title, Modifier.padding(horizontal = 10.dp), 14f, 600, lines = 1)
         }
     }
 }

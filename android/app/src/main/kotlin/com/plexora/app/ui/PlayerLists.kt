@@ -252,7 +252,7 @@ private fun Line(model: AppModel, t: Track, modifier: Modifier, end: String = ti
 
 /** Swiped far enough to a side, a song goes out that way. */
 @Composable
-private fun Modifier.swipedAway(gone: () -> Unit): Modifier {
+internal fun Modifier.swipedAway(gone: () -> Unit): Modifier {
     val x = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var wide by remember { mutableStateOf(1f) }

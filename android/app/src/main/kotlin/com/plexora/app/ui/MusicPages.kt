@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.plexora.app.AppModel
+import com.plexora.app.ArtOf
 import com.plexora.app.Cover
 import com.plexora.app.Gift
 import com.plexora.app.Load
@@ -461,7 +462,7 @@ fun ArtistPageView(model: AppModel, p: Page.ArtistPage) {
     val name = a?.name?.ifEmpty { null } ?: p.name
     val thumb = a?.thumb.orEmpty().ifEmpty { theirs.firstOrNull { it.thumb.isNotEmpty() }?.thumb.orEmpty() }
     val side = pageSide
-    MusicPage(model, name, "Artists", Icons.Artist, thumb, "fade", actions = { RoundBtn(Icons.Image, "Change photo", it) { model.open(Page.ArtworkPage(ArtKind.ARTIST, p.key, name)) } }) { look ->
+    MusicPage(model, name, "Artists", Icons.Artist, thumb, "fade", actions = { RoundBtn(Icons.Image, "Change photo", it) { model.artOf = ArtOf(ArtKind.ARTIST, p.key, name) } }) { look ->
         item {
             Hero(thumb, true, name, look, story = a?.summary.orEmpty(), buttons = {
                 RoundAct(Icons.Shuffle, "Shuffle") { model.playFrom(shuffle = true) { all() } }

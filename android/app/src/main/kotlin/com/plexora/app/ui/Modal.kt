@@ -28,7 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -45,6 +48,10 @@ fun Modal(
     onClose: () -> Unit,
     wide: Dp = 720.dp,
     aside: Boolean = false,
+    /** At the foot of a phone's screen, and dressed as the menus are under Customize; [thumb]: the cover their glass can take its colour from. */
+    low: Boolean = false,
+    thumb: String = "",
+    pad: PaddingValues = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = if (aside) 8.dp else 16.dp),
     foot: (@Composable RowScope.() -> Unit)? = null,
     /** Without it, [content] scrolls by itself. */
     scrolls: Boolean = true,
@@ -54,15 +61,18 @@ fun Modal(
     SideEffect { window?.setDimAmount(if (aside) 0f else 0.67f) }
     val screen = LocalConfiguration.current
     val narrow = screen.screenWidthDp <= 760
-    val shape = RoundedCornerShape(14.dp)
+    val style = LocalMenuStyle.current
+    val dressed = low && style.look.dressesMenus
+    val shape = RoundedCornerShape(if (!dressed) 14.dp else when (style.look.popRound) { "soft" -> 8.dp; "extra" -> 30.dp; else -> 18.dp })
+    val back = if (dressed) popGlass(style.look.popLook, if (style.look.popLook == "color") coverColor(LocalContext.current, thumb.ifEmpty { style.thumb }) else Color.Black) else Modifier.background(Colors.modal)
     CompositionLocalProvider(LocalNarrow provides narrow, LocalTight provides true) {
         Box(
             Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = onClose).safeDrawingPadding().imePadding()
-                .padding(if (narrow && aside) 8.dp else if (aside) 20.dp else 10.dp),
-            if (!aside) Alignment.Center else if (narrow) Alignment.BottomCenter else Alignment.TopEnd,
+                .padding(if (narrow && (aside || low)) 8.dp else if (aside) 20.dp else 10.dp),
+            if (!aside && !(low && narrow)) Alignment.Center else if (narrow) Alignment.BottomCenter else Alignment.TopEnd,
         ) {
             Column(
-                Modifier.widthIn(max = if (aside && !narrow) 400.dp else wide).fillMaxWidth().heightIn(max = (screen.screenHeightDp * if (aside && narrow) 0.64f else 0.86f).dp).clip(shape).background(Colors.modal).border(1.dp, Colors.line2, shape)
+                Modifier.widthIn(max = if (aside && !narrow) 400.dp else if (low && !narrow) 460.dp else wide).fillMaxWidth().heightIn(max = (screen.screenHeightDp * if (aside && narrow) 0.64f else 0.86f).dp).clip(shape).then(back).border(1.dp, if (dressed) Color.White.copy(alpha = 0.17f) else Colors.line2, shape)
                     .clickable(remember { MutableInteractionSource() }, null) {},
             ) {
                 Inked(Colors.text) {
@@ -70,7 +80,7 @@ fun Modal(
                         Words(title, Modifier.weight(1f), 18f, 700, line = 1.3f)
                         IconBtn(Icons.Close, "Close", size = 32.dp, of = 18.dp, onClick = onClose)
                     }
-                    Column(Modifier.weight(1f, false).then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = if (aside) 8.dp else 16.dp), content = content)
+                    Column(Modifier.weight(1f, false).then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(pad), content = content)
                     if (foot != null) Column {
                         Box(Modifier.fillMaxWidth().ruled(false))
                         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically, foot)

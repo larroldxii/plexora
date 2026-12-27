@@ -533,7 +533,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
 
     protected fun smartPlaylist() {
         atHome()
-        compose.runOnIdle { compose.activity.model().open(Page.NewSmartPlaylist) }
+        compose.runOnIdle { compose.activity.model().smartNew = true }
         waitFor("37 songs fit.")
         compose.onNodeWithText("Rating").performClick()
         waitFor("5 stars")

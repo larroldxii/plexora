@@ -8,25 +8,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,17 +26,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.plexora.app.AppModel
+import com.plexora.app.ArtOf
 import com.plexora.app.Cover
 import com.plexora.app.Load
 import com.plexora.app.Page
@@ -87,112 +74,15 @@ fun CoverImage(path: String, size: Int, modifier: Modifier = Modifier, corner: D
     }
 }
 
-@Composable
-fun Action(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Colors.text, enabled: Boolean = true, onClick: () -> Unit) =
-    IconButton(onClick, modifier, enabled) { Icon(icon, label, tint = if (enabled) tint else Colors.text3.copy(alpha = 0.5f)) }
-
-@Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier, action: @Composable RowScope.() -> Unit = {}) =
-    Row(modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        action()
-    }
-
 /** What's loaded, or a spinner, or why it couldn't be with a way to try again. */
 @Composable
 fun <T> Loaded(state: Load<T>, retry: () -> Unit, modifier: Modifier = Modifier, content: @Composable (T) -> Unit) = when (state) {
     is Load.Ready -> content(state.value)
-    is Load.Loading -> Box(modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-    is Load.Failed -> Column(
-        modifier.fillMaxWidth().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(state.message, color = Colors.text2, textAlign = TextAlign.Center)
-        Button(retry) { Text("Try again") }
+    is Load.Loading -> Waiting(modifier.padding(top = 24.dp))
+    is Load.Failed -> Column(modifier.fillMaxWidth().padding(32.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+        Words(state.message, color = Colors.text2, align = TextAlign.Center)
+        Btn("Try again", onClick = retry)
     }
-}
-
-@Composable
-fun Empty(text: String, modifier: Modifier = Modifier) =
-    Text(text, modifier.fillMaxWidth().padding(32.dp), color = Colors.text2, textAlign = TextAlign.Center)
-
-@Composable
-fun OneLine(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified, bold: Boolean = false, small: Boolean = false) = Text(
-    text, modifier, color, maxLines = 1, overflow = TextOverflow.Ellipsis,
-    fontWeight = if (bold) FontWeight.SemiBold else null,
-    style = if (small) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-)
-
-/** A row with a picture or number, two lines, and something at its end. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun ItemRow(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    lead: (@Composable () -> Unit)? = null,
-    highlight: Boolean = false,
-    /** How many lines the subtitle may take. */
-    lines: Int = 1,
-    onLongClick: (() -> Unit)? = null,
-    trail: @Composable RowScope.() -> Unit = {},
-    onClick: () -> Unit,
-) = Row(
-    modifier
-        .fillMaxWidth()
-        .clip(RoundedCornerShape(8.dp))
-        .combinedClickable(onLongClickLabel = if (onLongClick != null) "More" else null, onLongClick = onLongClick, onClick = onClick)
-        .heightIn(min = 60.dp)
-        .padding(start = 8.dp, top = 6.dp, bottom = 6.dp),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    if (lead != null) {
-        lead()
-        Spacer(Modifier.width(14.dp))
-    }
-    Column(Modifier.weight(1f)) {
-        OneLine(title, color = if (highlight) Colors.accentText else Colors.text, bold = highlight)
-        if (subtitle.isNotEmpty()) Text(subtitle, color = Colors.text2, style = MaterialTheme.typography.bodyMedium, maxLines = lines, overflow = TextOverflow.Ellipsis)
-    }
-    trail()
-}
-
-/** A song. [menu] adds its own entries to the song's menu. */
-@Composable
-fun SongRow(
-    model: AppModel,
-    t: Track,
-    modifier: Modifier = Modifier,
-    number: Int? = null,
-    subtitle: String = t.artist,
-    menu: List<MenuItem> = emptyList(),
-    onClick: () -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    val player by model.player.state.collectAsState()
-    val ratings by model.ratings.collectAsState()
-    val rating = ratings[t.key] ?: t.rating
-    val downloads by model.downloads.collectAsState()
-    ItemRow(
-        t.title, subtitle, modifier.held(model, t) { open = true },
-        lead = {
-            if (number != null) {
-                Text(if (number > 0) "$number" else "", Modifier.width(28.dp), color = Colors.text3, textAlign = TextAlign.Center)
-            } else {
-                CoverImage(t.thumb, 200, Modifier.size(46.dp), 6.dp)
-            }
-        },
-        highlight = player.track?.key == t.key,
-        trail = {
-            if (t.key in downloads.saved) Icon(Icons.Download, "Downloaded", Modifier.size(16.dp), tint = Colors.text3)
-            if (rating > 0) OneLine("★ ${stars(rating)}", Modifier.padding(horizontal = 6.dp), Colors.text2, small = true)
-            OneLine(time(t.durationMs), color = Colors.text3, small = true)
-            Action(Icons.More, "More about ${t.title}", tint = Colors.text2) { open = true }
-        },
-        onClick = onClick,
-    )
-    if (open) SongMenu(model, t, menu) { open = false }
 }
 
 fun stars(rating: Int): String = if (rating % 2 == 0) "${rating / 2}" else "${rating / 2}½"
@@ -260,22 +150,6 @@ fun Stars(rating: Int, box: Dp = 36.dp, of: Dp = 26.dp, onRate: (Int) -> Unit) =
 
 class Choice<T>(val value: T, val name: String, val about: String = "")
 
-/** A setting with a few choices, picked from a list. */
-@Composable
-fun <T> Pick(title: String, choices: List<Choice<T>>, value: T, set: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val now = choices.first { it.value == value }
-    ItemRow(title, now.name) { open = true }
-    if (open) Menu(title, now.about, choices.map { c -> MenuItem(if (c.value == value) Icons.Check else Icons.Blank, c.name, about = c.about) { set(c.value) } }, { open = false })
-}
-
-/**
- * For a dialog with a text field: a width of its own. At the usual one Android tries two widths each
- * time, the field asks to be laid out again after each, and that goes on for as long as it's open.
- */
-val fieldDialog = DialogProperties(usePlatformDefaultWidth = false)
-val fieldDialogWidth = Modifier.padding(horizontal = 28.dp).widthIn(max = 480.dp)
-
 /** Asks for a name, or something longer. */
 @Composable
 fun NameDialog(title: String, start: String, button: String, onClose: () -> Unit, label: String = "Name", long: Boolean = false, about: String = "", onDone: (String) -> Unit) {
@@ -337,7 +211,7 @@ fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
                 add(favourItem(model, Pinned.album(a)))
                 add(MenuItem(Icons.Share, "Share") { model.share(a) })
             }
-            add(MenuItem(Icons.Image, "Change cover…") { model.open(Page.ArtworkPage(ArtKind.ALBUM, a.key, a.title, a.artist)) })
+            add(MenuItem(Icons.Image, "Change cover…") { model.artOf = ArtOf(ArtKind.ALBUM, a.key, a.title, a.artist) })
             add(MenuLine)
             if (!here) add(MenuItem(Icons.Album, "Open album") { model.open(Page.AlbumPage(a)) })
             if (a.artistKey.isNotEmpty() && model.page !is Page.ArtistPage) add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(a.artistKey, a.artist)) })

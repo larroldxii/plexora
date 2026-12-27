@@ -1,35 +1,18 @@
 package com.plexora.app.ui
 
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,63 +21,85 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.plexora.app.AppModel
+import com.plexora.app.ArtOf
 import com.plexora.app.Gift
 import com.plexora.app.Load
-import com.plexora.app.writeTo
 import com.plexora.app.Page
 import com.plexora.app.PlaylistSort
-import com.plexora.app.shareText
+import com.plexora.app.writeTo
+import com.plexora.core.Album
 import com.plexora.core.ArtKind
+import com.plexora.core.Download
 import com.plexora.core.DownloadKind
 import com.plexora.core.Genre
+import com.plexora.core.Order
+import com.plexora.core.Pinned
 import com.plexora.core.PlayedRule
 import com.plexora.core.Playlist
+import com.plexora.core.Playlists
 import com.plexora.core.SmartOrder
 import com.plexora.core.SmartRules
+import com.plexora.core.Spotify
 import com.plexora.core.Track
-import com.plexora.core.Pinned
 import com.plexora.core.fileName
 import com.plexora.core.isDraft
 import com.plexora.core.music
 import com.plexora.core.playlistCsv
-import kotlinx.coroutines.delay
 import java.io.IOException
+import java.text.Normalizer
+import kotlinx.coroutines.delay
 
 /** Every Plex playlist, or without Plex the ones kept here (viewPlaylists in ui/js/07-home-extras.js). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -102,8 +107,7 @@ import java.io.IOException
 fun PlaylistsPage(model: AppModel) {
     var making by remember { mutableStateOf(false) }
     Paged(model, "Playlists", icon = Icons.Playlist, actions = {
-        SqueezeBtn("Smart playlist", Icons.Sparkle) { model.open(Page.NewSmartPlaylist) }
-        SqueezeBtn("New playlist", Icons.Plus) { making = true }
+        Btn("New playlist", icon = Icons.Plus) { making = true }
     }) {
         val downloads by model.downloads.collectAsState()
         val playlists by model.playlists.collectAsState()
@@ -317,7 +321,6 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
         }
     }
 
-    val gift = { model.giving = Gift(p.title, one = false) { sorted.orEmpty().map { it.key } } }
     val done = { ask = Ask.NOTHING }
     when (ask) {
         Ask.NOTHING -> {}
@@ -337,7 +340,7 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
                 add(MenuItem(Icons.Palette, "Background and glass…", about = "For every playlist", stays = true) { ask = Ask.LOOK })
                 add(MenuItem(Icons.Edit, "Rename…", stays = true) { ask = Ask.RENAME })
                 add(MenuItem(Icons.Edit, if (p.summary.isEmpty()) "Add a description…" else "Edit description…", stays = true) { ask = Ask.DESCRIBE })
-                if (!p.isDraft) add(MenuItem(Icons.Image, "Change cover…") { model.open(Page.ArtworkPage(ArtKind.PLAYLIST, p.key, p.title)) })
+                if (!p.isDraft) add(MenuItem(Icons.Image, "Change cover…") { model.artOf = ArtOf(ArtKind.PLAYLIST, p.key, p.title) })
                 if (some) {
                     add(MenuItem(Icons.Share, "Copy to Spotify…") { model.copyToSpotify(p, sorted.orEmpty()) })
                     add(MenuItem(Icons.Import, "Save as CSV file…") { saveCsv.launch("${fileName(p.title)}.csv") })
@@ -347,15 +350,7 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
             },
             { if (ask == Ask.MENU) done() }, p.thumb,
         )
-        Ask.SHARE -> Menu(
-            "Share playlist", p.title,
-            listOf(
-                MenuItem(Icons.People, "Friend on Plex", about = "Adds it to their Plex", onClick = gift),
-                MenuItem(Icons.Globe, "Copy to Spotify…", about = "To send its link") { model.copyToSpotify(p, sorted.orEmpty()) },
-                MenuItem(Icons.Copies, "The song list", about = "As text") { shareText(context, songList(p.title, sorted.orEmpty().map { it.music() })) },
-            ),
-            done, p.thumb, top = {},
-        )
+        Ask.SHARE -> ShareListSheet(model, "playlist", p.title, p.thumb, count(list?.size ?: p.songs, "song"), { sorted.orEmpty().map { it.music() } }, Gift(p.title, one = false) { sorted.orEmpty().map { it.key } }, done)
         Ask.SORT -> Menu("Sort by", "", PlaylistSort.entries.map { s -> MenuItem(if (s == sort) Icons.Check else Icons.Blank, s.title) { model.sorts[p.key] = s } }, done, p.thumb)
         Ask.RENAME -> NameDialog("Rename playlist", p.title, "Rename", done) { model.rename(p, it) }
         Ask.DESCRIBE -> NameDialog("Description", p.summary, "Save", done, "What's in this playlist", long = true, about = "Saved in Plex, so its other apps show it too. Leave it empty for none.") { model.describe(p, it) }
@@ -544,13 +539,14 @@ private val played = listOf(
     Choice(PlayedRule.LATELY to 30, "In the last month"),
     Choice(PlayedRule.OFTEN to 5, "5 times or more"),
     Choice(PlayedRule.OFTEN to 10, "10 times or more"),
+    Choice(PlayedRule.OFTEN to 25, "25 times or more"),
 )
 private val added = listOf(Choice(0, "Any time"), Choice(30, "In the last month"), Choice(90, "In the last 3 months"), Choice(365, "In the last year"))
 private val limits = listOf(25, 50, 100, 200).map { Choice(it, "$it") } + Choice(0, "All of them")
 
 /** Rules for a playlist that Plex fills by itself, with how many songs fit them. */
 @Composable
-fun SmartPlaylistPage(model: AppModel) {
+fun SmartRulesDialog(model: AppModel, onClose: () -> Unit) {
     var r by remember { mutableStateOf(SmartRules()) }
     var from by rememberSaveable { mutableStateOf("") }
     var to by rememberSaveable { mutableStateOf("") }
@@ -570,29 +566,35 @@ fun SmartPlaylistPage(model: AppModel) {
         }
     }
     val n = fits?.getOrNull() ?: 0
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(gap)) {
-        Text("Set the rules. Plex puts in every song that fits and keeps the playlist up to date.", Modifier.padding(8.dp), color = Colors.text2)
-        Pick("Rating", ratings, r.stars) { r = r.copy(stars = it) }
-        Pick("Played", played, r.played to r.playedNumber) { (rule, number) -> r = r.copy(played = rule, playedNumber = number) }
-        val list = (genres as? Load.Ready)?.value.orEmpty()
-        Pick("Genre", listOf(Choice<Genre?>(null, "Any")) + list.map { Choice(it, it.title) }, r.genre) { r = r.copy(genre = it) }
-        Row(Modifier.padding(8.dp), Arrangement.spacedBy(12.dp)) {
-            val number = KeyboardOptions(keyboardType = KeyboardType.Number)
-            OutlinedTextField(from, { from = it.take(4) }, Modifier.weight(1f), label = { Text("From year") }, singleLine = true, keyboardOptions = number)
-            OutlinedTextField(to, { to = it.take(4) }, Modifier.weight(1f), label = { Text("To year") }, singleLine = true, keyboardOptions = number)
+    val said = when {
+        fits == null -> "Counting…"
+        fits?.isFailure == true -> fits?.exceptionOrNull()?.message.orEmpty()
+        n == 0 -> "No songs fit these rules right now."
+        else -> "${count(n, "song")} ${if (n == 1) "fits" else "fit"}${if (rules.limit in 1 until n) "; the playlist holds ${rules.limit}" else ""}."
+    }
+    Modal("New smart playlist", onClose, foot = {
+        Words(said, Modifier.weight(1f), 13f, color = Colors.text2)
+        Btn("Cancel", kind = Kind.GHOST, onClick = onClose)
+        Btn("Create playlist", kind = Kind.PRIMARY, enabled = n > 0) { model.createSmart(name.trim().ifEmpty { rules.name }, rules) }
+    }) {
+        Words("Set the rules. Plex puts in every song that fits and keeps it up to date.", Modifier.padding(bottom = 6.dp), color = Colors.text2)
+        Setting("Rating") { Select("Rating", ratings, r.stars) { r = r.copy(stars = it) } }
+        Setting("Played") { Select("Played", played, r.played to r.playedNumber) { (rule, number) -> r = r.copy(played = rule, playedNumber = number) } }
+        Setting("Genre") { Select("Genre", listOf(Choice<Genre?>(null, "Any")) + (genres as? Load.Ready)?.value.orEmpty().map { Choice(it, it.title) }, r.genre) { r = r.copy(genre = it) } }
+        Setting("Years") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Field(from, { from = it.take(4) }, Modifier.width(96.dp), "From", "From year", number = true)
+                Words("to", color = Colors.text2)
+                Field(to, { to = it.take(4) }, Modifier.width(96.dp), "To", "To year", number = true)
+            }
         }
-        Pick("Added", added, r.addedDays) { r = r.copy(addedDays = it) }
-        Pick("Songs", limits, r.limit) { r = r.copy(limit = it) }
-        Pick("Order", SmartOrder.entries.map { Choice(it, it.title) }, r.order) { r = r.copy(order = it) }
-        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().padding(8.dp), label = { Text("Name") }, placeholder = { Text(rules.name) }, singleLine = true)
-        val said = when {
-            fits == null -> "Counting…"
-            fits?.isFailure == true -> fits?.exceptionOrNull()?.message.orEmpty()
-            n == 0 -> "No songs fit these rules right now."
-            else -> "${count(n, "song")} ${if (n == 1) "fits" else "fit"}" + if (rules.limit in 1 until n) ". The playlist holds ${rules.limit}." else "."
+        Setting("Added") { Select("Added", added, r.addedDays) { r = r.copy(addedDays = it) } }
+        Setting("Songs") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Select("Songs", limits, r.limit) { r = r.copy(limit = it) }
+                Select("Order", SmartOrder.entries.map { Choice(it, it.title) }, r.order) { r = r.copy(order = it) }
+            }
         }
-        Text(said, Modifier.padding(8.dp), color = Colors.text2)
-        Spacer(Modifier.height(8.dp))
-        Button({ model.createSmart(name.trim().ifEmpty { rules.name }, rules) }, Modifier.padding(horizontal = 8.dp), enabled = n > 0) { Text("Create playlist") }
+        Setting("Name", last = true) { Field(name, { name = it.take(100) }, Modifier.fillMaxWidth(), rules.name, "Name") }
     }
 }

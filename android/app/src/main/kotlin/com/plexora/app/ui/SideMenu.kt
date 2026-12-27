@@ -100,7 +100,7 @@ internal fun NewPlaylistMenu(model: AppModel, onClose: () -> Unit) {
         "New playlist", "",
         listOf(
             MenuItem(Icons.Playlist, "New playlist…", about = "Name it, then add songs yourself", stays = true) { naming = true },
-            MenuItem(Icons.Sparkle, "Smart playlist…", about = "Set the rules, Plex keeps it filled") { model.open(Page.NewSmartPlaylist) },
+            MenuItem(Icons.Sparkle, "Smart playlist…", about = "Set the rules, Plex keeps it filled") { model.smartNew = true },
             MenuItem(Icons.Album, "From albums…", about = "Pick them on the Albums page") {
                 model.openMain(Page.Library(LibraryTab.ALBUMS))
                 model.say("Hold an album, then choose New playlist from it.")

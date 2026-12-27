@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.round
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.plexora.app.AppModel
+import com.plexora.app.ArtOf
 import com.plexora.app.Banner
 import com.plexora.app.Cover
 import com.plexora.app.LibraryTab
@@ -499,7 +500,7 @@ private fun ArtistMenu(model: AppModel, a: ArtistEntry, onClose: () -> Unit) {
             add(pinItem(model, pin))
             add(favourItem(model, pin))
             if (a.key.isNotEmpty()) {
-                add(MenuItem(Icons.Image, "Change photo") { model.open(Page.ArtworkPage(ArtKind.ARTIST, a.key, a.name)) })
+                add(MenuItem(Icons.Image, "Change photo") { model.artOf = ArtOf(ArtKind.ARTIST, a.key, a.name) })
                 add(MenuItem(Icons.Artist, "Open artist") { model.open(Page.ArtistPage(a.key, a.name)) })
             }
         },

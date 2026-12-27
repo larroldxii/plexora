@@ -1,5 +1,6 @@
 package com.plexora.app.ui
 
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
@@ -20,13 +21,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
@@ -47,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -71,20 +74,33 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import androidx.core.view.WindowCompat
 import com.plexora.app.AppModel
 import com.plexora.app.LibraryTab
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.Setup
+import com.plexora.app.Sharing
 import com.plexora.app.mainPage
-import com.plexora.core.ArtKind
+import com.plexora.core.Album
+import com.plexora.core.Download
+import com.plexora.core.Downloads
+import com.plexora.core.Friends
+import com.plexora.core.Library
 import com.plexora.core.Look
+import com.plexora.core.Music
+import com.plexora.core.Playlist
+import com.plexora.core.Playlists
 import com.plexora.core.Shades
+import com.plexora.core.Track
+import com.plexora.core.Wishlist
+import com.plexora.core.with
 
 /** A button of the bottom bar (BAR_ITEMS in ui/js/02-shell.js). */
 internal class Place(val id: String, val title: String, val icon: ImageVector, val about: String = "")
@@ -147,6 +163,8 @@ private fun Whole(model: AppModel) {
             Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { AlreadyNote(model, x, Modifier.safeDrawingPadding().padding(bottom = if (model.playerOpen) 16.dp else if (model.look.navStyle == "bar") 164.dp else 120.dp)) { model.already = null } }
         }
         model.adding?.let { AddToPlaylist(model, it) }
+        model.artOf?.let { ArtPicker(model, it) { model.artOf = null } }
+        if (model.smartNew) SmartRulesDialog(model) { model.smartNew = false }
         model.downloading?.let { PickQuality(model, it) }
         model.sharing?.let { ShareSheet(model, it) { model.sharing = null } }
         if (model.casting) CastSheet(model) { model.casting = false }
@@ -201,7 +219,6 @@ private fun Everything(model: AppModel) {
                 rail = { if (beside != null) CompositionLocalProvider(LocalNarrow provides false) { Rail(model, beside) } },
                 dock = {
                     Column {
-                        TogetherBar(model)
                         if (shown) Shaded(dock) {
                             val round = if (floats) RoundedCornerShape(if (look.barShape == "soft") 16.dp else 100.dp) else RectangleShape
                             val top = if (floats) Color.Transparent else if (glass) Color.White.copy(alpha = if (look.glass == "clear") 0.22f else 0.1f) else Colors.line
@@ -226,6 +243,7 @@ private fun Everything(model: AppModel) {
         AnimatedVisibility(model.playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
             Shaded(remember(look) { Shades.player(look) }) { PlayerScreen(model) }
         }
+        TogetherChip(model, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 10.dp).widthIn(max = maxWidth * 0.56f))
         val barHeight = if (!mini) 120.dp else (if (playing.track != null) 72.dp else 0.dp) + (if (bar.isNotEmpty()) 84.dp else 0.dp) + 12.dp
         Toasts(
             model,
@@ -318,33 +336,25 @@ private fun Pages(model: AppModel) {
             Page.Home -> HomePage(model)
             is Page.Library -> LibraryPage(model, page.tab)
             Page.Playlists -> PlaylistsPage(model)
-            Page.Downloads -> Plain(model, "Downloads", "Library") { DownloadsPage(model) }
+            Page.Downloads -> DownloadsPage(model)
             Page.Search -> SearchPage(model)
             is Page.Settings -> SettingsPage(model, page.part)
             Page.Plex -> PlexPage(model)
-            Page.Wishlist -> Plain(model, "Wishlist") { WishlistPage(model) }
-            Page.Friends -> Plain(model, "Friends") { FriendsPage(model) }
+            Page.Wishlist -> WishlistPage(model)
+            Page.Friends -> FriendsPage(model)
             Page.Equalizer -> EqualizerPage(model)
-            Page.Stats -> Plain(model, "Your stats") { StatsPage(model) }
-            Page.Recap -> Plain(model, "Your year", "Your stats") { RecapPage(model) }
-            Page.NewSmartPlaylist -> Plain(model, "New smart playlist", "Playlists") { SmartPlaylistPage(model) }
+            Page.Stats -> StatsPage(model)
+            Page.Recap -> RecapPage(model)
             is Page.Browse -> BrowsePage(model, page.field)
             is Page.BrowseAlbums -> BrowseAlbumsPage(model, page.what)
             is Page.TopSongs -> TracksPage(model, page.by)
             is Page.Customize -> CustomizePage(model, page.part)
             is Page.MixPage -> MixPageView(model, page.mix)
-            is Page.ArtworkPage -> Plain(model, if (page.kind == ArtKind.ARTIST) "Change photo" else "Change cover", page.title) { ArtworkPageView(model, page) }
             is Page.AlbumPage -> AlbumPageView(model, page.album)
             is Page.ArtistPage -> ArtistPageView(model, page)
             is Page.PlaylistPage -> PlaylistPageView(model, page.playlist)
         }
     }
-}
-
-/** A page that keeps clear of the bars. */
-@Composable
-internal fun Plain(model: AppModel, title: String, parent: String = "", content: @Composable () -> Unit) = Paged(model, title, parent, back = parent.isNotEmpty()) {
-    Box(Modifier.padding(LocalBars.current)) { CompositionLocalProvider(LocalBars provides PaddingValues(), content = content) }
 }
 
 @Composable

@@ -1,5 +1,6 @@
 package com.plexora.app
 
+import androidx.compose.runtime.mutableLongStateOf
 import java.util.concurrent.ConcurrentHashMap
 import com.plexora.core.isDraft
 import com.plexora.core.Draft
@@ -59,6 +60,9 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
 
+/** Something that gets another cover or photo. */
+data class ArtOf(val kind: ArtKind, val key: String, val title: String, val artist: String = "")
+
 /** A page of the app. */
 sealed interface Page {
     data object Home : Page
@@ -75,7 +79,6 @@ sealed interface Page {
     data object Equalizer : Page
     data object Stats : Page
     data object Recap : Page
-    data object NewSmartPlaylist : Page
     /** The library's genres, moods, styles or years. */
     data class Browse(val field: String) : Page
     data class BrowseAlbums(val what: Browsed) : Page
@@ -85,7 +88,6 @@ sealed interface Page {
     data class Customize(val part: String = "") : Page
     data class MixPage(val mix: Mix) : Page
     /** Changing a picture. An album's [artist] helps to find it online. */
-    data class ArtworkPage(val kind: ArtKind, val key: String, val title: String, val artist: String = "") : Page
     data class AlbumPage(val album: Album) : Page
     data class ArtistPage(val key: String, val name: String) : Page
     data class PlaylistPage(val playlist: Playlist) : Page
@@ -412,6 +414,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Whether favourite playlists are downloaded by themselves. */
     var autoDownload by mutableStateOf(parts.kept.auto)
         private set
+
+    /** When the favourites were last looked at for what's new in them. */
+    var autoChecked by mutableLongStateOf(0L)
+        private set
+
+    /** Looks for what's new in the favourites now. */
+    fun checkFavourites() {
+        act {
+            reloadPlaylists()?.join()
+            autoChecked = System.currentTimeMillis() / 1000
+        }
+    }
 
     fun keepFavouritesDownloaded(a: AutoDownload) {
         autoDownload = a
@@ -1006,47 +1020,54 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         player.play(album, album.indexOf(t).coerceAtLeast(0))
     }
 
+    /** Whether the rules of a new smart playlist are being set. */
+    var smartNew by mutableStateOf(false)
+
     fun createSmart(title: String, rules: SmartRules) = act {
         val key = io { parts.playlists.createSmart(title, rules) }
         val made = io { parts.playlists.all() }.find { it.key == key }
         reloadPlaylists()
-        back()
-        if (made != null) open(Page.PlaylistPage(made)) else say("Made $title")
+        smartNew = false
+        say("Made the smart playlist \"$title\".")
+        if (made != null) open(Page.PlaylistPage(made))
     }
 
     // ---------- pictures ----------
+
+    /** What's getting another cover or photo, while one is picked. */
+    var artOf by mutableStateOf<ArtOf?>(null)
 
     /** Whether a new picture is on its way to Plex. */
     var changingArt by mutableStateOf(false)
         private set
 
     /** [change] gives Plex the picture and returns its path there. */
-    fun changeArt(page: Page.ArtworkPage, change: () -> String) {
+    fun changeArt(of: ArtOf, change: () -> String) {
         if (changingArt) return
         changingArt = true
         act {
             try {
                 val thumb = io(change)
-                artChanged(page, thumb)
-                if (this.page == page) back()
-                say("Changed the ${if (page.kind == ArtKind.ARTIST) "photo" else "cover"} of ${page.title}")
+                artChanged(of, thumb)
+                if (artOf == of) artOf = null
+                say(if (of.kind == ArtKind.ARTIST) "Photo changed." else "Cover changed.")
             } finally {
                 changingArt = false
             }
         }
     }
 
-    private suspend fun artChanged(page: Page.ArtworkPage, thumb: String) {
-        forget { it == "art/${page.key}" }
-        when (page.kind) {
+    private suspend fun artChanged(of: ArtOf, thumb: String) {
+        forget { it == "art/${of.key}" }
+        when (of.kind) {
             ArtKind.ALBUM -> {
-                io { parts.library.coverChanged(page.key, thumb) }?.let { _albums.value = Load.Ready(it) }
-                changePages { p -> if (p is Page.AlbumPage && p.album.key == page.key) Page.AlbumPage(p.album.copy(thumb = thumb)) else p }
-                forget { it == "album/${page.key}" || it == "songs" || it.startsWith("artist/") || it.startsWith("playlist/") }
+                io { parts.library.coverChanged(of.key, thumb) }?.let { _albums.value = Load.Ready(it) }
+                changePages { p -> if (p is Page.AlbumPage && p.album.key == of.key) Page.AlbumPage(p.album.copy(thumb = thumb)) else p }
+                forget { it == "album/${of.key}" || it == "songs" || it.startsWith("artist/") || it.startsWith("playlist/") }
             }
-            ArtKind.ARTIST -> forget { it == "artist/${page.key}" }
+            ArtKind.ARTIST -> forget { it == "artist/${of.key}" }
             ArtKind.PLAYLIST -> {
-                pages.firstNotNullOfOrNull { (it as? Page.PlaylistPage)?.playlist?.takeIf { p -> p.key == page.key } }?.let { changePage(it.copy(thumb = thumb)) }
+                pages.firstNotNullOfOrNull { (it as? Page.PlaylistPage)?.playlist?.takeIf { p -> p.key == of.key } }?.let { changePage(it.copy(thumb = thumb)) }
                 reloadPlaylists()
             }
         }
@@ -1108,14 +1129,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun wish(items: List<Music>, quiet: Boolean = false) = act {
         val n = io { parts.wishlist.add(items) }
-        if (!quiet && n > 0) say(if (n == 1) "Saved to your Wishlist" else "$n saved to your Wishlist", "See") { openMain(Page.Wishlist) }
+        if (!quiet && n > 0) say(if (n == 1) "\"${items[0].title}\" is on your Wishlist." else "${"%,d".format(n)} songs are on your Wishlist.", "See") { openMain(Page.Wishlist) }
         shareWishes()
     }
 
     fun unwish(ids: Set<String>, quiet: Boolean = false) = act {
         val off = io { parts.wishlist.remove(ids) }
         shareWishes()
-        if (!quiet && off.isNotEmpty()) say(if (off.size == 1) "Took ${off[0].title} off your Wishlist" else "Took ${off.size} off your Wishlist") {
+        if (!quiet && off.isNotEmpty()) say(if (off.size == 1) "\"${off[0].title}\" is off your Wishlist." else "${off.size} are off your Wishlist.") {
             act {
                 io { parts.wishlist.putBack(off) }
                 shareWishes()
@@ -1135,7 +1156,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             if (new.isEmpty() || page == Page.Wishlist) return@launch
             val one = new.singleOrNull()
-            say(if (one != null) "${one.title} from your Wishlist is in your library now" else "${new.size} from your Wishlist are in your library now", "See") { openMain(Page.Wishlist) }
+            say(if (one != null) "\"${one.title}\" from your Wishlist is in your library now." else "${new.size} from your Wishlist are in your library now.", "See") { openMain(Page.Wishlist) }
         }
     }
 
@@ -1145,9 +1166,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 if (join && io { parts.wishlist.join() }) {
-                    say("Your Wishlist is now the same here as on your other devices", "See") { openMain(Page.Wishlist) }
+                    say("Your Wishlist is now the same here as on your other devices.", "See") { openMain(Page.Wishlist) }
                 } else if (wishes.value.shared == true && !io { parts.wishlist.sync() }) {
-                    say("Your Wishlist isn't shared between your devices any more. The list stays here.")
+                    say("Your Wishlist isn't shared between your devices any more: its playlist was deleted from Plex. The list stays here.")
                 }
             } catch (e: IOException) {
                 // (tried again at the next change, or when Plexora is next opened)
