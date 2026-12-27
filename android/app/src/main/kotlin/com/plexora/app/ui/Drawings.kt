@@ -404,8 +404,9 @@ class Drawing(val visual: Visual) {
                 val d = min(1f, abs(j / (m - 1f) - 0.5f) * 2 / 0.78f)
                 val v = lv[min(31, (d * 32).toInt())]
                 val near = 1 - d * d
-                // (the middle rises a little higher than the rest)
-                near.pow(1.3f) * (1 + 0.28f * near * near) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
+                // They rise steeply from there to a shoulder, then on to the middle. The treble, which is out there, is
+                // much quieter in most songs, so it's lifted.
+                (1 - d.pow(10)) * (0.5f + 0.78f * near * near) * (v * (1 + 0.6f * d) * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
             }
             if (ridges.size > rows) ridges.removeFirst()
         }

@@ -602,9 +602,11 @@ const VIZ_DRAW = {
         // 0 in the middle, 1 where the lines start to move: they're flat from there to the edges
         const d = Math.min(1, Math.abs(j / (m - 1) - 0.5) * 2 / 0.78);
         const near = 1 - d * d;
-        const win = near ** 1.3 * (1 + 0.28 * near * near); // (the middle rises a little higher than the rest)
+        // They rise steeply from there to a shoulder, then on to the middle. The treble, which is out there, is
+        // much quieter in most songs, so it's lifted.
+        const win = (1 - d ** 10) * (0.5 + 0.78 * near * near);
         const v = lv[Math.min(31, Math.floor(d * 32))];
-        line[j] = win * (v * 0.9 + 0.05 + Math.random() * 0.06 * (0.3 + v));
+        line[j] = win * (v * (1 + 0.6 * d) * 0.9 + 0.05 + Math.random() * 0.06 * (0.3 + v));
       }
       st.ridges = [...st.ridges, line].slice(-rows);
     }
