@@ -140,11 +140,14 @@ private fun ColumnScope.Songs(model: AppModel) = SettingGroup("Ratings and lyric
     ) { Select("Song ratings", listOf(Choice(true, "Stars"), Choice(false, "Like button")), model.stars) { model.rateWithStars(it) } }
     Setting(
         "Lyrics", "The Lyrics button in the full-screen player shows the words of the song playing, lit line by line when they're synced. They come from Plex first: .lrc or .txt lyrics files beside your songs, or LyricFind with Plex Pass. " +
-            "Otherwise Plexora looks on LRCLIB (lrclib.net), a free lyrics library, which is sent the song's title, artist, album and length.", last = true,
+            "Otherwise Plexora looks on LRCLIB (lrclib.net), a free lyrics library, which is sent the song's title, artist, album and length. Downloads keep their lyrics, for when there's no connection.", last = true,
     ) {
         Check("Look up lyrics online when Plex has none", online) { on ->
             online = on
-            model.act { model.io { model.parts.settings.setLyricsOnline(on) } }
+            model.act {
+                model.io { model.parts.settings.setLyricsOnline(on) }
+                model.parts.downloader.go() // (for the downloads without)
+            }
         }
     }
 }

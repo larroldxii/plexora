@@ -46,15 +46,26 @@ data class DownloadsState(
     fun savedOf(d: Download): Int = d.tracks.count { it.key in saved }
 }
 
+/** A song's lyrics as they're kept with it. No [lyrics] means that there were none. */
+@Serializable
+data class SavedLyrics(
+    val lyrics: Lyrics? = null,
+    /** LRCLIB was asked too. */
+    val online: Boolean = false,
+)
+
 /**
  * The songs kept on this device. Each is saved once, however many downloads have it, in a folder for
  * its server (songs' numbers are the server's own). A file's name says which song it is and whether
  * it's the original ("123.original.flac") or was made smaller ("123.small.mp3"); downloads.json
- * lists the downloads with their songs, so they can be shown and played with no server.
+ * lists the downloads with their songs, so they can be shown and played with no server. Their covers
+ * ("cover-….") and lyrics ("lyrics-123.json") are beside them.
  */
 class Downloads(
     private val plex: PlexClient,
     private val root: File,
+    /** Finds the lyrics saved with the songs. */
+    private val lyrics: LyricsFinder? = null,
     /** Told of each song that was saved. */
     private val onSaved: (Track) -> Unit = {},
     private val read: (Download) -> List<Track>,
@@ -93,7 +104,7 @@ class Downloads(
     }
 
     private fun filesIn(dir: File): Map<String, File> =
-        dir.listFiles().orEmpty().filter { it.name.split('.').size == 3 && !it.name.endsWith(PART) && it.name != LIST }
+        dir.listFiles().orEmpty().filter { it.name.split('.').size == 3 && !it.name.endsWith(PART) && !it.name.startsWith(LYRICS) && it.name != LIST }
             // (the original, when both are here)
             .sortedByDescending { SMALL in it.name }
             .associateBy { it.name.substringBefore('.') }
@@ -110,6 +121,9 @@ class Downloads(
 
     /** The cover at this path on the server, if it was saved with a download. */
     fun cover(path: String): File? = synchronized(this) { shelf()?.dir }?.let { File(it, coverName(path)) }?.takeIf { it.isFile }
+
+    /** The song's lyrics, if they were saved with it. */
+    fun lyrics(song: String): SavedLyrics? = synchronized(this) { shelf()?.dir }?.let { readLyrics(File(it, lyricsName(song))) }
 
     /** Tells [onChange] how things are, after the server was changed, say. */
     fun refresh() = onChange(state)
@@ -203,11 +217,13 @@ class Downloads(
             val s = shelf() ?: return
             val songs = s.items.flatMapTo(HashSet()) { d -> d.tracks.map { it.key } }
             val covers = s.items.flatMapTo(HashSet()) { d -> (d.tracks.map { it.thumb } + d.thumb).map(::coverName) }
+            val words = songs.mapTo(HashSet(), ::lyricsName)
             val kept = s.files.values.toSet()
             for (f in s.dir.listFiles().orEmpty()) {
                 val stays = when {
                     f.name.startsWith(LIST) || f.name.endsWith(PART) -> true
                     f.name.startsWith(COVER) -> f.name in covers
+                    f.name.startsWith(LYRICS) -> f.name in words
                     else -> f.name.substringBefore('.') in songs && f in kept
                 }
                 if (!stays) f.delete()
@@ -224,6 +240,7 @@ class Downloads(
     /** Fetches everything that's pending, for as long as it takes. Called on one thread only. */
     fun work() {
         val tried = HashSet<Download>()
+        missed = 0
         try {
             while (true) {
                 val (server, d) = synchronized(this) {
@@ -265,7 +282,11 @@ class Downloads(
                 }
                 try {
                     saveCover(server, t.thumb)
-                    if (!isHere(t, d.mp3)) save(server, d, t)
+                    if (!isHere(t, d.mp3)) {
+                        save(server, d, t)
+                        // (songs that were here already get theirs from saveLyrics: new songs don't wait for them)
+                        if (lacksLyrics(server, t)) findLyrics(server, t)
+                    }
                 } catch (e: NoServerException) {
                     throw e
                 } catch (e: Stopped) {
@@ -355,6 +376,109 @@ class Downloads(
         }
     }
 
+    // ---------- lyrics ----------
+
+    /** The files with nothing more to look for, so they're not read each time. */
+    private val settled = HashSet<File>()
+
+    /** How many times in a row LRCLIB couldn't be asked. */
+    private var missed = 0
+
+    /**
+     * Finds the lyrics of the songs that are here without: ones downloaded before lyrics were saved, or
+     * while LRCLIB was away. Called on the same thread as [work], and makes way for it.
+     */
+    fun saveLyrics() {
+        missed = 0
+        val (server, songs) = synchronized(this) {
+            val s = shelf() ?: return
+            s.server to s.items.flatMap { it.tracks }.distinctBy { it.key }.filter { it.key in s.files }
+        }
+        for (t in songs) {
+            if (!lacksLyrics(server, t)) continue
+            val goesOn = synchronized(this) { shelf()?.let { s -> s.server == server && s.items.none { it.pending } } == true }
+            if (!goesOn || holdOff().isNotEmpty()) return
+            try {
+                findLyrics(server, t)
+            } catch (e: NoServerException) {
+                return
+            }
+        }
+    }
+
+    private fun lacksLyrics(server: String, t: Track): Boolean {
+        if (lyrics == null) return false
+        val f = File(File(root, server), lyricsName(t.key))
+        if (synchronized(this) { f in settled } && f.isFile) return false
+        val s = readLyrics(f) ?: return true
+        val l = s.lyrics
+        val asksOnline = plex.settings.lyricsOnline && !s.online && missed < MISSES
+        val lacks = when {
+            l != null && (l.synced || l.instrumental) -> false
+            asksOnline -> true
+            // Someone may have added them since.
+            else -> l == null && System.currentTimeMillis() - f.lastModified() > LOOK_AGAIN_MS
+        }
+        if (!lacks && (s.online || l?.synced == true)) synchronized(this) { settled += f }
+        return lacks
+    }
+
+    /** Looks as the player does: Plex's, then LRCLIB's when those aren't synced. What can't be asked now is asked another time. */
+    private fun findLyrics(server: String, t: Track) {
+        val finder = lyrics ?: return
+        var unsure = false
+        var best = try {
+            finder.fromPlex(t)
+        } catch (e: NoServerException) {
+            throw e
+        } catch (e: PlexException) {
+            unsure = true
+            null
+        }
+        var asked = false
+        if (best?.synced != true && plex.settings.lyricsOnline) {
+            if (missed < MISSES) try {
+                best = better(best, finder.online(t))
+                asked = true
+                missed = 0
+            } catch (e: PlexException) {
+                missed++
+            }
+            if (!asked) unsure = true
+        }
+        if (best != null || !unsure) keepLyrics(server, t.key, SavedLyrics(best, asked))
+    }
+
+    /** Lyrics the player found: they replace the ones saved with the song, if it's here. */
+    fun foundLyrics(song: String, found: Lyrics, online: Boolean) {
+        if (file(song) == null) return
+        val old = lyrics(song)
+        if (old?.lyrics == found || better(found, old?.lyrics) !== found) return
+        keepLyrics(synchronized(this) { shelf()?.server } ?: return, song, SavedLyrics(found, online || old?.online == true))
+    }
+
+    @Synchronized
+    private fun keepLyrics(server: String, song: String, s: SavedLyrics) {
+        val shelf = shelf()
+        // (it may have been removed meanwhile)
+        if (shelf?.server != server || shelf.items.none { d -> d.tracks.any { it.key == song } }) return
+        try {
+            writeAtomic(File(shelf.dir, lyricsName(song)), json.encodeToString(SavedLyrics.serializer(), s))
+        } catch (e: IOException) {
+            // It does without.
+        }
+    }
+
+    private fun readLyrics(f: File): SavedLyrics? = try {
+        if (f.isFile) json.decodeFromString(SavedLyrics.serializer(), f.readText()) else null
+    } catch (e: IOException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    private fun lyricsName(song: String) = "$LYRICS${song.filter { it.isLetterOrDigit() }}.json"
+
     private fun coverName(path: String) =
         COVER + toHex(MessageDigest.getInstance("SHA-256").digest(path.toByteArray())).take(24)
 
@@ -366,6 +490,13 @@ class Downloads(
         private const val SMALL = "small"
         private const val PART = ".part"
         private const val COVER = "cover-"
+        private const val LYRICS = "lyrics-"
+
+        /** After this many misses in a row LRCLIB is left alone until the next time. */
+        private const val MISSES = 3
+
+        /** When a song without lyrics is looked up again. */
+        private const val LOOK_AGAIN_MS = 30L * 24 * 60 * 60 * 1000
 
         /** Room that's always left on the device. */
         private const val SPARE = 200L * 1024 * 1024

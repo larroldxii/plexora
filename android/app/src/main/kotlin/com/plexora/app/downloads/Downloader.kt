@@ -62,7 +62,10 @@ class Downloader(private val app: Application, private val downloads: Downloads,
         worker.execute {
             first()
             downloads.refresh()
-            if (state.value.items.none { it.pending }) return@execute
+            if (state.value.items.none { it.pending }) {
+                downloads.saveLyrics()
+                return@execute
+            }
             if (downloads.holdOff().isEmpty()) DownloadService.start(app)
             downloads.work()
             // The server may be back before the network changes: looked for now and then, less and less often.
@@ -70,7 +73,7 @@ class Downloader(private val app: Application, private val downloads: Downloads,
                 main.removeCallbacks(again)
                 main.postDelayed(again, wait)
                 wait = minOf(wait * 2, LONGEST_WAIT)
-            }
+            } else downloads.saveLyrics()
         }
     }
 

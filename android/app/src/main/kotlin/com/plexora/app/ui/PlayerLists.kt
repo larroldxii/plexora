@@ -288,24 +288,29 @@ internal sealed interface Sung {
     class Words(val l: Lyrics) : Sung
 }
 
-/** Plex's lyrics as soon as they're there, then LRCLIB's when those are better. */
+/** The ones saved with a download at once, else Plex's as soon as they're there, then LRCLIB's when those are better. */
 @Composable
 internal fun rememberLyrics(model: AppModel, t: Track, on: Boolean): Sung {
     if (!on) return Sung.Off
-    val fromPlex by model.load("lyrics/${t.key}") { model.parts.lyrics.fromPlex(t) }.collectAsState()
+    val downloads = model.parts.downloads
+    val saved by model.load("lyrics-saved/${t.key}") { downloads.lyrics(t.key) }.collectAsState()
+    if (saved is Load.Loading) return Sung.Looking
+    val kept = (saved as? Load.Ready)?.value
+    val fromPlex by model.load("lyrics/${t.key}") { model.parts.lyrics.fromPlex(t)?.also { downloads.foundLyrics(t.key, it, online = false) } }.collectAsState()
     val plex = (fromPlex as? Load.Ready)?.value
     var best: Lyrics? = plex
     var waiting = fromPlex is Load.Loading
     val ask = model.parts.settings.lyricsOnline
-    if (!waiting && plex?.synced != true && ask) {
-        val online by model.load("lyrics-online/${t.key}") { model.parts.lyrics.online(t) }.collectAsState()
+    if (!waiting && plex?.synced != true && ask && kept?.lyrics?.let { it.synced || it.instrumental } != true) {
+        val online by model.load("lyrics-online/${t.key}") { model.parts.lyrics.online(t)?.also { downloads.foundLyrics(t.key, it, online = true) } }.collectAsState()
         waiting = online is Load.Loading
         best = better(plex, (online as? Load.Ready)?.value)
     }
-    val l = best
+    // (the saved ones stay until all is known, so that the words don't change back and forth)
+    val l = if (waiting) kept?.lyrics ?: best else better(best, kept?.lyrics)
     return when {
         l == null && waiting -> Sung.Looking
-        l == null && fromPlex is Load.Failed -> Sung.None("Couldn't look for lyrics.", (fromPlex as Load.Failed).message)
+        l == null && fromPlex is Load.Failed && kept == null -> Sung.None("Couldn't look for lyrics.", (fromPlex as Load.Failed).message)
         l == null -> Sung.None("No lyrics for this song.", if (ask) "Plex and LRCLIB have none." else "Plex has none. Looking them up online is off in Settings.")
         l.instrumental -> Sung.None("Instrumental")
         else -> Sung.Words(l)
