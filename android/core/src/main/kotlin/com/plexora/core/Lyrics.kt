@@ -1,7 +1,9 @@
 package com.plexora.core
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
@@ -12,8 +14,10 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /** [ms] is when the line starts (synced lyrics only). An empty [text] is a break between verses. */
+@Serializable
 data class LyricLine(val ms: Long?, val text: String)
 
+@Serializable
 data class Lyrics(
     val lines: List<LyricLine> = emptyList(),
     val synced: Boolean = false,
@@ -31,22 +35,26 @@ data class Lyrics(
  */
 class LyricsFinder(private val plex: PlexClient, private val lrclib: String = "https://lrclib.net/api") {
     fun fromPlex(t: Track): Lyrics? {
-        val meta = plex.get("/library/metadata/${t.key}", "includeLyrics" to "1").metadata.firstOrNull()
+        val meta = plex.itemsOf(plex.get("/library/metadata/${t.key}", "includeLyrics" to "1")).firstOrNull()
         val streams = meta["Media"].items.flatMap { it["Part"].items }.flatMap { it["Stream"].items }
             .filter { it["streamType"].long == 4L }
             .sortedBy { !timed(it) }
         var best: Lyrics? = null
+        var failed: PlexException? = null
         for (s in streams) {
             val path = s["key"].text.ifEmpty { s["id"].text.ifEmpty { null }?.let { "/library/streams/$it" } } ?: continue
             val body = try {
                 decodeText(plex.bytes(path))
             } catch (e: PlexException) {
+                failed = e
                 continue
             }
             val source = if ("lyricfind" in s["provider"].text.lowercase()) "LyricFind, through Plex" else "Plex"
             best = better(best, parseAny(body).copy(source = source))
             if (best?.synced == true) break
         }
+        // (lyrics that couldn't be read aren't the same as none)
+        if (best == null && failed != null) throw failed
         return best
     }
 
@@ -81,7 +89,9 @@ class LyricsFinder(private val plex: PlexClient, private val lrclib: String = "h
             plex.http.newCall(Request.Builder().url(url).header("User-Agent", PRODUCT).build()).execute().use {
                 if (it.code == 404) return null
                 if (!it.isSuccessful) throw PlexException("LRCLIB answered ${it.code}")
-                return json.parseToJsonElement(it.body?.string().orEmpty())
+                // (a Wi-Fi sign-in page can answer instead, which doesn't mean that there are no lyrics)
+                return json.parseToJsonElement(it.body?.string().orEmpty()).takeIf { v -> v is JsonArray || v is JsonObject }
+                    ?: throw PlexException("LRCLIB sent something unexpected")
             }
         } catch (e: PlexException) {
             throw e
