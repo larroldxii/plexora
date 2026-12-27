@@ -50,7 +50,7 @@ import kotlin.math.roundToInt
 
 /** A slider, as the page's are (input[type=range]). */
 @Composable
-fun Slide(value: Float, range: ClosedFloatingPointRange<Float>, name: String, modifier: Modifier = Modifier, set: (Float) -> Unit) {
+fun Slide(value: Float, range: ClosedFloatingPointRange<Float>, name: String, modifier: Modifier = Modifier, enabled: Boolean = true, set: (Float) -> Unit) {
     val accent = Colors.accent
     val track = Colors.track
     val span = range.endInclusive - range.start
@@ -90,7 +90,7 @@ fun AppModel.changeHome(id: String, f: (HomePart) -> HomePart) = customize { l -
 fun HomeEditor(model: AppModel, e: HomeEdit, go: (HomeEdit?) -> Unit) = when (e) {
     HomeEdit.All -> Modal("Edit Home", { go(null) }, foot = { Btn("Done", kind = Kind.PRIMARY) { go(null) } }) {
         Words("Turn sections on or off and put them in order. ▦ changes a section's layout: a row or a grid, covers or a list, its rows and columns.", Modifier.padding(bottom = 6.dp), 12.5f, color = Colors.text2)
-        HomeRows(model, go)
+        HomeRows(model, go = go)
     }
     is HomeEdit.One -> LayoutSheet(model, e.id) { go(if (e.fromAll) HomeEdit.All else null) }
     is HomeEdit.Favourites -> FavouritePicker(model, e.artists) { go(if (e.fromAll) HomeEdit.All else null) }
@@ -98,7 +98,7 @@ fun HomeEditor(model: AppModel, e: HomeEdit, go: (HomeEdit?) -> Unit) = when (e)
 
 /** Every section, on or off, in order, and each one's layout (homeRowsHtml). */
 @Composable
-fun HomeRows(model: AppModel, go: (HomeEdit) -> Unit) {
+fun HomeRows(model: AppModel, favourites: Boolean = true, go: (HomeEdit) -> Unit) {
     val all = model.look.home
     for ((i, h) in all.withIndex()) {
         val s = homeSection(h.id)
@@ -108,7 +108,7 @@ fun HomeRows(model: AppModel, go: (HomeEdit) -> Unit) {
             IconBtn(Icons.Grid, "Layout of $name", size = 32.dp) { go(HomeEdit.One(h.id, true)) }
         }
     }
-    FlowRow(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+    if (favourites) FlowRow(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
         Btn("Favourite playlists", icon = Icons.Heart, small = true) { go(HomeEdit.Favourites(false, true)) }
         Btn("Favourite artists", icon = Icons.Heart, small = true) { go(HomeEdit.Favourites(true, true)) }
     }
@@ -118,16 +118,20 @@ fun <T> List<T>.moved(i: Int, by: Int): List<T> = toMutableList().apply { if (i 
 
 /** Something to put in order: its name, what else there is to set, and arrows (.cu-item). */
 @Composable
-fun ArrangeRow(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, on: Boolean, i: Int, of: Int, move: (Int) -> Unit, controls: @Composable () -> Unit) = Row(
-    Modifier.fillMaxWidth().ruled(i == of - 1).padding(vertical = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-) {
-    Icon(icon, null, Modifier.size(20.dp), if (on) Colors.text2 else Colors.text3)
-    Words(name, Modifier.weight(1f), 14f, 500, if (on) Colors.text else Colors.text3)
-    controls()
-    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        IconBtn(Icons.Up, "Move $name up", size = 32.dp, enabled = i > 0) { move(-1) }
-        IconBtn(Icons.Down, "Move $name down", size = 32.dp, enabled = i < of - 1) { move(1) }
+fun ArrangeRow(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, on: Boolean, i: Int, of: Int, move: (Int) -> Unit, choices: (@Composable () -> Unit)? = null, controls: @Composable () -> Unit = {}) = Column(Modifier.fillMaxWidth().ruled(i == of - 1).padding(vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
+    val under = LocalNarrow.current || LocalTight.current
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(if (under) 8.dp else 12.dp), Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(20.dp), if (on) Colors.text2 else Colors.text3)
+        Words(name, Modifier.weight(1f), 14f, 500, if (on) Colors.text else Colors.text3)
+        if (!under) choices?.invoke()
+        controls()
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            IconBtn(Icons.Up, "Move $name up", size = 32.dp, enabled = i > 0) { move(-1) }
+            IconBtn(Icons.Down, "Move $name down", size = 32.dp, enabled = i < of - 1) { move(1) }
+        }
     }
+    // (under the name where there's little room)
+    if (under && choices != null) Box(Modifier.padding(start = 28.dp)) { choices() }
 }
 
 /** A section's layout, changed while it's seen on Home behind (hsEdit). */

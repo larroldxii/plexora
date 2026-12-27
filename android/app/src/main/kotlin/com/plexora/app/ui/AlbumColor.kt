@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,12 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.core.Track
@@ -49,9 +44,9 @@ fun AlbumColorSheet(model: AppModel, t: Track, onClose: () -> Unit) {
     Modal("Background colour", onClose, aside = true, foot = { Btn("Done", kind = Kind.PRIMARY, onClick = onClose) }) {
         Words(listOf(t.album.ifEmpty { t.title }, t.artist).filter { it.isNotEmpty() }.joinToString(" • "), Modifier.padding(bottom = 14.dp), color = Colors.text2, lines = 1)
         FlowRow(Modifier.padding(bottom = 14.dp), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(10.dp)) {
-            Drop(auto, usual.replaceFirstChar { it.uppercase() }, now == null, "Auto") { use(null) }
-            for ((i, c) in cover.withIndex()) Drop(colorOf(c), "Colour ${i + 1} from the cover", now == c) { use(c) }
-            Drop(Color.Black, "Black", now == "black") { use("black") }
+            Dab(plain(auto), usual.replaceFirstChar { it.uppercase() }, now == null, "Auto") { use(null) }
+            for ((i, c) in cover.withIndex()) Dab(plain(colorOf(c)), "Colour ${i + 1} from the cover", now == c) { use(c) }
+            Dab(plain(Color.Black), "Black", now == "black") { use("black") }
         }
         Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { any = true }, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Words("Any colour", color = Colors.text2)
@@ -69,10 +64,3 @@ fun AlbumColorSheet(model: AppModel, t: Track, onClose: () -> Unit) {
     }
     if (any) ColorDialog("Background colour", now?.takeIf { it != "black" } ?: "#%06x".format(auto.rgb), { any = false }) { use(it) }
 }
-
-@Composable
-private fun Drop(color: Color, name: String, on: Boolean, inner: String = "", onClick: () -> Unit) = Box(
-    Modifier.size(38.dp).then(if (on) Modifier.border(3.dp, Color.White, CircleShape).padding(5.dp) else Modifier).clip(CircleShape).background(Brush.verticalGradient(listOf(color, color))).border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
-        .clickable(onClick = onClick).semantics { contentDescription = name; selected = on },
-    Alignment.Center,
-) { if (inner.isNotEmpty()) Words(inner, size = 10f, weight = 700, color = Color.White, lines = 1) }

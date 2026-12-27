@@ -267,6 +267,26 @@ class PlexClient(
     internal fun resources(): List<JsonElement> =
         plexTv("GET", "/api/v2/resources", listOf("includeHttps" to "1", "includeRelay" to "0", "includeIPv6" to "0"), signedIn()).items
 
+    // ---------- looking after the library ----------
+
+    /** Which Plex the server runs, or why it can't be asked. */
+    fun version(): String = get("/identity")["MediaContainer"]["version"].text.substringBefore('-')
+
+    /** Has the server look for new and changed files. */
+    fun scan() {
+        call("GET", "/library/sections/$section/refresh")
+    }
+
+    /** Has the server forget what's in its library but whose files are gone. */
+    fun emptyTrash() {
+        call("PUT", "/library/sections/$section/emptyTrash")
+    }
+
+    /** Has the server look up an item's cover and details again. */
+    fun refreshItem(key: String) {
+        call("PUT", "/library/metadata/$key/refresh")
+    }
+
     // ---------- choosing the server ----------
 
     /** Uses the best address of a server from [servers] that answers. */
@@ -276,6 +296,14 @@ class PlexClient(
         val best = firstAnswering(at.map { it.first }, token, server.id, 6)
             ?: throw PlexException("\"${server.name}\" doesn't answer. Is it on, and is this device online?")
         switchTo(at[best].first, at[best].second, server)
+    }
+
+    /** Uses a server at this address of it. */
+    fun useServer(server: Server, at: Connection) {
+        val url = cleanUrl(at.uri)
+        val token = server.token.ifEmpty { settings.plex.token }
+        firstAnswering(listOf(url), token, server.id, 8) ?: throw PlexException("\"${server.name}\" doesn't answer at $url")
+        switchTo(url, if (at.relay) Via.RELAY else if (at.local) Via.HOME else Via.OUTSIDE, server)
     }
 
     /** Uses a server by an address typed in. */

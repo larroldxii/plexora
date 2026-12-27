@@ -24,15 +24,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,7 +64,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.app.Load
@@ -80,7 +77,6 @@ import com.plexora.core.better
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -202,7 +198,12 @@ internal fun Lower(model: AppModel, state: PlayerState, t: Track, tone: PlayerTo
                 itemsIndexed(songs.orEmpty()) { _, s -> Line(model, s, row, plus = true) { model.player.playNow(s) } }
             }
             else -> item {
-                Box(row.fillMaxWidth().height((fit.h - fit.top - fit.foot - 128.dp).coerceAtLeast(120.dp)).fades(40.dp, 56.dp)) {
+                Box(row.fillMaxWidth().height((fit.h - fit.top - fit.foot - 128.dp).coerceAtLeast(120.dp)).drawWithContent {
+                    drawContent()
+                    val clear = ground.copy(alpha = 0f)
+                    drawRect(Brush.verticalGradient(listOf(ground, clear), endY = 40.dp.toPx()), size = size.copy(height = 40.dp.toPx()))
+                    drawRect(Brush.verticalGradient(listOf(clear, ground), size.height - 56.dp.toPx(), size.height), Offset(0f, size.height - 56.dp.toPx()), size.copy(height = 56.dp.toPx()))
+                }) {
                     LyricsLines(model, state, rememberLyrics(model, t, true), if (fit.tall) (5 * fit.vw).coerceIn(22f, 46f) else (2.1f * fit.vw).coerceIn(22f, 40f), 0.4f, PaddingValues(start = 8.dp, end = 8.dp, top = fit.h * 0.06f, bottom = fit.h * 0.38f))
                 }
             }
@@ -270,7 +271,7 @@ private fun Modifier.swipedAway(gone: () -> Unit): Modifier {
     }
 }
 
-private fun ago(at: Long): String {
+internal fun ago(at: Long): String {
     val now = System.currentTimeMillis()
     return if (now - at * 1000 < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(at * 1000, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
 }

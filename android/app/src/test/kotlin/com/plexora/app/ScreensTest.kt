@@ -299,7 +299,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         val controlled = ApplicationProvider.getApplicationContext<TestApp>().parts.controlled
         fun until(what: () -> Boolean) = compose.waitUntil(15_000) { compose.waitForIdle(); what() }
         atHome()
-        compose.runOnIdle { compose.activity.model().open(Page.Settings) }
+        compose.runOnIdle { compose.activity.model().open(Page.Settings()) }
         waitFor("Remote control")
         compose.onNodeWithText("Control this phone from others").performScrollTo().performClick()
         until { controlled.remote.address.isNotEmpty() }
@@ -489,7 +489,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
 
     protected fun sound() {
         atHome()
-        compose.runOnIdle { compose.activity.model().open(Page.Sound) }
+        compose.runOnIdle { compose.activity.model().open(Page.Equalizer) }
         waitFor("Equalizer")
         compose.onNodeWithText("Rock").performScrollTo().performClick()
         assertEquals(4f, ApplicationProvider.getApplicationContext<TestApp>().parts.player.sound.eq.bands[0])

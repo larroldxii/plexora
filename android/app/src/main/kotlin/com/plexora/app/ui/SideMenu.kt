@@ -84,7 +84,7 @@ private fun Item(on: Boolean, onClick: () -> Unit): Modifier = Modifier.fillMaxW
 private fun Entry(model: AppModel, id: String, icon: ImageVector, name: String) {
     val page = mainPage(id) ?: return
     val now = model.page
-    val on = now == page || page is Page.Customize && now is Page.Customize || page is Page.Settings && now is Page.Settings
+    val on = now == page || page is Page.Customize && now is Page.Customize || page is Page.Settings && (now is Page.Settings || now == Page.Equalizer)
     Row(Item(on) { model.openMain(page) }, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(20.dp), Colors.text)
         Words(name, weight = 500, lines = 1)

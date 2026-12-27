@@ -2,8 +2,10 @@ package com.plexora.app.ui
 
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -451,31 +453,52 @@ private fun GlassLook(model: AppModel, thumb: String, onDone: () -> Unit) = Moda
 @Composable
 fun ColumnScope.GlassChoices(model: AppModel, thumb: String) {
     val look = model.look
-    var any by remember { mutableStateOf(false) }
-    fun glass(v: String) = model.customize { it.copy(plGlass = v) }
     LookRow("Background") { Seg(listOf("blur" to "Blurred top", "wash" to "Blurred page", "fade" to "Colour fade", "plain" to "Plain"), look.plBg) { v -> model.customize { it.copy(plBg = v) } } }
-    LookRow("Glass") {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Dab(Brush.verticalGradient(List(2) { tintOf(thumb).at(0.4f) }), "From the cover", look.plGlass == "art", "Auto") { glass("art") }
-            Dab(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.4f), Color.White.copy(alpha = 0.07f))), "Clear", look.plGlass == "clear") { glass("clear") }
-            Dab(Brush.verticalGradient(List(2) { Color.Black }), "Dark", look.plGlass == "dark") { glass("dark") }
-            for ((hex, name) in accents) Dab(Brush.verticalGradient(List(2) { colorOf(hex) }), name, look.plGlass == hex) { glass(hex) }
-        }
-    }
-    Row(Modifier.padding(bottom = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Btn("Any colour", icon = Icons.Palette, small = true) { any = true }
-        if (look.plGlass.startsWith("#") && accents.none { it.first == look.plGlass }) Badge("In use", tone = BadgeTone.BLUE)
-    }
+    LookRow("Glass") { GlassColors(model, plain(tintOf(thumb).at(0.4f))) }
     Check("Glass panel behind the songs", look.songsGlass, Modifier.padding(bottom = 16.dp)) { on -> model.customize { it.copy(songsGlass = on) } }
-    if (any) ColorDialog("Glass", look.plGlass.takeIf { it.startsWith("#") } ?: "#7a8aa6", { any = false }) { glass(it) }
 }
 
-/** A round colour to pick (.vc-sw). */
+/** The colours of the glass behind songs and buttons (plGlassSwatches). [auto] is what a cover gives. */
+@Composable
+fun GlassColors(model: AppModel, auto: Brush) = Column {
+    val now = model.look.plGlass
+    fun glass(v: String) = model.customize { it.copy(plGlass = v) }
+    Dabs(now, ::glass) {
+        Dab(auto, "From the cover", now == "art", "Auto") { glass("art") }
+        Dab(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.4f), Color.White.copy(alpha = 0.07f))), "Clear", now == "clear") { glass("clear") }
+        Dab(plain(Color.Black), "Dark", now == "dark") { glass("dark") }
+    }
+    AnyColor("Glass", now.takeIf { it.startsWith("#") } ?: "#7a8aa6", now.startsWith("#") && accents.none { it.first == now }, ::glass)
+}
+
+/** A round colour to pick (.vc-sw), with a ring around the one that's picked. */
 @Composable
 fun Dab(brush: Brush, name: String, on: Boolean, inner: String = "", onClick: () -> Unit) = Box(
-    Modifier.size(34.dp).clip(CircleShape).then(if (on) Modifier.border(2.dp, Colors.text, CircleShape).padding(4.dp) else Modifier).clip(CircleShape).background(brush).border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape).clickable(onClick = onClick).semantics { contentDescription = name; selected = on },
+    Modifier.size(38.dp).drawBehind { if (on) drawCircle(Color.White, size.minDimension / 2 + 4.5.dp.toPx(), style = Stroke(3.dp.toPx())) }.clip(CircleShape).background(brush)
+        .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape).clickable(onClick = onClick).semantics { contentDescription = name; selected = on },
     Alignment.Center,
-) { if (inner.isNotEmpty()) Words(inner, size = 10f, weight = 700, color = Color.White) }
+) { if (inner.isNotEmpty()) Words(inner, size = 10.5f, weight = 700, color = Color.White.copy(alpha = 0.85f), lines = 1) }
+
+internal fun plain(c: Color): Brush = SolidColor(c)
+
+/** The accent colours, and others before them. */
+@Composable
+fun Dabs(value: String, set: (String) -> Unit, before: @Composable () -> Unit = {}) = FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(10.dp)) {
+    before()
+    for ((hex, name) in accents) Dab(plain(colorOf(hex)), name, hex == value) { set(hex) }
+}
+
+/** Any other colour, by the one there is now (.vc-any). */
+@Composable
+fun AnyColor(title: String, now: String, own: Boolean, set: (String) -> Unit) {
+    var any by remember { mutableStateOf(false) }
+    Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Pick any colour") { any = true }, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Words("Any colour", color = Colors.text2)
+        Box(Modifier.size(54.dp, 34.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, Colors.line2, RoundedCornerShape(8.dp)).padding(4.dp).background(colorOf(now)))
+        if (own) Badge("In use", tone = BadgeTone.BLUE)
+    }
+    if (any) ColorDialog(title, now, { any = false }, onPick = set)
+}
 
 /** Asks before something that can't be undone, or is easily done by accident. */
 @Composable

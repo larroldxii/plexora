@@ -253,8 +253,8 @@ data class Look(
     }
 }
 
-/** A look kept under a name. */
-class SavedLook(val name: String, val look: Look)
+/** A look kept under a name. [at]: when, in seconds, or 0 when that's not known. */
+class SavedLook(val name: String, val look: Look, val at: Long = 0)
 
 /** Keeps the look, the saved ones, and which visualizer was picked. */
 class LookStore(private val file: File) {
@@ -285,7 +285,7 @@ class LookStore(private val file: File) {
         } catch (e: IllegalArgumentException) {
             null
         }.orEmpty()
-        val saved = root["saved"].items.mapNotNull { s -> s["name"].text.ifEmpty { null }?.let { SavedLook(it, Look.of(s["look"])) } }
+        val saved = root["saved"].items.mapNotNull { s -> s["name"].text.ifEmpty { null }?.let { SavedLook(it, Look.of(s["look"]), s["at"].long) } }
         return Kept(Look.of(root["look"]), saved, root - "look" - "saved")
     }
 
@@ -295,7 +295,7 @@ class LookStore(private val file: File) {
         kept = k
         val out = k.rest + mapOf(
             "look" to json.encodeToJsonElement(k.look),
-            "saved" to kotlinx.serialization.json.JsonArray(k.saved.map { JsonObject(mapOf("name" to JsonPrimitive(it.name), "look" to json.encodeToJsonElement(it.look))) }),
+            "saved" to kotlinx.serialization.json.JsonArray(k.saved.map { JsonObject(mapOf("name" to JsonPrimitive(it.name), "look" to json.encodeToJsonElement(it.look), "at" to JsonPrimitive(it.at))) }),
         )
         writeAtomic(file, json.encodeToString(JsonObject.serializer(), JsonObject(out)))
     }

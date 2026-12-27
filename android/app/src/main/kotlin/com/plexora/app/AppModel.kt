@@ -7,6 +7,7 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
@@ -65,13 +66,13 @@ sealed interface Page {
     data object Playlists : Page
     data object Downloads : Page
     data object Search : Page
-    data object Settings : Page
+    /** The settings: the list of them, or one part. */
+    data class Settings(val part: String = "") : Page
     /** The server, the music library on it, and who's signed in. */
     data object Plex : Page
     data object Wishlist : Page
     data object Friends : Page
-    data object Spotify : Page
-    data object Sound : Page
+    data object Equalizer : Page
     data object Stats : Page
     data object Recap : Page
     data object NewSmartPlaylist : Page
@@ -114,7 +115,7 @@ fun mainPage(id: String): Page? = when (id) {
     "wishlist" -> Page.Wishlist
     "friends" -> Page.Friends
     "stats" -> Page.Stats
-    "settings" -> Page.Settings
+    "settings" -> Page.Settings()
     "customize" -> Page.Customize()
     "plex" -> Page.Plex
     else -> null
@@ -143,6 +144,9 @@ sealed interface Load<out T> {
 }
 
 /** [button] does [run]: undoing, or going to see it. */
+/** A song that isn't added, because the playlist has it. */
+class AlreadyThere(val playlist: String, val title: String, val artist: String, val thumb: String)
+
 class Message(val text: String, val button: String = "", val run: () -> Unit = {})
 
 /** Songs for a friend's Plex: one, for the playlist of songs from you, or a list, as a new playlist. */
@@ -313,7 +317,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun customize(change: (Look) -> Look) {
-        look = change(look).clean()
+        val new = change(look).clean()
+        if (new == look) return
+        look = new
         keepLook()
     }
 
@@ -446,6 +452,39 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (words.isNotEmpty()) list = list.with(Searched("words", words.lowercase(), words))
         if (what != null) list = list.with(what)
         if (list != searches) keepSearches(list)
+    }
+
+    // ---------- settings that wait for Save ----------
+
+    /** What was typed on the Settings page and isn't saved yet: "name" (this device's) and "spotify" (the app's Client ID). */
+    var unsaved by mutableStateOf(emptyMap<String, String>())
+        private set
+
+    /** Goes up as settings kept outside this class change. */
+    var settingsSaved by mutableIntStateOf(0)
+        private set
+
+    fun draft(id: String, value: String, was: String) {
+        unsaved = if (value == was) unsaved - id else unsaved + (id to value)
+    }
+
+    fun saveSettings(all: Map<String, String> = unsaved) = act {
+        io {
+            all["name"]?.let { v -> parts.settings.update { it.copy(deviceName = v.trim().take(40)) } }
+            all["spotify"]?.let { v -> parts.settings.updateSpotify { it.copy(clientId = v.trim()) } }
+        }
+        spotify = parts.settings.spotify
+        unsaved = emptyMap()
+        settingsSaved++
+        say("Settings saved.")
+    }
+
+    /** Settings was left: what wasn't saved is dropped, with a way to keep it. */
+    fun leaveSettings() {
+        val was = unsaved
+        if (was.isEmpty()) return
+        unsaved = emptyMap()
+        say("Your changes in Settings weren't saved.", "Save them") { saveSettings(was) }
     }
 
     // ---------- backing up ----------
@@ -591,7 +630,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         _messages.trySend(if (undo == null) Message(text) else Message(text, "Undo", undo))
     }
 
-    private fun say(text: String, button: String, run: () -> Unit) {
+    fun say(text: String, button: String, run: () -> Unit) {
         _messages.trySend(Message(text, button, run))
     }
 
@@ -841,19 +880,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** The songs waiting for a playlist to be picked, while that's asked. */
     var adding by mutableStateOf<List<Track>?>(null)
 
+    /** What "Already in this playlist" is about, while that shows. */
+    var already by mutableStateOf<AlreadyThere?>(null)
+
     fun addTo(p: Playlist, tracks: List<Track>) = act {
         val n = drafting.withLock {
             val d = parts.kept.drafts.find { it.key == p.key }
             if (d == null) io { parts.playlists.add(made[p.key] ?: p.key, tracks.map { it.key }) } else begin(d, tracks)
         }
-        say(
-            when {
-                n == 0 && tracks.size == 1 -> "Already in ${p.title}"
-                n == 0 -> "They're all in ${p.title} already"
-                n == 1 -> "Added to ${p.title}"
-                else -> "$n songs added to ${p.title}"
-            },
-        )
+        val had = tracks.size - n
+        when {
+            n == 0 && tracks.size == 1 -> already = tracks[0].let { AlreadyThere(p.title, it.title, it.artist, it.thumb) }
+            n == 0 -> say("All ${"%,d".format(tracks.size)} songs are already in ${p.title}.")
+            tracks.size == 1 -> say("Added \"${tracks[0].title}\" to ${p.title}.")
+            else -> say("Added ${"%,d".format(n)} ${if (n == 1) "song" else "songs"} to ${p.title}." + if (had == 0) "" else " ${"%,d".format(had)} ${if (had == 1) "was" else "were"} already in it.")
+        }
         playlistChanged(made[p.key] ?: p.key)
     }
 
@@ -1183,12 +1224,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var spotify by mutableStateOf(parts.settings.spotify)
         private set
 
+    /** Connecting to Spotify is being explained; what to go on with once it's done. */
+    var spotifySetup by mutableStateOf<(() -> Unit)?>(null)
+
     fun connectSpotify(clientId: String, open: (String) -> Unit) {
         if (connecting) return
         connecting = true
         viewModelScope.launch {
             try {
-                if (io { parts.spotify.connect(clientId, { a -> viewModelScope.launch { open(a) } }, { connecting }) }) say("Connected to Spotify")
+                if (io { parts.spotify.connect(clientId, { a -> viewModelScope.launch { open(a) } }, { connecting }) }) {
+                    spotify = parts.settings.spotify
+                    say("Connected to Spotify${spotify.userName.let { if (it.isEmpty()) "" else " as $it" }}.")
+                    val next = spotifySetup
+                    spotifySetup = null
+                    next?.invoke()
+                }
             } catch (e: IOException) {
                 problem = e.message
             } finally {
@@ -1216,8 +1266,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun copyToSpotify(p: Playlist, songs: List<Track>) {
         if (copying != null) return
         if (!spotify.connected) {
-            say("Connect to Spotify first. It's done once.")
-            open(Page.Spotify)
+            spotifySetup = { copyToSpotify(p, songs) }
             return
         }
         copying = Copying(p.title, 0, songs.size)

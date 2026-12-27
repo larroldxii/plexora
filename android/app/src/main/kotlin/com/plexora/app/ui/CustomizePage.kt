@@ -1,254 +1,228 @@
 package com.plexora.app.ui
 
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.plexora.app.AlreadyThere
 import com.plexora.app.AppModel
 import com.plexora.app.Banner
 import com.plexora.app.Load
 import com.plexora.app.Page
+import com.plexora.app.Sharing
+import com.plexora.core.DjMode
 import com.plexora.core.Look
+import com.plexora.core.Music
 import com.plexora.core.SavedLook
 import com.plexora.core.Shades
+import com.plexora.core.music
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-private class Part(val id: String, val icon: ImageVector, val title: String, val about: String)
-
 private val parts = listOf(
-    Part("colours", Icons.Palette, "Colours", "The accent colour, the background, and a colour for each part"),
-    Part("looks", Icons.Copies, "Saved looks", "Keep how everything looks under a name, and switch"),
-    Part("player", Icons.Up, "Player", "The full-screen player's colour and tabs, and the small player"),
+    Part("colours", Icons.Palette, "Colours", "Accent colour, background, and a colour for each part"),
+    Part("layout", Icons.Copies, "Saved looks", "Keep how everything looks under a name, and switch"),
+    Part("player", Icons.Expand, "Full-screen player", "Its colour, the tabs, and what lyrics tuck away"),
     Part("buttons", Icons.Play, "Player buttons", "Where each one goes, and their order"),
-    Part("bar", Icons.Menu, "Bottom bar", "Its buttons, their order, and the page Plexora opens on"),
-    Part("banner", Icons.Image, "Home banner", "Your own picture or video across the top of Home"),
+    Part("navigation", Icons.Menu, "Navigation", "Sidebar or bottom bar, glass, and the start page"),
+    Part("bars", Icons.Grid, "Bottom bar and menu", "The pages in each, and their order"),
+    Part("popups", Icons.Levels, "Pop-ups", "How menus, Guest DJ, Add to playlist and Play on look and open"),
+    Part("banner", Icons.Image, "Home banner", "Your own picture or video, and its height"),
     Part("home", Icons.Home, "Home sections", "What shows on Home, its order and layout"),
-    Part("menus", Icons.More, "Menus", "How the menus that come up look and are laid out"),
-    Part("pages", Icons.Album, "Covers and pages", "How big covers are, and what's behind an album or playlist"),
+    Part("library", Icons.Library, "Library", "Cover size, and the Library page's tiles"),
+    Part("pages", Icons.Album, "Album, artist and playlist pages", "Background, and the glass behind the songs"),
 )
 
-fun customizeTitle(part: String) = parts.find { it.id == part }?.title ?: "Customize"
-
+/** The Customize page (14-customize.js). Everything on it shows straight away. */
 @Composable
 fun CustomizePage(model: AppModel, part: String) {
-    when (part) {
-        "colours" -> Colours(model)
-        "looks" -> Looks(model)
-        "player" -> PlayerPart(model)
-        "buttons" -> Buttons(model)
-        "bar" -> BarPart(model)
-        "banner" -> BannerPart(model)
-        "home" -> HomeParts(model)
-        "menus" -> MenusPart(model)
-        "pages" -> PagesPart(model)
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
-            items(parts) { p -> ItemRow(p.title, p.about, lead = { Icon(p.icon, null) }, lines = 2) { model.open(Page.Customize(p.id)) } }
-            item {
-                ItemRow("Reset everything", "Back to how Plexora comes. Your saved looks stay.", lead = { Icon(Icons.Repeat, null) }) {
-                    val was = model.look
-                    model.customize { Look() }
-                    model.say("Everything is back to how it came.") { model.customize { was } }
-                }
-            }
+    val see = part == "player" || part == "buttons"
+    val reset = part.isEmpty() || partsBeside()
+    PartsPage(model, "Customize", Icons.Palette, parts, part, { Page.Customize(it) }, if (!see && !reset) null else ({
+        if (see) SqueezeBtn("See the player", Icons.Expand) {
+            if (model.player.state.value.track != null) model.playerOpen = true else model.say("Play a song first; the full-screen player shows what it plays.")
+        }
+        if (reset) Btn("Reset all", kind = Kind.GHOST) {
+            val was = model.look
+            model.customize { Look() }
+            model.say("Everything is back to how it came.") { model.customize { was } }
+        }
+    })) {
+        when (it) {
+            "colours" -> Colours(model)
+            "layout" -> Looks(model)
+            "player" -> PlayerPart(model)
+            "buttons" -> Buttons(model)
+            "navigation" -> Navigation(model)
+            "bars" -> Bars(model)
+            "popups" -> Popups(model)
+            "banner" -> BannerPart(model)
+            "home" -> HomePart(model)
+            "library" -> LibraryPart(model)
+            "pages" -> PagesPart(model)
         }
     }
 }
 
 @Composable
-private fun Plain(content: @Composable () -> Unit) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(gap)) { content() }
-
-@Composable
-private fun Toggle(title: String, about: String, on: Boolean, set: (Boolean) -> Unit) = ItemRow(title, about, lines = 3, trail = { Switch(on, set) }) { set(!on) }
-
-@Composable
-private fun Note(text: String) = Text(text, Modifier.padding(8.dp), color = Colors.text2, style = MaterialTheme.typography.bodyMedium)
+private fun Hint(text: String, top: Int = 5) = Words(text, Modifier.padding(top = top.dp), 12.5f, color = Colors.text3)
 
 // ---------- colours ----------
 
-internal val accents = listOf(
-    "#2f6fed" to "Blue", "#8b5cf6" to "Purple", "#d946ef" to "Magenta", "#ec4899" to "Pink", "#ef4444" to "Red", "#f97316" to "Orange",
-    "#eab308" to "Yellow", "#22c55e" to "Green", "#14b8a6" to "Teal", "#06b6d4" to "Cyan", "#64748b" to "Slate",
-)
-
-internal fun colorOf(hex: String) = solid(Shades.rgb(hex))
+private val colourParts = listOf("bg" to "Background", "side" to "Menu", "dock" to "Player bar", "bar" to "Bottom bar", "card" to "Cards and buttons", "text" to "Text", "accent" to "Accent")
 
 @Composable
-internal fun Swatch(hex: String, name: String, on: Boolean, onClick: () -> Unit) = Box(
-    Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = name; selected = on }.padding(5.dp)
-        .background(colorOf(hex), CircleShape).then(if (on) Modifier.border(3.dp, Colors.text, CircleShape) else Modifier),
-    contentAlignment = Alignment.Center,
-) { if (on) Icon(Icons.Check, null, Modifier.size(18.dp), tint = solid(Shades.readsOn(Shades.rgb(hex)))) }
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Swatches(value: String, set: (String) -> Unit) = FlowRow(Modifier.padding(horizontal = 4.dp)) {
-    for ((hex, name) in accents) Swatch(hex, name, hex == value) { set(hex) }
-}
-
-private val colourParts = listOf(
-    Triple("bg", "Background", "Behind every page"),
-    Triple("dock", "Small player", "The song playing, above the bottom bar"),
-    Triple("bar", "Bottom bar", ""),
-    Triple("card", "Cards and menus", ""),
-    Triple("text", "Text", "Where it can't be read on a colour, Plexora uses black or white"),
-)
-
-@Composable
-private fun Colours(model: AppModel) = Plain {
+private fun Colours(model: AppModel) {
     val look = model.look
-    var picking by remember { mutableStateOf<String?>(null) }
-    SectionTitle("Accent colour")
-    Swatches(look.accent) { c -> model.customize { it.copy(accent = c) } }
-    ItemRow("Any colour", if (accents.none { it.first == look.accent }) "In use: ${look.accent}" else "For switches, sliders and what's playing", lead = { Dot(look.accent) }) { picking = "accent" }
-    SectionTitle("Background")
-    val bases = listOf(
-        Choice("dark", "Dark"), Choice("black", "Black", "Suits OLED screens"), Choice("dim", "Dim", "A softer grey"), Choice("tint", "Tinted", "A dark shade of your accent colour"),
-    )
-    Pick("Background", bases, look.base) { b -> model.customize { it.copy(base = b, colors = it.colors - "bg") } }
-    SectionTitle("Colours of your own")
-    Note("Words and buttons follow each colour, so they stay readable.")
-    for ((id, name, about) in colourParts) {
-        val own = look.colors[id]
-        ItemRow(
-            name, own ?: about, lines = 2, lead = { Dot(own) },
-            trail = { if (own != null) Action(Icons.Close, "Use the usual colour for $name", tint = Colors.text2) { model.customize { it.copy(colors = it.colors - id) } } },
-        ) { picking = id }
+    SettingGroup("Colours", "The colour of buttons, selections and highlights, and the background. Changes show straight away.") {
+        fun accent(c: String) = model.customize { it.copy(accent = c) }
+        Setting("Accent colour") {
+            Dabs(look.accent, ::accent)
+            AnyColor("Accent colour", look.accent, accents.none { it.first == look.accent }, ::accent)
+        }
+        Setting("Background", "Black suits phones with OLED screens. Tinted takes a dark shade of your accent colour.", last = true) {
+            Seg(listOf("dark" to "Dark", "black" to "Black", "dim" to "Dim", "tint" to "Tinted"), look.base) { b -> model.customize { it.copy(base = b, colors = it.colors - "bg") } }
+        }
     }
-    SectionTitle("From the cover")
-    Pick(
-        "Bars in the colour of what's playing",
-        listOf(Choice("off", "Off"), Choice("player", "The small player"), Choice("all", "The small player and the bottom bar")), look.glassTint,
-    ) { v -> model.customize { it.copy(glassTint = v) } }
-    picking?.let { id ->
-        val now = if (id == "accent") look.accent else look.colors[id] ?: Shades.page(look).let { if (id == "text") it.text else if (id == "card") it.surface else it.bg }.let { "#%06x".format(it) }
-        ColorDialog(if (id == "accent") "Accent colour" else colourParts.first { it.first == id }.second, now, { picking = null }) { c ->
-            model.customize { if (id == "accent") it.copy(accent = c) else it.copy(colors = it.colors + (id to c)) }
+    SettingGroup("Colours of your own", "Any colour for each part of the app. The words, lines and buttons on it follow, so they stay readable. ↺ gives a part its usual colour back.") {
+        fun now(id: String): String = if (id == "accent") look.accent else look.colors[id] ?: Shades.page(look).let { p ->
+            "#%06x".format(when (id) { "bg" -> p.bg; "side" -> p.side; "dock" -> p.dock; "bar" -> p.raised; "card" -> p.surface; else -> p.text })
+        }
+        fun paint(id: String, c: String?) = model.customize {
+            if (id == "accent") it.copy(accent = c ?: Look().accent) else it.copy(colors = if (c == null) it.colors - id else it.colors + (id to c))
+        }
+        // (the bottom bar's only when there's one)
+        val shown = colourParts.filter { it.first != "bar" || look.navStyle == "bar" || "bar" in look.colors }
+        Column(Modifier.padding(vertical = 8.dp).widthIn(max = 420.dp)) {
+            for ((id, name) in shown) key(id) { ColourRow(name, now(id), if (id == "accent") look.accent != Look().accent else id in look.colors, { model.say("A colour code is # and six letters or numbers, like #1db954.") }) { paint(id, it) } }
+            val text = look.colors["text"]
+            val faint = if (text == null) emptyList() else shown.filter { (id, _) -> id in listOf("bg", "side", "dock", "bar") && Shades.contrast(Shades.rgb(text), Shades.rgb(now(id))) < 2.6 }
+            if (faint.isNotEmpty()) Words("That text colour can't be read on the ${faint.joinToString(", ") { it.second.lowercase() }}, so black or white is used there.", Modifier.padding(top = 10.dp), 13f, color = Colors.text2)
         }
     }
 }
 
 @Composable
-private fun Dot(hex: String?) = Box(
-    Modifier.size(28.dp).then(if (hex != null) Modifier.background(colorOf(hex), CircleShape) else Modifier).border(1.5.dp, Colors.text3, CircleShape),
-)
-
-/** Any colour, by its hue, strength and lightness or its number. [other]: a way to not have one. */
-@Composable
-fun ColorDialog(title: String, start: String, onClose: () -> Unit, other: String = "", onOther: () -> Unit = {}, onPick: (String) -> Unit) {
-    val first = remember { Tone.of(colorOf(start).rgb or 0xFF000000.toInt()) }
-    var h by remember { mutableFloatStateOf(first.h) }
-    var s by remember { mutableFloatStateOf(first.s) }
-    var l by remember { mutableFloatStateOf(first.l) }
-    var text by remember { mutableStateOf(start) }
-    fun set(tone: Tone) {
-        h = tone.h
-        s = tone.s
-        l = tone.l
-        text = "#%06x".format(tone.color() and 0xFFFFFF)
+private fun ColourRow(name: String, now: String, own: Boolean, onOdd: () -> Unit, set: (String?) -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    var picking by remember { mutableStateOf(false) }
+    var text by remember(now) { mutableStateOf(now) }
+    var typing by remember { mutableStateOf(false) }
+    val done = {
+        val c = hexOf(text)
+        if (c == null) {
+            text = now
+            onOdd()
+        } else if (c != now) set(c)
     }
-    val typed = text.trim().lowercase().let { if (it.startsWith("#")) it else "#$it" }.takeIf { Regex("#[0-9a-f]{6}").matches(it) }
-    AlertDialog(
-        onClose, modifier = fieldDialogWidth, properties = fieldDialog,
-        title = { Text(title) },
-        text = {
-            Column {
-                Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
-                    Box(Modifier.fillMaxWidth().height(56.dp).background(colorOf(typed ?: start), RoundedCornerShape(12.dp)))
-                    Swatches(typed.orEmpty()) { set(Tone.of(colorOf(it).rgb or 0xFF000000.toInt())); text = it }
-                    for ((name, value, top) in listOf(Triple("Colour", h, 360f), Triple("Strength", s, 100f), Triple("Lightness", l, 100f))) {
-                        Text(name, style = MaterialTheme.typography.labelLarge)
-                        Slider(value.coerceIn(0f, top), { v -> set(if (name == "Colour") Tone(v, s, l) else if (name == "Strength") Tone(h, v, l) else Tone(h, s, v)) }, Modifier.semantics { contentDescription = name }, valueRange = 0f..top)
-                    }
-                }
-                OutlinedTextField(text, { t ->
-                    text = t
-                    Regex("#?[0-9a-fA-F]{6}").matchEntire(t.trim())?.let { m -> Tone.of(colorOf("#" + m.value.removePrefix("#")).rgb or 0xFF000000.toInt()).let { h = it.h; s = it.s; l = it.l } }
-                }, Modifier.fillMaxWidth(), label = { Text("Its number") }, singleLine = true)
-            }
-        },
-        confirmButton = { TextButton({ onClose(); typed?.let(onPick) }, enabled = typed != null) { Text("Use it") } },
-        dismissButton = { Row { if (other.isNotEmpty()) TextButton({ onClose(); onOther() }) { Text(other) }; TextButton(onClose) { Text("Cancel") } } },
+    val ring = Colors.text2
+    Box(
+        Modifier.size(34.dp).drawBehind { if (own) drawCircle(ring, size.minDimension / 2 + 3.dp.toPx(), style = Stroke(2.dp.toPx())) }.clip(CircleShape).background(colorOf(now)).then(if (own) Modifier else Modifier.border(1.dp, Colors.line2, CircleShape))
+            .clickable { picking = true }.semantics { contentDescription = name },
     )
+    Words(name, Modifier.weight(1f))
+    Field(text, { text = it.take(7) }, Modifier.width(86.dp).onFocusChanged { if (typing && !it.isFocused) done(); typing = it.isFocused }, label = "$name, as a code", onDone = done)
+    Box(Modifier.size(30.dp)) { if (own) IconBtn(Icons.Undo, "$name: back to the usual colour", size = 30.dp, of = 17.dp) { set(null) } }
+    if (picking) ColorDialog(name, now, { picking = false }) { set(it) }
 }
 
 // ---------- saved looks ----------
 
 @Composable
-private fun Looks(model: AppModel) {
-    var naming by remember { mutableStateOf(false) }
+private fun Looks(model: AppModel) = SettingGroup("Saved looks", "Keep how everything looks now under a name, and switch between them.") {
+    var name by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<SavedLook?>(null) }
     var menu by remember { mutableStateOf<SavedLook?>(null) }
     val saved = model.savedLooks
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
-        item {
-            Note("A look is everything on the Customize page. Save this one, change things as you like, and come back to it with a tap.")
-            Button({ naming = true }, Modifier.padding(8.dp)) { Text("Save this look") }
-        }
-        items(saved) { l ->
+    fun save(wanted: String) {
+        val n = wanted.trim().take(40).ifEmpty { generateSequence(saved.size + 1) { it + 1 }.map { "Look $it" }.first { x -> saved.none { it.name == x } } }
+        val look = SavedLook(n, model.look, System.currentTimeMillis() / 1000)
+        val over = saved.any { it.name.equals(n, true) }
+        model.saveLooks(if (over) saved.map { if (it.name.equals(n, true)) look else it } else saved + look)
+        name = ""
+        if (over) model.say("Saved over \"$n\".") { model.saveLooks(saved) } else model.say("Saved \"$n\".")
+    }
+    Row(Modifier.padding(top = 12.dp).widthIn(max = 420.dp).fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Field(name, { name = it.take(40) }, Modifier.weight(1f), "Name this look", "Name of the look") { save(name) }
+        Btn("Save", kind = Kind.PRIMARY, small = true) { save(name) }
+    }
+    Column(Modifier.padding(top = 10.dp, bottom = 12.dp).widthIn(max = 520.dp)) {
+        for (l in saved) {
             val on = l.look == model.look
-            ItemRow(
-                l.name, if (on) "In use" else "Tap to use it", lead = { Preview(l.look) }, highlight = on,
-                trail = { Action(Icons.More, "More about ${l.name}") { menu = l } },
-            ) {
-                val was = model.look
-                model.customize { l.look }
-                model.say("Now using ${l.name}") { model.customize { was } }
+            Row(Modifier.fillMaxWidth().ruled(l === saved.last()).padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Preview(l.look)
+                Column(Modifier.weight(1f)) {
+                    Words(l.name, weight = 600, lines = 1)
+                    val at = if (on) "In use" else if (l.at > 0) ago(l.at) else ""
+                    if (at.isNotEmpty()) Words(at, size = 12.5f, color = if (on) Colors.accentText else Colors.text2)
+                }
+                if (!on) Btn("Use", small = true) {
+                    val was = model.look
+                    model.customize { l.look }
+                    model.say("Using \"${l.name}\".") { model.customize { was } }
+                }
+                IconBtn(Icons.MoreV, "More for ${l.name}") { menu = l }
             }
         }
     }
-    fun save(name: String) = model.saveLooks(saved.filter { !it.name.equals(name.trim(), true) } + SavedLook(name.trim(), model.look))
-    if (naming) NameDialog("Save this look", "Look ${saved.size + 1}", "Save", { naming = false }) { save(it) }
-    renaming?.let { l -> NameDialog("Rename", l.name, "Rename", { renaming = null }) { n -> model.saveLooks(saved.map { if (it === l) SavedLook(n.trim(), l.look) else it }) } }
+    Words("A look keeps your colours, the layout, Home's sections and everything else on the Customize page.", Modifier.padding(bottom = 14.dp), 13f, color = Colors.text2)
+    renaming?.let { l ->
+        NameDialog("Rename the look", l.name, "Rename", { renaming = null }) { typed ->
+            val n = typed.trim().take(40)
+            if (saved.any { it !== l && it.name.equals(n, true) }) model.say("There's a look called \"$n\" already.") else model.saveLooks(saved.map { if (it === l) SavedLook(n, l.look, l.at) else it })
+        }
+    }
     menu?.let { l ->
         Menu(
             l.name, "",
             listOf(
-                MenuItem(Icons.Edit, "Rename") { renaming = l },
-                MenuItem(Icons.Copies, "Save the look you have now over it") { model.saveLooks(saved.map { if (it === l) SavedLook(l.name, model.look) else it }) },
-                MenuItem(Icons.Trash, "Delete", danger = true) {
-                    model.saveLooks(saved - l)
-                    model.say("Deleted ${l.name}") { model.saveLooks(saved) }
+                menuHead(l.name),
+                MenuItem(Icons.Check, "Save over it", about = "With how things are now", mark = true) { save(l.name) },
+                MenuItem(Icons.Edit, "Rename…") { renaming = l },
+                MenuItem(Icons.Trash, "Delete") {
+                    model.saveLooks(saved.filter { it !== l })
+                    model.say("Deleted \"${l.name}\".") { model.saveLooks(saved) }
                 },
             ),
             { menu = null },
@@ -256,217 +230,344 @@ private fun Looks(model: AppModel) {
     }
 }
 
-/** A small picture of a look: its background, a card and its accent. */
+/** A look in small: a phone's page, player and bottom bar in its colours (lookThumb). */
 @Composable
 private fun Preview(look: Look) {
     val page = remember(look) { Shades.page(look) }
-    val bar = remember(look) { Shades.bar(look, "bar") }
-    Column(Modifier.size(34.dp, 52.dp).clip(RoundedCornerShape(6.dp)).background(solid(page.bg)).border(1.dp, Colors.text3, RoundedCornerShape(6.dp)).padding(1.dp), Arrangement.SpaceBetween) {
-        Box(Modifier.padding(4.dp).fillMaxWidth().height(5.dp).background(solid(page.text), CircleShape))
-        Box(Modifier.padding(horizontal = 4.dp).fillMaxWidth().height(12.dp).background(solid(page.raised), RoundedCornerShape(3.dp)))
-        Box(Modifier.padding(horizontal = 4.dp).size(12.dp, 6.dp).background(solid(page.accent), CircleShape))
-        Box(Modifier.fillMaxWidth().height(8.dp).background(solid(bar.bg)))
+    fun own(part: String, k: Float) = look.colors[part]?.let(::colorOf) ?: solid(Shades.mix(page.bg, page.text, k))
+    Box(Modifier.size(34.dp, 56.dp).clip(RoundedCornerShape(6.dp)).background(solid(page.bg)).border(1.dp, Colors.line2, RoundedCornerShape(6.dp))) {
+        Column(Modifier.padding(4.dp), Arrangement.spacedBy(3.dp)) {
+            Box(Modifier.fillMaxWidth(0.45f).height(3.dp).background(solid(page.text), RoundedCornerShape(2.dp)))
+            repeat(2) { Box(Modifier.fillMaxWidth().height(7.dp).background(own("card", 0.14f), RoundedCornerShape(2.dp))) }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 3.dp).offset(y = (-11).dp).fillMaxWidth().height(6.dp).background(own("dock", 0.05f), RoundedCornerShape(3.dp)), Alignment.Center) { Box(Modifier.fillMaxWidth(0.4f).height(1.5.dp).background(solid(page.accent))) }
+        if (look.navStyle == "bar") Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 5.dp).offset(y = (-3).dp).fillMaxWidth().height(6.dp).background(own("bar", 0.12f), RoundedCornerShape(3.dp)))
     }
 }
 
 // ---------- the player ----------
 
 @Composable
-private fun PlayerPart(model: AppModel) = Plain {
+private fun PlayerPart(model: AppModel) = SettingGroup("Look", "The colour behind the full-screen player, and how it lays itself out.") {
     val look = model.look
-    SectionTitle("Full-screen player")
-    Pick(
-        "Colour behind it",
-        listOf(Choice("cover", "From the cover"), Choice("accent", "Your accent colour"), Choice("plain", "Plain"), Choice("black", "Black")), look.npColor,
-    ) { v -> model.customize { it.copy(npColor = v) } }
     val colored = model.albumColors
-    if (colored.isNotEmpty()) ItemRow("Forget the colours of ${count(colored.size, "album")}", "The ones you gave a colour of their own in the player", lines = 2, lead = { Icon(Icons.Close, null) }) {
-        model.keepAlbumColors(emptyMap())
-        model.say("Every album has the usual colour again") { model.keepAlbumColors(colored) }
+    Setting("Colour") {
+        Seg(listOf("cover" to "Cover", "accent" to "Accent", "plain" to "Plain", "black" to "Black"), look.npColor) { v -> model.customize { it.copy(npColor = v) } }
+        Hint("The colour the cover fades into, and the Up next list below it. Cover takes a colour from each song's album cover, Accent is your accent colour (in Colours). To give one album its own colour, play it, tap ⋮ at the end of the full-screen player's buttons and choose Background colour.")
+        if (colored.isNotEmpty()) FlowRow(Modifier.padding(top = 5.dp), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            val one = colored.size == 1
+            Words(if (one) "1 album has its own colour." else "${"%,d".format(colored.size)} albums have their own colour.", size = 12.5f, color = Colors.text3)
+            Btn("Give ${if (one) "it" else "them"} the usual colour", small = true) {
+                model.keepAlbumColors(emptyMap())
+                model.say(if (one) "The album now uses the usual colour." else "All ${"%,d".format(colored.size)} albums now use the usual colour.") { model.keepAlbumColors(colored) }
+            }
+        }
     }
-    Toggle("Tabs along the bottom", "Up next, Lyrics and the rest. Off, an arrow there opens them.", look.npTabs) { on -> model.customize { it.copy(npTabs = on) } }
-    var visuals by remember { mutableStateOf(false) }
-    ItemRow("Visualizer", model.visual?.title ?: "Off. Hold the cover in the player to turn it on.", lines = 2) { visuals = true }
-    if (visuals) VisualMenu(model) { visuals = false }
-    SectionTitle("Small player")
-    Pick(
-        "Its buttons",
-        listOf(Choice("next", "Play and next"), Choice("both", "Previous, play and next"), Choice("play", "Play"), Choice("none", "None")), look.miniBtns,
-    ) { v -> model.customize { it.copy(miniBtns = v) } }
-    Pick(
-        "A tap on it", listOf(Choice("open", "Opens the full-screen player"), Choice("play", "Plays or pauses", "Swipe it up to open the full-screen player")), look.miniTap,
-    ) { v -> model.customize { it.copy(miniTap = v) } }
-    Toggle("Cast button", "", look.miniCast) { on -> model.customize { it.copy(miniCast = on) } }
-    Toggle("Sleep timer button", "", look.miniSleep) { on -> model.customize { it.copy(miniSleep = on) } }
-    Note("Swipe the small player sideways to skip, or up to open the full-screen player.")
+    val lost = if (look.npTabs) emptyList() else look.spots("tab").filter { it !in listOf("queue", "lyrics", "history", "related") }.map(::spotTitle)
+    Setting(
+        "Tabs", "Off, the player moves down into their room. Pull the player up (or tap the arrow at the bottom) for Up next, Lyrics, History and Related." +
+            if (lost.isEmpty()) "" else " ${lost.joinToString(" and ")} ${if (lost.size > 1) "are set to Tab, so they're out of reach: put them somewhere else" else "is set to Tab, so it's out of reach: put it somewhere else"}.",
+    ) { Check("Show the tabs along the bottom", look.npTabs) { on -> model.customize { it.copy(npTabs = on) } } }
+    Setting(
+        "With lyrics", "As soon as the lyrics show, when the screen is taller than it's wide, so the lyrics get more room. The song's name moves to the top, and a tap brings everything back for a few seconds.", last = true,
+    ) { Check("Tuck the title, the buttons and the progress bar away while lyrics play", look.lyrTuck) { on -> model.customize { it.copy(lyrTuck = on) } } }
 }
 
-/** A list whose rows are moved by their handles. */
+private val tabbed = listOf("lyrics", "dj", "playlist", "history", "queue", "related")
+
 @Composable
-private fun <T> Moving(list: List<T>, id: (T) -> String, name: (T) -> String, onMoved: (List<T>) -> Unit, before: LazyListScope.() -> Unit, row: @Composable (T, Modifier) -> Unit) {
-    val state = rememberLazyListState()
-    var dragged by remember { mutableStateOf<List<T>?>(null) }
-    val shown = dragged ?: list
-    val mover = rememberRowMover(state, onDone = {
-        dragged?.let(onMoved)
-        dragged = null
-    }) { from, to ->
-        val a = shown.indexOfFirst { id(it) == from }
-        val b = shown.indexOfFirst { id(it) == to }
-        (a >= 0 && b >= 0).also { if (it) dragged = shown.toMutableList().apply { add(b, removeAt(a)) } }
+private fun Buttons(model: AppModel) = SettingGroup(
+    "Player buttons",
+    "Put each button beside the play controls (Button), in the top right corner (Top right) or in the player's ⋮ menu, or hide it. Some can also be a tab along the bottom (Tab), and the format can go under the progress bar, between the times (Progress bar). The arrows change the order.",
+) {
+    val look = model.look
+    for ((i, x) in look.np.withIndex()) {
+        val at = listOfNotNull(
+            "row" to "Button", if (x.id in tabbed) "tab" to "Tab" else null, if (x.id == "format") "bar" to "Progress bar" else null, "top" to "Top right",
+            if (x.id == "history" || x.id == "queue") null else "menu" to "⋮ Menu", "off" to "Hidden",
+        )
+        ArrangeRow(spotIcon(x.id), spotTitle(x.id), x.at != "off", i, look.np.size, { by -> model.customize { it.copy(np = it.np.moved(i, by)) } }, choices = {
+            Seg(at, x.at) { v -> model.customize { l -> l.copy(np = l.np.map { if (it.id == x.id) it.copy(at = v) else it }) } }
+        })
     }
-    LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(gap)) {
-        before()
-        items(shown, key = { id(it) }) { x ->
-            Row(Modifier.moving(mover, id(x)), verticalAlignment = Alignment.CenterVertically) {
-                MoveHandle(mover, id(x), name(x))
-                row(x, Modifier.weight(1f))
+    fun names(at: String) = look.spots(at).joinToString(" · ") { if (at == "tab") tabTitle(it) else spotTitle(it) }.ifEmpty { "none" }
+    val sums = listOfNotNull(
+        "Beside the controls" to names("row"), "Along the bottom" to if (look.npTabs) names("tab") else "none (tabs are off)",
+        if (look.spots("bar").isEmpty()) null else "Under the progress bar" to names("bar"), if (look.spots("top").isEmpty()) null else "Top right" to names("top"),
+        if (look.spots("menu").isEmpty()) null else "In the ⋮ menu" to names("menu"),
+    )
+    val strong = Colors.text
+    Text(buildAnnotatedString {
+        for ((i, s) in sums.withIndex()) {
+            append("${s.first}: ")
+            withStyle(SpanStyle(strong, fontWeight = FontWeight.SemiBold)) { append(s.second) }
+            if (i < sums.lastIndex) append('\n')
+        }
+    }, Modifier.padding(vertical = 13.dp), Colors.text2, style = words(13f, line = 1.6f))
+}
+
+// ---------- getting around ----------
+
+@Composable
+private fun Navigation(model: AppModel) = SettingGroup(
+    "Getting around",
+    "The sidebar (on a phone, the menu behind ☰), or a bar of buttons along the bottom with the player above it. With the bar, ☰ and the name of the page leave the top bar: put Menu on the bar for everything in the sidebar, such as your playlists.",
+) {
+    val look = model.look
+    val bar = look.navStyle == "bar"
+    Setting("Style") { Seg(listOf("side" to "Sidebar", "bar" to "Bottom bar"), look.navStyle) { v -> model.customize { it.copy(navStyle = v) } } }
+    Setting("Look", "The top bar, the menu, the player bar${if (bar) " and the bottom bar" else ""}. Glass lets the page show through, blurred, as it scrolls underneath: black glass darkens it, clear glass keeps its colours.") {
+        Seg(listOf("off" to "Solid", "black" to "Black glass", "clear" to "Clear glass"), look.glass) { v -> model.customize { it.copy(glass = v) } }
+    }
+    Setting(
+        "Bar colour", "From the cover of the song playing (or the colour you gave its album in the full-screen player), changing gently with each song: just the player bar, or the top bar, menu${if (bar) " and bottom bar" else ""} too. " +
+            "${if (look.glass == "off") "Solid bars take a dark shade of it." else "The glass is tinted with it."} It goes over a colour of your own on those bars.",
+    ) { Seg(listOf("off" to "Plain", "player" to "Player bar", "all" to "All bars"), look.glassTint) { v -> model.customize { it.copy(glassTint = v) } } }
+    Setting(
+        "Mini player", "The player above the bottom bar (and at the foot of a phone's screen). " +
+            (if (look.miniTap == "play") "A tap plays or pauses, holding it stops the music and puts it away, and swiping it up opens the full-screen player." else "A tap opens the full-screen player; holding the play button stops the music and puts it away.") +
+            " Swiping it sideways skips, and down puts it away.",
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Seg(listOf("next" to "Play, next", "both" to "Previous, play, next", "play" to "Play", "none" to "No buttons"), look.miniBtns) { v -> model.customize { it.copy(miniBtns = v) } }
+            Seg(listOf("open" to "Tap opens the player", "play" to "Tap plays or pauses"), look.miniTap) { v -> model.customize { it.copy(miniTap = v) } }
+            Check("Cast button (play on another Plex player; hold it to bring the music back)", look.miniCast) { on -> model.customize { it.copy(miniCast = on) } }
+            Check("Sleep timer button (shows the time left)", look.miniSleep) { on -> model.customize { it.copy(miniSleep = on) } }
+        }
+    }
+    Setting("Play button", "The player bar's play and pause button: a white circle, or an outline like the Next button beside it.") {
+        Seg(listOf("round" to "Circle", "plain" to "Like Next"), look.playBtn) { v -> model.customize { it.copy(playBtn = v) } }
+    }
+    if (bar) {
+        Setting("Shape", "The bottom bar and the player above it: round ends, or squares with softly rounded corners.") {
+            Seg(listOf("round" to "Rounded", "soft" to "Rounded square"), look.barShape) { v -> model.customize { it.copy(barShape = v) } }
+        }
+        Setting("Button size") { Seg(sizes, look.barSize) { v -> model.customize { it.copy(barSize = v) } } }
+        Setting("Names") { Check("Show each button's name under its icon", look.barLabels) { on -> model.customize { it.copy(barLabels = on) } } }
+    }
+    Setting("Start page", last = true) {
+        val pages = listOf("home", "library", "albums", "artists", "tracks", "plex").let { if (look.start in it) it else it + look.start }
+        Select("Start page", pages.map { s -> Choice(s, places.first { it.id == s }.title) }, look.start) { s -> model.customize { it.copy(start = s) } }
+    }
+}
+
+private val sizes = listOf("s" to "Small", "m" to "Medium", "l" to "Large")
+
+/** What there is in the menu that can be left out (NAV_ENTRIES). */
+private val entries = listOf(
+    Triple("library", Icons.Library, "Browse (genres, years, moods, downloads...)"), Triple("albums", Icons.Album, "Albums"), Triple("artists", Icons.Artist, "Artists"), Triple("tracks", Icons.Tracks, "Tracks"),
+    Triple("wishlist", Icons.Bookmark, "Wishlist"), Triple("playlists", Icons.Playlist, "Playlists"), Triple("friends", Icons.People, "Friends"), Triple("stats", Icons.Chart, "Your stats"), Triple("plex", Icons.Plex, "Plex"),
+)
+
+@Composable
+private fun Bars(model: AppModel) {
+    val look = model.look
+    if (look.navStyle == "bar") {
+        val on = look.bar.filter { it.on }.map { b -> places.first { it.id == b.id }.title }
+        SettingGroup("Bottom bar buttons", "The pages on the bar, left to right. Now: ${on.joinToString(" · ").ifEmpty { "nothing (use ☰ for the menu)" }}.") {
+            for ((i, b) in look.bar.withIndex()) {
+                val p = places.first { it.id == b.id }
+                ArrangeRow(p.icon, p.title + if (p.about.isEmpty()) "" else " (${p.about})", b.on, i, look.bar.size, { by -> model.customize { it.copy(bar = it.bar.moved(i, by)) } }) {
+                    Check("Show", b.on) { v -> if (!v && on.size == 1) model.say("The bar needs at least one button.") else model.customize { l -> l.copy(bar = l.bar.map { if (it.id == b.id) it.copy(on = v) else it }) } }
+                }
+            }
+        }
+    }
+    SettingGroup("Menu", "The pages listed in the menu. Hidden ones are still there from Home and their buttons.") {
+        for ((i, e) in entries.withIndex()) {
+            val (id, icon, name) = e
+            val on = id !in look.nav
+            Row(Modifier.fillMaxWidth().ruled(i == entries.lastIndex).padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Icon(icon, null, Modifier.size(20.dp), if (on) Colors.text2 else Colors.text3)
+                Words(name, Modifier.weight(1f), weight = 500, color = if (on) Colors.text else Colors.text3)
+                Check("Show", on) { v -> model.customize { it.copy(nav = if (v) it.nav - id else it.nav + id) } }
             }
         }
     }
 }
 
-private val spots = listOf(
-    Choice("row", "Under the song's name"), Choice("bar", "Between the times"), Choice("top", "Top right"), Choice("tab", "A tab along the bottom"), Choice("menu", "In the ⋮ menu"), Choice("off", "Hidden"),
-)
+// ---------- pop-ups ----------
+
+private val layouts = listOf("list" to "List", "quick" to "Quick row", "two" to "Two columns", "song" to "Song on top", "bubble" to "Bubble", "strip" to "Icon strip")
 
 @Composable
-private fun Buttons(model: AppModel) {
-    var placing by remember { mutableStateOf<String?>(null) }
-    // (stars and the format have no room to be a tab, and the song's menu always has them)
-    fun choices(id: String) = when (id) {
-        "like", "format" -> spots.filter { it.value != "tab" }
-        else -> spots
-    }
-    Moving(
-        model.look.np, { it.id }, { spotTitle(it.id) }, { l -> model.customize { it.copy(np = l) } },
-        { item { Note("Tap a button to put it somewhere else. Drag it by its handle to change the order.") } },
-    ) { x, m ->
-        ItemRow(spotTitle(x.id), spots.first { it.value == x.at }.name, m, lead = { Icon(spotIcon(x.id), null, tint = if (x.at == "off") Colors.text3 else Colors.text) }) { placing = x.id }
-    }
-    placing?.let { id ->
-        val now = model.look.np.first { it.id == id }.at
-        Menu(spotTitle(id), "", choices(id).map { c ->
-            MenuItem(if (c.value == now) Icons.Check else Icons.Blank, c.name) { model.customize { l -> l.copy(np = l.np.map { if (it.id == id) it.copy(at = c.value) else it }) } }
-        }, { placing = null })
-    }
-}
-
-@Composable
-private fun BarPart(model: AppModel) {
+private fun Popups(model: AppModel) {
     val look = model.look
-    val shown = look.bar.count { it.on }
-    fun set(id: String, on: Boolean) = when {
-        !on && shown == 1 -> model.say("The bar needs at least one button.")
-        else -> model.customize { l -> l.copy(bar = l.bar.map { if (it.id == id) it.copy(on = on) else it }) }
-    }
-    Moving(
-        look.bar, { it.id }, { b -> places.first { it.id == b.id }.title }, { l -> model.customize { it.copy(bar = l) } },
-        {
-            item {
-                Toggle("Names under the buttons", "", look.barLabels) { on -> model.customize { it.copy(barLabels = on) } }
-                Pick("Plexora opens on", Look.STARTS.map { s -> Choice(s, places.first { it.id == s }.title) }, look.start) { s -> model.customize { it.copy(start = s) } }
-                SectionTitle("Buttons")
+    var trying by remember { mutableStateOf("") }
+    SettingGroup("Pop-ups", "The menus behind ⋮ and holding, Guest DJ, Add to playlist, Play on and Share. Mix these any way you like, and try them here.") {
+        Setting("Try it") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((id, name) in listOf("menu" to "A menu", "dj" to "Guest DJ", "pl" to "Add to playlist", "share" to "Share")) Btn(name, small = true) { trying = id }
             }
-        },
-    ) { b, m ->
-        val p = places.first { it.id == b.id }
-        ItemRow(p.title, p.about, m, lead = { Icon(p.icon, null, tint = if (b.on) Colors.text else Colors.text3) }, trail = { Switch(b.on, { set(b.id, it) }) }) { set(b.id, !b.on) }
+        }
+        Setting("Look", "Album colour: from the cover of the song playing, or of what the menu is about.") {
+            Seg(listOf("dark" to "Dark", "clear" to "Clear glass", "black" to "Black glass", "color" to "Album colour"), look.popLook) { v -> model.customize { it.copy(popLook = v) } }
+        }
+        Setting(
+            "Layout", "Quick row: the three choices you use most on top, learnt as you go. Song on top: what it's about, which you can drag down to close. Bubble: small, in the middle of the screen. " +
+                "Icon strip: slide along the icons, then tap the name (long menus, such as many playlists, show in two columns).",
+        ) { Seg(layouts, look.popLayout) { v -> model.customize { it.copy(popLayout = v) } } }
+        Setting("Size") { Seg(sizes, look.popSize) { v -> model.customize { it.copy(popSize = v) } } }
+        Setting("Corners") { Seg(listOf("soft" to "Slight", "round" to "Round", "extra" to "Extra round"), look.popRound) { v -> model.customize { it.copy(popRound = v) } } }
+        Setting("Icons") { Seg(listOf("plain" to "Plain", "color" to "Coloured", "none" to "None"), look.popIcons) { v -> model.customize { it.copy(popIcons = v) } } }
+        Setting("Behind it") { Seg(listOf("clear" to "As it is", "dim" to "Darker", "blur" to "Blurred"), look.popBehind) { v -> model.customize { it.copy(popBehind = v) } } }
+        Setting("Opens") { Seg(listOf("auto" to "Usual", "slide" to "Slides up", "pop" to "Pops out", "fade" to "Fades in", "unfold" to "Unfolds"), look.popOpen) { v -> model.customize { it.copy(popOpen = v) } } }
+        Setting("Share icons", "How the streaming services look when you share a song.", last = true) {
+            Seg(listOf("grid" to "Big grid", "glass" to "Glass circles", "tiles" to "White tiles", "plain" to "Plain"), look.popShare) { v -> model.customize { it.copy(popShare = v) } }
+        }
     }
-}
-
-// ---------- menus ----------
-
-@Composable
-private fun MenusPart(model: AppModel) = Plain {
-    val look = model.look
-    var trying by remember { mutableStateOf(false) }
-    Note("For the menus you open with \u22ee or by holding something.")
-    Pick(
-        "Colour", listOf(Choice("dark", "As the page"), Choice("clear", "Clear", "What's behind shows through"), Choice("black", "Black"), Choice("color", "The cover's", "From what the menu is about, or the song playing")), look.popLook,
-    ) { v -> model.customize { it.copy(popLook = v) } }
-    Pick(
-        "Layout",
-        listOf(
-            Choice("list", "List"), Choice("quick", "Three big buttons", "The first three choices on top, the rest under them"), Choice("two", "Two columns"), Choice("song", "Cover on top", "What it's about, with its cover"),
-            Choice("bubble", "Bubble", "Small, in the middle of the screen"), Choice("strip", "Row of icons", "Tap an icon to see what it does, then tap its name"),
-        ),
-        look.popLayout,
-    ) { v -> model.customize { it.copy(popLayout = v) } }
-    val layouts = listOf(
-        Choice("same", "As the others"), Choice("list", "List"), Choice("quick", "Three big buttons"), Choice("two", "Two columns"), Choice("song", "Cover on top"), Choice("bubble", "Bubble"), Choice("strip", "Row of icons"),
-    )
-    Pick("Layout of Add to playlist", layouts, look.popPl) { v -> model.customize { it.copy(popPl = v) } }
-    Pick("Layout of Guest DJ", layouts, look.popDj) { v -> model.customize { it.copy(popDj = v) } }
-    Pick("Size", listOf(Choice("s", "Small"), Choice("m", "Medium"), Choice("l", "Large")), look.popSize) { v -> model.customize { it.copy(popSize = v) } }
-    Pick("Corners", listOf(Choice("soft", "Slightly round"), Choice("round", "Round"), Choice("extra", "Extra round")), look.popRound) { v -> model.customize { it.copy(popRound = v) } }
-    Pick("Icons", listOf(Choice("plain", "Plain"), Choice("color", "Coloured"), Choice("none", "None")), look.popIcons) { v -> model.customize { it.copy(popIcons = v) } }
-    Pick("Behind it", listOf(Choice("dim", "Darker"), Choice("clear", "As it is")), look.popBehind) { v -> model.customize { it.copy(popBehind = v) } }
-    Button({ trying = true }, Modifier.padding(8.dp)) { Text("Try a menu") }
-    if (trying) {
-        val none = { }
-        Menu(
-            "A menu", "This is how they look now",
+    SettingGroup("A layout of its own", "These can each have another layout than the rest, such as Quick row for your playlists.") {
+        val own = listOf("same" to "Same") + layouts
+        Setting("Guest DJ") { Seg(own, look.popDj) { v -> model.customize { it.copy(popDj = v) } } }
+        Setting("Add to playlist") { Seg(own, look.popPl) { v -> model.customize { it.copy(popPl = v) } } }
+        Setting("Play on", last = true) { Seg(own, look.popCast) { v -> model.customize { it.copy(popCast = v) } } }
+    }
+    val playlists by model.playlists.collectAsState()
+    val lists = (playlists as? Load.Ready)?.value.orEmpty()
+    SettingGroup("Already in this playlist", "What shows when you add a song to a playlist that has it already.") {
+        Setting("Try it") {
+            Btn("Show it", small = true) {
+                val t = model.player.state.value.track
+                model.already = AlreadyThere(lists.firstOrNull()?.title ?: "My playlist", t?.title ?: "A song", t?.artist ?: "Its artist", t?.thumb.orEmpty())
+            }
+        }
+        Setting("Style", "The song isn't added a second time. Tap it to close it, or it goes away by itself after a few seconds.") {
+            Seg(listOf("plain" to "Plain", "card" to "Card with cover", "sheet" to "From the bottom", "note" to "Small notice"), look.popDup) { v -> model.customize { it.copy(popDup = v) } }
+        }
+        Setting("Look", last = true) { Seg(listOf("color" to "From the artwork", "black" to "Black glass", "clear" to "Clear glass"), look.popDupLook) { v -> model.customize { it.copy(popDupLook = v) } } }
+    }
+    Btn("Usual pop-ups", kind = Kind.GHOST) {
+        val d = Look()
+        model.customize {
+            it.copy(
+                popLook = d.popLook, popLayout = d.popLayout, popDj = d.popDj, popPl = d.popPl, popCast = d.popCast, popSize = d.popSize, popRound = d.popRound, popIcons = d.popIcons, popBehind = d.popBehind,
+                popOpen = d.popOpen, popDup = d.popDup, popDupLook = d.popDupLook, popShare = d.popShare,
+            )
+        }
+    }
+    val none = {}
+    val close = { trying = "" }
+    when (trying) {
+        "menu" -> Menu(
+            "A menu", "",
             listOf(
-                MenuItem(Icons.Queue, "Play next", onClick = none), MenuItem(Icons.Plus, "Add to queue", onClick = none), MenuItem(Icons.Playlist, "Add to playlist", onClick = none),
-                MenuItem(Icons.Album, "Go to album", onClick = none), MenuItem(Icons.Artist, "Go to artist", onClick = none), MenuItem(Icons.Share, "Share", onClick = none),
+                menuHead("A menu"), MenuItem(Icons.Next, "Play next", onClick = none), MenuItem(Icons.Queue, "Add to queue", onClick = none), MenuItem(Icons.Moon, "Sleep timer", about = "Off", onClick = none),
+                MenuItem(Icons.Dj, "Guest DJ", about = "On", onClick = none), MenuItem(Icons.Share, "Share", onClick = none), MenuItem(Icons.Album, "Go to album", onClick = none),
             ),
-            { trying = false },
+            close,
         )
+        "dj" -> Menu("Guest DJ", "", listOf(MenuItem(Icons.Check, "Off", onClick = none)) + DjMode.entries.map { MenuItem(Icons.Blank, it.title, about = it.about, onClick = none) }, close, own = look.popDj)
+        "pl" -> Menu("Add to playlist", "", listOf(MenuItem(Icons.Plus, "New playlist…", onClick = none), MenuLine) + lists.take(12).map { MenuItem(Icons.Playlist, it.title, about = count(it.songs, "song"), pic = it.thumb, onClick = none) }, close, own = look.popPl)
+        "share" -> ShareSheet(model, Sharing(model.player.state.value.track?.music() ?: Music(false, "A song", "Its artist", "Its album")), sample = true, onClose = close)
     }
 }
 
-// ---------- Home ----------
+// ---------- Home and the library ----------
 
 @Composable
-private fun HomeParts(model: AppModel) = Plain {
+private fun BannerPart(model: AppModel) = SettingGroup("Home banner", "Across the top of Home, with your picture, your name and your server's highlights on it.") {
+    val look = model.look
+    val mine = model.banner.media
+    val albums by model.albums.collectAsState()
+    val newest = (albums as? Load.Ready)?.value.orEmpty().filter { it.thumb.isNotEmpty() }.maxByOrNull { it.added }
+    val done = {
+        model.customize { it.copy(banner = true) }
+        model.say("It's Home's banner now.", "See it") { model.openMain(Page.Home) }
+    }
+    val picture = mediaPicker(model, Banner.BANNER, PickVisualMedia.ImageOnly, done)
+    val video = mediaPicker(model, Banner.BANNER, PickVisualMedia.VideoOnly, done)
+    var linking by remember { mutableStateOf(false) }
+    var pos by remember(look.bannerPos) { mutableFloatStateOf(look.bannerPos.toFloat()) }
+    Setting(
+        "Banner", (if (mine != null) "This one is yours${if (mine.video) " (it plays silently, on a loop)" else ""}. A copy is kept in the app, so it stays if the file is moved or its link stops working." else
+            "Pick an image, an animated GIF or a video of your own, or paste a link to one. Until then it shows the cover of the album you added last.") +
+            " It fades into the page, with your picture, your name and your server's highlights on it. On Home, ⋮ at its top right changes it, and a tap on your picture changes that.", last = !look.banner,
+    ) {
+        Check("Show a banner across the top of Home", look.banner) { on -> model.customize { it.copy(banner = on) } }
+        FlowRow(Modifier.padding(top = 12.dp, bottom = 2.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(12.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(132.dp, 58.dp).clip(RoundedCornerShape(8.dp)).background(Colors.raised), Alignment.Center) {
+                if (mine == null && newest == null) Icon(Icons.Image, null, Modifier.size(24.dp), Colors.text2) else BannerMedia(mine, newest, pos.roundToInt(), Modifier.fillMaxWidth().height(58.dp))
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn("Image or GIF", icon = Icons.Image, small = true, onClick = picture)
+                Btn("Video", icon = Icons.Video, small = true, onClick = video)
+                Btn("Paste a link", icon = Icons.Link, small = true) { linking = true }
+                if (mine != null) Btn("Remove", icon = Icons.Trash, kind = Kind.GHOST, small = true) {
+                    val aside = model.banner.remove(Banner.BANNER)
+                    val text = "Banner removed" + if (look.banner) ": Home shows the cover of the album you added last." else "."
+                    if (aside == null) model.say(text) else model.say(text) { model.banner.putBack(aside, Banner.BANNER) }
+                }
+            }
+        }
+    }
+    if (look.banner) {
+        var high by remember(look.bannerH) { mutableFloatStateOf(look.bannerH.toFloat()) }
+        Setting("Banner height", "How much of the screen's height it takes. Shorter, your picture, name and highlights move up, and it goes no shorter than they need. To see it as you go, use ⋮ › Height on Home.") {
+            Ranged(high, Look.BANNER_H, "Banner height, as a share of the screen", "${high.roundToInt()}%", { high = it }) { model.customize { it.copy(bannerH = high.roundToInt()) } }
+        }
+        Setting("Banner shows", "From its top to its bottom, when the picture or video is taller than the banner. The small picture above moves as you drag.", last = true) {
+            Ranged(pos, 0..100, "The part of the banner that shows, from its top to its bottom", when (val at = pos.roundToInt()) { 0 -> "Top"; 50 -> "Middle"; 100 -> "Bottom"; else -> "$at%" }, { pos = it }) { model.customize { it.copy(bannerPos = pos.roundToInt()) } }
+        }
+    }
+    if (linking) NameDialog("Banner from a link", "", "Use it", { linking = false }, "A link to an image, GIF or video") { model.bannerFrom(it.trim()) }
+}
+
+/** A slider with its value beside it. What it's set to is kept when it's let go. */
+@Composable
+private fun Ranged(value: Float, range: IntRange, name: String, says: String, set: (Float) -> Unit, keep: () -> Unit) = Row(Modifier.widthIn(max = 420.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    val kept by rememberUpdatedState(keep)
+    LaunchedEffect(value) {
+        delay(250)
+        kept()
+    }
+    Slide(value, range.first.toFloat()..range.last.toFloat(), name, Modifier.weight(1f), set = set)
+    Words(says, Modifier.width(46.dp), 13f, color = Colors.text2, lines = 1, align = TextAlign.End)
+}
+
+@Composable
+private fun HomePart(model: AppModel) = SettingGroup(
+    "Home sections", "The sections of the Home page, top to bottom. ▦ changes a section's layout: a row that scrolls sideways or a grid, covers or a list, how many rows and columns. On Home, ⋮ beside a section's name does the same.",
+) {
     var edit by remember { mutableStateOf<HomeEdit?>(null) }
-    HomeRows(model) { edit = it }
+    val favs = model.favourites
+    fun n(i: Int) = if (i == 0) "" else " ($i)"
+    Setting("Favourites", "For the Favourite playlists and Favourite artists sections. ♥ on a playlist's or an artist's page adds one too.") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn("Playlists${n(favs.pl.size)}", icon = Icons.Heart, small = true) { edit = HomeEdit.Favourites(false, true) }
+            Btn("Artists${n(favs.ar.size)}", icon = Icons.Heart, small = true) { edit = HomeEdit.Favourites(true, true) }
+        }
+    }
+    HomeRows(model, favourites = false) { edit = it }
     edit?.let { e -> HomeEditor(model, e) { edit = it.takeIf { n -> n != HomeEdit.All } } }
 }
 
 @Composable
-private fun BannerPart(model: AppModel) = Plain {
+private fun LibraryPart(model: AppModel) {
     val look = model.look
-    val albums by model.albums.collectAsState()
-    val newest = (albums as? Load.Ready)?.value.orEmpty().filter { it.thumb.isNotEmpty() }.maxByOrNull { it.added }
-    val pick = mediaPicker(model, Banner.BANNER) { model.customize { it.copy(banner = true) } }
-    val face = mediaPicker(model, Banner.FACE)
-    var linking by remember { mutableStateOf(false) }
-    Toggle("Show the banner", "Across the top of Home, with your name and what's in your library", look.banner) { on -> model.customize { it.copy(banner = on) } }
-    BannerMedia(model.banner.media, newest, look.bannerPos, Modifier.padding(8.dp).fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp)))
-    ItemRow("Picture or video", if (model.banner.media == null) "Now the cover of the album you added last" else "Now one of your own. A copy is kept in the app.", lead = { Icon(Icons.Image, null) }, lines = 2, onClick = pick)
-    ItemRow("From a link", "To a picture, a GIF or a video", lead = { Icon(Icons.Globe, null) }) { linking = true }
-    if (model.banner.media != null) ItemRow("Use the newest album's cover", "", lead = { Icon(Icons.Album, null) }) { model.banner.use(null, Banner.BANNER) }
-    ItemRow("Your picture", "The round one beside your name", lead = { Icon(Icons.Artist, null) }, onClick = face)
-    if (model.banner.face != null) ItemRow("Use your Plex picture", "", lead = { Icon(Icons.Plex, null) }) { model.banner.use(null, Banner.FACE) }
-    Sliding("Height", look.bannerH, Look.BANNER_H, { "$it% of the screen" }) { v -> model.customize { it.copy(bannerH = v) } }
-    Sliding("The part that shows", look.bannerPos, 0..100, { if (it < 5) "Its top" else if (it > 95) "Its bottom" else if (it in 48..52) "Its middle" else "$it%" }) { v -> model.customize { it.copy(bannerPos = v) } }
-    if (linking) NameDialog("Banner from a link", "", "Use it", { linking = false }, "https://…") { model.bannerFrom(it) }
-}
-
-@Composable
-private fun Sliding(title: String, value: Int, range: IntRange, says: (Int) -> String, set: (Int) -> Unit) {
-    var at by remember(value) { mutableFloatStateOf(value.toFloat()) }
-    Row(Modifier.padding(horizontal = 8.dp).padding(top = 8.dp)) {
-        Text(title, Modifier.weight(1f))
-        Text(says(at.roundToInt()), color = Colors.text2)
+    SettingGroup("Album covers", "How big they are on the Albums page and wherever albums show.") {
+        Setting("Size", last = true) { Seg(sizes, look.covers) { v -> model.customize { it.copy(covers = v) } } }
     }
-    Slider(at, { at = it }, Modifier.padding(horizontal = 8.dp).semantics { contentDescription = title }, valueRange = range.first.toFloat()..range.last.toFloat(), onValueChangeFinished = { set(at.roundToInt()) })
+    SettingGroup("Library page", "The banner and the tiles on the Library page, top to bottom. On the page itself, hold a tile and drag it to move it, or hold it and let go to give it a picture of your own.") {
+        Setting("Banner") { Check("Show the banner (how many songs you have)", look.libHero) { on -> model.customize { it.copy(libHero = on) } } }
+        for ((i, x) in look.lib.withIndex()) {
+            val t = libraryTile(x.id) ?: continue
+            ArrangeRow(t.icon, t.name, x.on, i, look.lib.size, { by -> model.customize { it.copy(lib = it.lib.moved(i, by)) } }) {
+                Check("Show", x.on) { v -> model.customize { l -> l.copy(lib = l.lib.map { if (it.id == x.id) it.copy(on = v) else it }) } }
+            }
+        }
+    }
 }
 
 @Composable
-private fun PagesPart(model: AppModel) = Plain {
+private fun PagesPart(model: AppModel) = SettingGroup(
+    "Album, artist and playlist pages", "What's behind a playlist, the glass panel behind the songs, and the colour of the glass. On a playlist, ⋮ › Background and glass changes them while you see it.",
+) {
     val look = model.look
-    SectionTitle("Covers")
-    Pick("Size in the library", listOf(Choice("s", "Small"), Choice("m", "Medium"), Choice("l", "Large")), look.covers) { v -> model.customize { it.copy(covers = v) } }
-    SectionTitle("Album, artist and playlist pages")
-    Pick(
-        "Behind the page",
-        listOf(
-            Choice("blur", "Its cover, blurred", "Across the top, fading into the page"), Choice("wash", "Its cover, behind the whole page", "Blurred, and it stays as you scroll"),
-            Choice("fade", "A colour from its cover", "Fading down"), Choice("plain", "Nothing"),
-        ),
-        look.plBg,
-    ) { v -> model.customize { it.copy(plBg = v) } }
+    Setting("Background", "Blurred top: the playlist's cover, blurred, behind its name, fading into the page. Blurred page: behind the whole page, staying as you scroll. Colour fade: a colour from the cover, fading down. Plain: none.") {
+        Seg(listOf("blur" to "Blurred top", "wash" to "Blurred page", "fade" to "Colour fade", "plain" to "Plain"), look.plBg) { v -> model.customize { it.copy(plBg = v) } }
+    }
+    Setting("Song list", "On an album's, an artist's and a playlist's page. Off: the songs sit straight on the page.") { Check("Glass panel behind the songs", look.songsGlass) { on -> model.customize { it.copy(songsGlass = on) } } }
+    Setting("Glass", "Auto takes the colour of each cover (or artist's photo). Clear and Dark are white and black glass.", last = true) {
+        GlassColors(model, Brush.linearGradient(0f to Color(0xFF5B7BD5), 0.5f to Color(0xFFB15BD5), 1f to Color(0xFFD5A15B)))
+    }
 }

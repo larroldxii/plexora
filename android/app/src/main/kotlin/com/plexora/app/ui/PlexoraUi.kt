@@ -118,7 +118,7 @@ private fun lit(id: String, page: Page, downloads: Boolean): Boolean = when (pag
     is Page.AlbumPage -> id == "albums"
     is Page.ArtistPage -> id == "artists"
     is Page.PlaylistPage -> id == "playlists"
-    is Page.Settings, is Page.Sound, is Page.Spotify -> id == "settings"
+    is Page.Settings, Page.Equalizer -> id == "settings"
     is Page.Customize -> id == "customize"
     Page.Downloads -> id == if (downloads) "downloads" else "library"
     is Page.Browse, is Page.BrowseAlbums, is Page.TopSongs -> id == "library"
@@ -142,6 +142,10 @@ private fun Whole(model: AppModel) {
             SetupScreen(model)
             Toasts(model, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(10.dp))
         } else Everything(model)
+        model.already?.let { x ->
+            AlreadyIn(model, x) { model.already = null }
+            Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { AlreadyNote(model, x, Modifier.safeDrawingPadding().padding(bottom = if (model.playerOpen) 16.dp else if (model.look.navStyle == "bar") 164.dp else 120.dp)) { model.already = null } }
+        }
         model.adding?.let { AddToPlaylist(model, it) }
         model.downloading?.let { PickQuality(model, it) }
         model.sharing?.let { ShareSheet(model, it) { model.sharing = null } }
@@ -149,6 +153,7 @@ private fun Whole(model: AppModel) {
         model.giving?.let { GiveSheet(model, it) }
         model.copying?.let { CopyingDialog(it, model::stopCopying) }
         model.copied?.let { CopiedDialog(model, it) }
+        if (model.spotifySetup != null) SpotifySetup(model)
         model.problem?.let { Problem(it) { model.problem = null } }
         if (model.setup == Setup.DONE) model.shared?.let { SharedSheet(model, it) }
         model.news?.let { WhatsNew(it) { model.news = null } }
@@ -315,19 +320,18 @@ private fun Pages(model: AppModel) {
             Page.Playlists -> PlaylistsPage(model)
             Page.Downloads -> Plain(model, "Downloads", "Library") { DownloadsPage(model) }
             Page.Search -> SearchPage(model)
-            Page.Settings -> Plain(model, "Settings") { SettingsPage(model) }
-            Page.Plex -> Plain(model, "Plex") { SettingsPage(model) }
+            is Page.Settings -> SettingsPage(model, page.part)
+            Page.Plex -> PlexPage(model)
             Page.Wishlist -> Plain(model, "Wishlist") { WishlistPage(model) }
             Page.Friends -> Plain(model, "Friends") { FriendsPage(model) }
-            Page.Spotify -> Plain(model, "Spotify", "Settings") { SpotifyPage(model) }
-            Page.Sound -> Plain(model, "Sound", "Settings") { SoundPage(model) }
+            Page.Equalizer -> EqualizerPage(model)
             Page.Stats -> Plain(model, "Your stats") { StatsPage(model) }
             Page.Recap -> Plain(model, "Your year", "Your stats") { RecapPage(model) }
             Page.NewSmartPlaylist -> Plain(model, "New smart playlist", "Playlists") { SmartPlaylistPage(model) }
             is Page.Browse -> BrowsePage(model, page.field)
             is Page.BrowseAlbums -> BrowseAlbumsPage(model, page.what)
             is Page.TopSongs -> TracksPage(model, page.by)
-            is Page.Customize -> Plain(model, customizeTitle(page.part), if (page.part.isEmpty()) "" else "Customize") { CustomizePage(model, page.part) }
+            is Page.Customize -> CustomizePage(model, page.part)
             is Page.MixPage -> MixPageView(model, page.mix)
             is Page.ArtworkPage -> Plain(model, if (page.kind == ArtKind.ARTIST) "Change photo" else "Change cover", page.title) { ArtworkPageView(model, page) }
             is Page.AlbumPage -> AlbumPageView(model, page.album)

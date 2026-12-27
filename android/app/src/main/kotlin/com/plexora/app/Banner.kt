@@ -85,6 +85,21 @@ class Banner(private val app: Application) {
         dir.listFiles().orEmpty().filter { it.name.startsWith("$what-") && it != m?.file }.forEach { it.delete() }
     }
 
+    /** Takes one of the user's own away, but keeps its file for an Undo ([putBack]) until the next. */
+    fun remove(what: String): Media? {
+        dir.listFiles().orEmpty().filter { it.name.startsWith(GONE) }.forEach { it.delete() }
+        val m = (if (what == BANNER) media else face) ?: return null
+        val aside = File(dir, GONE + m.file.name)
+        val moved = m.file.renameTo(aside)
+        use(null, what)
+        return if (moved) Media(aside) else null
+    }
+
+    fun putBack(m: Media, what: String) {
+        val file = File(dir, m.file.name.removePrefix(GONE))
+        if (m.file.renameTo(file)) use(Media(file), what)
+    }
+
     /** The pictures of the user's own for a backup. The names of those too big for it (or a video) go into [left]. */
     fun pictures(left: MutableList<String>): List<OwnPicture> {
         var room = Backup.PICTURES
@@ -104,6 +119,7 @@ class Banner(private val app: Application) {
 
     companion object {
         const val BANNER = "banner"
+        private const val GONE = "gone-"
         const val FACE = "face"
 
         /** Before a tile's id: the name of its picture. */

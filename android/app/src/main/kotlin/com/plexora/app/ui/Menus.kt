@@ -129,14 +129,7 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
         else -> 18.dp
     }
     val shape = RoundedCornerShape(corner)
-    val sheen = { from: Float, to: Float -> Brush.verticalGradient(listOf(Color.White.copy(alpha = from), Color.White.copy(alpha = to))) }
-    val back = when {
-        !rich -> Modifier.background(Colors.menu)
-        look.popLook == "clear" -> Modifier.background(Color(0xE0101013)).background(sheen(0.12f, 0.03f))
-        look.popLook == "black" -> Modifier.background(Color(0xF0000000)).background(sheen(0.055f, 0f))
-        look.popLook == "color" -> Modifier.background(cover.copy(alpha = 0.95f)).background(sheen(0.11f, 0.02f))
-        else -> Modifier.background(sheen(1f, 1f)).background(Brush.verticalGradient(listOf(Color(0xFF27272B), Color(0xFF161618))))
-    }
+    val back = if (rich) popGlass(look.popLook, cover) else Modifier.background(Colors.menu)
     val edge = if (!rich) Colors.line2 else Color.White.copy(alpha = if (look.popLook == "black") 0.12f else 0.17f)
 
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -178,6 +171,17 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
                 }
             }
         }
+    }
+}
+
+/** The glass of the menus: "clear", "black", "color" (from a [cover]) or the usual dark one. */
+internal fun popGlass(kind: String, cover: Color): Modifier {
+    fun sheen(from: Float, to: Float) = Brush.verticalGradient(listOf(Color.White.copy(alpha = from), Color.White.copy(alpha = to)))
+    return when (kind) {
+        "clear" -> Modifier.background(Color(0xE0101013)).background(sheen(0.12f, 0.03f))
+        "black" -> Modifier.background(Color(0xF0000000)).background(sheen(0.055f, 0f))
+        "color" -> Modifier.background(cover.copy(alpha = 0.95f)).background(sheen(0.11f, 0.02f))
+        else -> Modifier.background(Brush.verticalGradient(listOf(Color(0xFF27272B), Color(0xFF161618))))
     }
 }
 

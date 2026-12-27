@@ -35,8 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.plexora.app.AppModel
-import com.plexora.app.BuildConfig
-import com.plexora.app.Page
 import com.plexora.app.Setup
 import com.plexora.app.openLink
 import com.plexora.core.Release
@@ -155,101 +153,6 @@ private fun PickLibrary(model: AppModel) {
         }
     }
     TextButton({ model.setUpAgain(Setup.SERVER) }) { Text("Use another server") }
-}
-
-@Composable
-fun SettingsPage(model: AppModel) {
-    val plex = model.parts.settings.plex
-    var online by remember { mutableStateOf(model.parts.settings.lyricsOnline) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
-        SectionTitle("Plex")
-        val via = when (plex.serverVia) {
-            "home" -> "On your home network"
-            "outside" -> "From outside your home"
-            "relay" -> "Through Plex's relay, which is slower and converts songs to MP3"
-            else -> ""
-        }
-        ItemRow(plex.serverName.ifEmpty { "Your server" }, via, lead = { Icon(Icons.Plex, null) }) { model.setUpAgain(Setup.SERVER) }
-        ItemRow(plex.sectionTitle.ifEmpty { "Music library" }, "Tap to pick another library", lead = { Icon(Icons.Album, null) }) { model.setUpAgain(Setup.LIBRARY) }
-        ItemRow("Refresh the library", "Reads it from Plex again", lead = { Icon(Icons.Repeat, null) }) { model.refreshLibrary() }
-        ItemRow(
-            "Remote address only", "Never uses the home network's address, for a network that blocks it. It needs Remote Access on in Plex.",
-            trail = { Switch(model.remoteOnly, { model.useRemoteOnly(it) }) }, lines = 3,
-        ) { model.useRemoteOnly(!model.remoteOnly) }
-        ItemRow("Sign out of Plex", "", lead = { Icon(Icons.Close, null) }) { model.signOut() }
-        SectionTitle("Look")
-        ItemRow("Customize", "Colours, the player's buttons, Home, the bar and more", lead = { Icon(Icons.Palette, null) }) { model.open(Page.Customize()) }
-        SectionTitle("Playback")
-        ItemRow("Sound", "Fades, volume levelling, streaming quality and the equalizer", lead = { Icon(Icons.Tracks, null) }) { model.open(Page.Sound) }
-        RemoteSettings(model)
-        SectionTitle("Lyrics")
-        fun set(on: Boolean) {
-            online = on
-            model.act { model.io { model.parts.settings.setLyricsOnline(on) } }
-        }
-        ItemRow("Look on LRCLIB", "When Plex has no lyrics in time with the song. It's sent the title, artist, album and length.", lines = 3, trail = { Switch(online, ::set) }) { set(!online) }
-        SectionTitle("Other services")
-        ItemRow(
-            "Spotify", if (model.spotify.connected) listOf("Connected", model.spotify.userName).filter { it.isNotEmpty() }.joinToString(" as ") else "To copy your playlists there",
-            lead = { Icon(Icons.Globe, null) },
-        ) { model.open(Page.Spotify) }
-        KeepingSettings(model)
-        SectionTitle("Updates")
-        if (model.updating) {
-            var auto by remember { mutableStateOf(model.parts.updates.auto) }
-            fun look(on: Boolean) {
-                auto = on
-                model.act { model.io { model.parts.updates.auto = on } }
-            }
-            val new = model.update
-            if (new != null) UpdateRow(model, new)
-            else ItemRow("Look for a new version", "This is ${BuildConfig.VERSION_NAME}", lead = { Icon(Icons.Repeat, null) }) { model.lookForUpdateNow() }
-            ItemRow("Look once a day", "Asks GitHub, where Plexora is published", trail = { Switch(auto, ::look) }) { look(!auto) }
-            ItemRow("What's new", "In this version", lead = { Icon(Icons.Sparkle, null) }) { model.showNews() }
-        } else {
-            Text("This is a test version, so it doesn't look for new ones. It starts to when it replaces the Plexora you use now.", Modifier.padding(8.dp), color = Colors.text2)
-        }
-        SectionTitle("About")
-        Text("Plexora Kotlin ${BuildConfig.VERSION_NAME}", Modifier.padding(8.dp), color = Colors.text2)
-    }
-}
-
-/** Being found and controlled by Plexamp and other Plex apps. */
-@Composable
-private fun RemoteSettings(model: AppModel) {
-    val context = LocalContext.current
-    val remote = model.parts.controlled.remote
-    var name by remember { mutableStateOf(model.parts.plex.deviceName) }
-    var naming by remember { mutableStateOf(false) }
-    var on by remember(model.addingPlayer) { mutableStateOf(remote.setUp) }
-    var problem by remember { mutableStateOf(remote.problem) }
-    LaunchedEffect(on) {
-        while (on) {
-            problem = remote.problem
-            delay(1000)
-        }
-    }
-    SectionTitle("Remote control")
-    val about = when {
-        model.addingPlayer -> "Waiting for you to approve it on Plex's page"
-        on && problem.isNotEmpty() -> problem
-        on -> "It shows in the cast list of Plexamp on your other devices, while Plexora is open or playing"
-        else -> "Let Plexamp and other Plex apps play music on this phone. Plex asks you to approve it."
-    }
-    fun set(to: Boolean) {
-        if (to) model.addPlayer { url -> if (!openLink(context, url)) model.say("There's no browser to approve it with.") } else {
-            on = false
-            model.removePlayer()
-        }
-    }
-    ItemRow("Control this phone from others", about, lines = 3, trail = { Switch(on || model.addingPlayer, ::set) }) { set(!(on || model.addingPlayer)) }
-    ItemRow("This phone's name", name, lead = { Icon(Icons.Edit, null) }) { naming = true }
-    if (naming) NameDialog("What other devices call this phone", name, "Save", { naming = false }) { new ->
-        model.act {
-            model.io { model.parts.settings.update { it.copy(deviceName = new.trim()) } }
-            name = model.parts.plex.deviceName
-        }
-    }
 }
 
 /** A newer version, with its download. */

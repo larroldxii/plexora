@@ -46,7 +46,7 @@ class Backup(
         val page = buildMap<String, String> {
             fun keep(key: String, e: JsonElement) = put(key, e.toString())
             look?.let { keep("mh-custom", bare(it)) }
-            looks?.let { l -> keep("mh-looks", JsonArray(l.map { JsonObject(mapOf("name" to JsonPrimitive(it.name), "custom" to bare(it.look))) })) }
+            looks?.let { l -> keep("mh-looks", JsonArray(l.map { JsonObject(mapOf("name" to JsonPrimitive(it.name), "custom" to bare(it.look), "at" to JsonPrimitive(it.at))) })) }
             visual?.let { put("mh-viz", it.ifEmpty { "off" }) }
             lastVisual?.takeIf { it.isNotEmpty() }?.let { put("mh-viz-last", it) }
             visualColor?.let { put("mh-viz-color", it.ifEmpty { "cover" }) }
@@ -135,7 +135,7 @@ class Backup(
             val color = page["mh-viz-color"].text
             return Backup(
                 look = (of("mh-custom") as? JsonObject)?.let(Look::of),
-                looks = (of("mh-looks") as? JsonArray)?.mapNotNull { l -> l["name"].text.ifEmpty { null }?.let { SavedLook(it, Look.of(l["custom"])) } },
+                looks = (of("mh-looks") as? JsonArray)?.mapNotNull { l -> l["name"].text.ifEmpty { null }?.let { SavedLook(it, Look.of(l["custom"]), l["at"].long) } },
                 visual = page["mh-viz"].text.ifEmpty { null }?.let { if (it == "off") "" else it },
                 lastVisual = page["mh-viz-last"].text.ifEmpty { null },
                 visualColor = if (color.isEmpty()) null else if (Regex("#[0-9a-fA-F]{6}").matches(color)) color else "",

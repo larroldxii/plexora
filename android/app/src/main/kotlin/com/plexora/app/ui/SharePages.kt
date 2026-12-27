@@ -89,7 +89,7 @@ internal val rowPadding = Modifier.padding(horizontal = 12.dp)
 
 /** Sends a song's or album's page on a streaming service, so a friend can play it on theirs. */
 @Composable
-fun ShareSheet(model: AppModel, what: Sharing, onClose: () -> Unit) {
+fun ShareSheet(model: AppModel, what: Sharing, sample: Boolean = false, onClose: () -> Unit) {
     val m = what.music
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
