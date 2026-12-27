@@ -1,5 +1,6 @@
 package com.plexora.app
 
+import java.io.IOException
 import android.app.Application
 import android.content.Context
 import androidx.annotation.OptIn
@@ -90,7 +91,16 @@ class Parts(
     val casting = Casting(plex)
     val player by lazy {
         MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), casting, sink)
-            .also { NowPlayingWidget.follow(app, it) }
+            .also {
+                it.details = { key ->
+                    try {
+                        library.songs(listOf(key)).firstOrNull()
+                    } catch (e: IOException) {
+                        null // (asked again another time)
+                    }
+                }
+                NowPlayingWidget.follow(app, it)
+            }
     }
     val controlled by lazy { Controlled(app, plex, player, plexTv.replace("plex.tv", "pubsub.plex.tv")) }
     val together by lazy { Together(player, friends, library, File(app.filesDir, "together.json")) }

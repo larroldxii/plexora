@@ -95,7 +95,10 @@ data class Track(
     /** Android plays the original itself. Anything else (ALAC, WMA, AIFF…) Plex converts to MP3 320. */
     val playable: Boolean get() = part.isNotEmpty() && codec in PLAYABLE
 
+    val lossless: Boolean get() = codec.lowercase() in LOSSLESS
+
     companion object {
+        private val LOSSLESS = setOf("flac", "alac", "wav", "aiff")
         private val PLAYABLE = setOf("flac", "mp3", "aac", "vorbis", "opus", "pcm", "wav")
     }
 }

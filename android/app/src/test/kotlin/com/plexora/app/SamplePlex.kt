@@ -103,13 +103,14 @@ class SamplePlex : AutoCloseable {
     fun titleOf(key: Int) = words[(key - 1000) % 10]
     private val words = listOf("Morning Static", "Paper Boats", "Half a Mile", "Winter Coat", "The Long Exhale", "Signal Fires", "Blue Hour", "Undertow", "Telephone Wire", "Leave the Light On")
 
-    private fun song(key: Int, item: Int? = null): String {
+    /** (lists leave out how a song was sampled, as Plex's do: only asked for alone does it say) */
+    private fun song(key: Int, item: Int? = null, whole: Boolean = false): String {
         val a = (key - 1000) / 10
         val n = (key - 1000) % 10
         return """{"ratingKey":"$key","title":"${words[n]}","grandparentTitle":"${albums[a].second}","grandparentRatingKey":"${artist(a)}","parentTitle":"${albums[a].first}","parentRatingKey":"${100 + a}",
             "parentYear":${2009 + a},"index":${n + 1},"parentIndex":1,"duration":${150000 + key * 37 % 160 * 1000},"thumb":"/cover/$a","userRating":${if (n % 4 == 0) 9 else 0},"viewCount":${n * 3}
             ${if (item != null) ""","playlistItemID":$item""" else ""},
-            "Media":[{"audioCodec":"flac","container":"flac","audioChannels":2,"bitrate":900,"Part":[{"key":"/library/parts/$key/1/file.flac","Stream":[{"streamType":2,"samplingRate":96000,"bitDepth":24},{"streamType":4,"key":"/lyrics","codec":"lrc"}]}]}]}"""
+            "Media":[{"audioCodec":"flac","container":"flac","audioChannels":2,"bitrate":900,"Part":[{"key":"/library/parts/$key/1/file.flac","Stream":[{"streamType":2${if (whole) ""","samplingRate":96000,"bitDepth":24""" else ""}},{"streamType":4,"key":"/lyrics","codec":"lrc"}]}]}]}"""
     }
 
     private fun list(items: List<String>) = MockResponse().setBody("""{"MediaContainer":{"totalSize":${items.size},"Metadata":[${items.joinToString(",")}]}}""")
@@ -211,7 +212,7 @@ class SamplePlex : AutoCloseable {
                     p.last() == "children" -> list((0 until 10).map { song(1000 + (k - 100) * 10 + it) })
                     p.last() == "allLeaves" -> list(albums.indices.filter { artist(it) == k }.flatMap { a -> (0 until 10).map { song(1000 + a * 10 + it) } })
                     p.last() == "nearest" -> list((0 until 12).map { song(1003 + it * 9) })
-                    k >= 1000 -> list(listOf(song(k)))
+                    k >= 1000 -> list(listOf(song(k, whole = true)))
                     k >= 500 -> list(listOf("""{"title":"${artists[k - 500]}","summary":"Two friends and a tape machine.","thumb":"/cover/${k - 480}","Genre":[{"tag":"Indie pop"}],"Country":[{"tag":"Ireland"}]}"""))
                     else -> list(listOf(album(k - 100)))
                 }

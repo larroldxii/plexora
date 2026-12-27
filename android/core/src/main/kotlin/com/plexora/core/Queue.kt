@@ -149,4 +149,10 @@ data class Queue(
     /** A song's new rating, wherever it is in the queue. */
     fun rated(key: String, rating: Int): Queue =
         copy(items = items.map { if (it.track.key == key) it.copy(track = it.track.copy(rating = rating)) else it })
+
+    /** What Plex says about a song's sound when it's asked for that song alone. */
+    fun detailed(t: Track): Queue = copy(items = items.map {
+        val s = it.track
+        if (s.key != t.key) it else it.copy(track = s.copy(sampleRate = t.sampleRate, bitDepth = if (t.bitDepth > 0) t.bitDepth else s.bitDepth, channels = if (t.channels > 0) t.channels else s.channels))
+    })
 }

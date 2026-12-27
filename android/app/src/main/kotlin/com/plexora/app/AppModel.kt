@@ -640,6 +640,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Has the music play on this phone again, and the other player stop. */
+    fun castHome() {
+        val name = player.state.value.cast?.name ?: return
+        player.castHome()
+        say("Playing on this phone. $name stopped.")
+    }
+
     fun removePlayer() = act {
         adder?.cancel()
         parts.controlled.stop()
@@ -766,7 +773,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reached = plex.base
         if (before.isEmpty() || plex.base.isEmpty() || plex.base == before) return
         when {
-            plex.serverVia == "home" -> say("Back on your Plex server's home address: songs play the original files.")
+            plex.serverVia == "home" -> "Back on your Plex server's home address: songs play the original files.".let {
+                // A converted song can switch to its own file.
+                if (player.state.value.conversion?.needed == true) say(it, "Play original", player::original) else say(it)
+            }
             plex.serverVia == "relay" -> say("Away from home: reaching your Plex server through Plex's relay, so songs play as Plex's MP3 conversion.", "Details") { openMain(Page.Plex) }
             remoteOnly -> say("Using your Plex server's remote address.")
             else -> say("Away from home: reaching your Plex server from outside.")

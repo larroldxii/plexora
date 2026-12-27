@@ -1,5 +1,6 @@
 package com.plexora.app.ui
 
+import androidx.compose.ui.unit.toSize
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -47,12 +48,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,12 +66,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -98,9 +105,11 @@ import com.plexora.core.Music
 import com.plexora.core.Playlist
 import com.plexora.core.Playlists
 import com.plexora.core.Shades
+import com.plexora.core.Stats
 import com.plexora.core.Track
 import com.plexora.core.Wishlist
 import com.plexora.core.with
+import kotlinx.coroutines.flow.map
 
 /** A button of the bottom bar (BAR_ITEMS in ui/js/02-shell.js). */
 internal class Place(val id: String, val title: String, val icon: ImageVector, val about: String = "")
@@ -208,9 +217,13 @@ private fun Everything(model: AppModel) {
         val rail = when { beside == null -> 0.dp; beside is Page.Browse || beside == Page.Library(LibraryTab.BROWSE) -> maxWidth * 0.27f; else -> maxWidth * 0.38f }
         val page = model.page
         val mini = narrow || floats
+        val scope = rememberCoroutineScope()
+        val sheet = remember { PlayerSheet(scope, density.density, model.playerOpen) }
+        LaunchedEffect(model.playerOpen) { sheet.go(model.playerOpen) }
         val shown = !typing && !(model.picking && mini) && (playing.track != null || !mini)
         CompositionLocalProvider(
             LocalNarrow provides narrow,
+            LocalSheet provides sheet,
             LocalShell provides Shell(toggle = !floats && narrow, named = floats && (page is Page.TopSongs || places.any { mainPage(it.id) == page }), cover = all, tinted = all != null),
         ) {
             Frame(
@@ -224,7 +237,8 @@ private fun Everything(model: AppModel) {
                             val top = if (floats) Color.Transparent else if (glass) Color.White.copy(alpha = if (look.glass == "clear") 0.22f else 0.1f) else Colors.line
                             Dock(
                                 model, mini,
-                                Modifier.then(if (floats) Modifier.shadow(14.dp, round) else Modifier).bar(look, "dock", dock, cover != null, behind, round, floats)
+                                Modifier.pulled(model, sheet, mini, if (!floats) 0f else if (look.barShape == "soft") with(density) { 16.dp.toPx() } else null)
+                                    .then(if (floats) Modifier.shadow(14.dp, round) else Modifier).bar(look, "dock", dock, cover != null, behind, round, floats)
                                     .drawBehind { drawLine(top, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.padding(bottom = if (floats) 0.dp else foot),
                             )
                         }
@@ -233,16 +247,16 @@ private fun Everything(model: AppModel) {
                 bar = {
                     if (bar.isNotEmpty() && !typing && !model.picking) Shaded(below) {
                         val round = RoundedCornerShape(if (look.barShape == "soft") 16.dp else 100.dp)
-                        BottomBar(model, bar, Modifier.shadow(14.dp, round).bar(look, "bar", below, all != null, behind, round, true))
+                        DisposableEffect(Unit) { onDispose { sheet.navBar = null } }
+                        BottomBar(model, bar, Modifier.onGloballyPositioned { sheet.navBar = Rect(it.positionInRoot(), it.size.toSize()) }.shadow(14.dp, round).bar(look, "bar", below, all != null, behind, round, true))
                     }
                 },
             ) { Box(if (glass) Modifier.seenThrough(behind) else Modifier) { Pages(model) } }
             Drawer(model, !docked && model.menuOpen) { Shaded(sideShades) { SideMenu(model, Modifier.background(if (glass) Color.Black.copy(alpha = 0.86f) else Colors.bg).edge(look).safeDrawingPadding()) } }
         }
         model.dragged?.let { (t, at) -> Dragged(model, t, at) }
-        AnimatedVisibility(model.playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-            Shaded(remember(look) { Shades.player(look) }) { PlayerScreen(model) }
-        }
+        val up by remember { derivedStateOf { model.playerOpen || sheet.held || sheet.at < 1f } }
+        if (up) CompositionLocalProvider(LocalSheet provides sheet) { Shaded(remember(look) { Shades.player(look) }) { PlayerScreen(model, sheet) } }
         TogetherChip(model, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 10.dp).widthIn(max = maxWidth * 0.56f))
         val barHeight = if (!mini) 120.dp else (if (playing.track != null) 72.dp else 0.dp) + (if (bar.isNotEmpty()) 84.dp else 0.dp) + 12.dp
         Toasts(

@@ -1,5 +1,9 @@
 package com.plexora.app.ui
 
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.EaseOut
+import android.os.SystemClock
+import androidx.annotation.OptIn
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -7,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,23 +51,29 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import com.plexora.app.AppModel
 import com.plexora.app.Load
 import com.plexora.app.player.PlayerState
 import com.plexora.core.Look
+import com.plexora.core.Lyrics
 import com.plexora.core.Repeat
 import com.plexora.core.Track
+import com.plexora.core.with
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -79,18 +92,19 @@ internal fun position(model: AppModel, state: PlayerState): Long {
 
 internal val PlayerState.sleeping get() = sleepAt != null || sleepAtEnd
 
-/** The time left on the sleep timer, short: "12m", or "end" for the end of the song. */
+/** The time left on the sleep timer, short: "12m", "40s", or "End" for the end of the song. */
 @Composable
 internal fun sleepLeft(state: PlayerState): String {
-    val at = state.sleepAt ?: return if (state.sleepAtEnd) "end" else ""
+    val at = state.sleepAt ?: return if (state.sleepAtEnd) "End" else ""
     var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(at) {
         while (true) {
             now = android.os.SystemClock.elapsedRealtime()
-            delay(5000)
+            delay(1000)
         }
     }
-    return "${((at - now + 59_999) / 60_000).coerceAtLeast(1)}m"
+    val s = ((at - now + 999) / 1000).coerceAtLeast(0)
+    return if (s > 60) "${(s + 59) / 60}m" else "${s}s"
 }
 
 /** The round play button, or the plain one like Next (see [Look.playBtn]). */
@@ -126,6 +140,7 @@ internal fun Ctl(icon: ImageVector, label: String, size: Dp = 38.dp, on: Boolean
 @Composable
 internal fun Skip(model: AppModel, to: Int, size: Dp = 38.dp, enabled: Boolean = true, of: Dp = 22.dp, tint: Color = Colors.text2, solid: Boolean = false) {
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val label = if (to > 0) "Next song" else "Previous song"
     fun tap() = if (to > 0) model.player.next() else model.player.previous()
     Box(
@@ -134,15 +149,16 @@ internal fun Skip(model: AppModel, to: Int, size: Dp = 38.dp, enabled: Boolean =
                 onPress = {
                     var held = false
                     val run = scope.launch {
-                        delay(500)
+                        delay(380)
                         held = true
-                        val from = model.player.positionMs
-                        var ms = 0L
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        var at = model.player.positionMs.toFloat()
+                        var n = 0
                         while (true) {
-                            // (8 times as fast at first, up to 40)
-                            ms += 200L * (8 + ms / 4000).coerceAtMost(40)
-                            model.player.seek((from + to * ms).coerceIn(0, (model.player.durationMs - 1000).coerceAtLeast(0)))
-                            delay(200)
+                            // (4 times as fast at first, up to 16)
+                            at = (at + to * 300 * (4 + n++ * 0.3f * 6).coerceAtMost(16f)).coerceIn(0f, (model.player.durationMs - 1000f).coerceAtLeast(0f))
+                            model.player.seek(at.toLong())
+                            delay(300)
                         }
                     }
                     val up = tryAwaitRelease()
@@ -237,33 +253,41 @@ private fun MiniPlayer(model: AppModel, state: PlayerState, t: Track, modifier: 
     val floats = look.navStyle == "bar"
     val round = floats && look.barShape == "round"
     val at = position(model, state)
-    val bounce = remember { Animatable(1f) }
+    val hop = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    Box(modifier.graphicsLayer { scaleX = bounce.value; scaleY = bounce.value }) {
+    val parts = LocalSheet.current?.barParts ?: Modifier
+    Box(Modifier.graphicsLayer { translationY = hop.value * density }.then(modifier).then(parts)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = if (look.miniTap == "play") "Play or pause" else "Open the player") {
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).combinedClickable(
+                remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = if (look.miniTap == "play") "Play or pause" else "Open the player",
+                // (with a tap that plays or pauses, holding it puts it away)
+                onLongClick = if (look.miniTap == "play") model::putAway else null,
+            ) {
                 if (look.miniTap == "play") {
                     model.player.toggle()
                     scope.launch {
-                        bounce.animateTo(0.97f)
-                        bounce.animateTo(1f)
+                        hop.animateTo(0f, keyframes {
+                            durationMillis = 560
+                            3f at 100 using EaseOut
+                            -9f at 280 using EaseOut
+                            1f at 448 using EaseOut
+                        })
                     }
                 } else model.playerOpen = true
-            }.swipes(onSide = { if (it > 0) model.player.next() else model.player.previous() }, onDown = model::putAway, onUp = { model.playerOpen = true })
-                .padding(horizontal = if (round) 12.dp else 10.dp, vertical = 8.dp),
+            }.padding(horizontal = if (round) 12.dp else 10.dp, vertical = 8.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
         ) {
-            CoverImage(t.thumb, 200, Modifier.size(46.dp), if (round) 10.dp else 6.dp)
+            CoverImage(t.thumb, 200, Modifier.twin("cover", with(LocalDensity.current) { (if (round) 10.dp else 6.dp).toPx() }).size(46.dp), if (round) 10.dp else 6.dp)
             Column(Modifier.weight(1f)) {
-                Words(t.title, size = 14.5f, weight = 600, lines = 1)
+                Words(t.title, Modifier.twin("title", 14.5f), size = 14.5f, weight = 600, lines = 1)
                 PlayedOn(state, t, 13f)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (look.miniBtns == "both") Skip(model, -1, 44.dp)
-                if (look.miniBtns != "none") PlayRound(state, 44.dp, if (look.playBtn == "plain") 22.dp else 20.dp, look.playBtn == "plain", model::putAway) { model.player.toggle() }
-                if (look.miniBtns == "both" || look.miniBtns == "next") Skip(model, 1, 44.dp, enabled = state.queue.next() != null)
+                if (look.miniBtns == "both") Box(Modifier.twin("prev")) { Skip(model, -1, 44.dp) }
+                if (look.miniBtns != "none") Box(Modifier.twin("play")) { PlayRound(state, 44.dp, if (look.playBtn == "plain") 22.dp else 20.dp, look.playBtn == "plain", model::putAway) { model.player.toggle() } }
+                if (look.miniBtns == "both" || look.miniBtns == "next") Box(Modifier.twin("next")) { Skip(model, 1, 44.dp, enabled = state.queue.next() != null) }
                 if (look.miniSleep) Ctl(Icons.Moon, if (state.sleeping) "Sleep timer (on)" else "Sleep timer", 44.dp, state.sleeping, under = sleepLeft(state)) { open(Sheet.SLEEP) }
-                if (look.miniCast) Ctl(Icons.Cast, state.cast?.let { "Playing on ${it.name}" } ?: "Play on something else", 44.dp, state.cast != null) { model.casting = true }
+                if (look.miniCast) Ctl(Icons.Cast, state.cast?.let { "Playing on ${it.name}" } ?: "Play on something else", 44.dp, state.cast != null, onHold = if (state.cast != null) model::castHome else null) { model.casting = true }
             }
         }
         val total = model.player.durationMs
@@ -280,12 +304,12 @@ private fun PlayedOn(state: PlayerState, t: Track, size: Float) = Row(verticalAl
         Icon(Icons.Cast, null, Modifier.size(14.dp), Colors.accentText)
         Words(it.name, Modifier.padding(start = 4.dp, end = 8.dp).weight(1f, false), size, 600, Colors.accentText, 1)
     }
-    Words(t.artist, Modifier.weight(1f, false), size, color = Colors.text2, lines = 1)
+    Words(t.artist, Modifier.weight(1f, false).twin("artist", size), size, color = Colors.text2, lines = 1)
 }
 
 @Composable
 private fun WideDock(model: AppModel, state: PlayerState, t: Track?, modifier: Modifier, open: (Sheet) -> Unit) = Row(
-    modifier.fillMaxWidth().heightIn(min = 96.dp).padding(horizontal = 24.dp, vertical = 14.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
+    modifier.then(LocalSheet.current?.barParts ?: Modifier).fillMaxWidth().heightIn(min = 96.dp).padding(horizontal = 24.dp, vertical = 14.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
 ) {
     val plain = model.look.playBtn == "plain"
     Row(Modifier.weight(1f), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
@@ -300,10 +324,10 @@ private fun WideDock(model: AppModel, state: PlayerState, t: Track?, modifier: M
             return@Row
         }
         val ratings by model.ratings.collectAsState()
-        CoverImage(t.thumb, 200, Modifier.size(64.dp).clickable(onClickLabel = "Full screen") { model.playerOpen = true }, 6.dp)
+        CoverImage(t.thumb, 200, Modifier.twin("cover", with(LocalDensity.current) { 6.dp.toPx() }).size(64.dp).clickable(onClickLabel = "Full screen") { model.playerOpen = true }, 6.dp)
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Words(t.title, Modifier.weight(1f, false), 15f, 600, lines = 1)
+                Words(t.title, Modifier.weight(1f, false).twin("title", 15f), 15f, 600, lines = 1)
                 if (!model.stars) LikeButton(model, t)
             }
             PlayedOn(state, t, 13.5f)
@@ -319,12 +343,12 @@ private fun WideDock(model: AppModel, state: PlayerState, t: Track?, modifier: M
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (t == null) PlayRound(state, 46.dp, if (plain) 22.dp else 20.dp, plain, onClick = model::shuffleAll)
             else {
-                Ctl(Icons.Shuffle, if (state.queue.shuffled) "Shuffle is on" else "Shuffle is off", on = state.queue.shuffled, onClick = model.player::toggleShuffle)
-                Skip(model, -1)
-                PlayRound(state, 46.dp, if (plain) 22.dp else 20.dp, plain, onClick = model.player::toggle)
-                Skip(model, 1, enabled = state.queue.next() != null)
+                Box(Modifier.twin("shuffle")) { Ctl(Icons.Shuffle, if (state.queue.shuffled) "Shuffle is on" else "Shuffle is off", on = state.queue.shuffled, onClick = model.player::toggleShuffle) }
+                Box(Modifier.twin("prev")) { Skip(model, -1) }
+                Box(Modifier.twin("play")) { PlayRound(state, 46.dp, if (plain) 22.dp else 20.dp, plain, onClick = model.player::toggle) }
+                Box(Modifier.twin("next")) { Skip(model, 1, enabled = state.queue.next() != null) }
                 val r = state.queue.repeat
-                Ctl(if (r == Repeat.ONE) Icons.RepeatOne else Icons.Repeat, repeatName(r), on = r != Repeat.OFF, onClick = model.player::cycleRepeat)
+                Box(Modifier.twin("repeat")) { Ctl(if (r == Repeat.ONE) Icons.RepeatOne else Icons.Repeat, repeatName(r), on = r != Repeat.OFF, onClick = model.player::cycleRepeat) }
             }
         }
         if (t != null) Row(Modifier.widthIn(max = 560.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -340,7 +364,7 @@ private fun WideDock(model: AppModel, state: PlayerState, t: Track?, modifier: M
             Ctl(Icons.Dj, "Guest DJ", on = state.dj.mode != null) { open(Sheet.DJ) }
             Ctl(Icons.Queue, "Up next") { model.showBeside = "queue"; model.playerOpen = true }
             if (model.look.miniSleep) Ctl(Icons.Moon, if (state.sleeping) "Sleep timer (on)" else "Sleep timer", on = state.sleeping, under = sleepLeft(state)) { open(Sheet.SLEEP) }
-            Ctl(Icons.Cast, state.cast?.let { "Playing on ${it.name}" } ?: "Play on something else", on = state.cast != null) { model.casting = true }
+            Ctl(Icons.Cast, state.cast?.let { "Playing on ${it.name}" } ?: "Play on something else", on = state.cast != null, onHold = if (state.cast != null) model::castHome else null) { model.casting = true }
             Ctl(Icons.Lyrics, "Lyrics") { model.showBeside = "lyrics"; model.playerOpen = true }
             Ctl(Icons.Expand, "Full screen") { model.playerOpen = true }
         }
@@ -349,4 +373,4 @@ private fun WideDock(model: AppModel, state: PlayerState, t: Track?, modifier: M
 
 internal fun repeatName(r: Repeat) = when (r) { Repeat.OFF -> "Repeat is off"; Repeat.ALL -> "Repeating the queue"; Repeat.ONE -> "Repeating this song" }
 
-internal val Track.hires: Boolean get() = codec.lowercase() in listOf("flac", "alac", "wav", "aiff") && (bitDepth > 16 || sampleRate > 48_000)
+internal val Track.hires: Boolean get() = lossless && (bitDepth > 16 || sampleRate > 48_000)

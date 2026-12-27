@@ -1004,6 +1004,78 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         picture("0-connected")
     }
 
+    /** The player folds into the bar under a finger and rises out of it again; the small one is swiped. */
+    protected fun sheet() {
+        atHome()
+        val model = compose.activity.model()
+        val songs = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { model.parts.library.albumTracks("100") } }
+        compose.activity.getSharedPreferences("hints", 0).edit().putBoolean("visuals", true).commit()
+        compose.runOnIdle {
+            model.player.play(songs, 1, paused = true)
+            model.playerOpen = true
+        }
+        // (the list says it's lossless; Plex is asked for the rest)
+        waitFor("FLAC 96/24")
+        val root = compose.onAllNodes(isRoot()).onFirst()
+        val high = compose.activity.resources.displayMetrics.heightPixels.toFloat()
+        val step = high / 12
+        fun still(name: String) {
+            compose.waitForIdle()
+            picture(name)
+        }
+        fun touch(x: Float, y: Float) = root.performTouchInput { down(Offset(x, y)) }
+        fun by(y: Float, times: Int = 4, x: Float = 0f) = repeat(times) { root.performTouchInput { moveBy(Offset(x / times, y / times), 16) } }
+        fun lift() = root.performTouchInput {
+            advanceEventTime(200)
+            up()
+        }
+        touch(200f, high * 0.2f)
+        by(step * 2)
+        still("60-sheet-little")
+        by(step * 3)
+        still("61-sheet-half")
+        by(step * 4)
+        still("62-sheet-near")
+        by(-step * 8)
+        still("63-sheet-back")
+        lift()
+        compose.waitForIdle()
+        assertTrue(model.playerOpen)
+        touch(200f, high * 0.2f)
+        by(step * 7)
+        lift()
+        compose.waitUntil(5000) { compose.waitForIdle(); !model.playerOpen }
+        still("64-in-the-bar")
+        // Up out of the bar again.
+        val bar = compose.onAllNodesWithText("Paper Boats").fetchSemanticsNodes().map { it.boundsInRoot.center }.filter { it.y < high }.maxBy { it.y }
+        touch(bar.x, bar.y)
+        by(-high * 0.6f, 8)
+        still("65-sheet-rising")
+        lift()
+        compose.waitUntil(5000) { compose.waitForIdle(); model.playerOpen }
+        still("66-open")
+        compose.runOnIdle { model.playerOpen = false }
+        repeat(3) { compose.waitForIdle() }
+        if (model.look.navStyle != "bar" && compose.activity.resources.configuration.screenWidthDp > 760) return
+        // Sideways: the next song, then the one before.
+        touch(bar.x, bar.y)
+        by(0f, 4, -400f)
+        still("67-skipping")
+        lift()
+        compose.waitUntil(5000) { compose.waitForIdle(); state().track?.key == songs[2].key }
+        touch(bar.x, bar.y)
+        by(0f, 4, 400f)
+        lift()
+        compose.waitUntil(5000) { compose.waitForIdle(); state().track?.key == songs[1].key }
+        // Down: it's put away.
+        touch(bar.x, bar.y)
+        by(60f)
+        still("68-flowing")
+        by(300f)
+        lift()
+        compose.waitUntil(5000) { compose.waitForIdle(); state().track == null }
+    }
+
     /** A song sent smaller says so in the player, and why. */
     protected fun smaller() {
         atHome()
@@ -1027,6 +1099,18 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
 class SmallerTest : ScreenTest("closed") {
     @Test
     fun aSongSentSmallerSaysWhy() = smaller()
+}
+
+@Config(qualifiers = CLOSED)
+class SheetClosedTest : ScreenTest("closed", before = { it.parts.looks.set(it.parts.looks.look.copy(navStyle = "bar")) }) {
+    @Test
+    fun thePlayerFoldsIntoTheBar() = sheet()
+}
+
+@Config(qualifiers = OPEN)
+class SheetOpenTest : ScreenTest("open") {
+    @Test
+    fun thePlayerFoldsIntoTheBar() = sheet()
 }
 
 internal const val CLOSED = "w384dp-h900dp-420dpi"

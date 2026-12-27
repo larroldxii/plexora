@@ -1,10 +1,14 @@
 package com.plexora.app.ui
 
-import com.plexora.app.player.PlayerState
+import androidx.compose.foundation.gestures.drag
+import androidx.annotation.OptIn
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,14 +26,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,11 +52,16 @@ import com.plexora.app.ArtOf
 import com.plexora.app.Cover
 import com.plexora.app.Load
 import com.plexora.app.Page
+import com.plexora.app.player.PlayerState
+import com.plexora.app.share
 import com.plexora.core.Album
-import com.plexora.core.Pinned
 import com.plexora.core.ArtKind
+import com.plexora.core.Pinned
+import com.plexora.core.Playlist
 import com.plexora.core.Track
+import com.plexora.core.with
 import java.util.Locale
+import kotlin.math.ceil
 
 fun time(ms: Long): String {
     val s = ms / 1000
@@ -56,18 +75,22 @@ fun length(seconds: Long): String {
 
 fun count(n: Int, one: String, many: String = "${one}s") = if (n == 1) "1 $one" else "%,d %s".format(n, many)
 
-/** "FLAC 96/24", "MP3 320". */
 /** The format of the song playing, or what Plex makes of it. */
 fun format(t: Track, state: PlayerState): String = state.conversion?.takeIf { state.track?.key == t.key }?.let { if (it.needed) "MP3 ${it.kbps} (converted by Plex)" else "MP3 ${it.kbps}" } ?: format(t)
 
-fun format(t: Track): String = when {
-    t.codec.isEmpty() -> ""
-    t.bitDepth > 0 && t.sampleRate > 0 -> {
-        val khz = t.sampleRate / 1000.0
-        "${t.codec.uppercase()} ${if (khz % 1 == 0.0) khz.toInt() else khz}/${t.bitDepth}"
+/** "FLAC 96/24", "FLAC 1097 kbps" until Plex has said more, "MP3 320 kbps", "FLAC 48/24 5.1". */
+fun format(t: Track): String {
+    if (t.codec.isEmpty()) return ""
+    val name = t.codec.uppercase()
+    val layout = when (t.channels) { 0, 1, 2 -> ""; 3 -> " 2.1"; 4 -> " 4.0"; 5 -> " 5.0"; 6 -> " 5.1"; 7 -> " 6.1"; 8 -> " 7.1"; else -> " ${t.channels} ch" }
+    return when {
+        t.lossless && t.sampleRate > 0 -> {
+            val khz = "%.1f".format(Locale.ROOT, t.sampleRate / 1000.0).removeSuffix(".0")
+            "$name $khz/${if (t.bitDepth > 0) t.bitDepth else 16}$layout"
+        }
+        t.bitrate > 0 -> "$name ${t.bitrate} kbps$layout"
+        else -> name + layout
     }
-    t.bitrate > 0 -> "${t.codec.uppercase()} ${t.bitrate}"
-    else -> t.codec.uppercase()
 }
 
 @Composable
@@ -139,19 +162,42 @@ fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onP
     }))
 }
 
-/** Five stars. Tapping the last one lit makes it half, then takes the rating away. */
+/** Five stars. The left half of one is half a star, and a tap on the rating it has clears it. */
 @Composable
-fun Stars(rating: Int, box: Dp = 36.dp, of: Dp = 26.dp, onRate: (Int) -> Unit) = Row {
-    for (i in 1..5) {
-        val on = rating >= i * 2
-        val half = rating == i * 2 - 1
-        Box(Modifier.size(box).clip(CircleShape).clickable { onRate(if (rating == i * 2) i * 2 - 1 else if (half) 0 else i * 2) }, Alignment.Center) {
+fun Stars(rating: Int, box: Dp = 36.dp, of: Dp = 26.dp, onRate: (Int) -> Unit) {
+    val now by rememberUpdatedState(rating)
+    val rate by rememberUpdatedState(onRate)
+    // (what's under the finger shows until it's lifted)
+    var over by remember { mutableStateOf<Int?>(null) }
+    Row(Modifier.pointerInput(Unit) {
+        fun under(x: Float) = ceil(x / size.width.coerceAtLeast(1) * 10).toInt().coerceIn(1, 10)
+        fun set(r: Int) = rate(if (r == now) 0 else r)
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume()
+            over = under(down.position.x)
+            var x = down.position.x
+            val whole = drag(down.id) {
+                it.consume()
+                x = it.position.x
+                over = under(x)
+            }
+            over = null
+            if (whole) set(under(x))
+        }
+    }) {
+      for (i in 1..5) {
+        val shown = over ?: rating
+        val on = shown >= i * 2
+        val half = shown == i * 2 - 1
+        Box(Modifier.size(box).semantics { role = Role.Button; onClick { onRate(if (rating == i * 2) 0 else i * 2); true } }, Alignment.Center) {
             Icon(
                 if (on) Icons.StarFull else if (half) Icons.StarHalf else Icons.Star,
                 if (i == 1) "1 star" else "$i stars", Modifier.size(of),
                 tint = if (on || half) Colors.text else Colors.text3,
             )
         }
+      }
     }
 }
 

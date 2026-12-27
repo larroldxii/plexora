@@ -111,6 +111,22 @@ class MusicPlayer(
     /** Something to tell the user: a song that can't play, or why Plex stopped it. */
     var onMessage: (String) -> Unit = {}
 
+    /** Asks Plex for one song in full, or null when it can't say. */
+    var details: (String) -> Track? = { null }
+    private val detailed = HashSet<String>()
+
+    /**
+     * Plex's lists leave out a song's sample rate and bit depth, so a lossless one would read
+     * "FLAC 1097 kbps". The one playing is asked for in full, once.
+     */
+    private fun askDetails(t: Track) {
+        if (!t.lossless || t.sampleRate > 0 || !detailed.add(t.key)) return
+        listen.execute {
+            val found = details(t.key)
+            main.post { if (found == null) detailed -= t.key else if (found.sampleRate > 0) show(queue.detailed(found)) }
+        }
+    }
+
     /** The songs in the queue by key, for the loading threads. */
     private val songs = ConcurrentHashMap<String, Track>()
 
@@ -280,18 +296,24 @@ class MusicPlayer(
         _state.value = _state.value.copy(sleepAtEnd = true)
     }
 
+    private fun sleptAtEnd() {
+        sleep(null)
+        onMessage("The sleep timer stopped the music at the end of the song.")
+    }
+
     /** The last seconds before the timer fade out. */
     private fun checkSleep(at: Long) {
         // (ExoPlayer stops at a song's end by itself)
         if (_state.value.sleepAtEnd && out !== exo && out.isPlaying && durationMs - positionMs < 1200) {
             out.pause()
-            sleep(null)
+            sleptAtEnd()
         }
         val end = _state.value.sleepAt ?: return
         val left = end - at
         if (left <= 0) {
             out.pause()
             sleep(null)
+            onMessage("The sleep timer paused the music.")
         } else if (left < FADE_MS) {
             levels.sleep = left.toFloat() / FADE_MS
         }
@@ -498,6 +520,7 @@ class MusicPlayer(
         save()
         level(now = false)
         q.next()?.current?.let { analysis(it.track) }
+        q.current?.let { askDetails(it.track) }
     }
 
     private fun load(q: Queue, position: Long) {
@@ -571,6 +594,14 @@ class MusicPlayer(
     internal fun usesOwnFile(key: String) = opened[key] == FROM_HERE
 
     private fun isConverted(t: Track?) = t != null && ((opened[t.key] ?: 0) > 0 || t.key in converted)
+
+    /** Plays the song's own file again, after Plex had to convert it. */
+    fun original() {
+        val t = queue.current?.track ?: return
+        converted -= t.key
+        opened -= t.key
+        load(queue, positionMs)
+    }
 
     private fun conversion(): Conversion? {
         val t = queue.current?.track?.takeIf { out === exo } ?: return null
@@ -650,7 +681,7 @@ class MusicPlayer(
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!playWhenReady) fader.drop()
-            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleep(null)
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleptAtEnd()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) = save()
