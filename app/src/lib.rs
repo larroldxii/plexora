@@ -1,8 +1,5 @@
-// Plexora — Tauri shell, shared by the Windows and Android apps. All real work lives in the
+// Plexora — Tauri shell of the Windows app. All real work lives in the
 // `plexora-core` crate; this file exposes it to the UI as commands and forwards progress events.
-
-#[cfg(target_os = "android")]
-mod android;
 
 use plexora_core as mh;
 use mh::cleanup::CleanupReport;
@@ -30,7 +27,6 @@ use mh::sync::{SyncResult, SyncSummary};
 use mh::tags::TagEdit;
 use mh::Core;
 use std::sync::Arc;
-#[cfg(not(target_os = "android"))]
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -341,33 +337,6 @@ async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Res<Se
     work(&state, move |c| c.save_settings(settings)).await
 }
 
-// File dialogs are desktop-only: on Android the pages that need them (library folder, import,
-// devices, covers from files) aren't shown.
-#[cfg(target_os = "android")]
-const NO_FILES_HERE: &str = "Choosing files isn't available in the Android app. Do this in Plexora on Windows.";
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-async fn pick_folder(title: Option<String>) -> Res<Option<String>> {
-    let _ = title;
-    Err(NO_FILES_HERE.into())
-}
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-async fn pick_file(title: Option<String>, kind: Option<String>) -> Res<Option<String>> {
-    let _ = (title, kind);
-    Err(NO_FILES_HERE.into())
-}
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-async fn pick_save_file(title: String, name: String, ext: String) -> Res<Option<String>> {
-    let _ = (title, name, ext);
-    Err(NO_FILES_HERE.into())
-}
-
-#[cfg(not(target_os = "android"))]
 #[tauri::command]
 async fn pick_folder(title: Option<String>) -> Res<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -380,7 +349,6 @@ async fn pick_folder(title: Option<String>) -> Res<Option<String>> {
     .map_err(|e| e.to_string())
 }
 
-#[cfg(not(target_os = "android"))]
 #[tauri::command]
 async fn pick_file(title: Option<String>, kind: Option<String>) -> Res<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -397,7 +365,6 @@ async fn pick_file(title: Option<String>, kind: Option<String>) -> Res<Option<St
 }
 
 /// "Save as" dialog; `name` is the suggested file name, `ext` its extension (e.g. "csv").
-#[cfg(not(target_os = "android"))]
 #[tauri::command]
 async fn pick_save_file(title: String, name: String, ext: String) -> Res<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -479,8 +446,7 @@ async fn diagnostics(state: State<'_, AppState>) -> Res<String> {
 /// Is a newer Plexora published? (core/src/update.rs)
 #[tauri::command]
 async fn update_check(state: State<'_, AppState>) -> Res<mh::update::UpdateInfo> {
-    let suffix = if cfg!(target_os = "android") { "-android.apk" } else { "-setup.exe" };
-    work(&state, move |c| c.update_check(APP_VERSION, suffix)).await
+    work(&state, move |c| c.update_check(APP_VERSION, "-setup.exe")).await
 }
 
 /// Where the Albums, Artists and Tracks pages come from: "local" (the scanned library folder),
@@ -734,22 +700,7 @@ async fn offline_state(state: State<'_, AppState>) -> Res<OfflineState> {
 #[tauri::command]
 async fn offline_download(app: AppHandle, state: State<'_, AppState>, key: String, title: String, art_url: String, quality: String, count: Option<u64>) -> Res<DownloadResult> {
     let emit = emitter(&app);
-    // (on Android: a notification with how far it is, which keeps the phone awake for it)
-    #[cfg(target_os = "android")]
-    let emit = {
-        let title = title.clone();
-        android::downloading(&title, 0, 0);
-        move |event: &str, payload: serde_json::Value| {
-            if let (Some(done), Some(total)) = (payload["done"].as_u64(), payload["total"].as_u64()) {
-                android::downloading(&title, done, total);
-            }
-            emit(event, payload);
-        }
-    };
-    let r = work(&state, move |c| c.offline_download(&key, &title, &art_url, &quality, count.unwrap_or(0), &emit)).await;
-    #[cfg(target_os = "android")]
-    android::downloading("", 0, 0);
-    r
+    work(&state, move |c| c.offline_download(&key, &title, &art_url, &quality, count.unwrap_or(0), &emit)).await
 }
 
 #[tauri::command]
@@ -1070,7 +1021,7 @@ async fn share_search(state: State<'_, AppState>, q: String) -> Res<Vec<mh::shar
     work(&state, move |c| c.share_search(&q)).await
 }
 
-/// The wishlist as the page has it, for Android's check while the app is closed (android.rs).
+/// The wishlist as the page has it, kept in wish.json.
 #[tauri::command]
 async fn wish_watch(state: State<'_, AppState>, list: serde_json::Value) -> Res<()> {
     work(&state, move |c| Ok(std::fs::write(c.data_dir.join("wish.json"), serde_json::to_vec(&list)?)?)).await
@@ -1207,11 +1158,6 @@ fn set_taskbar_icon(window: &tauri::WebviewWindow) {
 
 // ---------- background loops ----------
 
-/// Plugged-in players and the import folder only exist on the desktop.
-#[cfg(target_os = "android")]
-fn start_background(_app: AppHandle, _core: Arc<Core>) {}
-
-#[cfg(not(target_os = "android"))]
 fn start_background(app: AppHandle, core: Arc<Core>) {
     // Tell the UI when drives come and go.
     let a = app.clone();
@@ -1256,7 +1202,6 @@ fn start_background(app: AppHandle, core: Arc<Core>) {
     });
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[allow(unused_mut)]
     let mut context: tauri::Context = tauri::generate_context!();
@@ -1270,8 +1215,6 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
-            #[cfg(target_os = "android")]
-            android::init(app.handle());
             mh::set_version(APP_VERSION);
             let core = Arc::new(Core::open(dir)?);
             // A crash is written to the log (Settings → Diagnostics) before the usual report.
@@ -1297,17 +1240,13 @@ pub fn run() {
                 });
             }
             let cast = Cast::new(core.clone(), Arc::new(emitter(app.handle())));
-            app.manage(AppState { core: core.clone(), player: player.clone(), remote, cast: cast.clone(), sleep: SleepTimer::default() });
+            app.manage(AppState { core: core.clone(), player: player.clone(), remote, cast, sleep: SleepTimer::default() });
             #[cfg(windows)]
             if let Some(w) = app.get_webview_window("main") {
                 style_title_bar(&w);
                 set_taskbar_icon(&w);
                 start_media_controls(app.handle(), &w, player);
             }
-            // The media notification: lock-screen and headset controls, and it keeps the music
-            // playing with the screen off.
-            #[cfg(target_os = "android")]
-            android::start_media_controls(player, cast);
             start_background(app.handle().clone(), core);
             Ok(())
         })

@@ -113,7 +113,7 @@ cd android
 
 **The app's ID** is `com.plexora.app`. Up to 0.5.0 it was `com.musichub.app`, and Android takes a new ID for another app. So each release also has the app under the old ID. Phones with the old one update to that, and it offers the new one, which copies the sign-in, looks, Wishlist and downloads from it at its first start (`Move.kt`). Both have to be signed with the same key.
 
-The app under the old ID also installs over the Android app that was made with Tauri (up to 0.4.60, `app/gen/android`), and takes over its settings, sign-ins and downloads at the first start (`OldApp.kt`).
+The app under the old ID also installs over the Android app that was made with Tauri (up to 0.4.60), and takes over its settings, sign-ins and downloads at the first start (`OldApp.kt`).
 
 ## Install it on your phone
 
@@ -186,7 +186,6 @@ core/        Rust engine: library scan (lofty), tags, art, organize, import, Mus
              Plex API, the library browsed in Plex (plexlib.rs), lyrics (lyrics.rs),
              device detection, sync + ffmpeg conversion, the audio player
 app/         The Windows app's Tauri shell: commands/events for the UI (src/lib.rs), window config, icons
-app/gen/android/  The Android app before 0.5, with src/android.rs (no longer built)
 android/     The Android app, in Kotlin
 ui/          The Windows app's interface (HTML/CSS/JS, no build step). Its code is in
              ui/js, in parts by area that index.html loads in order (01-base … 16-friends)

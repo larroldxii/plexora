@@ -3093,8 +3093,6 @@ name = "plexora-app"
 version = "0.5.0"
 dependencies = [
  "anyhow",
- "jni",
- "ndk-context",
  "plexora-core",
  "rfd",
  "serde",
