@@ -5,7 +5,7 @@ import android.content.Context
 /** The Rust side for work Android starts itself, with the app closed or open (app/src/android.rs). Slow: never on the main thread. */
 object Aside {
   init {
-    System.loadLibrary("music_hub_lib")
+    System.loadLibrary("plexora_lib")
   }
 
   /** The app's data folder, where Rust keeps its settings. */

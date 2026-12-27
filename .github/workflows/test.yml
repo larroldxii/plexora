@@ -25,10 +25,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Core tests
-        run: cargo test -p musichub-core --lib
+        run: cargo test -p plexora-core --lib
 
       - name: The app compiles
-        run: cargo check -p music-hub
+        run: cargo check -p plexora-app
 
       - uses: actions/setup-node@v5
         with:

@@ -1,6 +1,6 @@
 //! Device sync: decide what goes on the player, convert what it can't play,
 //! copy it over, write folder.jpg + playlists, and remember what we put there
-//! (`.musichub-sync.json` on the device) so later syncs only copy changes.
+//! (`.plexora-sync.json` on the device) so later syncs only copy changes.
 
 use crate::codec::{self, Plan as CodecPlan, Rules, Source, Target};
 use crate::library::{norm_id, Track};
@@ -15,7 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::Instant;
 
-const MANIFEST: &str = ".musichub-sync.json";
+const MANIFEST: &str = ".plexora-sync.json";
+/// The list's name up to 0.5.0. Players synced before then still have it, so it is read when there is
+/// no newer one, and replaced at the next sync.
+const OLD_MANIFEST: &str = ".musichub-sync.json";
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -38,10 +41,13 @@ struct MEntry {
 
 impl Manifest {
     fn load(root: &Path) -> Manifest {
-        fs::read(root.join(MANIFEST)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let read = |name: &str| fs::read(root.join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        read(MANIFEST).or_else(|| read(OLD_MANIFEST)).unwrap_or_default()
     }
     fn save(&self, root: &Path) -> Result<()> {
         util::write_atomic(&root.join(MANIFEST), &serde_json::to_vec(self)?)?;
+        // Only once the new list is safely written.
+        let _ = fs::remove_file(root.join(OLD_MANIFEST));
         Ok(())
     }
 }
@@ -653,6 +659,22 @@ mod tests {
         fs::remove_file(player.join("Music/Ann/First/01 - One.flac")).unwrap();
         assert_eq!(sb.core().sync_run(&key, &quiet()).unwrap().copied, 1);
         assert!(player.join("Music/Ann/First/01 - One.flac").exists());
+    }
+
+    #[test]
+    fn takes_over_the_list_under_its_old_name() {
+        let (sb, key, player) = setup("sync-old-list");
+        sb.core().sync_run(&key, &quiet()).unwrap();
+        fs::rename(player.join(MANIFEST), player.join(OLD_MANIFEST)).unwrap();
+        file(&player.join("Music/Ann/First/my notes.txt"), b"mine");
+
+        // It still knows which songs are its own: nothing is copied again, and unselected ones can go.
+        select(&sb, &key, &["B/Second"], true);
+        let p = sb.core().sync_preview(&key).unwrap();
+        assert_eq!((p.to_copy, p.unchanged, p.to_delete), (0, 1, 2));
+        assert!(player.join(OLD_MANIFEST).exists(), "a preview changes nothing on the player");
+        sb.core().sync_run(&key, &quiet()).unwrap();
+        assert_eq!(tree(&player), [MANIFEST, "Music/Ann/First/my notes.txt", "Music/Bob/Second/01 - Three.flac"]);
     }
 
     #[test]

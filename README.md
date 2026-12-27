@@ -83,11 +83,11 @@ Windows also gains the Plex library mode. If no library folder is set (say, on a
    ```
    The installer appears in `target\release\bundle\nsis\Plexora_0.5.0_x64-setup.exe`, and the app itself is `target\release\Plexora.exe`.
    To just run it while trying things out: `cargo tauri dev`.
-   Without the CLI, `cargo build --release` gives you `target\release\music-hub.exe`.
+   Without the CLI, `cargo build --release` gives you `target\release\plexora-app.exe`.
 
 The first build downloads and compiles the dependencies, which takes a few minutes. Later builds are fast.
 
-The Windows app keeps the same app ID as before (`com.musichub.desktop`), so the installer updates an existing Plexora in place and keeps its settings. Plexora was called Plex Hub before 0.3.73: its installer puts Plexora beside an old Plex Hub rather than over it, with the same settings. Uninstall Plex Hub afterwards (Settings → Apps), leaving "Delete the application data" unticked.
+The Windows app keeps the same app ID as before (`com.musichub.desktop`), so the installer updates an existing Plexora in place and keeps its settings. The Android app's ID (`com.musichub.app`) stays for the same reason. Plexora was called Plex Hub before 0.3.73: its installer puts Plexora beside an old Plex Hub rather than over it, with the same settings. Uninstall Plex Hub afterwards (Settings → Apps), leaving "Delete the application data" unticked.
 
 ## Build it for Android
 
@@ -108,7 +108,7 @@ The Android app is in `android/`: `android/core` talks to Plex and keeps the lib
 ```
 cd android
 ./gradlew :core:test :app:testDebugUnitTest   # its tests (add -Pscreenshots=DIR to save pictures of the screens)
-./gradlew :app:assembleRelease                # "Plexora Kotlin", to try changes beside the real one (com.musichub.app.kotlin)
+./gradlew :app:assembleRelease                # "Plexora Kotlin", to try changes beside the real one (com.plexora.app.kotlin)
 ```
 
 It installs over the Android app that was made with Tauri (up to 0.4.60, `app/gen/android`), and takes over its settings, sign-ins and downloads at the first start (`OldApp.kt`).
@@ -136,7 +136,7 @@ It runs on Android 8 and later, on phones and tablets, both 64-bit and older 32-
 
 ## Good to know
 
-- **The app only deletes files it put on a device.** It keeps a `.musichub-sync.json` list on each device. "Remove music I've unselected" only touches files on that list.
+- **The app only deletes files it put on a device.** It keeps a `.plexora-sync.json` list on each device. "Remove music I've unselected" only touches files on that list.
 - **Conversions run in parallel and copying runs one file at a time.** Both are fast on flash storage. Converted files are temporary and deleted after copying, so nothing piles up on your PC.
 - **Organizing the library moves files.** Plex may treat moved tracks as new, so play counts and ratings on those tracks can reset. The preview warns you before anything moves.
 - **Players in MTP mode** (no drive letter in File Explorer) aren't supported. Switch them to Mass Storage/MSC.
@@ -191,4 +191,4 @@ ui/          The Windows app's interface (HTML/CSS/JS, no build step). Its code 
 scripts/     setup-android.ps1 (toolchain), build-android.ps1 (the .apk)
 ```
 
-Run the engine's unit tests with `cargo test -p musichub-core`.
+Run the engine's unit tests with `cargo test -p plexora-core`.

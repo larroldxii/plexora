@@ -27,7 +27,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = if (real) "com.musichub.app" else "com.musichub.app.kotlin"
+        applicationId = if (real) "com.musichub.app" else "com.plexora.app.kotlin"
         minSdk = 26
         targetSdk = 37
         versionCode = if (real) realVersion.let { (major, minor, patch) -> major * 1_000_000 + minor * 1000 + patch } else 15

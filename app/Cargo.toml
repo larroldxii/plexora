@@ -1,15 +1,15 @@
 [package]
-name = "music-hub"
+name = "plexora-app"
 version = "0.5.0"
 edition = "2021"
 license = "MIT"
 description = "Music library manager, Plex tools and device sync"
-default-run = "music-hub"
+default-run = "plexora-app"
 
 # The app is a library so the same code runs as the Windows exe (src/main.rs) and inside the
-# Android app (Tauri loads it as libmusic_hub_lib.so).
+# Android app (Tauri loads it as libplexora_lib.so).
 [lib]
-name = "music_hub_lib"
+name = "plexora_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
@@ -25,7 +25,7 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
-musichub-core = { path = "../core" }
+plexora-core = { path = "../core" }
 
 # Desktop file dialogs.
 [target.'cfg(not(target_os = "android"))'.dependencies]

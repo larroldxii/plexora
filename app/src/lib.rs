@@ -1,10 +1,10 @@
 // Plexora — Tauri shell, shared by the Windows and Android apps. All real work lives in the
-// `musichub-core` crate; this file exposes it to the UI as commands and forwards progress events.
+// `plexora-core` crate; this file exposes it to the UI as commands and forwards progress events.
 
 #[cfg(target_os = "android")]
 mod android;
 
-use musichub_core as mh;
+use plexora_core as mh;
 use mh::cleanup::CleanupReport;
 use mh::covers::{CoverApplyResult, CoverPushResult, CoverScan};
 use mh::export::CsvExportResult;
@@ -68,7 +68,7 @@ where
         })
 }
 
-/// The command a `work` closure belongs to, from its type's name ("music_hub_lib::plex_servers::{{closure}}").
+/// The command a `work` closure belongs to, from its type's name ("plexora_lib::plex_servers::{{closure}}").
 fn command_name<F>() -> &'static str {
     let t = std::any::type_name::<F>();
     t.split("::").take_while(|p| !p.starts_with("{{")).last().unwrap_or(t)

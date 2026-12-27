@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE};
 use jni::{JNIEnv, JavaVM};
-use musichub_core::cast::Cast;
-use musichub_core::player::Player;
+use plexora_core::cast::Cast;
+use plexora_core::player::Player;
 use tauri::{AppHandle, Emitter};
 
 /// Must match the Kotlin package (the app identifier in tauri.android.conf.json).
@@ -32,8 +32,8 @@ static VOLUME: OnceLock<std::sync::mpsc::Sender<u32>> = OnceLock::new();
 
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
-    musichub_core::util::set_url_opener(Box::new(open_url));
-    musichub_core::secrets::set_secret_box(Box::new(Keystore));
+    plexora_core::util::set_url_opener(Box::new(open_url));
+    plexora_core::secrets::set_secret_box(Box::new(Keystore));
 }
 
 /// The Android Keystore, through `SecretBox` (Kotlin).
@@ -58,7 +58,7 @@ impl Keystore {
     }
 }
 
-impl musichub_core::secrets::SecretBox for Keystore {
+impl plexora_core::secrets::SecretBox for Keystore {
     fn seal(&self, plain: &[u8]) -> std::io::Result<Vec<u8>> {
         self.call("seal", plain)
     }
@@ -309,13 +309,13 @@ pub extern "system" fn Java_com_musichub_app_PlaybackBridge_nativeCastVolume(_en
 // ---------- with the app closed: the wishlist check (WishJob.kt) ----------
 
 /// A core of its own, on the app's settings (`dir`, its data folder). The app may be running or not.
-fn aside(env: &mut JNIEnv, ctx: &JObject, dir: &str, name: &str) -> anyhow::Result<musichub_core::Core> {
+fn aside(env: &mut JNIEnv, ctx: &JObject, dir: &str, name: &str) -> anyhow::Result<plexora_core::Core> {
     if ASIDE.get().is_none() {
         let _ = ASIDE.set((env.get_java_vm()?, env.new_global_ref(ctx)?));
     }
-    musichub_core::secrets::set_secret_box(Box::new(Keystore));
+    plexora_core::secrets::set_secret_box(Box::new(Keystore));
     let dir = std::path::Path::new(dir);
-    musichub_core::Core::open_aside(dir, dir.join("cache").join(name))
+    plexora_core::Core::open_aside(dir, dir.join("cache").join(name))
 }
 
 fn string(env: &mut JNIEnv, s: &JString) -> String {
@@ -327,7 +327,7 @@ fn give(env: &mut JNIEnv, s: &str) -> jstring {
 }
 
 fn note(what: &str, e: &anyhow::Error) {
-    musichub_core::log::add("note", &format!("{what}: {e:#}"));
+    plexora_core::log::add("note", &format!("{what}: {e:#}"));
 }
 
 /// The titles of what's new in the library from the wishlist (a JSON list), each told once. "" when
@@ -345,7 +345,7 @@ pub extern "system" fn Java_com_musichub_app_Aside_wishCheck(mut env: JNIEnv, _c
     }
 }
 
-fn wish_check(core: &musichub_core::Core, dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
+fn wish_check(core: &plexora_core::Core, dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
     let read = |name: &str| std::fs::read(dir.join(name)).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
     let list = read("wish.json");
     let items = list.as_array().cloned().unwrap_or_default();
@@ -357,7 +357,7 @@ fn wish_check(core: &musichub_core::Core, dir: &std::path::Path) -> anyhow::Resu
     // (a changed list is looked through whole)
     let mark = if state["ids"] == serde_json::json!(ids) { state["mark"].as_str().unwrap_or("").to_string() } else { String::new() };
     let mut told: Vec<String> = state["told"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)).filter(|t| ids.contains(t)).collect();
-    let songs: Vec<musichub_core::share::ShareSong> = items.iter().map(|i| serde_json::from_value(i.clone()).unwrap_or_default()).collect();
+    let songs: Vec<plexora_core::share::ShareSong> = items.iter().map(|i| serde_json::from_value(i.clone()).unwrap_or_default()).collect();
     let Some((mark, have)) = core.wish_news(&songs, &mark).or_else(|e| if core.plex_prefer_best().unwrap_or(false) { core.wish_news(&songs, &mark) } else { Err(e) })? else {
         return Ok(Vec::new());
     };
