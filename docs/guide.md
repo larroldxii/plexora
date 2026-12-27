@@ -13,6 +13,7 @@ How each part of Plexora works, on Windows and Android. New here? Start with the
 - [Playing](#playing)
 - [Playlists](#playlists)
 - [Downloads](#downloads)
+- [In the car](#in-the-car)
 - [Casting and speakers](#casting-and-speakers)
 - [Sharing and the Wishlist](#sharing-and-the-wishlist)
 - [Connecting to your server](#connecting-to-your-server)
@@ -98,6 +99,7 @@ Players the Windows app can sync music to.
 - **Volume levelling** (Settings → Playback) plays songs at about the same loudness, so a quiet old album doesn't follow a loud new one at half the volume. It uses Plex's own loudness analysis of each song and album (Plex does it during its sonic analysis; songs it hasn't analysed yet play as they are), aimed at about the loudness Spotify plays at, and never raises a song past its loudest point. *Automatic* keeps an album's quiet and loud songs as they are when you play the album in order, and evens out shuffles and playlists song by song. *Every song alike*, *Every album alike* and *Off* are there too. It isn't used when casting to another player.
 - **Equalizer:** Settings → Playback → Equalizer.
 - **Streaming quality** (Settings → Playback): the original files, or MP3 at 320, 192 or 128 kbps that your Plex server makes as you listen, chosen apart for Wi-Fi and mobile data on Android. It changes from the next song. Downloaded songs and casting aren't affected.
+- **Mini player** (Windows): the button beside Full screen in the player bar, or **Ctrl+M**, swaps Plexora's window for a small one that stays on top of the others: the cover, the song, Like, Previous, Play and Next, and a bar to move through the song. Drag it anywhere; it opens there the next time. Its last button, or Esc, brings Plexora back.
 - **Sleep timer** (⋮ in the full-screen player): after 15 or 30 minutes up to 2 hours, the music fades out over ten seconds and pauses, or it stops at the end of the song playing (the next one waits, paused). While it's set, the time left shows after the other buttons, and a tap there changes it or turns it off. It works with the phone's screen off, and on a player or speaker you're casting to. *Customize › Navigation › Mini player* can put a sleep timer button on the mini player too, with the time left on it.
 - **Your stats** (in the menu once it's turned on in *Customize › Navigation*): your top artists, songs and albums for the week, month, year or all time, from Plex's play history, and your year's recap. Share any of them as a picture.
 
@@ -112,7 +114,25 @@ Players the Windows app can sync music to.
 
 ## Downloads
 
-- **Downloads:** open a playlist and tap **Download** to keep its songs on the device and play them with no connection, as the original files or smaller ones (about 10 MB a song). The Downloads page lists them with the space they take. With **Keep favourites downloaded** there, every playlist you've given a ♥ downloads by itself and picks up its new songs. On Android downloads go on with the screen off, with a notification that shows how far they are, and each song's lyrics are saved with it; songs downloaded before that get theirs by themselves while the app is open.
+- **Downloads:** open a playlist or an album and tap **Download**, or pick *Download…* in a song's ⋮ menu, to keep the songs on the device and play them with no connection, as the original files or smaller ones (about 10 MB a song). One downloads at a time, and the others wait their turn. The Downloads page lists them with the space they take. With **Keep favourites downloaded** there, every playlist you've given a ♥ downloads by itself and picks up its new songs. On Android downloads go on with the screen off, with a notification that shows how far they are, and each song's lyrics are saved with it; songs downloaded before that get theirs by themselves while the app is open.
+
+## In the car
+
+Plexora works with **Android Auto**, on phones with Android 9 or later. As it isn't from the Play Store, Android Auto hides it until you allow that, once:
+
+1. Open the Android Auto settings on the phone (search for *Android Auto* in the phone's settings).
+2. Scroll down to **Version** and tap it, then tap the version and permission details about 10 times, until it asks to allow development settings. Choose **OK**.
+3. Tap ⋮ at the top, then **Developer settings**, and tick **Unknown sources**.
+4. Connect to the car again. If Plexora still isn't among its apps, look under **Customise launcher** in the Android Auto settings.
+
+On the car's screen:
+
+- **Home** has a shuffle of your whole library, your mixes for the day, what you played lately, your downloads, what you've pinned to Home and the newest albums. **Playlists** starts with your favourites. **Albums** and **Artists** are in order of name, by letter when there are more than 300.
+- Tap a song to play its list from there, or **Shuffle** at the top. Very long lists show their first 300 songs, and all of them play.
+- **Search and voice:** ask for a playlist, artist, album, song or genre by name, such as "play Late drive on Plexora".
+- **Without a signal** your downloads still play. A playlist or album that's downloaded in full doesn't use any data.
+
+Set Plexora up on the phone first: signing in can't be done in the car.
 
 ## Casting and speakers
 
@@ -125,8 +145,8 @@ Players the Windows app can sync music to.
 
 - **Friends:** the people your Plex server is shared with. Send one a song, album or playlist, which shows up in their Plex apps as a playlist, or listen together in Plexora. Only the server's owner sees them.
 - **Share** (⋮ in the full-screen player, and in a song's menu) looks the song up on streaming services, so a friend can play it on theirs, and sends its link to any app through Android's share sheet. Apple Music and Deezer go straight to the song when there's a sure match (same artist, title and version, about the same length), and so does Spotify when it's connected in Settings; YouTube Music, Tidal and Amazon Music open a search for it. The copy button beside the song's name copies its title and artist. *Friend on Plex* adds the song to a friend's Plex instead. Hold a service to keep it at the top; *Customize › Pop-ups › Share icons* sets how they look. Only the song's artist and title are looked up. The Share button on an album's page (and in its menu) does the same with the album; a playlist's or mix's sends its song list as text, copies it, or adds it to a friend's Plex. On Windows it uses the system's share window if it can, or copies the text.
-- **Links from friends** (Android): share a song or album link from Spotify, Apple Music, Deezer, YouTube Music or Tidal to Plexora (*Find in Plexora* in Android's share sheet), and it looks for it in your library, to play, queue or open its album. If it isn't there, it shows other versions you have and the artist's page. Plexora asks the service the link is from what it's of; nothing about your library is sent. Amazon Music's links can't be read.
-- **Playlists from friends** (Android): share a Spotify, Apple Music or Deezer playlist to Plexora and it shows which of its songs you have. Play those, make a Plex playlist of them, and save the missing ones to your Wishlist. The playlist has to be public, and Spotify shows other apps only the first 100 songs.
+- **Links from friends:** share a song or album link from Spotify, Apple Music, Deezer, YouTube Music or Tidal to Plexora (*Find in Plexora* in Android's share sheet). On Windows, copy the link and press **Ctrl+V** anywhere in Plexora, or use **Open a link** on the Search page. Plexora looks for it in your library, to play, queue or open its album. If it isn't there, it shows other versions you have and the artist's page. Plexora asks the service the link is from what it's of; nothing about your library is sent. Amazon Music's links can't be read.
+- **Playlists from friends:** share a Spotify, Apple Music or Deezer playlist to Plexora (or paste its link, on Windows) and it shows which of its songs you have. Play those, make a Plex playlist of them, and save the missing ones to your Wishlist. The playlist has to be public, and Spotify shows other apps only the first 100 songs.
 - **Wishlist:** when a friend's song or album isn't in your library, *Save for later* keeps it on the Wishlist page (in the menu and on the Library page). You can also look up any song or album there and save it (from Deezer's catalogue, or Apple's when that can't be reached), and send the list to someone as text. Plexora tells you when something on it turns up in your library; on Android, the bell on the page turns on a phone notification for it, which works with Plexora closed too (it looks every few hours). Swipe one sideways to take it off, hold one (or tap Select) to pick several, or clear them all. The list is kept on this device, unless you tap the ⟳ button on the page: then it's the same on all your devices. For that it's kept in your own Plex account, as text in the description of a playlist named *Plexora Wishlist*, which Plexora hides and other Plex apps show.
 
 ## Connecting to your server

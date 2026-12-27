@@ -326,6 +326,7 @@ async function viewMix(id) {
       { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
       ...likeItem(t),
+      ...dlSongItem(t),
       ...shareItem(t),
       '-',
       ...(album ? [{ icon: 'album', label: 'Go to album', run: () => openAlbum(album) }] : []),
@@ -1087,7 +1088,10 @@ function browseDownloaded() {
   const v = view();
   const favs = dlFavs();
   const favKeys = new Set(favs.map((p) => p.key));
-  const others = OFF.playlists.filter((p) => !favKeys.has(p.key));
+  const rest = OFF.all.filter((p) => !favKeys.has(p.key));
+  const others = rest.filter((p) => dlKind(p.key) === 'playlist');
+  const albums = rest.filter((p) => dlKind(p.key) === 'album');
+  const songs = rest.filter((p) => dlKind(p.key) === 'song');
   const favSize = OFF.playlists.filter((p) => favKeys.has(p.key)).reduce((n, p) => n + (p.size || 0), 0);
   const otherSize = OFF.size - favSize;
   const free = AUTODL.free || 0;
@@ -1105,10 +1109,20 @@ function browseDownloaded() {
     if (!net) return { icon: 'wifi', tone: 'wait', text: `${what} · waiting for ${AUTODL.net === 'any' ? 'a connection' : 'Wi-Fi'}` };
     return { icon: 'clock', tone: 'busy', text: `${what} · ${AUTODL.running || !AUTODL.checked ? 'next in line' : 'tries again soon'}` };
   };
-  const row = (p, st) => `<div class="dl-row" data-dl="${esc(p.key)}">
-      <span class="dl-art" data-route="playlist:${esc(p.key)}"${bgArt(p.art_url)}>${p.art_url ? '' : ic('playlist')}</span>
-      <span class="dl-t" data-route="playlist:${esc(p.key)}"><b class="ellipsis">${esc(p.title)}</b><small class="${st.tone}">${ic(st.icon)}<span class="ellipsis">${esc(st.text)}</span></small>${st.tone === 'busy' && st.done !== undefined ? `<span class="dl-bar"><span style="width:${st.done}%"></span></span>` : ''}</span>
+  // (a tap opens the playlist or album, and plays a song)
+  const row = (p, st) => {
+    const kind = dlKind(p.key);
+    const tap = kind === 'song' ? `data-dlplay="${esc(p.key)}"` : `data-route="${kind === 'album' ? '' : 'playlist:'}${esc(p.key)}"`;
+    return `<div class="dl-row" data-dl="${esc(p.key)}">
+      <span class="dl-art" ${tap}${bgArt(p.art_url)}>${p.art_url ? '' : ic(kind === 'song' ? 'tracks' : kind)}</span>
+      <span class="dl-t" ${tap}><b class="ellipsis">${esc(p.title)}</b><small class="${st.tone}">${ic(st.icon)}<span class="ellipsis">${esc(st.text)}</span></small>${st.tone === 'busy' && st.done !== undefined ? `<span class="dl-bar"><span style="width:${st.done}%"></span></span>` : ''}</span>
       <button class="iconbtn" data-dlmore="${esc(p.key)}" title="More" aria-label="More for ${esc(p.title)}">${ic('moreV')}</button></div>`;
+  };
+  const kept = (k) => row(k, OFF.busy === k.key ? status(k) : dlWaits(k.key) ? { icon: 'clock', tone: 'busy', text: 'Next in line' }
+    : { icon: k.complete ? 'check' : 'download', tone: '', text: [k.artist, dlKind(k.key) === 'song' ? (k.complete ? '' : 'not saved yet') : k.complete ? plural(k.count, 'song') : `${k.saved} of ${k.count} songs`, fmtBytes(k.size), k.quality === 'mp3' ? 'MP3' : ''].filter(Boolean).join(' · ') });
+  const list = (title, all) => (all.length ? `<h2 class="sec-title">${title}</h2><div class="dl-list">${all.map(kept).join('')}</div>` : '');
+  // Asked for, and not listed below yet.
+  const soon = OFF.queue.map((x) => x.p).filter((p) => !favKeys.has(p.key) && !offlineOf(p.key));
   v.innerHTML = `<div class="dl-page">
     <div class="dl-store"><div class="dl-meter"><span class="fav" style="width:${pct(favSize)}%"></span><span class="oth" style="width:${pct(otherSize)}%"></span></div>
       <div class="dl-keys"><span><i class="fav"></i>Favourites ${fmtBytes(favSize)}</span><span><i class="oth"></i>Other ${fmtBytes(Math.max(0, otherSize))}</span>${free ? `<span>${fmtBytes(free)} free</span>` : ''}</div></div>
@@ -1122,8 +1136,8 @@ function browseDownloaded() {
     <div class="dl-head"><h2 class="sec-title">Favourites</h2>${AUTODL.on && AUTODL.checked ? `<span>Checked ${esc(fmtAgo(Math.floor(AUTODL.checked / 1000)))}</span>` : ''}${AUTODL.on ? '<button class="btn sm ghost" id="adCheck">Check now</button>' : ''}</div>
     ${favs.length ? `<div class="dl-list">${favs.map((p) => row(p, status(p))).join('')}</div>`
       : `<div class="hs-empty">${ic('heart')}<p>Tap ♥ on a playlist to make it a favourite${AUTODL.on ? ': it downloads by itself' : ''}.</p><button class="btn sm" data-fav-pick="pl">Choose</button></div>`}
-    ${others.length ? `<h2 class="sec-title">Other downloads</h2><div class="dl-list">${others.map((k) => row({ key: k.key, title: k.title, art_url: k.art_url, count: k.count }, OFF.busy === k.key ? status({ key: k.key }) : { icon: k.complete ? 'check' : 'download', tone: '', text: `${k.complete ? plural(k.count, 'song') : `${k.saved} of ${k.count} songs`} · ${fmtBytes(k.size)}${k.quality === 'mp3' ? ' · MP3' : ''}` })).join('')}</div>` : ''}
-    ${!favs.length && !others.length ? '<p class="muted">Nothing is downloaded yet. Open a playlist and tap Download: its songs are saved here and play without streaming, even with no connection.</p>' : ''}
+    ${list('Next in line', soon)}${list('Other playlists', others)}${list('Albums', albums)}${list('Songs', songs)}
+    ${!favs.length && !rest.length ? '<p class="muted">Nothing is downloaded yet. Open a playlist or an album and tap Download, or pick Download in a song\'s menu: it\'s saved here and plays without streaming, even with no connection.</p>' : ''}
   </div>`;
   bindRoutes(v);
   v.onclick = (e) => {
@@ -1132,10 +1146,12 @@ function browseDownloaded() {
     const more = e.target.closest('[data-dlmore]');
     if (more) {
       const key = more.dataset.dlmore;
-      const p = (S.plexPlaylists || []).find((x) => x.key === key) || offlineOf(key);
-      if (p) dlMenu(more, { key, title: p.title, art_url: p.art_url, count: p.count });
+      const p = (S.plexPlaylists || []).find((x) => x.key === key) || offlineOf(key) || OFF.queue.find((x) => x.p.key === key)?.p;
+      if (p) dlMenu(more, { key, title: p.title, artist: p.artist || '', art_url: p.art_url, count: p.count });
       return;
     }
+    const song = e.target.closest('[data-dlplay]')?.dataset.dlplay;
+    if (song) { invoke('offline_tracks', { key: song }).then((l) => playTracks(l, 0, false)).catch((e2) => toast(String(e2), 'warn')); return; }
     if (e.target.closest('#adCheck')) { DL_HOLD.clear(); DL_TOLD.clear(); autoDlTick(); toast(netOk() ? 'Checking your favourites…' : `They'll download once you're on ${AUTODL.net === 'any' ? 'a connection' : 'Wi-Fi'}.`); return; }
     const b = e.target.closest('[data-ad] [data-v]');
     if (b) { AUTODL[b.parentElement.dataset.ad] = b.dataset.v; autoDlSave(); browseDownloaded(); autoDlTick(); }
@@ -1188,7 +1204,8 @@ document.addEventListener('click', (e) => {
   else { const a = S.albumById.get(it.dataset.id); if (a && !e.target.closest('[data-pick]')) recentAdd({ k: 'album', id: a.id, name: a.album, sub: `Album · ${a.artist}`, art: a.id }); }
 }, true);
 async function viewSearch() {
-  topbar({ icon: 'search', title: 'Search', search: true });
+  topbar({ icon: 'search', title: 'Search', search: true, actions: IS_ANDROID ? '' : `<button class="btn" id="srLink" title="Open a link to a song, an album or a playlist">${ic('link')}<span>Open a link</span></button>` });
+  if ($('#srLink')) $('#srLink').onclick = linkAsk;
   if (needLibrary()) return;
   const input = $('#tbSearch');
   input.placeholder = 'Artists, albums, songs, playlists';
@@ -1235,7 +1252,12 @@ async function viewSearch() {
     }
     observeArt(v);
   };
-  input.oninput = debounce((e) => { S.q = e.target.value; draw(); }, 150);
+  input.oninput = debounce((e) => {
+    const link = musicLink(e.target.value); // (pasted there)
+    S.q = link ? '' : e.target.value;
+    if (link) { input.value = ''; linkSheet(link); }
+    draw();
+  }, 150);
   input.onkeydown = (e) => { if (e.key === 'Enter' && input.value.trim()) { recentAdd({ k: 'q', id: input.value.trim().toLowerCase(), name: input.value.trim() }); input.blur(); } };
   draw();
   input.focus();

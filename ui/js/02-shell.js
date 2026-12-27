@@ -454,6 +454,7 @@ function renderDock() {
         <button class="ctl desktop-only ${OUT.id ? 'on' : ''}" id="pOut" title="Output: ${esc(OUT.label || 'System default')}" aria-label="Choose audio output">${ic('output')}</button>
         <span class="vol">${ic('volume')}<input type="range" id="pVol" min="0" max="1" step="0.01" value="${P.audio.volume}" aria-label="Volume"></span>
         <button class="ctl" id="pLyr" title="Lyrics" aria-label="Lyrics">${ic('lyrics')}</button>
+        <button class="ctl desktop-only" id="pMini" title="Mini player (Ctrl+M)" aria-label="Mini player">${ic('mini')}</button>
         <button class="ctl" id="pFull" title="Full screen" aria-label="Full screen">${ic('expand')}</button>
       </div>`;
     $('#pPlay').onclick = (e) => { if (Date.now() < MINI.quiet) { e.preventDefault(); return; } togglePlay(); };
@@ -469,6 +470,7 @@ function renderDock() {
     $('#pSleep').onclick = (e) => sleepMenu(e.currentTarget);
     $('#pVol').oninput = (e) => setVolume(e.target.value);
     if ($('#pLike')) $('#pLike').onclick = toggleLike;
+    $('#pMini').onclick = openMini;
     $('#pFull').onclick = openNowPlaying;
     $('#pLyr').onclick = () => { if (!deskTab('lyrics')) openLyrics(); };
     $('#pArt').onclick = openNowPlaying;
@@ -487,6 +489,7 @@ function renderDock() {
     else sheetRepaint(); // the full-screen player going into the bar: the bar's song stays hidden under it
     return;
   }
+  miniTell();
   glassTint();
   if (NP.open) closeNowPlaying();
   const tracks = S.albums.reduce((n, a) => n + a.tracks, 0);

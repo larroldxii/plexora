@@ -12,7 +12,7 @@ use mh::importer::{ImportGroup, ImportResult};
 use mh::library::{AlbumDetail, AlbumSummary, FolderArtResult, ScanSummary, TrackRow};
 use mh::lyrics::{Lyrics, LyricsQuery};
 use mh::musicbrainz::MbRelease;
-use mh::offline::{DownloadResult, OfflineState};
+use mh::offline::{DownloadResult, OfflineAsk, OfflineState};
 use mh::organize::{Move, OrganizeResult};
 use mh::plexlib::{BrowseValue, RecentAlbum};
 use mh::player::{output::OutputInfo, Player, Status as PlayerStatus, TrackReq};
@@ -689,18 +689,19 @@ async fn plex_browse_albums(state: State<'_, AppState>, field: String, value: St
     work(&state, move |c| c.plex_browse_albums(&field, &value)).await
 }
 
-// ---------- playlists kept on this device to play offline (core/src/offline.rs) ----------
+// ---------- playlists, albums and songs kept on this device to play offline (core/src/offline.rs) ----------
 
 #[tauri::command]
 async fn offline_state(state: State<'_, AppState>) -> Res<OfflineState> {
     work(&state, |c| Ok(c.offline_state())).await
 }
 
-/// Saves a playlist's songs (or brings them up to date); progress comes as "offline" events.
+/// Saves a playlist's, an album's or one song's files (or brings them up to date); progress comes as "offline" events.
 #[tauri::command]
-async fn offline_download(app: AppHandle, state: State<'_, AppState>, key: String, title: String, art_url: String, quality: String, count: Option<u64>) -> Res<DownloadResult> {
+async fn offline_download(app: AppHandle, state: State<'_, AppState>, key: String, title: String, artist: Option<String>, art_url: String, quality: String, count: Option<u64>) -> Res<DownloadResult> {
     let emit = emitter(&app);
-    work(&state, move |c| c.offline_download(&key, &title, &art_url, &quality, count.unwrap_or(0), &emit)).await
+    let ask = OfflineAsk { key, title, artist: artist.unwrap_or_default(), art_url, quality, listed: count.unwrap_or(0) };
+    work(&state, move |c| c.offline_download(&ask, &emit)).await
 }
 
 #[tauri::command]
@@ -713,10 +714,10 @@ async fn offline_remove(state: State<'_, AppState>, key: String) -> Res<()> {
     work(&state, move |c| c.offline_remove(&key)).await
 }
 
-/// A kept playlist's songs, for its page when the server can't be reached.
+/// A download's songs, for its page when the server can't be reached.
 #[tauri::command]
 async fn offline_tracks(state: State<'_, AppState>, key: String) -> Res<Vec<PlexTrack>> {
-    work(&state, move |c| c.offline_tracks(&key).ok_or_else(|| anyhow::anyhow!("This playlist isn't downloaded."))).await
+    work(&state, move |c| c.offline_tracks(&key).ok_or_else(|| anyhow::anyhow!("That isn't downloaded."))).await
 }
 
 #[tauri::command]
@@ -1098,6 +1099,107 @@ async fn eject_device(state: State<'_, AppState>, key: String) -> Res<()> {
     work(&state, move |c| c.eject_device(&key)).await
 }
 
+// ---------- the mini player: a small window that stays on top (ui/mini.html) ----------
+
+const MINI: &str = "mini";
+/// Its size, before the screen's scaling.
+const MINI_SIZE: (f64, f64) = (400.0, 96.0);
+/// Where it was last (its top left corner), kept in mini.json for the next time.
+const MINI_FILE: &str = "mini.json";
+
+/// The place to open the mini player in: where it was left, while that's still on a screen, or the
+/// bottom right corner of the screen Plexora is on. `screens`: each one's work area (x, y, width,
+/// height), Plexora's own first; `size`: the mini player's.
+fn mini_place(last: Option<(i32, i32)>, screens: &[(i32, i32, i32, i32)], size: (i32, i32), gap: i32) -> Option<(i32, i32)> {
+    let on = |&(x, y): &(i32, i32)| screens.iter().any(|&(sx, sy, sw, sh)| x >= sx && y >= sy && x + size.0 <= sx + sw && y + size.1 <= sy + sh);
+    last.filter(on).or_else(|| screens.first().map(|&(x, y, w, h)| (x + w - size.0 - gap, y + h - size.1 - gap)))
+}
+
+/// Opens the mini player and puts Plexora's own window away (it stays in the taskbar). What's
+/// playing comes from the page as "mini-state" events; its buttons send "media-key" ones back.
+#[tauri::command]
+async fn mini_open(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
+    let show = |w: tauri::WebviewWindow| -> tauri::Result<()> {
+        w.show()?;
+        w.set_focus()?;
+        if let Some(main) = app.get_webview_window("main") {
+            main.minimize()?;
+        }
+        Ok(())
+    };
+    if let Some(w) = app.get_webview_window(MINI) {
+        return show(w).map_err(|e| e.to_string());
+    }
+    let last = std::fs::read(state.core.data_dir.join(MINI_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let open = || -> tauri::Result<()> {
+        let w = tauri::WebviewWindowBuilder::new(&app, MINI, tauri::WebviewUrl::App("mini.html".into()))
+            .title("Plexora mini player")
+            .inner_size(MINI_SIZE.0, MINI_SIZE.1)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .theme(Some(tauri::Theme::Dark))
+            .background_color(tauri::window::Color(0x0B, 0x0B, 0x0C, 0xFF))
+            .visible(false)
+            .build()?;
+        let main = app.get_webview_window("main");
+        let home = main.as_ref().and_then(|m| m.current_monitor().ok().flatten());
+        let scale = home.as_ref().map_or(1.0, |m| m.scale_factor());
+        let screens: Vec<_> = home
+            .into_iter()
+            .chain(w.available_monitors()?)
+            .map(|m| {
+                let a = m.work_area();
+                (a.position.x, a.position.y, a.size.width as i32, a.size.height as i32)
+            })
+            .collect();
+        let size = ((MINI_SIZE.0 * scale).round() as i32, (MINI_SIZE.1 * scale).round() as i32);
+        if let Some((x, y)) = mini_place(last, &screens, size, (16.0 * scale) as i32) {
+            w.set_position(tauri::PhysicalPosition::new(x, y))?;
+        }
+        show(w)
+    };
+    open().map_err(|e| e.to_string())
+}
+
+/// Back from the mini player to Plexora's own window.
+#[tauri::command]
+async fn mini_close(app: AppHandle) -> Res<()> {
+    match app.get_webview_window(MINI) {
+        Some(w) => w.close().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// However the mini player is closed, Plexora's window comes back; and closing that one closes both.
+fn window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
+    use tauri::WindowEvent::{CloseRequested, Destroyed};
+    let app = w.app_handle();
+    match (w.label(), e) {
+        (MINI, CloseRequested { .. }) => {
+            if let (Ok(p), Some(state)) = (w.outer_position(), app.try_state::<AppState>()) {
+                let _ = std::fs::write(state.core.data_dir.join(MINI_FILE), serde_json::json!([p.x, p.y]).to_string());
+            }
+        }
+        (MINI, Destroyed) => {
+            let _ = app.emit("mini-closed", ());
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.unminimize();
+                let _ = main.set_focus();
+            }
+        }
+        ("main", Destroyed) => {
+            if let Some(mini) = app.get_webview_window(MINI) {
+                let _ = mini.close();
+            }
+        }
+        _ => {}
+    }
+}
+
 // ---------- window ----------
 
 /// Paint the Windows title bar like the app (the sidebar's near-black, light title, subtle edge)
@@ -1256,7 +1358,10 @@ pub fn run() {
             start_background(app.handle().clone(), core);
             Ok(())
         })
+        .on_window_event(window_event)
         .invoke_handler(tauri::generate_handler![
+            mini_open,
+            mini_close,
             player_load,
             player_next,
             player_play,
@@ -1416,4 +1521,20 @@ pub fn run() {
         ])
         .run(context)
         .expect("error while running Plexora");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mini_place;
+
+    #[test]
+    fn the_mini_player_opens_on_a_screen() {
+        let two = [(0, 0, 1920, 1040), (1920, 0, 2560, 1400)];
+        assert_eq!(mini_place(None, &two, (360, 96), 16), Some((1544, 928)));
+        assert_eq!(mini_place(Some((2000, 30)), &two, (360, 96), 16), Some((2000, 30)));
+        // The second screen isn't there any more, or it would hang over an edge.
+        assert_eq!(mini_place(Some((2000, 30)), &two[..1], (360, 96), 16), Some((1544, 928)));
+        assert_eq!(mini_place(Some((1800, 30)), &two[..1], (360, 96), 16), Some((1544, 928)));
+        assert_eq!(mini_place(None, &[], (360, 96), 16), None);
+    }
 }

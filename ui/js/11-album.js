@@ -206,7 +206,8 @@ const ALBUM_INFO = new Map(); // album id -> what Plex said about it (plex_album
 function viewAlbum(id) {
   const local = !isPlexId(id);
   const asPl = !IS_ANDROID; // laid out like a playlist's page
-  const a = { ...(S.albumById.get(id) || { id, album: 'Album', artist: '', year: 0, genre: '', tracks: 0 }) };
+  const kept = offlineOf(`album:${id}`);
+  const a = { ...(S.albumById.get(id) || { id, album: kept?.title || 'Album', artist: kept?.artist || '', year: 0, genre: '', tracks: 0 }) };
   const small = S.art.get(id);
   topbar({ icon: 'album', art: small || '', parent: a.artist || 'Albums', title: a.album, actions: arTopActions() });
   if (needLibrary()) return;
@@ -234,6 +235,7 @@ function viewAlbum(id) {
       <button class="pl-gbtn" id="alShuf" title="Shuffle" aria-label="Shuffle ${esc(a.album)}" disabled>${ic('shuffle')}</button>
       <button class="ar-play pl-play" id="alPlay" aria-label="Play ${esc(a.album)}" disabled>${ic('play')}Play</button>
       <button class="pl-gbtn pl-fav" id="alFav"></button>
+      <button class="pl-gbtn dl-btn" id="plDl" data-key="${esc(`album:${id}`)}" aria-haspopup="menu"></button>
       ${local ? `<button class="pl-gbtn" id="alEdit" title="Edit tags and cover" aria-label="Edit tags and cover">${ic('edit')}</button>` : ''}
       <button class="pl-gbtn" id="alMore" title="More" aria-label="More" aria-haspopup="menu">${ic('moreV')}</button>
     </div>
@@ -274,6 +276,8 @@ function viewAlbum(id) {
   document.body.classList.remove('ar-solid');
   $('#alArtist').onclick = () => go(`artist:${a.artist}`);
   favButton($('#alFav'), 'al', id, a.album);
+  paintDl();
+  if ($('#plDl')) $('#plDl').onclick = (e) => { if (!needPlex()) dlMenu(e.currentTarget, { ...dlAlbum({ ...a, id }), count: tracks?.length || a.tracks || 0 }); };
   if (more.length) {
     S.gridSource = others;
     bindAlbumCards($('#albumGrid'));
@@ -284,7 +288,9 @@ function viewAlbum(id) {
   let tracks = null;
   // Plex's songs for this album: what plays. A folder album's page doesn't wait for them.
   let plexErr = '';
-  const fromPlex = local ? (S.settings?.plex?.section_key ? invoke('plex_album_tracks', { id }).catch((e) => { plexErr = String(e); return []; }) : Promise.resolve([])) : call('plex_album_tracks', { id });
+  // (No server, but downloaded: the songs as they were saved, played from this device.)
+  const saved = (e) => (kept ? invoke('offline_tracks', { key: kept.key }).catch(() => { throw e; }) : Promise.reject(e));
+  const fromPlex = local ? (S.settings?.plex?.section_key ? invoke('plex_album_tracks', { id }).catch(saved).catch((e) => { plexErr = String(e); return []; }) : Promise.resolve([])) : call('plex_album_tracks', { id }, { quiet: !!kept }).catch(saved);
   fromPlex.catch(() => {});
   // The songs that play, once Plex has answered; null (and why) when there are none.
   const ready = async () => {
@@ -385,6 +391,7 @@ function viewAlbum(id) {
       { icon: 'queue', label: 'Add to queue', run: () => addOne(i, false) },
       ...likeItem(t),
       ...(t.key ? [{ icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.ar-song[data-i="${i}"]`, $('#alSongs')), t) }] : []),
+      ...dlSongItem(t),
       ...shareItem(t),
     ]);
   };
@@ -435,7 +442,7 @@ function viewAlbum(id) {
       if (asPl) {
         return `${head}<div class="ar-song pl-song" data-i="${i}" data-key="${esc(t.key)}" tabindex="0">
         <span class="n">${t.track || i + 1}</span>
-        <span class="ar-st"><b>${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist || a.artist)}</span>${stars && t.key && ratingOf(t) ? starsHtml(t.key, ratingOf(t), true) : ''}</small></span>
+        <span class="ar-st"><b>${dlMark(t.key)}${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist || a.artist)}</span>${stars && t.key && ratingOf(t) ? starsHtml(t.key, ratingOf(t), true) : ''}</small></span>
         <span class="ar-al">${esc(fmtFormat(t))}</span>
         <span class="d">${fmtDur(t.duration)}</span>
         <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;

@@ -1979,6 +1979,7 @@ function npMoreMenu(anchor) {
     { icon: 'palette', label: 'Background colour', run: npColorPanel },
     { icon: 'moon', label: 'Sleep timer', hint: sleep, run: () => sleepMenu(anchor) },
     { icon: 'eq', label: 'Equalizer', hint: EQ.on ? eqName() : 'Off', run: () => { closeNowPlaying(); go('eq'); } },
+    ...dlSongItem(t),
     { icon: 'share', label: 'Share', run: () => shareSheet(t) },
     '-',
     ...(album ? [{ icon: 'album', label: 'Go to album', run: () => { closeNowPlaying(); openAlbum(album); } }] : []),
@@ -2176,14 +2177,50 @@ function shareList({ kind, title, pic = '', count = 0, sub = '', songs, keys }) 
   draw();
 }
 
-/* A link a friend sent: shared to Plexora from another app on the phone (MainActivity.kt), it's read
-   and looked for in the library (share_open in core/src/share.rs), to play from there. */
+/* A link a friend sent: shared to Plexora from another app on the phone (MainActivity.kt), or pasted
+   here on a computer (Ctrl+V anywhere, the Search page, or Open a link there), it's read and looked
+   for in the library (share_open in core/src/share.rs), to play from there. */
 window.plexHubShared = () => {
   if (!LINK.ready) return; // (still starting: init asks when the library's there)
   const text = window.PlexHubShare?.taken?.() || '';
   if (text) linkSheet(text);
 };
 const LINK = { ready: false };
+// The first link of a music service in this text, or ''. (The services share.rs reads.)
+const LINK_FROM = /^(open\.spotify\.com|spotify\.link|spotify\.app\.link|(geo\.)?music\.apple\.com|itunes\.apple\.com|deezer\.com|link\.deezer\.com|deezer\.page\.link|(music\.|m\.)?youtube\.com|youtu\.be|(listen\.)?tidal\.com|music\.amazon\..+)$/;
+function musicLink(text) {
+  for (const u of String(text || '').match(/https?:\/\/[^\s<>"]+/g) || []) {
+    try { if (LINK_FROM.test(new URL(u).hostname.replace(/^www\./, ''))) return u; } catch { /* not one */ }
+  }
+  return '';
+}
+// Ctrl+V anywhere but in a box to type in: a music link that was copied opens.
+document.addEventListener('paste', (e) => {
+  if (!LINK.ready || S.modal || S.drawer || e.target.closest?.('input, textarea, [contenteditable]')) return;
+  const link = musicLink(e.clipboardData?.getData('text'));
+  if (!link) return;
+  e.preventDefault();
+  closeMenu();
+  linkSheet(link);
+});
+// Open a link: a box to paste it in.
+function linkAsk() {
+  if (needLibrary()) return;
+  const m = modal('Open a music link', `<input type="text" inputmode="url" id="lkUrl" placeholder="https://…" aria-label="Link" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%">
+    <p class="muted small" id="lkSay" role="status" style="margin:10px 0 0">Paste a link a friend sent, to a song, an album or a playlist, and play it from your own library. Ctrl+V anywhere in Plexora does the same.</p>`,
+  '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="lkGo">Open</button>');
+  const input = $('#lkUrl', m);
+  const open = () => {
+    const link = musicLink(input.value);
+    if (link) { closeModal(); linkSheet(link); return; }
+    if (input.value.trim()) $('#lkSay', m).textContent = 'That isn\'t a link from Spotify, Apple Music, Deezer, YouTube Music or Tidal.';
+    input.focus();
+  };
+  $('#lkGo', m).onclick = open;
+  input.onkeydown = (e) => { if (e.key === 'Enter') open(); };
+  input.addEventListener('paste', () => setTimeout(() => { if (musicLink(input.value)) open(); }));
+  input.focus();
+}
 function linkSheet(text) {
   const url = (text.match(/https?:\/\/[^\s<>"]+/) || [''])[0].replace(/[).,!?]+$/, '');
   if (!url) { toast('There\'s no link in what was shared. Share a song, an album or a playlist from a music app.', 'warn', 7000); return; }

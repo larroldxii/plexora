@@ -24,6 +24,9 @@ import java.io.IOException
 fun coverFetcher(plex: PlexClient, downloads: Downloads, artwork: Artwork) =
     Fetcher.Factory<Cover> { cover, options, loader -> CoverFetcher(cover, options, loader, plex, downloads, artwork) }
 
+/** What a cover is kept on disk as: its path changes when the cover does, and the server's id keeps two servers' apart. */
+internal fun coverKey(plex: PlexClient, c: Cover) = "${plex.settings.plex.serverId}|${c.path}|${c.size}"
+
 private class CoverFetcher(
     private val cover: Cover,
     private val options: Options,
@@ -33,8 +36,7 @@ private class CoverFetcher(
     private val artwork: Artwork,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult = runInterruptible(Dispatchers.IO) {
-        // (a cover's path changes when the cover does; the server's id keeps two servers' apart)
-        val key = "${plex.settings.plex.serverId}|${cover.path}|${cover.size}"
+        val key = coverKey(plex, cover)
         val disk = loader.diskCache
         val kept = disk?.openSnapshot(key)
         if (kept != null) {
