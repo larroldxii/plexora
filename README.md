@@ -7,7 +7,7 @@ A music player and library manager for **Plex**, on **Windows and Android**. It 
   <img src="docs/screenshots/phone-player.png" alt="The full-screen player on a phone" width="22%">
 </p>
 
-**[Download the newest version](https://github.com/larroldxii/plexora/releases/latest)**: `Plexora-…-android.apk` for Android, `Plexora-…-windows-setup.exe` for Windows. You need a Plex Media Server with a music library. After that, Plexora tells you when a new version is out and updates from inside the app (Settings → Updates).
+**[Download the newest version](https://github.com/larroldxii/plexora/releases/latest)**: `Plexora-….apk` for Android (the one without `old` in its name), `Plexora-…-windows-setup.exe` for Windows. You need a Plex Media Server with a music library. After that, Plexora tells you when a new version is out and updates from inside the app (Settings → Updates).
 
 On Android, opening the APK may first ask you to allow installing apps from your browser or file manager. Plexora isn't on the Play Store.
 
@@ -87,7 +87,7 @@ Windows also gains the Plex library mode. If no library folder is set (say, on a
 
 The first build downloads and compiles the dependencies, which takes a few minutes. Later builds are fast.
 
-The Windows app keeps the same app ID as before (`com.musichub.desktop`), so the installer updates an existing Plexora in place and keeps its settings. The Android app's ID (`com.musichub.app`) stays for the same reason. Plexora was called Plex Hub before 0.3.73: its installer puts Plexora beside an old Plex Hub rather than over it, with the same settings. Uninstall Plex Hub afterwards (Settings → Apps), leaving "Delete the application data" unticked.
+The installer updates an existing Plexora in place and keeps its settings. Up to 0.5.0 the app's ID was `com.musichub.desktop`. It's `com.plexora.desktop` now, and the first start gives the settings folder that name too (`core/src/newid.rs`). Plexora was called Plex Hub before 0.3.73: its installer puts Plexora beside an old Plex Hub rather than over it, with the same settings. Uninstall Plex Hub afterwards (Settings → Apps), leaving "Delete the application data" unticked.
 
 ## Build it for Android
 
@@ -99,7 +99,7 @@ The Windows app keeps the same app ID as before (`com.musichub.desktop`), so the
    ```
    powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1
    ```
-   The app appears in `dist\Plexora-<version>-android.apk`.
+   The app appears in `dist\Plexora-<version>.apk`. Beside it is `Plexora-<version>-old-android.apk`, the same app under its old ID (below).
 
 The first build makes a signing key in `signing\`. **Back up that folder and keep it private.** Android only installs an update over the app when it's signed with the same key. Without the key you'd have to uninstall, and lose the app's settings, before installing a new version.
 
@@ -111,11 +111,13 @@ cd android
 ./gradlew :app:assembleRelease                # "Plexora Kotlin", to try changes beside the real one (com.plexora.app.kotlin)
 ```
 
-It installs over the Android app that was made with Tauri (up to 0.4.60, `app/gen/android`), and takes over its settings, sign-ins and downloads at the first start (`OldApp.kt`).
+**The app's ID** is `com.plexora.app`. Up to 0.5.0 it was `com.musichub.app`, and Android takes a new ID for another app. So each release also has the app under the old ID. Phones with the old one update to that, and it offers the new one, which copies the sign-in, looks, Wishlist and downloads from it at its first start (`Move.kt`). Both have to be signed with the same key.
+
+The app under the old ID also installs over the Android app that was made with Tauri (up to 0.4.60, `app/gen/android`), and takes over its settings, sign-ins and downloads at the first start (`OldApp.kt`).
 
 ## Install it on your phone
 
-1. Copy `Plexora-…-android.apk` to the phone, for example over USB, Google Drive or email to yourself.
+1. Copy `Plexora-….apk` to the phone, for example over USB, Google Drive or email to yourself.
 2. Open it on the phone. Android asks to allow installing apps from that source (Files, Drive, Gmail…). Allow it, then choose **Install**.
 3. To update later, install the new APK over the old one. Settings are kept.
 
@@ -175,7 +177,7 @@ It runs on Android 8 and later, on phones and tablets, both 64-bit and older 32-
 - **Connection** (on the Plex page): *Automatic* uses the server's home address at home and its remote one away. *Remote address only* uses the remote address (Remote Access) everywhere, falling back to the home address or the relay only when it doesn't answer. On Android 17 that also means no home-network permission is needed. It works at home as long as the router lets devices inside reach its own public address (most do).
 - **Android 17 asks before an app can reach the home network** ("local network" access, listed under Nearby devices in the app's permissions). Without it the server's home address never answers and Plexora can only use the relay. Plexora asks once; if you said no, the Plex page has the button to allow it.
 - **Choosing an output:** Windows only reveals audio output names after audio-device access is allowed once. Click *Show all outputs* and allow it. Plexora never records anything.
-- **Settings and the library index** are stored in `%APPDATA%\com.musichub.desktop\`.
+- **Settings and the library index** are stored in `%APPDATA%\com.plexora.desktop\`.
 
 ## Project layout
 

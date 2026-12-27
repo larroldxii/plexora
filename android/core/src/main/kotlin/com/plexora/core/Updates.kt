@@ -15,7 +15,13 @@ internal fun isNewer(latest: String, current: String): Boolean {
 }
 
 /** Looks on Plexora's GitHub page for newer versions, once a day unless that's turned off. */
-class Updates(private val online: Online, private val file: File, private val current: String) {
+class Updates(
+    private val online: Online,
+    private val file: File,
+    private val current: String,
+    /** The app under the id it had up to 0.5: its updates are the APKs whose names end the way they did then. */
+    private val old: Boolean = false,
+) {
     @Serializable
     private data class Kept(val auto: Boolean = true, /** When it last looked (ms). */ val last: Long = 0, /** The version whose news was shown. */ val seen: String = "")
 
@@ -40,7 +46,7 @@ class Updates(private val online: Online, private val file: File, private val cu
     private fun release(at: String): Release {
         val v: JsonElement = online.json("GitHub", "https://api.github.com/repos/larroldxii/plexora/releases/$at")
         val version = v["tag_name"].text.trimStart('v', 'V').ifEmpty { throw PlexException("GitHub sent something that couldn't be read.") }
-        val apk = v["assets"].items.find { it["name"].text.lowercase().endsWith("-android.apk") }
+        val apk = v["assets"].items.find { it["name"].text.lowercase().run { endsWith(".apk") && endsWith("-android.apk") == old } }
         return Release(version, v["body"].text.trim(), v["html_url"].text, apk["browser_download_url"].text)
     }
 

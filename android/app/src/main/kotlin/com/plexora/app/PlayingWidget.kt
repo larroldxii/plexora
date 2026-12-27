@@ -20,7 +20,6 @@ import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
-import com.musichub.app.NowPlayingWidget
 import com.plexora.app.player.MusicPlayer
 import com.plexora.app.player.PlaybackService
 
@@ -29,7 +28,7 @@ import com.plexora.app.player.PlaybackService
  * the cover, where the song is and how long it is (a Chronometer, so it counts on its own while the
  * song plays), the song and artist, and previous, play / pause and next.
  */
-open class PlayingWidget : AppWidgetProvider() {
+abstract class PlayingWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = draw(context.applicationContext)
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -43,6 +42,9 @@ open class PlayingWidget : AppWidgetProvider() {
     }
 
     companion object {
+        /** The widget's class in this app: Android knows it by its name (see the manifest). */
+        internal val KIND: Class<out PlayingWidget> = if (BuildConfig.OLD) com.musichub.app.NowPlayingWidget::class.java else NowPlayingWidget::class.java
+
         private const val PREVIOUS = "com.plexora.app.PREVIOUS"
         private const val PAUSE = "com.plexora.app.PAUSE"
         private const val NEXT = "com.plexora.app.NEXT"
@@ -65,7 +67,7 @@ open class PlayingWidget : AppWidgetProvider() {
             }
         })
 
-        private fun ids(app: Context) = AppWidgetManager.getInstance(app)?.getAppWidgetIds(ComponentName(app, NowPlayingWidget::class.java)) ?: IntArray(0)
+        private fun ids(app: Context) = AppWidgetManager.getInstance(app)?.getAppWidgetIds(ComponentName(app, KIND)) ?: IntArray(0)
 
         fun draw(app: Context) {
             val ids = ids(app)
@@ -119,7 +121,7 @@ open class PlayingWidget : AppWidgetProvider() {
         }
 
         private fun broadcast(app: Context, action: String) =
-            PendingIntent.getBroadcast(app, 0, Intent(app, NowPlayingWidget::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
+            PendingIntent.getBroadcast(app, 0, Intent(app, KIND).setAction(action), PendingIntent.FLAG_IMMUTABLE)
 
         /** Music that starts needs the playback service, which this wakes as a headset's button does. */
         private fun play(app: Context): PendingIntent {
@@ -129,3 +131,6 @@ open class PlayingWidget : AppWidgetProvider() {
         }
     }
 }
+
+/** The Now playing widget. */
+class NowPlayingWidget : PlayingWidget()

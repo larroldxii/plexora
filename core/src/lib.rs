@@ -18,6 +18,7 @@ pub mod listening;
 pub mod log;
 pub mod lyrics;
 pub mod musicbrainz;
+pub mod newid;
 pub mod nowplaying;
 pub mod offline;
 pub mod organize;

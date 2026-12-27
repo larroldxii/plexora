@@ -68,7 +68,12 @@ private data class Secrets(
  * from that one signed in. What this app doesn't use is kept as it was found. The sign-ins are
  * sealed together under "sealed".
  */
-class SettingsStore(private val file: File, private val box: SecretBox?) {
+class SettingsStore(
+    private val file: File,
+    private val box: SecretBox?,
+    /** What to start with in place of what's in the file: what [handOver] gave, in another app. */
+    given: String? = null,
+) {
     private var rest: JsonObject = JsonObject(emptyMap())
 
     /** Sealed sign-ins that couldn't be opened: kept until there are new ones to replace them. */
@@ -87,12 +92,27 @@ class SettingsStore(private val file: File, private val box: SecretBox?) {
         private set
 
     init {
-        load()
+        load(given)
+        // (straight away, so that the sign-ins are never in the file unsealed)
+        if (given != null) save(plex, spotify, lyricsOnline)
     }
 
-    private fun load() {
+    /** All of it, the sign-ins too and not sealed: only for the app that takes this one's place. */
+    @Synchronized
+    fun handOver(): String = json.encodeToString(
+        JsonObject.serializer(),
+        JsonObject(
+            rest + mapOf(
+                "plex" to merge(rest["plex"], json.encodeToJsonElement(plex)),
+                "spotify" to merge(rest["spotify"], json.encodeToJsonElement(spotify)),
+                "lyrics_online" to JsonPrimitive(lyricsOnline),
+            ),
+        ),
+    )
+
+    private fun load(given: String?) {
         val root = try {
-            json.parseToJsonElement(file.readText()) as? JsonObject
+            json.parseToJsonElement(given ?: file.readText()) as? JsonObject
         } catch (e: IOException) {
             null
         } catch (e: IllegalArgumentException) {
@@ -114,7 +134,7 @@ class SettingsStore(private val file: File, private val box: SecretBox?) {
                 }
             }
         }
-        if (plex.clientId.isEmpty() || plex.playerClientId.isEmpty()) {
+        if (given == null && (plex.clientId.isEmpty() || plex.playerClientId.isEmpty())) {
             update { it.copy(clientId = it.clientId.ifEmpty { newId() }, playerClientId = it.playerClientId.ifEmpty { newId() }) }
         }
     }

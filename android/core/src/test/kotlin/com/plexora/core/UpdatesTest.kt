@@ -20,7 +20,7 @@ class UpdatesTest {
     fun aNewVersionIsLookedForOnceADay() = FakePlex { r ->
         when (r.requestUrl!!.encodedPath) {
             "/api.github.com/repos/larroldxii/plexora/releases/latest" -> """{"tag_name":"v0.5.0","html_url":"https://p","body":" Better \n","assets":[
-                {"name":"x-setup.exe","browser_download_url":"https://e"},{"name":"Plexora-0.5.0-android.apk","browser_download_url":"https://a"}]}"""
+                {"name":"x-setup.exe","browser_download_url":"https://e"},{"name":"Plexora-0.5.0-old-android.apk","browser_download_url":"https://o"},{"name":"Plexora-0.5.0.apk","browser_download_url":"https://a"}]}"""
             "/api.github.com/repos/larroldxii/plexora/releases/tags/v0.4.0" -> """{"tag_name":"v0.4.0","body":"Widget"}"""
             else -> null
         }
@@ -30,6 +30,8 @@ class UpdatesTest {
         val u = updates("0.4.0")
         assertEquals(Release("0.5.0", "Better", "https://p", "https://a"), u.lookDaily(now = 10 * day))
         assertNull(u.lookDaily(now = 10 * day + 1000))
+        // The app under the old id gets its own.
+        assertEquals("https://o", Updates(it.online(it.client()), File(dir, "old.json"), "0.4.0", old = true).look()?.download)
         u.auto = false
         assertNull(updates("0.4.0").lookDaily(now = 12 * day))
         assertNull(updates("0.5.0").look())

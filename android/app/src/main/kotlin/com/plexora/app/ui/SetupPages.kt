@@ -65,7 +65,7 @@ fun SetupScreen(model: AppModel) = BoxWithConstraints(Modifier.fillMaxSize().saf
 }
 
 @Composable
-private fun Head(icon: ImageVector, title: String, text: String) {
+internal fun Head(icon: ImageVector, title: String, text: String) {
     Box(Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Colors.raised), Alignment.Center) { Icon(icon, null, Modifier.size(28.dp), Colors.text2) }
     Words(title, Modifier.padding(top = 16.dp, bottom = 6.dp), 22f, 700, line = 1.33f, align = TextAlign.Center)
     Words(text, Modifier.widthIn(max = 480.dp).padding(bottom = 20.dp), color = Colors.text2, align = TextAlign.Center)

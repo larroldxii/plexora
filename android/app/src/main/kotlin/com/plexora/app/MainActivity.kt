@@ -32,6 +32,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        if (BuildConfig.REAL && !BuildConfig.OLD && Move.wanted(this)) {
+            startActivity(Intent(this, MoveActivity::class.java))
+            return finish()
+        }
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         setContent { PlexoraUi(model) }
         if (savedInstanceState == null) {
