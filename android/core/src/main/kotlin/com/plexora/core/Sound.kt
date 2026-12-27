@@ -26,6 +26,8 @@ data class SoundSettings(
     val wifiKbps: Int = 0,
     val mobileKbps: Int = 0,
     val eq: EqSettings = EqSettings(),
+    /** Songs are rated with stars, not with a Like button. */
+    val stars: Boolean = false,
 ) {
     /** What this song is asked for in: 0 for the original, which one that's that small already is sent as. */
     fun kbpsFor(t: Track, mobile: Boolean): Int {

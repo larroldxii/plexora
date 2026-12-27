@@ -57,68 +57,12 @@ import com.plexora.core.Track
 
 internal val gap = 14.dp
 
-/** How narrow an album's cover may get, from the size picked. */
-internal val AppModel.coverWidth get() = when (look.covers) { "s" -> 104.dp; "l" -> 200.dp; else -> 148.dp }
-
 @Composable
 internal fun PlaylistRow(model: AppModel, p: Playlist) = ItemRow(
     p.title,
     listOf(count(p.songs, "song"), length(p.seconds)).joinToString(" • "),
     lead = { CoverImage(p.thumb, 200, Modifier.size(56.dp), placeholder = Icons.Playlist) },
 ) { model.open(Page.PlaylistPage(p)) }
-
-internal class ArtistEntry(val key: String, val name: String, val albums: List<Album>)
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LibraryPage(model: AppModel, start: LibraryTab) {
-    var tab by rememberSaveable { mutableStateOf(start) }
-    val albums by model.albums.collectAsState()
-    Column {
-        PrimaryTabRow(tab.ordinal) {
-            for (t in LibraryTab.entries) Tab(t == tab, { tab = t }, text = { Text(t.title) })
-        }
-        PullToRefreshBox(model.refreshing && albums is Load.Ready, model::refreshLibrary, Modifier.fillMaxSize()) {
-            when (tab) {
-                LibraryTab.ALBUMS -> Loaded(albums, model::refreshLibrary) { AlbumGrid(model, it) }
-                LibraryTab.ARTISTS -> Loaded(albums, model::refreshLibrary) { list ->
-                    val artists = remember(list) {
-                        list.groupBy { it.artistKey.ifEmpty { it.artist } }.values.map { ArtistEntry(it[0].artistKey, it[0].artist, it) }
-                    }
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
-                        items(artists, key = { it.key.ifEmpty { it.name } }) { ArtistRow(model, it) }
-                    }
-                }
-                LibraryTab.BROWSE -> BrowseList(model)
-                LibraryTab.SONGS -> {
-                    val read = { model.parts.library.songs() }
-                    val songs by model.load("songs", read = read).collectAsState()
-                    Loaded(songs, { model.reload("songs", read) }) { list ->
-                        val sorted = remember(list) { list.sortedBy { it.title.lowercase() } }
-                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
-                            itemsIndexed(sorted, key = { _, t -> t.key }) { i, t -> SongRow(model, t) { model.player.play(sorted, i) } }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ArtistRow(model: AppModel, a: ArtistEntry) = ItemRow(
-    a.name, count(a.albums.size, "album"),
-    lead = { CoverImage(a.albums.last().thumb, 200, Modifier.size(46.dp), 23.dp, Icons.Artist) },
-) { if (a.key.isNotEmpty()) model.open(Page.ArtistPage(a.key, a.name)) else model.open(Page.AlbumPage(a.albums[0])) }
-
-@Composable
-internal fun AlbumGrid(model: AppModel, albums: List<Album>) = LazyVerticalGrid(
-    GridCells.Adaptive(model.coverWidth),
-    Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(gap),
-    horizontalArrangement = Arrangement.spacedBy(gap),
-    verticalArrangement = Arrangement.spacedBy(gap),
-) { items(albums, key = { it.key }) { AlbumCard(model, it) } }
 
 /** The top of an album's, artist's or playlist's page: its picture beside its name and buttons. */
 @Composable

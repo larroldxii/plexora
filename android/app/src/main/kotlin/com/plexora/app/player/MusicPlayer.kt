@@ -196,6 +196,15 @@ class MusicPlayer(
         out.play()
     }
 
+    /** The music stops and the queue empties. */
+    fun stop() {
+        castHome(play = false)
+        fader.drop()
+        out.pause()
+        show(Queue(repeat = queue.repeat))
+        load(queue, 0)
+    }
+
     fun seek(ms: Long) {
         fader.drop()
         out.seekTo(ms)

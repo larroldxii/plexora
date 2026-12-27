@@ -89,7 +89,7 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
     val usual = LocalDensity.current
     val scale = when (look.popSize) { "s" -> 0.88f; "l" -> 1.14f; else -> 1f }
     val pick: (MenuItem) -> Unit = {
-        onClose()
+        if (!it.stays) onClose()
         it.onClick()
     }
 

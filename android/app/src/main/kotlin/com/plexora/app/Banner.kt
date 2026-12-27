@@ -29,6 +29,10 @@ class Banner(private val app: Application) {
     var face by mutableStateOf(kept(FACE))
         private set
 
+    /** The user's own pictures for the Library page's tiles and its banner ("hero"), by which one. */
+    var tiles by mutableStateOf(dir.listFiles().orEmpty().filter { it.name.startsWith(TILE) && it.extension != "tmp" }.sortedBy { it.lastModified() }.associate { it.name.removePrefix(TILE).substringBefore('-') to Media(it) })
+        private set
+
     private fun kept(what: String): Media? = dir.listFiles().orEmpty().filter { it.name.startsWith("$what-") && it.extension != "tmp" }.maxByOrNull { it.lastModified() }?.let(::Media)
 
     /** Copies what was picked. Call [use] with it, on the main thread. */
@@ -73,7 +77,11 @@ class Banner(private val app: Application) {
 
     /** Shows it from now on; null goes back to what Plexora shows by itself. */
     fun use(m: Media?, what: String) {
-        if (what == BANNER) media = m else face = m
+        when {
+            what == BANNER -> media = m
+            what == FACE -> face = m
+            else -> what.removePrefix(TILE).let { tiles = if (m == null) tiles - it else tiles + (it to m) }
+        }
         dir.listFiles().orEmpty().filter { it.name.startsWith("$what-") && it != m?.file }.forEach { it.delete() }
     }
 
@@ -97,6 +105,9 @@ class Banner(private val app: Application) {
     companion object {
         const val BANNER = "banner"
         const val FACE = "face"
+
+        /** Before a tile's id: the name of its picture. */
+        const val TILE = "tile_"
         private const val MOST = 100_000_000L
     }
 }

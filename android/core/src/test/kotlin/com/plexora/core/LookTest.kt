@@ -32,7 +32,7 @@ class LookTest {
         assertTrue(l.bar.indexOfFirst { it.id == "playlists" } < l.bar.indexOfFirst { it.id == "home" })
         assertEquals("row", l.np.first { it.id == "cast" }.at)
         assertEquals("tab", l.np.first { it.id == "lyrics" }.at)
-        assertEquals(HomePart("recent", true, "grid", "list", 6, title = "New"), l.home.first { it.id == "recent" })
+        assertEquals(HomePart("recent", true, "grid", "list", 6, tall = 1.2f, title = "New"), l.home.first { it.id == "recent" })
         assertEquals(Look.HOME.size, l.home.size)
         assertEquals(Look(), Look.of(null))
     }
@@ -68,7 +68,7 @@ class LookTest {
     @Test
     fun theBarsTakeTheCoversColourWhenAsked() {
         val look = Look(glassTint = "player", colors = mapOf("dock" to "#ff0000", "bar" to "#00ff00"))
-        assertEquals(0x223344, Shades.bar(look, "dock", 0x223344).bg)
+        assertEquals(0x18242F, Shades.bar(look, "dock", 0x223344).bg) // (the cover's colour, darker)
         assertEquals(0x00FF00, Shades.bar(look, "bar", 0x223344).bg)
         assertEquals(0xFF0000, Shades.bar(look.copy(glassTint = "off"), "dock", 0x223344).bg)
     }

@@ -54,6 +54,7 @@ class Backup(
                 keep("mh-playback", buildJsonObject {
                     put("transition", JsonPrimitive(s.transition.name.lowercase()))
                     put("secs", JsonPrimitive(s.fadeSeconds))
+                    put("ratings", JsonPrimitive(if (s.stars) "stars" else "like"))
                     put("level", JsonPrimitive(s.levelling.name.lowercase()))
                     put("qWifi", JsonPrimitive(s.wifiKbps))
                     put("qMobile", JsonPrimitive(s.mobileKbps))
@@ -200,6 +201,7 @@ class Backup(
                     e["on"].flag, bands(e["bands"]) ?: d.eq.bands, db(e["preamp"]), e["limit"]?.flag ?: true,
                     e["mine"].items.mapNotNull { m -> bands(m["bands"])?.let { b -> m["name"].text.ifEmpty { null }?.let { EqPreset(it, b) } } },
                 ),
+                stars = p["ratings"].text == "stars",
             )
         }
     }

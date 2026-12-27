@@ -198,7 +198,7 @@ fun SongRow(
 
 fun stars(rating: Int): String = if (rating % 2 == 0) "${rating / 2}" else "${rating / 2}½"
 
-class MenuItem(val icon: ImageVector, val text: String, val danger: Boolean = false, val about: String = "", val onClick: () -> Unit)
+class MenuItem(val icon: ImageVector, val text: String, val danger: Boolean = false, val about: String = "", /** The menu stays open. */ val stays: Boolean = false, val onClick: () -> Unit)
 
 /** The song's menu: rating it, the queue, playlists, and its album and artist. */
 @Composable
@@ -280,16 +280,18 @@ fun AlbumCard(model: AppModel, a: Album, modifier: Modifier = Modifier, subtitle
     if (open) AlbumMenu(model, a) { open = false }
 }
 
+/** Something with a cover over its name (.album). */
+@Composable
+fun Tile(title: String, subtitle: String, thumb: String, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) = Column(modifier.pressable(onClick, onLongClick)) {
+    CoverImage(thumb, 400, Modifier.fillMaxWidth().aspectRatio(1f), 4.dp, Icons.Album)
+    CardWords(title, subtitle)
+}
+
+/** Tapped, or held for more. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Tile(title: String, subtitle: String, thumb: String, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) =
-    Column(
-        modifier.clip(RoundedCornerShape(8.dp)).combinedClickable(onLongClick = onLongClick, onClick = onClick),
-    ) {
-        CoverImage(thumb, 400, Modifier.fillMaxWidth().aspectRatio(1f))
-        OneLine(title, Modifier.padding(top = 8.dp), bold = true, small = true)
-        OneLine(subtitle, Modifier.padding(bottom = 4.dp), Colors.text2, small = true)
-    }
+fun Modifier.pressable(onClick: () -> Unit, onHold: (() -> Unit)? = null): Modifier =
+    combinedClickable(onLongClickLabel = if (onHold != null) "More" else null, onLongClick = onHold, onClick = onClick)
 
 @Composable
 fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {

@@ -64,6 +64,8 @@ sealed interface Page {
     data object Downloads : Page
     data object Search : Page
     data object Settings : Page
+    /** The server, the music library on it, and who's signed in. */
+    data object Plex : Page
     data object Wishlist : Page
     data object Friends : Page
     data object Spotify : Page
@@ -86,10 +88,22 @@ sealed interface Page {
     data class PlaylistPage(val playlist: Playlist) : Page
 }
 
-/** The page a button of the bottom bar opens. */
+/** Whether [list] stays beside [page] when it's opened from it. */
+fun opensBeside(list: Page, page: Page): Boolean = when (list) {
+    Page.Library(LibraryTab.ALBUMS), is Page.BrowseAlbums -> page is Page.AlbumPage
+    Page.Library(LibraryTab.ARTISTS) -> page is Page.ArtistPage
+    Page.Library(LibraryTab.BROWSE) -> page is Page.Browse || page == Page.Downloads
+    Page.Playlists, Page.Downloads -> page is Page.PlaylistPage
+    Page.Search -> page is Page.AlbumPage || page is Page.ArtistPage || page is Page.PlaylistPage
+    is Page.Browse -> page is Page.BrowseAlbums
+    else -> false
+}
+
+/** The page a button of the bottom bar, or of the menu, opens. */
 fun mainPage(id: String): Page? = when (id) {
     "home" -> Page.Home
-    "library" -> Page.Library()
+    "library" -> Page.Library(LibraryTab.BROWSE)
+    "albums" -> Page.Library(LibraryTab.ALBUMS)
     "artists" -> Page.Library(LibraryTab.ARTISTS)
     "tracks" -> Page.Library(LibraryTab.SONGS)
     "playlists" -> Page.Playlists
@@ -99,10 +113,12 @@ fun mainPage(id: String): Page? = when (id) {
     "friends" -> Page.Friends
     "stats" -> Page.Stats
     "settings" -> Page.Settings
+    "customize" -> Page.Customize()
+    "plex" -> Page.Plex
     else -> null
 }
 
-enum class LibraryTab(val title: String) { ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Songs"), BROWSE("Browse") }
+enum class LibraryTab(val title: String) { ALBUMS("Albums"), ARTISTS("Artists"), SONGS("Tracks"), BROWSE("Your Library") }
 
 /** How a playlist's songs are listed. */
 enum class PlaylistSort(val title: String, val order: Comparator<Track>?) {
@@ -154,16 +170,47 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- pages ----------
 
-    val pages = mutableStateListOf<Page>().apply {
-        add(Page.Home)
-        mainPage(parts.looks.look.start)?.let { if (it != Page.Home) add(it) }
-    }
-    val page: Page get() = pages.last()
+    /** A page that was opened. [n] tells it from the same page opened before; [beside] is the list on its left (a Fold on its side). */
+    class Stop(val page: Page, val n: Int, val beside: Page? = null)
+
+    private var stops by mutableStateOf(listOf(Stop(mainPage(parts.looks.look.start) ?: Page.Home, 0)))
+    private var opened = 0
+
+    /** The pages gone back from. */
+    private var ahead by mutableStateOf(emptyList<Stop>())
+    val stop: Stop get() = stops.last()
+    val page: Page get() = stop.page
+    val pages: List<Page> get() = stops.map { it.page }
+    val canGoBack: Boolean get() = stops.size > 1
+    val canGoForward: Boolean get() = ahead.isNotEmpty()
+
+    /** Whether there's room for a list beside what's opened from it. */
+    var roomBeside = false
     var playerOpen by mutableStateOf(false)
+    var menuOpen by mutableStateOf(false)
+
+    /** What the full-screen player shows as it opens: "queue" or "lyrics", or "" for how it was. */
+    var showBeside = ""
+
+    /** Songs are rated with stars, not with a Like button. */
+    var stars by mutableStateOf(parts.player.sound.stars)
+        private set
+
+    fun rateWithStars(on: Boolean) {
+        player.sound = player.sound.copy(stars = on)
+        stars = on
+    }
+
+    /** Puts the small player away: the music stops, and the queue is gone. */
+    fun putAway() {
+        playerOpen = false
+        player.stop()
+    }
 
     /** Opens a page on top of this one. */
     fun open(p: Page) {
         playerOpen = false
+        menuOpen = false
         // (what's opened from a search is one of the recent ones)
         if (page == Page.Search && finding.isNotBlank()) when (p) {
             is Page.AlbumPage -> searched(Searched("album", p.album.key, p.album.title, "Album • ${p.album.artist}", p.album.thumb))
@@ -171,20 +218,45 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             is Page.PlaylistPage -> searched(Searched("playlist", p.playlist.key, p.playlist.title, "Playlist", p.playlist.thumb))
             else -> {}
         }
-        if (page != p) pages += p
+        if (page == p) return
+        val from = stop.beside
+        val beside = if (!roomBeside) null else if (opensBeside(page, p)) page else from?.takeIf { opensBeside(it, p) && opensBeside(it, page) }
+        // From one item of the list beside it to another: in place of the last, so that Back goes to the list.
+        val before = if (beside != null && beside == from) stops.dropLast(1) else stops.takeLast(99)
+        stops = before + Stop(p, ++opened, beside)
+        ahead = emptyList()
     }
 
-    /** Opens one of the menu's pages: Back goes from it to Home. */
+    /** A page of sections: from one to another beside the list of them, in place of the last. */
+    fun swap(p: Page) {
+        stops = stops.dropLast(1) + Stop(p, ++opened)
+        ahead = emptyList()
+    }
+
+    /** Opens one of the menu's pages. */
     fun openMain(p: Page) {
-        playerOpen = false
         if (p == Page.Search) finding = ""
-        pages.clear()
-        pages += Page.Home
-        if (p != Page.Home) pages += p
+        open(p)
     }
 
     fun back() {
-        if (pages.size > 1) pages.removeAt(pages.lastIndex)
+        if (!canGoBack) return
+        ahead = ahead + stop
+        stops = stops.dropLast(1)
+    }
+
+    fun forward() {
+        val to = ahead.lastOrNull() ?: return
+        ahead = ahead.dropLast(1)
+        stops = stops + to
+    }
+
+    /** Other pages in place of some: null for one that's gone. */
+    private fun changePages(change: (Page) -> Page?) {
+        fun all(l: List<Stop>) = l.mapNotNull { s -> change(s.page)?.let { if (it === s.page) s else Stop(it, s.n, s.beside) } }
+        val left = all(stops)
+        stops = left.ifEmpty { listOf(Stop(Page.Home, ++opened)) }
+        ahead = all(ahead)
     }
 
     // ---------- how it looks ----------
@@ -366,7 +438,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         b.favourites?.let(::keepFavourites)
         b.colors?.let(::keepAlbumColors)
         b.auto?.let(::keepFavouritesDownloaded)
-        b.sound?.let { player.sound = it }
+        b.sound?.let {
+            player.sound = it
+            stars = it.stars
+        }
         b.dj?.let { player.setDj(it.mode, it.every) }
         b.lyricsOnline?.let { on -> io { parts.settings.setLyricsOnline(on) } }
         if (b.wishes.isNotEmpty()) wish(b.wishes, quiet = true)
@@ -804,7 +879,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** The playlist's page, if it's open, with what has changed. */
     private fun changePage(p: Playlist) {
-        for (i in pages.indices) if ((pages[i] as? Page.PlaylistPage)?.playlist?.key == p.key) pages[i] = Page.PlaylistPage(p)
+        changePages { if ((it as? Page.PlaylistPage)?.playlist?.key == p.key) Page.PlaylistPage(p) else it }
+    }
+
+    /** [t]'s album, from it on. */
+    fun playAlbumFrom(t: Track, all: List<Track>) {
+        val album = if (t.albumKey.isEmpty()) listOf(t) else all.filter { it.albumKey == t.albumKey }.sortedWith(compareBy({ it.disc }, { it.track }))
+        player.play(album, album.indexOf(t).coerceAtLeast(0))
     }
 
     fun createSmart(title: String, rules: SmartRules) = act {
@@ -842,7 +923,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         when (page.kind) {
             ArtKind.ALBUM -> {
                 io { parts.library.coverChanged(page.key, thumb) }?.let { _albums.value = Load.Ready(it) }
-                for (i in pages.indices) (pages[i] as? Page.AlbumPage)?.album?.let { if (it.key == page.key) pages[i] = Page.AlbumPage(it.copy(thumb = thumb)) }
+                changePages { p -> if (p is Page.AlbumPage && p.album.key == page.key) Page.AlbumPage(p.album.copy(thumb = thumb)) else p }
                 forget { it == "album/${page.key}" || it == "songs" || it.startsWith("artist/") || it.startsWith("playlist/") }
             }
             ArtKind.ARTIST -> forget { it == "artist/${page.key}" }
@@ -1117,7 +1198,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             parts.playlists.delete(p.key)
             parts.downloads.remove("${DownloadKind.PLAYLIST}/${p.key}")
         }
-        pages.removeAll { it is Page.PlaylistPage && it.playlist.key == p.key }
+        changePages { if (it is Page.PlaylistPage && it.playlist.key == p.key) null else it }
         say("Deleted ${p.title}")
         reloadPlaylists()
     }

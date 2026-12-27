@@ -87,6 +87,12 @@ fun AppModel.bannerFrom(link: String) = act {
     customize { it.copy(banner = true) }
 }
 
+/** A picture of the user's own from behind a link, for [what] (see [Banner]). */
+fun AppModel.pictureFrom(link: String, what: String) = act {
+    val m = io { parts.online.media(link).let { (bytes, type) -> banner.keep(ByteArrayInputStream(bytes), type, what) } }
+    banner.use(m, what)
+}
+
 /** The banner's picture or video, or the newest album's cover without one. */
 @Composable
 fun BannerMedia(media: Media?, newest: Album?, pos: Int, modifier: Modifier = Modifier) {

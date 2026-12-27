@@ -44,6 +44,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import com.plexora.app.AppModel
 import com.plexora.app.Gift
 import com.plexora.app.Load
@@ -66,37 +75,77 @@ import com.plexora.core.playlistCsv
 import kotlinx.coroutines.delay
 import java.io.IOException
 
+/** Every Plex playlist, or without Plex the ones kept here (viewPlaylists in ui/js/07-home-extras.js). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistsPage(model: AppModel) {
-    val downloads by model.downloads.collectAsState()
-    val playlists by model.playlists.collectAsState()
-    PullToRefreshBox(false, { model.reloadPlaylists() }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
-            when (val p = playlists) {
-                is Load.Ready -> {
-                    item {
-                        FilledTonalButton({ model.open(Page.NewSmartPlaylist) }, Modifier.padding(bottom = 8.dp)) {
-                            Icon(Icons.Sparkle, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("New smart playlist")
-                        }
-                    }
-                    if (p.value.isEmpty()) item { Empty("No playlists yet. Choose Add to playlist in a song's menu to make one.") }
-                    items(p.value, key = { it.key }) { PlaylistRow(model, it) }
-                }
-                else -> {
-                    item { Loaded(p, { model.reloadPlaylists() }) {} }
-                    val here = downloads.items.filter { it.kind == DownloadKind.PLAYLIST }
-                    if (p is Load.Failed && here.isNotEmpty()) {
-                        item { SectionTitle("On this phone") }
-                        items(here, key = { it.id }) { DownloadRow(model, downloads, it) }
-                    }
-                }
+    var making by remember { mutableStateOf(false) }
+    Paged(model, "Playlists", icon = Icons.Playlist, actions = {
+        SqueezeBtn("Smart playlist", Icons.Sparkle) { model.open(Page.NewSmartPlaylist) }
+        SqueezeBtn("New playlist", Icons.Plus) { making = true }
+    }) {
+        val downloads by model.downloads.collectAsState()
+        val playlists by model.playlists.collectAsState()
+        val here = downloads.items.filter { it.kind == DownloadKind.PLAYLIST }
+        PullToRefreshBox(false, { model.reloadPlaylists() }, Modifier.fillMaxSize()) {
+            val p = playlists
+            when {
+                p is Load.Ready && p.value.isEmpty() -> Nothing(Icons.Playlist, "No playlists yet", "Playlists you make here or in Plex show up here.", Modifier.padding(LocalBars.current)) { Btn("New playlist", kind = Kind.PRIMARY) { making = true } }
+                p is Load.Ready -> PlaylistCards(p.value, { it.key }) { PlaylistCard(model, it) }
+                p is Load.Failed && here.isNotEmpty() -> PlaylistCards(here, { it.id }, "Plex can't be reached: these are your downloaded playlists, which play from this device.") { DownloadRow(model, downloads, it) }
+                else -> Loaded(p, { model.reloadPlaylists() }, Modifier.padding(LocalBars.current)) {}
             }
         }
     }
+    if (making) NewPlaylistMenu(model) { making = false }
 }
+
+@Composable
+private fun <T> PlaylistCards(all: List<T>, key: (T) -> String, note: String = "", card: @Composable (T) -> Unit) {
+    val gap = if (LocalNarrow.current) 8.dp else 14.dp
+    LazyVerticalGrid(if (LocalNarrow.current) GridCells.Fixed(1) else GridCells.Adaptive(300.dp), Modifier.fillMaxSize(), contentPadding = pageEdges(), horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+        if (note.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Words(note, Modifier.padding(bottom = 8.dp), color = Colors.text2) }
+        items(all, key = key) { card(it) }
+    }
+}
+
+/** A playlist as a card: its picture, marked when it's kept on this device, and how much is in it. */
+@Composable
+fun PlaylistCard(model: AppModel, p: Playlist, modifier: Modifier = Modifier) {
+    val downloads by model.downloads.collectAsState()
+    var menu by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Colors.surface).pressable({ model.open(Page.PlaylistPage(p)) }) { menu = true }.padding(10.dp),
+        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+    ) {
+        Box {
+            CoverImage(p.thumb, 300, Modifier.size(if (LocalNarrow.current) 56.dp else 72.dp), 6.dp, Icons.Playlist)
+            if (downloads.items.any { it.kind == DownloadKind.PLAYLIST && it.key == p.key }) DownloadedMark(Modifier.align(Alignment.BottomEnd).padding(4.dp))
+        }
+        Column {
+            Words(p.title, size = 15f, weight = 600, lines = 1)
+            Words("${count(p.songs, "track")} • ${length(p.seconds)}", size = 13.5f, color = Colors.text2)
+        }
+    }
+    if (menu) Menu(
+        p.title, "",
+        listOf(
+            MenuItem(Icons.Playlist, "Open") { model.open(Page.PlaylistPage(p)) },
+            pinItem(model, Pinned.playlist(p)),
+            MenuItem(Icons.Edit, "Rename…", stays = true) { renaming = true },
+            MenuItem(Icons.Trash, "Delete playlist…", stays = true) { deleting = true },
+        ),
+        { menu = false },
+    )
+    if (renaming) NameDialog("Rename playlist", p.title, "Rename", { renaming = false; menu = false }) { model.rename(p, it) }
+    if (deleting) Sure("Delete this playlist?", "“${p.title}” is deleted from Plex. Its songs stay in your library.", "Delete", { deleting = false; menu = false }) { model.delete(p) }
+}
+
+/** On the cover of something kept on this device (.dl-badge). */
+@Composable
+fun DownloadedMark(modifier: Modifier = Modifier) = Box(modifier.size(22.dp).clip(CircleShape).background(Colors.accent), Alignment.Center) { Icon(Icons.Download, "Downloaded", Modifier.size(14.dp), Colors.onAccent) }
 
 @Composable
 fun PlaylistPageView(model: AppModel, p: Playlist) {

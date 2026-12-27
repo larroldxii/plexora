@@ -76,60 +76,6 @@ import com.plexora.core.albumColorKey
 import com.plexora.core.better
 import kotlinx.coroutines.delay
 
-/** Where the song is, read a few times a second while this is shown. */
-@Composable
-private fun position(model: AppModel, state: PlayerState): Long {
-    var ms by remember { mutableLongStateOf(model.player.positionMs) }
-    LaunchedEffect(state.queue.current?.id, state.playing) {
-        while (true) {
-            ms = model.player.positionMs
-            delay(if (state.playing) 250 else 1000)
-        }
-    }
-    return ms
-}
-
-@Composable
-fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
-    val state by model.player.state.collectAsState()
-    val t = state.track ?: return
-    val look = model.look
-    val at = position(model, state)
-    var sleeping by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) { onDispose { model.dropPlace = null } }
-    Column(modifier.fillMaxWidth().onGloballyPositioned { model.dropPlace = it.boundsInRoot() }) {
-        val total = model.player.durationMs
-        LinearProgressIndicator(
-            { if (total > 0) (at.toFloat() / total).coerceIn(0f, 1f) else 0f },
-            Modifier.fillMaxWidth().height(2.dp), Colors.text, Colors.active, drawStopIndicator = {}, gapSize = 0.dp,
-        )
-        ItemRow(
-            t.title, state.cast?.let { "On ${it.name} • ${t.artist}" } ?: t.artist,
-            Modifier.padding(horizontal = 6.dp).swipes(onSide = { if (it > 0) model.player.next() else model.player.previous() }, onUp = { model.playerOpen = true }),
-            lead = { CoverImage(t.thumb, 200, Modifier.size(46.dp), 6.dp) },
-            trail = {
-                if (look.miniSleep) SleepButton(state) { sleeping = true }
-                if (look.miniCast) CastButton(model, state)
-                if (look.miniBtns == "both") Action(Icons.Previous, "Previous song", onClick = model.player::previous)
-                if (look.miniBtns != "none") PlayButton(state, 44, model.player::toggle)
-                if (look.miniBtns == "both" || look.miniBtns == "next") Action(Icons.Next, "Next song", enabled = state.queue.next() != null, onClick = model.player::next)
-            },
-        ) { if (look.miniTap == "play") model.player.toggle() else model.playerOpen = true }
-    }
-    if (sleeping) SleepMenu(model, state) { sleeping = false }
-}
-
-@Composable
-private fun PlayButton(state: PlayerState, size: Int, onClick: () -> Unit) = Box(
-    Modifier.size(size.dp).clip(CircleShape).background(Colors.text).clickable(onClickLabel = if (state.playing) "Pause" else "Play", onClick = onClick),
-    contentAlignment = Alignment.Center,
-) {
-    if (state.loading) CircularProgressIndicator(Modifier.size((size * 0.5f).dp), Colors.bg, 2.dp)
-    else Icon(if (state.playing) Icons.Pause else Icons.Play, if (state.playing) "Pause" else "Play", Modifier.size((size * 0.45f).dp), Colors.bg)
-}
-
-private val PlayerState.sleeping get() = sleepAt != null || sleepAtEnd
-
 @Composable
 private fun SleepButton(state: PlayerState, onClick: () -> Unit) =
     Action(Icons.Moon, if (state.sleeping) "Sleep timer (on)" else "Sleep timer", tint = if (state.sleeping) Colors.accentText else Colors.text, onClick = onClick)
@@ -145,9 +91,6 @@ private enum class Side(val title: String, val icon: ImageVector) {
 
     val id: String get() = name.lowercase()
 }
-
-/** What the player's own buttons open. */
-private enum class Sheet { DJ, SLEEP, VISUALS, COLOR }
 
 @Composable
 fun PlayerScreen(model: AppModel) {
@@ -325,7 +268,7 @@ private fun PlayerMenu(model: AppModel, t: Track, state: PlayerState, press: (St
 }
 
 @Composable
-private fun SleepMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
+internal fun SleepMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
     val times = listOf(15, 30, 45, 60, 90, 120).map { m -> MenuItem(Icons.Moon, "$m minutes") { model.player.sleep(m) } } +
         MenuItem(Icons.Moon, "At the end of this song") { model.player.sleepAtEnd() }
     val off = if (state.sleeping) listOf(MenuItem(Icons.Close, "Turn off") { model.player.sleep(null) }) else emptyList()
@@ -365,7 +308,7 @@ private fun Controls(model: AppModel, state: PlayerState, t: Track, names: Boole
         val dim = Color.White.copy(alpha = 0.6f)
         Action(Icons.Shuffle, if (state.queue.shuffled) "Shuffle is on" else "Shuffle is off", tint = if (state.queue.shuffled) Color.White else dim, onClick = model.player::toggleShuffle)
         Action(Icons.Previous, "Previous song", onClick = model.player::previous)
-        PlayButton(state, 68, model.player::toggle)
+        PlayRound(state, 68.dp, 30.dp, onClick = model.player::toggle)
         Action(Icons.Next, "Next song", enabled = state.queue.next() != null, onClick = model.player::next)
         val r = state.queue.repeat
         Action(
@@ -388,7 +331,7 @@ private fun SideList(model: AppModel, state: PlayerState, t: Track, side: Side, 
 
 /** Which DJ, and how often it plays. */
 @Composable
-private fun DjMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
+internal fun DjMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
     val (mode, every) = state.dj
     fun mark(on: Boolean) = if (on) Icons.Check else Icons.Blank
     Menu(

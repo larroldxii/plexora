@@ -961,8 +961,8 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
     }
 }
 
-private const val CLOSED = "w384dp-h900dp-420dpi"
-private const val OPEN = "w800dp-h880dp-land-360dpi"
+internal const val CLOSED = "w384dp-h900dp-420dpi"
+internal const val OPEN = "w800dp-h880dp-land-360dpi"
 
 // One test in each class: every class has a process of its own (app/build.gradle.kts), as Compose's
 // main thread doesn't outlive a test here.
@@ -1150,4 +1150,4 @@ class SignOutTest : ScreenTest("closed") {
     fun signingOutForgetsTheAccount() = signOut()
 }
 
-private fun MainActivity.model() = androidx.lifecycle.ViewModelProvider(this)[AppModel::class.java]
+internal fun MainActivity.model() = androidx.lifecycle.ViewModelProvider(this)[AppModel::class.java]

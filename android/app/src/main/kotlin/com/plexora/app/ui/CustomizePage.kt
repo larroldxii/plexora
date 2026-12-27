@@ -359,7 +359,6 @@ private fun BarPart(model: AppModel) {
     val look = model.look
     val shown = look.bar.count { it.on }
     fun set(id: String, on: Boolean) = when {
-        on && shown >= Look.BAR_MAX -> model.say("The bar has room for ${Look.BAR_MAX} buttons. Turn another one off first.")
         !on && shown == 1 -> model.say("The bar needs at least one button.")
         else -> model.customize { l -> l.copy(bar = l.bar.map { if (it.id == id) it.copy(on = on) else it }) }
     }
