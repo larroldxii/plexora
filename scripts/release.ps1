@@ -1,6 +1,6 @@
 # Makes a release in one go:
 #   1. checks everything is committed (commit your changes first, with their own message)
-#   2. sets the new version in app/tauri.conf.json, app/Cargo.toml and the README
+#   2. sets the new version in app/tauri.conf.json and app/Cargo.toml
 #   3. runs the core tests and the page check (tests/ui), and stops if either fails
 #   4. builds the Android app and the Windows installer
 #   5. commits and pushes the version change
@@ -41,8 +41,6 @@ foreach ($f in 'app\tauri.conf.json', 'app\Cargo.toml') {
     if ($n -eq $t) { throw "Couldn't find version $old in $f" }
     [IO.File]::WriteAllText($p, $n, $utf8)
 }
-$readme = Join-Path $root 'README.md'
-[IO.File]::WriteAllText($readme, [IO.File]::ReadAllText($readme).Replace("Plexora_${old}_x64-setup.exe", "Plexora_${Version}_x64-setup.exe"), $utf8)
 
 Step "Core tests"
 Push-Location core
@@ -74,7 +72,7 @@ if ($NoPublish) {
 }
 
 Step "Commit and push"
-& $git add app/tauri.conf.json app/Cargo.toml README.md Cargo.lock
+& $git add app/tauri.conf.json app/Cargo.toml Cargo.lock
 & $git commit -q -m "$Version"
 Check "Committing"
 & $git push -q origin main
