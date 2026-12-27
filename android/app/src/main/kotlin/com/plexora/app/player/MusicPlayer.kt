@@ -624,7 +624,8 @@ class MusicPlayer(
     }
 
     /** The server stopped answering, and nothing has come from it since. */
-    @Volatile private var lost = false
+    @Volatile internal var lost = false
+        private set
     private var stuckSince = 0L
     private var saidLost = false
 
@@ -664,7 +665,7 @@ class MusicPlayer(
     }
 
     /** Notes when the server answers again. */
-    private val answers = object : TransferListener {
+    private inner class Answers : TransferListener {
         override fun onTransferInitializing(source: DataSource, spec: DataSpec, network: Boolean) = Unit
         override fun onTransferStart(source: DataSource, spec: DataSpec, network: Boolean) { lost = false }
         override fun onBytesTransferred(source: DataSource, spec: DataSpec, network: Boolean, bytes: Int) = Unit
@@ -674,7 +675,7 @@ class MusicPlayer(
     /** Songs are given to ExoPlayer by key; their links are made as each one is opened. */
     private fun source(): DataSource.Factory {
         val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
-        return ResolvingDataSource.Factory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http).setTransferListener(answers))) { spec: DataSpec ->
+        return ResolvingDataSource.Factory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http).setTransferListener(Answers()))) { spec: DataSpec ->
             val t = songs[spec.uri.schemeSpecificPart] ?: throw IOException("That song isn't in the queue any more.")
             val file = downloads.file(t.key)?.takeIf { t.key !in converted }
             // How a song is sent is settled as it's opened: the rest of it has to be of the same kind.

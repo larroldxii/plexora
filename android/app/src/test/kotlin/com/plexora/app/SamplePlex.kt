@@ -173,6 +173,7 @@ class SamplePlex : AutoCloseable {
                 listOfNotNull(friendPlays).map { song(it).replaceFirst("{", """{"type":"track","viewOffset":30000,"User":{"id":"502","title":"Noor"},"Player":{"state":"playing","title":"Noor's phone"},""") },
             )
             u.encodedPath == "/playlists/950" -> session?.let { list(listOf(sessionList(it))) }.let { if (r.method == "PUT") MockResponse() else it ?: none }
+            u.encodedPath == "/:/timeline" -> MockResponse()
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/avatar.png" -> cover("7", 200)
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())

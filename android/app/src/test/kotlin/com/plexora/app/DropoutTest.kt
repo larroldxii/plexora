@@ -10,6 +10,7 @@ import com.plexora.core.Track
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -65,6 +66,7 @@ class DropoutTest {
         play(40) { false }
         assertEquals(Player.STATE_BUFFERING, player.exo.playbackState)
         assertTrue(player.state.value.playing)
+        assertTrue(player.lost)
         assertEquals(listOf("Can't reach your Plex server. The music carries on when it's back."), said)
         plex.down = false
         return at
@@ -77,6 +79,7 @@ class DropoutTest {
         assertTrue("from where it was: $at, ${player.positionMs}", player.positionMs in at - 100..at + 1500)
         assertTrue("and on to the next", play(40) { player.state.value.track?.title == "Song 1" && player.exo.isPlaying })
         assertEquals(1, said.size)
+        assertFalse(player.lost)
     }
 
     @Test
