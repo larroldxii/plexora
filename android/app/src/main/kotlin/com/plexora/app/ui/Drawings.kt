@@ -402,11 +402,7 @@ class Drawing(val visual: Visual) {
             ridges += FloatArray(m) { j ->
                 val d = abs(j / (m - 1f) - 0.5f) * 2 // 0 in the middle, 1 at the edges
                 val v = lv[min(31, (d * 32).toInt())]
-                val near = 1 - d * d
-                // The movement starts at the edges and slowly builds up until halfway to the middle, then goes on to the
-                // middle. The treble, which is out there, is much quieter in most songs, so it's lifted.
-                val up = min(1f, (1 - d) / 0.53f).let { it * it * (3 - 2 * it) }
-                up * (0.5f + 0.78f * near * near) * (v * (1 + 0.6f * d) * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
+                1.15f * exp(-(d * d) / (2 * 0.34f * 0.34f)) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
             }
             if (ridges.size > rows) ridges.removeFirst()
         }

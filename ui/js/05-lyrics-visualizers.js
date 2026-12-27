@@ -600,13 +600,9 @@ const VIZ_DRAW = {
       const line = new Float32Array(m);
       for (let j = 0; j < m; j++) {
         const d = Math.abs(j / (m - 1) - 0.5) * 2; // 0 in the middle, 1 at the edges
-        const near = 1 - d * d;
-        // The movement starts at the edges and slowly builds up until halfway to the middle, then goes on to the
-        // middle. The treble, which is out there, is much quieter in most songs, so it's lifted.
-        const out = Math.min(1, (1 - d) / 0.53);
-        const win = out * out * (3 - 2 * out) * (0.5 + 0.78 * near * near);
+        const win = 1.15 * Math.exp(-(d * d) / (2 * 0.34 * 0.34));
         const v = lv[Math.min(31, Math.floor(d * 32))];
-        line[j] = win * (v * (1 + 0.6 * d) * 0.9 + 0.05 + Math.random() * 0.06 * (0.3 + v));
+        line[j] = win * (v * 0.9 + 0.05 + Math.random() * 0.06 * (0.3 + v));
       }
       st.ridges = [...st.ridges, line].slice(-rows);
     }
