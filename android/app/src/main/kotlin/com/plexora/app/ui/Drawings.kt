@@ -28,6 +28,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tanh
 import kotlin.random.Random
 
 /** The visualizers, after Plexamp's, as in the Tauri app (ui/js/05-lyrics-visualizers.js). */
@@ -391,7 +392,9 @@ class Drawing(val visual: Visual) {
 
     private val ridges = ArrayDeque<FloatArray>()
     private var ridgeAt = 0L
-    private var ridgeUsual = FloatArray(0)
+    private val ridgeUsual = FloatArray(32)
+    private var ridgeHeard = 0
+    private var ridgeLoud = 0f
     private val ridgeRough = FloatArray(65)
 
     /**
@@ -405,9 +408,14 @@ class Drawing(val visual: Visual) {
         val lv = levels(half)
         if (ms - ridgeAt > 72) {
             ridgeAt = ms
-            if (ridgeUsual.isEmpty()) ridgeUsual = lv.copyOf()
-            for (i in 0 until half) ridgeUsual[i] += (lv[i] - ridgeUsual[i]) * 0.03f
-            val loud = min(1f, mean(lv, 0, half) / 0.2f)
+            val sound = mean(lv, 0, half)
+            // What's usual is learnt quickly at first, and kept while it's paused: everything is "louder than usual" after silence.
+            if (sound > 0.05f) {
+                val k = max(0.03f, 1f / ++ridgeHeard)
+                for (i in 0 until half) ridgeUsual[i] += (lv[i] - ridgeUsual[i]) * k
+            }
+            // (the mountain grows and sinks over a few lines)
+            ridgeLoud += (min(1f, sound / 0.2f) - ridgeLoud) * 0.3f
             ridges += FloatArray(half * 2 + 1) { j ->
                 val out = abs(j - half) // 0 in the middle, [half] at the edges
                 // (the two sides have the sound in another order, so they aren't mirrored)
@@ -415,7 +423,7 @@ class Drawing(val visual: Visual) {
                 val more = lv[band] / max(0.05f, ridgeUsual[band]) - 1
                 // (a little roughness that lasts a few lines, as a sound's finer parts would give)
                 ridgeRough[j] = ridgeRough[j] * 0.6f + (random() - 0.5f) * 0.1f
-                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * loud * (1 + 0.45f * more + ridgeRough[j]).coerceIn(0.5f, 1.4f)
+                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * ridgeLoud * (1 + 0.4f * tanh(1.1f * more + 2.5f * ridgeRough[j]))
             }
             if (ridges.size > rows) ridges.removeFirst()
         }

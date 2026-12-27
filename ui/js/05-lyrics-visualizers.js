@@ -596,16 +596,16 @@ const VIZ_DRAW = {
     const rows = 31;
     const half = 32;
     const lv = vizLevels(half);
-    const st = vizState(() => ({ ridges: [], at: 0, usual: null, rough: new Float32Array(half * 2 + 1) }));
+    const st = vizState(() => ({ ridges: [], at: 0, usual: new Float32Array(half), heard: 0, loud: 0, rough: new Float32Array(half * 2 + 1) }));
     if (now - st.at > 72) {
       st.at = now;
-      st.usual ??= Float32Array.from({ length: half }, (_, i) => lv[i]);
-      let sum = 0;
-      for (let i = 0; i < half; i++) {
-        st.usual[i] += (lv[i] - st.usual[i]) * 0.03;
-        sum += lv[i];
+      const sound = lv.subarray(0, half).reduce((a, v) => a + v, 0) / half;
+      // What's usual is learnt quickly at first, and kept while it's paused: everything is "louder than usual" after silence.
+      if (sound > 0.05) {
+        const k = Math.max(0.03, 1 / ++st.heard);
+        for (let i = 0; i < half; i++) st.usual[i] += (lv[i] - st.usual[i]) * k;
       }
-      const loud = Math.min(1, sum / half / 0.2);
+      st.loud += (Math.min(1, sound / 0.2) - st.loud) * 0.3; // (the mountain grows and sinks over a few lines)
       const line = new Float32Array(half * 2 + 1);
       for (let j = 0; j < line.length; j++) {
         const out = Math.abs(j - half); // 0 in the middle, `half` at the edges
@@ -613,7 +613,7 @@ const VIZ_DRAW = {
         const more = lv[band] / Math.max(0.05, st.usual[band]) - 1;
         // (a little roughness that lasts a few lines, as a sound's finer parts would give)
         st.rough[j] = st.rough[j] * 0.6 + (Math.random() - 0.5) * 0.1;
-        line[j] = (1 - Math.max(0, out - 1) / (half - 1)) ** 1.7 * loud * Math.min(1.4, Math.max(0.5, 1 + 0.45 * more + st.rough[j]));
+        line[j] = (1 - Math.max(0, out - 1) / (half - 1)) ** 1.7 * st.loud * (1 + 0.4 * Math.tanh(1.1 * more + 2.5 * st.rough[j]));
       }
       st.ridges = [...st.ridges, line].slice(-rows);
     }
