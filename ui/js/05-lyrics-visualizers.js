@@ -599,19 +599,21 @@ const VIZ_DRAW = {
       st.at = now;
       const line = new Float32Array(m);
       for (let j = 0; j < m; j++) {
-        const d = Math.abs(j / (m - 1) - 0.5) * 2; // 0 in the middle, 1 at the edges
-        const win = Math.exp(-(d * d) / (2 * 0.28 * 0.28));
+        // 0 in the middle, 1 where the lines start to move: they're flat from there to the edges
+        const d = Math.min(1, Math.abs(j / (m - 1) - 0.5) * 2 / 0.78);
+        const near = 1 - d * d;
+        const win = near ** 1.3 * (1 + 0.28 * near * near); // (the middle rises a little higher than the rest)
         const v = lv[Math.min(31, Math.floor(d * 32))];
         line[j] = win * (v * 0.9 + 0.05 + Math.random() * 0.06 * (0.3 + v));
       }
       st.ridges = [...st.ridges, line].slice(-rows);
     }
     const tall = b.ry * 1.8;
-    const gap = tall / rows;
-    const amp = gap * 5.5;
+    const amp = (tall / rows) * 5.5;
+    const gap = (tall - amp * 0.25) / rows; // (leaves room at the top for the highest)
     const wid = b.span * 2;
     const x0 = b.cx - wid / 2;
-    const top = b.cy - tall / 2 + amp * 0.5;
+    const top = b.cy - tall / 2 + amp * 0.75;
     g.lineWidth = 1.4 * dpr;
     g.lineJoin = 'round';
     st.ridges.forEach((line, r) => {
