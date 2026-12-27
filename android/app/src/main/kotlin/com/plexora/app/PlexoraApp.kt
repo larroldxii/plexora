@@ -30,6 +30,7 @@ import com.plexora.core.LoudnessFinder
 import com.plexora.core.LyricsFinder
 import com.plexora.core.MissedPlays
 import com.plexora.core.Mixes
+import com.plexora.core.MusicMenu
 import com.plexora.core.Online
 import com.plexora.core.PlayHistory
 import com.plexora.core.PlayedLately
@@ -84,6 +85,7 @@ class Parts(
     val wishlist = Wishlist(plex, links, library, File(app.filesDir, "wishlist.json"))
     val looks = LookStore(File(app.filesDir, "look.json"))
     val kept = KeptStore(File(app.filesDir, "kept.json"))
+    val menu = MusicMenu(library, playlists, downloads, mixes, playedLately, kept)
 
     /** What went wrong, for Settings → Diagnostics. */
     val log = Log(File(app.filesDir, "plexora.log")) { signIns() }

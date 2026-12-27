@@ -71,8 +71,7 @@ class MusicPlayerTest {
         player.play(songs(0, 1).map { it.copy(thumb = "/library/thumb/1") })
         val item = player.exo.getMediaItemAt(0)
         assertEquals("plexora:1000", item.localConfiguration!!.uri.toString())
-        assertEquals("/library/thumb/1", item.mediaMetadata.artworkUri!!.schemeSpecificPart)
-        assertEquals("plexora-cover", item.mediaMetadata.artworkUri!!.scheme)
+        assertEquals("content://com.plexora.app.kotlin.covers/%2Flibrary%2Fthumb%2F1", item.mediaMetadata.artworkUri.toString())
     }
 
     @Test
