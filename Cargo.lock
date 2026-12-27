@@ -2553,48 +2553,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
-name = "music-hub"
-version = "0.5.0"
-dependencies = [
- "anyhow",
- "jni",
- "musichub-core",
- "ndk-context",
- "rfd",
- "serde",
- "serde_json",
- "souvlaki",
- "tauri",
- "tauri-build",
-]
-
-[[package]]
-name = "musichub-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "cpal",
- "flate2",
- "fs2",
- "getrandom 0.3.4",
- "image",
- "lofty",
- "rayon",
- "realfft",
- "reqwest 0.12.28",
- "rubato",
- "serde",
- "serde_json",
- "sha1_smol",
- "sha2",
- "symphonia",
- "tungstenite",
- "walkdir",
- "windows-sys 0.59.0",
-]
-
-[[package]]
 name = "ndk"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3129,6 +3087,48 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "plexora-app"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "jni",
+ "ndk-context",
+ "plexora-core",
+ "rfd",
+ "serde",
+ "serde_json",
+ "souvlaki",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
+name = "plexora-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "cpal",
+ "flate2",
+ "fs2",
+ "getrandom 0.3.4",
+ "image",
+ "lofty",
+ "rayon",
+ "realfft",
+ "reqwest 0.12.28",
+ "rubato",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "sha2",
+ "symphonia",
+ "tungstenite",
+ "walkdir",
+ "windows-sys 0.59.0",
+]
 
 [[package]]
 name = "plist"
