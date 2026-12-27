@@ -11,8 +11,8 @@ import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.request.ErrorResult
@@ -22,23 +22,28 @@ import coil3.request.allowHardware
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.plexora.app.Cover
+import com.plexora.app.CoverProvider
 import com.plexora.app.MainActivity
 import com.plexora.app.PlexoraApp
 import com.plexora.app.R
 
 /**
  * Keeps the music playing with the screen off, with its notification, and gives the lock screen,
- * headsets and watches their controls. The music itself is [MusicPlayer]'s.
+ * headsets and watches their controls, and cars the menus to pick music from ([CarMenus]). The
+ * music itself is [MusicPlayer]'s.
  */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
+    private var menus: CarMenus? = null
 
     override fun onCreate() {
         super.onCreate()
-        val player = (application as PlexoraApp).parts.player
+        val parts = (application as PlexoraApp).parts
+        val player = parts.player
+        val menus = CarMenus(this, parts).also { menus = it }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        session = MediaSession.Builder(this, player.out)
+        session = MediaLibrarySession.Builder(this, player.out, menus)
             .setSessionActivity(open)
             .setBitmapLoader(CacheBitmapLoader(CoverLoader()))
             .build()
@@ -48,7 +53,7 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     /** Swiped away from the recent apps: the music plays on, but paused there's nothing to stay for. */
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -60,11 +65,12 @@ class PlaybackService : MediaSessionService() {
         (application as PlexoraApp).parts.player.onSwitch = {}
         session?.release()
         session = null
+        menus?.close()
         super.onDestroy()
     }
 
     /**
-     * Loads the covers of `plexora-cover:` addresses. Songs carry those rather than real links, as
+     * Loads the covers of [CoverProvider]'s addresses. Songs carry those rather than real links, as
      * other apps can read what the session says is playing, and links have the Plex sign-in in them.
      */
     private inner class CoverLoader : BitmapLoader {
@@ -78,7 +84,7 @@ class PlaybackService : MediaSessionService() {
         override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
             val done = SettableFuture.create<Bitmap>()
             val request = ImageRequest.Builder(this@PlaybackService)
-                .data(Cover(uri.schemeSpecificPart, 600))
+                .data(Cover(uri.lastPathSegment.orEmpty(), 600))
                 .allowHardware(false)
                 .listener(
                     onSuccess = { _, r: SuccessResult -> done.set(r.image.asDrawable(resources).toBitmap()) },

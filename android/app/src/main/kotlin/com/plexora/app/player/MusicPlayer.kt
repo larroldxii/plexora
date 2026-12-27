@@ -29,6 +29,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.session.MediaSession
+import com.plexora.app.CoverProvider
 import com.plexora.core.Adopted
 import com.plexora.core.CastTarget
 import com.plexora.core.Casting
@@ -40,6 +42,7 @@ import com.plexora.core.GuestDj
 import com.plexora.core.Heard
 import com.plexora.core.Loudness
 import com.plexora.core.LoudnessFinder
+import com.plexora.core.Picked
 import com.plexora.core.PlayReporter
 import com.plexora.core.PlayedLately
 import com.plexora.core.Playing
@@ -207,6 +210,18 @@ class MusicPlayer(
         load(q, positionMs)
         if (paused) out.pause() else out.play()
     }
+
+    /** The same for songs picked in a car: the session gives what this returns to [out], and has it play. */
+    fun hand(picked: Picked): MediaSession.MediaItemsWithStartPosition {
+        fader.drop()
+        show(queue.play(picked.songs, if (picked.shuffle) null else picked.start, picked.shuffle))
+        return handed(0)
+    }
+
+    /** The queue there is, to go on with, or null when it's empty. */
+    fun handAgain(): MediaSession.MediaItemsWithStartPosition? = if (queue.current == null) null else handed(positionMs)
+
+    private fun handed(at: Long) = MediaSession.MediaItemsWithStartPosition(queue.items.map { item(it.id, it.track) }, queue.index, at)
 
     fun toggle() {
         if (out.playWhenReady && out.playbackState != Player.STATE_ENDED && out.playbackState != Player.STATE_IDLE) {
@@ -567,7 +582,7 @@ class MusicPlayer(
                 .setArtist(t.artist)
                 .setAlbumTitle(t.album)
                 .setDurationMs(t.durationMs)
-                .setArtworkUri(t.thumb.ifEmpty { null }?.let { Uri.fromParts("plexora-cover", it, null) })
+                .setArtworkUri(CoverProvider.address(app, t.thumb))
                 .build(),
         )
         .build()
