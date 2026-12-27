@@ -247,6 +247,11 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertEquals(song, state().track?.key)
         compose.waitUntil(8_000) { compose.waitForIdle(); parts.player.usesOwnFile(song) }
         assertTrue(plex.asked.none { "/library/parts/" in it })
+        // Its lyrics were saved with it.
+        compose.runOnIdle { compose.activity.model().run { showLyrics(true); playerOpen = true } }
+        waitFor("All the boats are made of paper")
+        compose.waitForIdle()
+        picture("13-offline-lyrics")
     }
 
     /** A friend's playlist is opened from its link; what's missing goes on the Wishlist, with something looked up. */
