@@ -28,6 +28,7 @@ import com.plexora.core.Log
 import com.plexora.core.LookStore
 import com.plexora.core.LoudnessFinder
 import com.plexora.core.LyricsFinder
+import com.plexora.core.MissedPlays
 import com.plexora.core.Mixes
 import com.plexora.core.Online
 import com.plexora.core.PlayHistory
@@ -72,6 +73,7 @@ class Parts(
     }
     val downloader = Downloader(app, downloads) { downloads.takeOver(old.dir) }
     val playedLately = PlayedLately(File(app.filesDir, "played.json")) { settings.plex.serverId }
+    val missed = MissedPlays(File(app.filesDir, "missed.json")) { settings.plex.serverId }
     val history = PlayHistory(plex)
     val mixes = Mixes(plex, library, File(app.filesDir, "mixes.json")) { playedLately.songs }
     val online = Online(plex, BuildConfig.VERSION_NAME, sites)
@@ -91,7 +93,7 @@ class Parts(
     val updates = Updates(online, File(app.filesDir, "updates.json"), BuildConfig.VERSION_NAME, old = BuildConfig.OLD)
     val casting = Casting(plex)
     val player by lazy {
-        MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), casting, sink)
+        MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), casting, missed, sink)
             .also {
                 it.details = { key ->
                     try {
