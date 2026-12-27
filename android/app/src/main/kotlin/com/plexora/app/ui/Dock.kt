@@ -96,11 +96,11 @@ internal fun sleepLeft(state: PlayerState): String {
 /** The round play button, or the plain one like Next (see [Look.playBtn]). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun PlayRound(state: PlayerState, size: Dp, icon: Dp, plain: Boolean = false, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun PlayRound(state: PlayerState, size: Dp, icon: Dp, plain: Boolean = false, onHold: (() -> Unit)? = null, back: Color = Colors.text, front: Color = Colors.onText, onClick: () -> Unit) {
     val haptic = LocalHapticFeedback.current
-    val ink = if (plain) Colors.text2 else Colors.onText
+    val ink = if (plain) Colors.text2 else front
     Box(
-        Modifier.size(size).clip(CircleShape).background(if (plain) Color.Transparent else Colors.text).combinedClickable(
+        Modifier.size(size).clip(CircleShape).background(if (plain) Color.Transparent else back).combinedClickable(
             role = Role.Button, onLongClickLabel = if (onHold != null) "Put the player away" else null,
             onLongClick = onHold?.let { { haptic.performHapticFeedback(HapticFeedbackType.LongPress); it() } }, onClick = onClick,
         ),
@@ -124,7 +124,7 @@ internal fun Ctl(icon: ImageVector, label: String, size: Dp = 38.dp, on: Boolean
 
 /** To the next song or the one before. Held, it runs through this one instead, faster and faster. */
 @Composable
-internal fun Skip(model: AppModel, to: Int, size: Dp = 38.dp, enabled: Boolean = true, of: Dp = 22.dp, tint: Color = Colors.text2) {
+internal fun Skip(model: AppModel, to: Int, size: Dp = 38.dp, enabled: Boolean = true, of: Dp = 22.dp, tint: Color = Colors.text2, solid: Boolean = false) {
     val scope = rememberCoroutineScope()
     val label = if (to > 0) "Next song" else "Previous song"
     fun tap() = if (to > 0) model.player.next() else model.player.previous()
@@ -152,18 +152,18 @@ internal fun Skip(model: AppModel, to: Int, size: Dp = 38.dp, enabled: Boolean =
             )
         },
         Alignment.Center,
-    ) { Icon(if (to > 0) Icons.Next else Icons.Previous, label, Modifier.size(of), tint) }
+    ) { Icon(if (to > 0) { if (solid) Icons.NextSolid else Icons.Next } else if (solid) Icons.PreviousSolid else Icons.Previous, label, Modifier.size(of), tint) }
 }
 
 /** How far a song is (.seek): a tap or a drag takes it there. */
 @Composable
-internal fun Seek(model: AppModel, state: PlayerState, at: Long, height: Dp, modifier: Modifier = Modifier, back: Color = Colors.track, fill: Color = Colors.text, onDrag: (Long?) -> Unit = {}) {
+internal fun Seek(model: AppModel, state: PlayerState, at: Long, height: Dp, modifier: Modifier = Modifier, back: Color = Colors.track, fill: Color = Colors.text, onDrag: (Long?) -> Unit = {}, bar: (@Composable (Float) -> Unit)? = null) {
     val total = model.player.durationMs.coerceAtLeast(1)
     var dragged by remember(state.queue.current?.id) { mutableStateOf<Float?>(null) }
     var width by remember { mutableFloatStateOf(1f) }
     fun go(f: Float) = model.player.seek((f * total).toLong())
     Box(
-        modifier.fillMaxWidth().height(24.dp).semantics {
+        modifier.fillMaxWidth().height(if (bar == null) 24.dp else height).semantics {
             contentDescription = "Position"
             progressBarRangeInfo = ProgressBarRangeInfo((at.toFloat() / total).coerceIn(0f, 1f), 0f..1f)
             setProgress { go(it.coerceIn(0f, 1f)); true }
@@ -182,6 +182,7 @@ internal fun Seek(model: AppModel, state: PlayerState, at: Long, height: Dp, mod
             },
         Alignment.CenterStart,
     ) {
+        if (bar != null) return@Box bar(dragged ?: (at.toFloat() / total).coerceIn(0f, 1f))
         val h = if (dragged != null) height * 1.5f else height
         Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(back)) {
             Box(Modifier.fillMaxWidth(dragged ?: (at.toFloat() / total).coerceIn(0f, 1f)).fillMaxHeight().background(fill))
@@ -210,7 +211,7 @@ internal fun LikeButton(model: AppModel, t: Track, size: Dp = 26.dp, of: Dp = 18
 }
 
 /** The sheets the player's buttons open, wherever they are. */
-internal enum class Sheet { DJ, SLEEP, VISUALS, COLOR }
+internal enum class Sheet { DJ, SLEEP, VISUALS, COLOR, SAVE, MORE }
 
 /** The player along the bottom: on a narrow screen, or floating over a bottom bar, the small one. */
 @Composable
@@ -259,7 +260,7 @@ private fun MiniPlayer(model: AppModel, state: PlayerState, t: Track, modifier: 
             }
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (look.miniBtns == "both") Skip(model, -1, 44.dp)
-                if (look.miniBtns != "none") PlayRound(state, 44.dp, if (look.playBtn == "plain") 22.dp else 20.dp, look.playBtn == "plain", model::putAway, model.player::toggle)
+                if (look.miniBtns != "none") PlayRound(state, 44.dp, if (look.playBtn == "plain") 22.dp else 20.dp, look.playBtn == "plain", model::putAway) { model.player.toggle() }
                 if (look.miniBtns == "both" || look.miniBtns == "next") Skip(model, 1, 44.dp, enabled = state.queue.next() != null)
                 if (look.miniSleep) Ctl(Icons.Moon, if (state.sleeping) "Sleep timer (on)" else "Sleep timer", 44.dp, state.sleeping, under = sleepLeft(state)) { open(Sheet.SLEEP) }
                 if (look.miniCast) Ctl(Icons.Cast, state.cast?.let { "Playing on ${it.name}" } ?: "Play on something else", 44.dp, state.cast != null) { model.casting = true }
@@ -330,7 +331,7 @@ private fun WideDock(model: AppModel, state: PlayerState, t: Track?, modifier: M
             val at = position(model, state)
             var dragged by remember { mutableStateOf<Long?>(null) }
             Words(time(dragged ?: at), size = 12.5f, color = Colors.text2, lines = 1)
-            Seek(model, state, at, 4.dp, Modifier.weight(1f)) { dragged = it }
+            Seek(model, state, at, 4.dp, Modifier.weight(1f), onDrag = { dragged = it })
             Words(time(model.player.durationMs), size = 12.5f, color = Colors.text2, lines = 1)
         }
     }

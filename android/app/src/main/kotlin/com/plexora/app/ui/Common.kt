@@ -205,9 +205,11 @@ class MenuItem(
     val pic: String? = null,
     /** The ✓ is only its icon, not what's chosen now. */
     val mark: Boolean = false,
+    /** Not to pick: the heading of those after it. */
+    val head: Boolean = false,
     val onClick: () -> Unit,
 ) {
-    fun plainIcon() = MenuItem(icon, text, danger, about, stays, pic, true, onClick)
+    fun plainIcon() = MenuItem(icon, text, danger, about, stays, pic, true, false, onClick)
 }
 
 /** The song's menu: playing it [onPlay], the queue, playlists, sharing it, its album and artist, and what its page adds. */
@@ -242,14 +244,14 @@ fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onP
 
 /** Five stars. Tapping the last one lit makes it half, then takes the rating away. */
 @Composable
-fun Stars(rating: Int, onRate: (Int) -> Unit) = Row {
+fun Stars(rating: Int, box: Dp = 36.dp, of: Dp = 26.dp, onRate: (Int) -> Unit) = Row {
     for (i in 1..5) {
         val on = rating >= i * 2
         val half = rating == i * 2 - 1
-        Box(Modifier.size(36.dp).clip(CircleShape).clickable { onRate(if (rating == i * 2) i * 2 - 1 else if (half) 0 else i * 2) }, Alignment.Center) {
+        Box(Modifier.size(box).clip(CircleShape).clickable { onRate(if (rating == i * 2) i * 2 - 1 else if (half) 0 else i * 2) }, Alignment.Center) {
             Icon(
                 if (on) Icons.StarFull else if (half) Icons.StarHalf else Icons.Star,
-                if (i == 1) "1 star" else "$i stars", Modifier.size(26.dp),
+                if (i == 1) "1 star" else "$i stars", Modifier.size(of),
                 tint = if (on || half) Colors.text else Colors.text3,
             )
         }

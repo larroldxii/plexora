@@ -60,6 +60,8 @@ object Icons {
     )
     val Previous by icon(Line("M18 6v12l-9-6z"), Line("M6 6v12"))
     val Next by icon(Line("M6 6v12l9-6z"), Line("M18 6v12"))
+    val PreviousSolid by icon(Line("M18 6v12l-9-6z", filled = true), Line("M6 6v12"))
+    val NextSolid by icon(Line("M6 6v12l9-6z", filled = true), Line("M18 6v12"))
     val Shuffle by icon(
         Line("M3 7h3.5a4 4 0 0 1 3.3 1.7l4.4 6.6a4 4 0 0 0 3.3 1.7H21"),
         Line("M3 17h3.5a4 4 0 0 0 3.3-1.7M14.2 8.7A4 4 0 0 1 17.5 7H21"),

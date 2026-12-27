@@ -245,6 +245,10 @@ class MusicPlayer(
     }
 
     fun remove(id: Long) = edit(queue.remove(id))
+    fun putBack(was: Queue, id: Long) = edit(queue.putBack(was, id))
+
+    /** To the song before, wherever this one has got to. */
+    fun back() = goTo(queue.previous())
     fun move(from: Int, to: Int) = edit(queue.move(from, to))
     fun clearUpNext() = edit(queue.clearUpNext())
     fun toggleShuffle() = edit(if (queue.shuffled) queue.unshuffle() else queue.shuffle())

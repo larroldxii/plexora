@@ -217,8 +217,8 @@ data class Look(
         /** The Library page's tiles. */
         val LIB = listOf("artists", "albums", "tracks", "recent", "genres", "playlists", "compilations", "years", "moods", "styles", "downloaded", "wishlist").map { Entry(it, true) }
         val SPOTS = listOf(
-            Spot("like", "row"), Spot("format", "row"), Spot("playlist", "row"), Spot("cast", "top"), Spot("dj", "menu"), Spot("sleep", "menu"), Spot("visual", "menu"),
-            Spot("queue", "tab"), Spot("lyrics", "tab"), Spot("related", "tab"), Spot("history", "tab"),
+            Spot("like", "row"), Spot("format", "row"), Spot("cast", "row"), Spot("playlist", "row"), Spot("dj", "row"),
+            Spot("history", "tab"), Spot("queue", "tab"), Spot("lyrics", "tab"), Spot("related", "tab"),
         )
         val HOME = listOf("quick", "flow", "heroes", "mixes", "favorites", "pinned", "live", "recent", "played", "playlists", "favArtists", "again", "most", "rated", "rediscover", "downloaded", "shortcuts")
             .map { HomePart(it, it !in listOf("quick", "favArtists", "again", "most", "rated", "rediscover", "downloaded")) }
@@ -272,6 +272,10 @@ class LookStore(private val file: File) {
 
     /** "" takes the visualizers' colour from the cover. */
     val visualColor: String get() = kept.rest["visualColor"].text
+
+    /** The full-screen player shows the lyrics, and which list is under it. */
+    val lyrics: Boolean get() = kept.rest["lyrics"].text == "1"
+    val tab: String get() = kept.rest["tab"].text
 
     private fun read(): Kept {
         val root = try {

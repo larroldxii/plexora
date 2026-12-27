@@ -81,6 +81,15 @@ data class Queue(
         return copy(items = left, index = i.coerceAtMost(left.lastIndex), unshuffled = unshuffled?.minus(id))
     }
 
+    /** Puts a song taken out of [was] back where it was. */
+    fun putBack(was: Queue, id: Long): Queue {
+        val at = was.items.indexOfFirst { it.id == id }
+        if (at < 0 || items.isEmpty() || items.any { it.id == id }) return this
+        val to = at.coerceAtMost(items.size)
+        val order = unshuffled?.let { o -> o.toMutableList().apply { add((was.unshuffled?.indexOf(id) ?: -1).let { if (it < 0) o.size else it.coerceAtMost(o.size) }, id) } }
+        return copy(items = items.toMutableList().apply { add(to, was.items[at]) }, index = if (to <= index) index + 1 else index, unshuffled = order)
+    }
+
     fun move(from: Int, to: Int): Queue {
         if (from !in items.indices || to !in items.indices || from == to) return this
         val moved = items.toMutableList().apply { add(to, removeAt(from)) }

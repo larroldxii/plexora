@@ -164,7 +164,7 @@ private fun Everything(model: AppModel) {
     val playing by model.player.state.collectAsState()
     val floats = look.navStyle == "bar"
     val glass = look.glass != "off"
-    val cover = if (look.glassTint == "off") null else playing.track?.let { coverColor(LocalContext.current, it.thumb).rgb }
+    val cover = if (look.glassTint == "off") null else playing.track?.let { barColor(LocalContext.current, it.thumb)?.rgb }
     val all = cover.takeIf { look.glassTint == "all" }
     val dock = remember(look, cover) { Shades.bar(look, "dock", cover) }
     val below = remember(look, all) { Shades.bar(look, "bar", all) }

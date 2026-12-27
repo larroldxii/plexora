@@ -1,88 +1,168 @@
 package com.plexora.app.ui
 
-import android.text.format.DateUtils
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import android.content.Context
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import coil3.compose.AsyncImage
 import com.plexora.app.AppModel
-import com.plexora.app.Load
+import com.plexora.app.Cover
+import com.plexora.app.Page
 import com.plexora.app.player.PlayerState
+import com.plexora.core.Album
 import com.plexora.core.DjMode
-import com.plexora.core.Lyrics
 import com.plexora.core.Repeat
 import com.plexora.core.Track
 import com.plexora.core.albumColorKey
-import com.plexora.core.better
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sign
 
-@Composable
-private fun SleepButton(state: PlayerState, onClick: () -> Unit) =
-    Action(Icons.Moon, if (state.sleeping) "Sleep timer (on)" else "Sleep timer", tint = if (state.sleeping) Colors.accentText else Colors.text, onClick = onClick)
+/* The full-screen player (04-now-playing.js): the cover runs edge to edge and fades into a colour
+   taken from it. Tall screens: cover across the top, controls underneath, and Up next below them, a
+   scroll away. On their side: the cover down the left. Nearly square ones (a Fold open): the cover as
+   a card with the controls under it, and Up next in a panel beside it. */
 
-@Composable
-private fun CastButton(model: AppModel, state: PlayerState) = Action(
-    Icons.Cast, state.cast?.let { "Playing on ${it.name}" } ?: "Play on something else",
-    tint = if (state.cast != null) Colors.accentText else Colors.text,
-) { model.casting = true }
-
-private enum class Side(val title: String, val icon: ImageVector) {
-    QUEUE("Up next", Icons.Queue), LYRICS("Lyrics", Icons.Lyrics), RELATED("Related", Icons.Sparkle), HISTORY("History", Icons.History);
-
-    val id: String get() = name.lowercase()
+/** The player's colour: a hue, and how light ([k]: 0 is black, 1 is usual). */
+class PlayerTone(val hue: Hue, val k: Float) {
+    fun at(light: Float, alpha: Float = 1f) = hue.at((light * k).coerceIn(0f, 1f), alpha)
+    val dark: Boolean get() = k < 0.4f
 }
+
+internal fun usualTone(model: AppModel, found: CoverHues?): PlayerTone = when (model.look.npColor) {
+    "black" -> PlayerTone(Hue(0f, 0f), 0f)
+    "plain" -> PlayerTone(Hue(240f, 0.04f), 1f)
+    "accent" -> hueOf(model.look.accent).let { (h, _) -> PlayerTone(Hue(h.h, h.s.coerceAtMost(0.6f)), 1f) }
+    else -> PlayerTone(found?.auto ?: Hue(240f, 0.06f), 1f)
+}
+
+private fun hueOf(hex: String): Pair<Hue, Float> {
+    val hsl = FloatArray(3)
+    androidx.core.graphics.ColorUtils.colorToHSL(colorOf(hex).rgb or 0xFF000000.toInt(), hsl)
+    return Hue(hsl[0], hsl[1]) to hsl[2]
+}
+
+@Composable
+private fun toneOf(model: AppModel, t: Track): PlayerTone {
+    val found = coverHues(LocalContext.current, t.thumb)
+    var last by remember { mutableStateOf<CoverHues?>(null) }
+    LaunchedEffect(found) { if (found != null) last = found }
+    val own = model.albumColors[t.albumColorKey] ?: return usualTone(model, found ?: last)
+    if (own == "black") return PlayerTone(Hue(0f, 0f), 0f)
+    // (very light colours are darkened, so white words stay readable)
+    return hueOf(own).let { (h, l) -> PlayerTone(h, l.coerceAtMost(0.36f) / 0.26f) }
+}
+
+/** How the player is laid out. */
+internal enum class Lay { TALL, FLAT, SIDE }
+
+/** The player's sizes, which grow with the screen. */
+internal class Fit(val lay: Lay, val w: Dp, val h: Dp, val top: Dp, val foot: Dp) {
+    val vw = w.value / 100
+    val vh = h.value / 100
+    val tall = lay == Lay.TALL
+    /** A phone on its side: there's little height. */
+    val low = h <= 520.dp && w.value / h.value >= 1.25f
+    fun by(least: Float, now: Float, most: Float): Dp = now.coerceIn(least, most).dp
+    val pill = if (low) 36.dp else if (tall) by(40f, 5 * vw, 60f) else by(40f, 2.9f * vw, 52f)
+    val pillText = if (tall) (1.9f * vw).coerceIn(13f, 18f) else (0.95f * vw).coerceIn(13f, 16f)
+    val gap = if (low) 10.dp else if (lay == Lay.SIDE) 18.dp else if (tall) by(16f, 2.6f * vh, 40f) else by(18f, 3 * vh, 36f)
+    val art = minOf(h, w * 0.52f)
+}
+
+internal val faint = Color.White.copy(alpha = 0.65f)
 
 @Composable
 fun PlayerScreen(model: AppModel) {
@@ -92,233 +172,610 @@ fun PlayerScreen(model: AppModel) {
         LaunchedEffect(Unit) { model.playerOpen = false }
         return
     }
-    val look = model.look
-    val cover = coverColor(LocalContext.current, t.thumb)
-    val own = model.albumColors[t.albumColorKey]
-    val (top, bottom) = if (own != null) albumColor(own).let { it to lerpDark(it, 0.55f) } else when (look.npColor) {
-        "accent" -> deep(Colors.accent).let { it to lerpDark(it, 0.55f) }
-        "plain" -> Colors.bg to Colors.bg
-        "black" -> Color.Black to Color.Black
-        else -> cover to lerpDark(cover, 0.55f)
+    // The sound is read while this is open: the progress bar moves with it.
+    val listener = model.player.listener
+    LifecycleStartEffect(listener) {
+        listener.on = true
+        onStopOrDispose { listener.on = false }
     }
-    var side by rememberSaveable { mutableStateOf<Side?>(null) }
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        val hints = context.getSharedPreferences("hints", Context.MODE_PRIVATE)
+        if (hints.getBoolean("visuals", false)) return@LaunchedEffect
+        delay(900)
+        hints.edit().putBoolean("visuals", true).apply()
+        model.say("Tip: swipe the cover sideways to skip a song. Hold it for a visualizer: then a swipe picks another one, and holding it again lists them.")
+    }
+    val scope = rememberCoroutineScope()
+    val tone = toneOf(model, t)
+    val ground by animateColorAsState(tone.at(0.26f), tween(800), label = "player colour")
+    val list = rememberLazyListState()
     var sheet by remember { mutableStateOf<Sheet?>(null) }
-    /** Where the cover goes: the visualizer takes its place, and spreads round it. */
-    var place by remember { mutableStateOf<Rect?>(null) }
-    fun side(id: String) = Side.entries.find { it.id == id }
-    fun press(id: String) {
-        when (id) {
-            "playlist" -> model.adding = listOf(t)
-            "cast" -> model.casting = true
-            "dj" -> sheet = Sheet.DJ
-            "sleep" -> sheet = Sheet.SLEEP
-            "visual" -> sheet = Sheet.VISUALS
-            "color" -> sheet = Sheet.COLOR
-            else -> side(id)?.let { side = if (side == it) null else it }
+    // (something else makes the sound while casting: there's nothing here to draw)
+    val visual = model.visual.takeIf { state.cast == null }
+    val pull = remember { Animatable(0f) }
+
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { translationY = pull.value }.background(ground).background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.4f))).pointerInput(Unit) {}) {
+        val edges = WindowInsets.safeDrawing.asPaddingValues()
+        val shape = maxWidth / maxHeight
+        val fit = Fit(
+            if (shape <= 0.8f) Lay.TALL else if (shape <= 1.5f && maxHeight >= 521.dp && !model.lyricsOn && visual == null) Lay.SIDE else Lay.FLAT,
+            maxWidth, maxHeight, edges.calculateTopPadding(), edges.calculateBottomPadding(),
+        )
+        val full = with(LocalDensity.current) { maxHeight.toPx() }
+        val drag = remember(scope, full) { SheetDrag(scope, pull, full, atTop = { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 }) { model.playerOpen = false } }
+        fun show(tab: String) {
+            model.showTab(tab)
+            if (fit.lay != Lay.SIDE) scope.launch { list.animateScrollToItem(1) }
         }
-    }
-    BoxWithConstraints(
-        Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(top, bottom)))
-            .pointerInput(Unit) {} // (taps don't fall through to the page under it)
-    ) {
-        val wide = maxWidth >= 600.dp
-        // (something else makes the sound while casting: there's nothing here to draw)
-        val visual = model.visual.takeIf { state.cast == null }
-        if (visual != null && (wide || side == null)) Visualizer(model, state, t, visual, place, Modifier.matchParentSize())
-        Column(Modifier.safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Action(Icons.Down, "Close the player") { model.playerOpen = false }
-                OneLine(if (!wide && side != null) "${t.title} • ${t.artist}" else t.album, Modifier.weight(1f).padding(horizontal = 8.dp), Colors.text2, small = true)
-                for (id in look.spots("top")) SpotButton(id, model, state, t, side?.id == id) { press(id) }
-                PlayerMenu(model, t, state, ::press)
-            }
-            val coverPlace: @Composable (Modifier) -> Unit = { m ->
-                CoverPlace(model, state, t, visual, m.onGloballyPositioned { place = it.boundsInRoot() }) { sheet = Sheet.VISUALS }
-            }
-            val tabs = look.spots("tab")
-            if (wide) {
-                // (there's always something beside the player)
-                val ids = tabs.takeIf { look.npTabs && it.any { id -> side(id) != null } } ?: Side.entries.map { it.id }
-                val shown = side ?: ids.firstNotNullOf(::side)
-                Row(Modifier.weight(1f).padding(horizontal = 24.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                    Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        coverPlace(Modifier.weight(1f))
-                        Controls(model, state, t, press = ::press)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Tabs(ids, shown) { id -> side(id)?.let { side = it } ?: press(id) }
-                        SideList(model, state, t, shown, Modifier.weight(1f))
-                    }
-                }
-            } else {
-                Column(Modifier.weight(1f).padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    val s = side
-                    if (s == null) coverPlace(Modifier.weight(1f)) else SideList(model, state, t, s, Modifier.weight(1f))
-                    Controls(model, state, t, names = s == null, press = ::press)
-                    val ids = if (look.npTabs) tabs else if (s != null) Side.entries.map { it.id } else emptyList()
-                    if (ids.isEmpty()) Action(Icons.Up, "Up next, lyrics and more") { side = Side.QUEUE }
-                    // (one opened from elsewhere has a tab while it's open, to close it with)
-                    else Tabs(if (s == null || s.id in ids) ids else ids + s.id, s, ::press)
-                }
+        fun press(id: String) {
+            when (id) {
+                "playlist" -> model.adding = listOf(t)
+                "cast" -> model.casting = true
+                "dj" -> sheet = Sheet.DJ
+                "lyrics" -> model.showLyrics(!model.lyricsOn)
+                "sleep" -> sheet = Sheet.SLEEP
+                "visual" -> sheet = Sheet.VISUALS
+                "more" -> sheet = Sheet.MORE
+                else -> show(id)
             }
         }
+        LaunchedEffect(Unit) {
+            when (model.showBeside) {
+                "lyrics" -> if (!model.lyricsOn) model.showLyrics(true)
+                "queue" -> {
+                    model.showTab("queue")
+                    if (fit.lay != Lay.SIDE) list.scrollToItem(1)
+                }
+            }
+            model.showBeside = ""
+        }
+        val stage: @Composable (Modifier) -> Unit = { m -> Stage(model, state, t, tone, fit, visual, m, ::press) { scope.launch { list.animateScrollToItem(1) } } }
+        if (fit.lay == Lay.SIDE) Row(Modifier.fillMaxSize()) {
+            stage(Modifier.fillMaxWidth(0.5f).fillMaxHeight().draggable(rememberDraggableState { drag.by(it) }, Orientation.Vertical, onDragStopped = { drag.end(it) }))
+            val panel = RoundedCornerShape(22.dp)
+            Box(
+                Modifier.padding(top = fit.top + 20.dp, bottom = fit.foot + 20.dp, end = 24.dp).fillMaxSize().clip(panel).fades(bottom = 36.dp).background(tone.at(0.17f)),
+            ) { Lower(model, state, t, tone, fit, rememberLazyListState(), null) { sheet = it } }
+        } else {
+            // It stops at the player, or with what's under it at the top.
+            LaunchedEffect(list) {
+                snapshotFlow { list.isScrollInProgress }.collect { moving ->
+                    if (moving || list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset == 0) return@collect
+                    if (list.firstVisibleItemScrollOffset < full / 2) list.animateScrollToItem(0) else list.animateScrollToItem(1)
+                }
+            }
+            Box(Modifier.fillMaxSize().nestedScroll(drag)) { Lower(model, state, t, tone, fit, list, stage) { sheet = it } }
+        }
     }
+    val close = { sheet = null }
     when (sheet) {
-        Sheet.DJ -> DjMenu(model, state) { sheet = null }
-        Sheet.SLEEP -> SleepMenu(model, state) { sheet = null }
-        Sheet.VISUALS -> VisualMenu(model) { sheet = null }
-        Sheet.COLOR -> AlbumColorSheet(model, t) { sheet = null }
+        Sheet.DJ -> DjMenu(model, state, close)
+        Sheet.SLEEP -> SleepMenu(model, state, close)
+        Sheet.VISUALS -> VisualMenu(model, close)
+        Sheet.COLOR -> AlbumColorSheet(model, t, close)
+        Sheet.SAVE -> {
+            val now = state.queue
+            val songs = remember { (now.items.drop(now.index) + if (now.repeat == Repeat.ALL) now.items.take(now.index) else emptyList()).map { it.track } }
+            NameDialog("Save as a playlist", "", "Create playlist", close, "Playlist name", about = "A new Plex playlist with ${if (songs.size == 1) "“${songs[0].title}”" else "these ${count(songs.size, "song")}"}.") { model.createPlaylist(it, songs) }
+        }
+        Sheet.MORE -> MoreMenu(model, state, t, { if (sheet == Sheet.MORE) sheet = null }) { id ->
+            when (id) {
+                "color" -> sheet = Sheet.COLOR
+                "sleep" -> sheet = Sheet.SLEEP
+                "dj" -> sheet = Sheet.DJ
+                "cast" -> model.casting = true
+                "playlist" -> model.adding = listOf(t)
+                "lyrics" -> model.showLyrics(!model.lyricsOn)
+                else -> model.showTab(id)
+            }
+        }
         null -> {}
     }
 }
 
-/** The names of the player's buttons, and their icons. */
-internal fun spotTitle(id: String) = Side.entries.find { it.id == id }?.title ?: when (id) {
-    "like" -> "Rating"
-    "format" -> "Format"
-    "playlist" -> "Add to playlist"
-    "cast" -> "Play on something else"
-    "dj" -> "Guest DJ"
-    "sleep" -> "Sleep timer"
-    else -> "Visualizer"
-}
+/** Dragged down from its top, the whole player follows the finger, and is put away. */
+private class SheetDrag(private val scope: CoroutineScope, private val at: Animatable<Float, *>, private val full: Float, private val atTop: () -> Boolean, private val close: () -> Unit) : NestedScrollConnection {
+    fun by(dy: Float) {
+        scope.launch { at.snapTo((at.value + dy).coerceAtLeast(0f)) }
+    }
 
-internal fun spotIcon(id: String) = Side.entries.find { it.id == id }?.icon ?: when (id) {
-    "like" -> Icons.Star
-    "format" -> Icons.Tracks
-    "playlist" -> Icons.Playlist
-    "cast" -> Icons.Cast
-    "dj" -> Icons.Dj
-    "sleep" -> Icons.Moon
-    else -> Icons.Chart
-}
+    fun end(speed: Float) {
+        if (at.value == 0f) return
+        if (at.value > full * 0.22f && speed > -300 || speed > 1200) close() else scope.launch { at.animateTo(0f, tween(260)) }
+    }
 
-@Composable
-private fun SpotButton(id: String, model: AppModel, state: PlayerState, t: Track, open: Boolean, onClick: () -> Unit) {
-    val ratings by model.ratings.collectAsState()
-    when (id) {
-        "like" -> Stars(ratings[t.key] ?: t.rating) { model.rate(t, it) }
-        "format" -> OneLine(format(t), Modifier.padding(horizontal = 6.dp), Color.White.copy(alpha = 0.75f), small = true)
-        "cast" -> CastButton(model, state)
-        "sleep" -> SleepButton(state, onClick)
-        else -> {
-            val on = open || id == "dj" && state.dj.mode != null || id == "visual" && model.visual != null
-            Action(spotIcon(id), spotTitle(id), tint = if (on) Colors.accentText else Color.White, onClick = onClick)
-        }
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (at.value <= 0f || available.y >= 0) return Offset.Zero
+        val dy = available.y.coerceAtLeast(-at.value)
+        by(dy)
+        return Offset(0f, dy)
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (available.y <= 0 || source != NestedScrollSource.UserInput || !atTop()) return Offset.Zero
+        by(available.y)
+        return Offset(0f, available.y)
+    }
+
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        if (at.value <= 0f) return Velocity.Zero
+        end(available.y)
+        return available
     }
 }
+
+/** Fades out at its edges, over this much of them. */
+internal fun Modifier.fades(top: Dp = 0.dp, bottom: Dp = 0.dp, from: Dp = 0.dp): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    drawContent()
+    val h = size.height.coerceAtLeast(1f)
+    drawRect(
+        Brush.verticalGradient(
+            0f to if (top > 0.dp) Color.Transparent else Color.Black, (from.toPx() / h).coerceIn(0f, 1f) to if (top > 0.dp) Color.Transparent else Color.Black, ((from + top).toPx() / h).coerceIn(0f, 1f) to Color.Black,
+            (1 - bottom.toPx() / h).coerceIn(0f, 1f) to Color.Black, 1f to if (bottom > 0.dp) Color.Transparent else Color.Black,
+        ),
+        blendMode = BlendMode.DstIn,
+    )
+}
+
+/** The cover, the song's name and the controls. */
+@Composable
+private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTone, fit: Fit, visual: Visual?, modifier: Modifier, press: (String) -> Unit, onPull: () -> Unit) {
+    val look = model.look
+    val scope = rememberCoroutineScope()
+    val lyrics = model.lyricsOn
+    val words = rememberLyrics(model, t, lyrics)
+    // While lyrics play, the title and the progress bar fold away; a tap brings them back for a few seconds.
+    var peek by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(peek) {
+        if (peek == 0L) return@LaunchedEffect
+        delay(4000)
+        peek = 0L
+    }
+    val tucked = fit.tall && lyrics && look.lyrTuck && peek == 0L && words !is Sung.None
+    var place by remember { mutableStateOf<Rect?>(null) }
+    val swipe = remember { Animatable(0f) }
+    val tabs = if (look.npTabs) look.spots("tab") else emptyList()
+    val over = visual != null || lyrics
+
+    Box(modifier.pointerInput(Unit) { detectTapGestures { peek = SystemClock.uptimeMillis() } }) {
+        if (visual != null) Visualizer(model, state, t, visual, place, Modifier.matchParentSize().graphicsLayer { alpha = if (lyrics) 0.5f else 1f })
+        val art: @Composable (Modifier) -> Unit = { m ->
+            CoverPlace(model, state, t, tone, fit, visual, m.onGloballyPositioned { place = it.boundsInParent() }, swipe, { press("visual") }) {
+                if (lyrics) LyricsOver(model, state, words, tone, fit, visual != null)
+            }
+        }
+        val info: @Composable (Modifier) -> Unit = { m ->
+            Column(m) {
+                AnimatedVisibility(!tucked, enter = expandVertically(fold()) + fadeIn(tween(550, 200)), exit = shrinkVertically(fold(120)) + fadeOut(tween(450))) {
+                    Column {
+                        Named(model, state, t, fit, tone, visual != null, swipe, press)
+                        Box(Modifier.height(fit.gap))
+                        Progress(model, state, t, fit, tone, press)
+                        Box(Modifier.height(fit.gap))
+                    }
+                }
+                Buttons(model, state, fit, tone)
+            }
+        }
+        when (fit.lay) {
+            Lay.TALL -> {
+                val pad = PaddingValues(start = fit.w * 0.07f, end = fit.w * 0.07f, bottom = (if (tabs.isEmpty()) fit.by(48f, 6 * fit.vh, 80f) else fit.by(96f, 9 * fit.vh, 150f)) + fit.foot)
+                Layout({
+                    art(Modifier)
+                    info(Modifier.padding(pad).fillMaxWidth())
+                }, Modifier.fillMaxSize()) { (a, b), c ->
+                    val main = b.measure(c.copy(minWidth = 0, minHeight = 0))
+                    val least = (c.maxHeight * 0.36f).toInt()
+                    val high = if (over) (c.maxHeight - main.height - 8.dp.roundToPx()).coerceAtLeast(least)
+                    else {
+                        val lap = minOf(c.maxWidth * 0.16f, c.maxHeight * 0.1f).toInt()
+                        (c.maxHeight - main.height + lap).coerceIn(least, minOf(c.maxWidth.toFloat(), c.maxHeight * 0.66f).toInt().coerceAtLeast(least))
+                    }
+                    val cover = a.measure(c.copy(minWidth = c.maxWidth, minHeight = high, maxHeight = high))
+                    layout(c.maxWidth, c.maxHeight) {
+                        cover.place(0, 0)
+                        main.place(0, c.maxHeight - main.height)
+                    }
+                }
+            }
+            Lay.FLAT -> {
+                art(Modifier.size(fit.art, fit.h))
+                Box(
+                    Modifier.fillMaxSize().padding(
+                        start = fit.art - fit.w * 0.02f, end = fit.by(24f, 5 * fit.vw, 120f), top = if (fit.low) 52.dp + fit.top else 0.dp,
+                        bottom = fit.foot + if (fit.low) if (tabs.isEmpty()) 34.dp else 50.dp else if (tabs.isEmpty()) fit.by(44f, 6 * fit.vh, 64f) else fit.by(76f, 10 * fit.vh, 120f),
+                    ),
+                    Alignment.CenterStart,
+                ) { info(Modifier.widthIn(max = 760.dp).fillMaxWidth()) }
+            }
+            Lay.SIDE -> {
+                val pad = fit.w * 0.045f
+                val side = minOf(fit.w / 2 - pad * 2, fit.h - fit.top - fit.foot - 390.dp).coerceAtLeast(140.dp)
+                art(Modifier.padding(start = pad, top = fit.top + 24.dp).size(side))
+                info(Modifier.padding(start = pad, end = fit.w * 0.03f, top = fit.top + 46.dp + side, bottom = fit.foot + 20.dp).fillMaxWidth())
+            }
+        }
+        // The top bar: a soft shade so it stays visible on light covers, and the song's name while the title below is folded away.
+        val shade = if (fit.lay == Lay.SIDE) Color.Transparent.let { Brush.verticalGradient(listOf(it, it)) } else if (visual != null) Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))
+        else Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.65f), 0.55f to Color.Black.copy(alpha = 0.3f), 1f to Color.Transparent)
+        val corner = look.spots("top")
+        val high = fit.top + if (visual != null) 14.dp else if (fit.low) 70.dp else 92.dp
+        if (fit.lay != Lay.SIDE) Box(Modifier.fillMaxWidth().height(high).background(shade))
+        Box(Modifier.fillMaxWidth().padding(top = fit.top + if (fit.w <= 760.dp) 10.dp else 18.dp, start = if (fit.w <= 760.dp) 8.dp else 24.dp, end = if (fit.w <= 760.dp) 8.dp else 24.dp)) {
+            AnimatedVisibility(tucked, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(600, 300)), exit = fadeOut(tween(400))) {
+                Column(Modifier.padding(horizontal = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Words(t.title, size = 15.5f, weight = 600, color = Color.White, lines = 1, line = 1.35f)
+                    Words(t.artist, size = 13.5f, color = Color.White.copy(alpha = 0.7f), lines = 1, line = 1.35f)
+                }
+            }
+            if (corner.isNotEmpty()) FlowRow(Modifier.align(Alignment.TopEnd).padding(start = 96.dp), Arrangement.spacedBy(4.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically) {
+                for (id in corner) Corner(id, model, state, t, fit) { press(id) }
+            }
+        }
+        if (fit.lay != Lay.SIDE) Tabs(
+            tabs, fit, lyrics, state,
+            Modifier.align(Alignment.BottomStart).then(if (fit.lay == Lay.FLAT) Modifier.offset(x = fit.art - fit.w * 0.02f).size(fit.w - fit.art - fit.by(24f, 5 * fit.vw, 120f) + fit.w * 0.02f, fit.foot + if (fit.low) 48.dp else 74.dp) else Modifier.fillMaxWidth()), press,
+        ) { scope.launch { onPull() } }
+    }
+}
+
+private fun <T> fold(after: Int = 0) = tween<T>(650, after, CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
 
 /**
- * The cover, or the open space a visualizer draws in. Swiped sideways, the cover skips and a visualizer
- * gives way to the next one; swiped down, the player closes. Held, the cover becomes a visualizer, and
- * a visualizer shows the list of them.
+ * The cover, or the open space a visualizer draws in. Swiped sideways the next song's cover comes in
+ * beside it, or the next visualizer. Held, the cover becomes a visualizer, and a visualizer shows the list of them.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, visual: Visual?, modifier: Modifier, onList: () -> Unit) = Box(
-    modifier.fillMaxWidth().padding(vertical = 12.dp)
-        .swipes(
-            onSide = { if (visual != null) model.show(visual.step(it)) else if (it > 0) model.player.next() else model.player.previous() },
-            onDown = { model.playerOpen = false },
-        )
-        .combinedClickable(
-            remember { MutableInteractionSource() }, null,
-            onLongClickLabel = if (visual == null) "Show a visualizer" else "Pick a visualizer",
-            onLongClick = { if (visual == null && state.cast == null) model.show(model.lastVisual) else onList() },
-        ) {},
-    contentAlignment = Alignment.Center,
-) {
-    if (visual == null) CoverImage(t.thumb, 1200, Modifier.widthIn(max = 560.dp).aspectRatio(1f, matchHeightConstraintsFirst = false).fillMaxSize(), 14.dp)
+private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: PlayerTone, fit: Fit, visual: Visual?, modifier: Modifier, at: Animatable<Float, *>, onList: () -> Unit, over: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val q = state.queue
+    val next = q.next()?.current?.takeIf { it.id != q.current?.id }
+    val before = q.previous().current?.takeIf { it.id != q.current?.id }
+    val now by rememberUpdatedState(Triple(before, next, visual))
+    val holding by rememberUpdatedState { if (visual == null && state.cast == null && !model.lyricsOn) model.show(model.lastVisual) else onList() }
+    var slides by remember { mutableStateOf(false) }
+    LaunchedEffect(q.current?.id) { at.snapTo(0f) }
+    Box(
+        modifier.pointerInput(Unit) {
+            detectTapGestures(onLongPress = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                holding()
+            })
+        }.pointerInput(Unit) {
+            var moved = 0f
+            var began = 0L
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    moved = 0f
+                    began = SystemClock.uptimeMillis()
+                    slides = true
+                },
+                onDragCancel = { scope.launch { at.animateTo(0f, tween(260)); slides = false } },
+                onDragEnd = {
+                    val (back, on, drawn) = now
+                    val fast = abs(moved) / (SystemClock.uptimeMillis() - began).coerceAtLeast(1) > 0.5f * density && abs(moved) > 40.dp.toPx()
+                    val far = abs(moved) > size.width * 0.3f || fast
+                    scope.launch {
+                        if (drawn != null) {
+                            if (far) model.show(drawn.step(if (moved < 0) 1 else -1))
+                            at.snapTo(0f)
+                        } else if (far && (if (moved < 0) on else back) != null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            at.animateTo(sign(moved) * size.width, tween(260, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
+                            if (moved < 0) model.player.next() else model.player.back()
+                        } else at.animateTo(0f, tween(260))
+                        slides = false
+                    }
+                },
+            ) { c, by ->
+                c.consume()
+                moved += by
+                val (back, on, drawn) = now
+                val some = drawn == null && (if (moved < 0) on else back) != null
+                scope.launch { at.snapTo(if (some) moved.coerceIn(-size.width.toFloat(), size.width.toFloat()) else moved * 0.25f) }
+            }
+        },
+    ) {
+        if (visual == null) {
+            if (slides || at.value != 0f) {
+                before?.let { Picture(it.track, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value - size.width }) }
+                next?.let { Picture(it.track, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value + size.width }) }
+            } else next?.let { AsyncImage(Cover(it.track.thumb, 1200), null, Modifier.size(1.dp).graphicsLayer { alpha = 0f }) }
+            Picture(t, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value })
+        }
+        over()
+    }
 }
 
+/** A cover, fading into the colour towards the controls. */
 @Composable
-private fun Tabs(ids: List<String>, on: Side?, onPick: (String) -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-    for (id in ids) TextButton({ onPick(id) }) {
-        Text(spotTitle(id), color = if (id == on?.id) Color.White else Color.White.copy(alpha = 0.7f), fontWeight = if (id == on?.id) FontWeight.Bold else FontWeight.Medium)
+private fun Picture(t: Track, tone: PlayerTone, fit: Fit, lyrics: Boolean, modifier: Modifier) {
+    val card = RoundedCornerShape(14.dp)
+    val shape = if (fit.lay == Lay.SIDE) modifier.shadow(28.dp, card).clip(card) else modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        drawRect(
+            if (fit.tall) Brush.verticalGradient((if (lyrics) 1 - 72.dp.toPx() / size.height.coerceAtLeast(1f) else 0.66f).coerceIn(0f, 1f) to Color.Black, 1f to Color.Transparent)
+            else Brush.horizontalGradient((if (!lyrics) 0.58f else if (fit.low) 0.88f else 0.8f) to Color.Black, 1f to Color.Transparent),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+    Box(shape.fillMaxSize().background(tone.at(0.2f)), Alignment.Center) {
+        Icon(Icons.Tracks, null, Modifier.fillMaxSize(0.26f), Color.White.copy(alpha = 0.35f))
+        val from = if (fit.tall) Alignment.TopCenter else Alignment.Center
+        // (the small one until the big one is there)
+        if (t.thumb.isNotEmpty()) for (size in listOf(200, 1200)) AsyncImage(Cover(t.thumb, size), null, Modifier.fillMaxSize(), alignment = from, contentScale = ContentScale.Crop)
+    }
+}
+
+/** The song's name, its artist, and the row of buttons under them. */
+@Composable
+private fun Named(model: AppModel, state: PlayerState, t: Track, fit: Fit, tone: PlayerTone, drawn: Boolean, swipe: Animatable<Float, *>, press: (String) -> Unit) {
+    val half = with(LocalDensity.current) { fit.w.toPx() } / 2
+    Column(Modifier.graphicsLayer {
+        translationX = swipe.value * 0.35f
+        alpha = (1 - abs(swipe.value) / half).coerceIn(0f, 1f)
+    }) {
+        val size = if (fit.low) 26f else if (fit.tall) (6 * fit.vw).coerceIn(28f, 80f) else (3.4f * fit.vw).coerceIn(30f, 72f)
+        val small = if (fit.low) 15f else if (fit.tall) (3 * fit.vw).coerceIn(17f, 38f) else (1.5f * fit.vw).coerceIn(17f, 28f)
+        Words(t.title, size = size, weight = 700, color = Color.White, lines = if (fit.low || fit.lay == Lay.SIDE) 1 else 2, line = 1.14f, spacing = -0.01f * size, style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = if (drawn) 0.66f else 0.4f), Offset(0f, 4f), 36f)))
+        Words(t.artist, Modifier.padding(top = if (fit.low) 2.dp else (small * 0.3f).dp), small, color = Color.White.copy(alpha = 0.75f), lines = 1)
+    }
+    Box(Modifier.height(fit.gap))
+    val row = model.look.spots("row")
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = if (fit.lay == Lay.SIDE) Alignment.CenterVertically else Alignment.Top) {
+        FlowRow(Modifier.weight(1f), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            for (id in row) SpotButton(id, model, state, t, fit, tone) { press(id) }
+            if (state.sleeping) Pod(fit, tone, false, "Sleep timer", Modifier.padding(start = 13.dp, end = 16.dp), { press("sleep") }) {
+                Icon(Icons.Moon, null, Modifier.size(20.dp), Color.White)
+                Words(sleepWords(state), size = fit.pillText, weight = 600, color = Color.White, lines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+            }
+        }
+        Chip(Icons.MoreV, "More options", fit, tone) { press("more") }
+    }
+}
+
+private val iconSize = 20.dp
+
+private fun back(tone: PlayerTone, on: Boolean) = if (tone.dark) Color.White.copy(alpha = if (on) 0.22f else 0.09f) else if (on) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.28f)
+
+@Composable
+private fun Chip(icon: ImageVector, label: String, fit: Fit, tone: PlayerTone, on: Boolean = false, onClick: () -> Unit) = IconBtn(icon, label, size = fit.pill, of = iconSize, tint = Color.White, back = back(tone, on), onClick = onClick)
+
+@Composable
+private fun Pod(fit: Fit, tone: PlayerTone, on: Boolean, label: String, pad: Modifier, onClick: (() -> Unit)?, content: @Composable () -> Unit) = Row(
+    Modifier.height(fit.pill).clip(CircleShape).background(back(tone, on)).then(if (onClick != null) Modifier.clickable(onClickLabel = label, onClick = onClick) else Modifier).then(pad), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+) { content() }
+
+/** A button in the row beside the song's name. */
+@Composable
+private fun SpotButton(id: String, model: AppModel, state: PlayerState, t: Track, fit: Fit, tone: PlayerTone, onClick: () -> Unit) {
+    when (id) {
+        "like" -> {
+            val ratings by model.ratings.collectAsState()
+            val rating = ratings[t.key] ?: t.rating
+            val liked = rating >= 9
+            val like = { model.rate(t, if (liked) 0 else 10) }
+            if (model.stars) Pod(fit, tone, false, "Rating", Modifier.padding(horizontal = 10.dp), null) { Stars(rating, 28.dp, 20.dp) { model.rate(t, it) } }
+            else if (fit.tall && fit.w <= 560.dp) Chip(if (liked) Icons.HeartFull else Icons.Heart, if (liked) "Unlike" else "Like", fit, tone, onClick = like)
+            else Pod(fit, tone, false, if (liked) "Unlike" else "Like", Modifier.padding(start = 14.dp, end = 18.dp), like) {
+                Icon(if (liked) Icons.HeartFull else Icons.Heart, null, Modifier.size(iconSize), Color.White)
+                Words(if (liked) "Liked" else "Like", size = fit.pillText, weight = 600, color = Color.White, lines = 1)
+            }
+        }
+        "format" -> FormatPill(model, t, fit, tone)
+        "cast" -> state.cast?.let { c ->
+            Pod(fit, tone, true, "Playing on ${c.name}", Modifier.padding(start = 14.dp, end = 18.dp), onClick) {
+                Icon(Icons.Cast, null, Modifier.size(iconSize), Color.White)
+                Words(c.name, Modifier.widthIn(max = 160.dp), fit.pillText, 600, Color.White, 1)
+            }
+        } ?: Chip(Icons.Cast, "Play on another player", fit, tone, onClick = onClick)
+        else -> Chip(spotIcon(id), spotTitle(id), fit, tone, lit(id, model, state), onClick)
     }
 }
 
 @Composable
-private fun PlayerMenu(model: AppModel, t: Track, state: PlayerState, press: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Action(Icons.More, "More") { open = true }
-    if (!open) return
-    val mine = model.look.spots("menu")
-    // (the song's menu has its rating, its format and playlists already)
-    val more = mine.filter { it !in listOf("like", "format", "playlist") }.map { id ->
-        val now = when (id) {
-            "dj" -> state.dj.mode?.let { ": ${it.title}" }.orEmpty()
-            "sleep" -> if (state.sleeping) " (on)" else ""
-            "visual" -> model.visual?.let { ": ${it.title}" }.orEmpty()
-            else -> ""
+private fun FormatPill(model: AppModel, t: Track, fit: Fit, tone: PlayerTone) {
+    val text = format(t)
+    if (text.isNotEmpty()) Pod(fit, tone, false, "", Modifier.padding(horizontal = 14.dp), null) {
+        Words(text, size = if (fit.tall) (1.6f * fit.vw).coerceIn(12f, 16f) else (0.85f * fit.vw).coerceIn(12f, 14f), weight = 600, color = if (t.bitDepth > 16 || t.sampleRate > 48000) Color(0xFFCFE0FF) else Color.White.copy(alpha = 0.85f), lines = 1)
+    }
+}
+
+private fun lit(id: String, model: AppModel, state: PlayerState) = when (id) {
+    "dj" -> state.dj.mode != null
+    "lyrics" -> model.lyricsOn
+    "cast" -> state.cast != null
+    else -> false
+}
+
+/** A button in the top right corner: lit like shuffle and repeat while it's on. */
+@Composable
+private fun Corner(id: String, model: AppModel, state: PlayerState, t: Track, fit: Fit, onClick: () -> Unit) = when (id) {
+    "format" -> FormatPill(model, t, fit, PlayerTone(Hue(0f, 0f), 1f))
+    "like" -> if (model.stars) SpotButton(id, model, state, t, fit, PlayerTone(Hue(0f, 0f), 1f), onClick) else LikeButton(model, t, 44.dp, 22.dp, faint, Color.White)
+    else -> Lit(spotIcon(id), spotTitle(id), lit(id, model, state), 44.dp, 22.dp, onClick)
+}
+
+/** Quieter white when it's off; white with a dot under it when it's on. */
+@Composable
+private fun Lit(icon: ImageVector, label: String, on: Boolean, size: Dp, of: Dp, onClick: () -> Unit) = Box(contentAlignment = Alignment.BottomCenter) {
+    IconBtn(icon, label, size = size, of = of, tint = if (on) Color.White else faint, onClick = onClick)
+    if (on) Box(Modifier.padding(bottom = size * 0.06f).size(4.dp).clip(CircleShape).background(Color.White))
+}
+
+/** How far the song is: a thick line whose played part swells with the music, and the times under it. */
+@Composable
+private fun Progress(model: AppModel, state: PlayerState, t: Track, fit: Fit, tone: PlayerTone, press: (String) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val at = position(model, state)
+    var dragged by remember { mutableStateOf<Long?>(null) }
+    Seek(model, state, at, if (fit.low) 28.dp else fit.by(36f, 3.6f * fit.vh, 54f), onDrag = { dragged = it }) { Hill(model, state, it, tone) }
+    val size = if (fit.low) 12f else if (fit.tall) (1.7f * fit.vw).coerceIn(12f, 18f) else (0.85f * fit.vw).coerceIn(12f, 15f)
+    val figures = TextStyle(fontFeatureSettings = "tnum")
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Words(time(dragged ?: at), Modifier.weight(1f), size, color = Color.White.copy(alpha = 0.7f), lines = 1, style = figures)
+        if ("format" in model.look.spots("bar") && format(t).isNotEmpty()) Words(format(t), Modifier.clip(CircleShape).background(back(tone, false)).padding(horizontal = 10.dp, vertical = 2.dp), size, 600, Color.White.copy(alpha = 0.85f), 1)
+        Words(time(model.player.durationMs.takeIf { it > 0 } ?: t.durationMs), Modifier.weight(1f), size, color = Color.White.copy(alpha = 0.7f), lines = 1, align = androidx.compose.ui.text.style.TextAlign.End, style = figures)
+    }
+}
+
+/** Previous, a big play button and next in the middle; shuffle and repeat quieter at the ends. */
+@Composable
+private fun Buttons(model: AppModel, state: PlayerState, fit: Fit, tone: PlayerTone) = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    val size = if (fit.low) 40.dp else if (fit.tall) fit.by(44f, 6.5f * fit.vw, 84f) else fit.by(42f, 3.2f * fit.vw, 60f)
+    val of = if (fit.tall) fit.by(22f, 3.2f * fit.vw, 40f) else fit.by(22f, 1.7f * fit.vw, 32f)
+    val round = if (fit.low) 56.dp else if (fit.tall) fit.by(72f, 11 * fit.vw, 136f) else fit.by(68f, 5.6f * fit.vw, 104f)
+    val gap = if (fit.tall) fit.by(24f, 6 * fit.vw, 72f) else fit.by(22f, 3 * fit.vw, 56f)
+    val q = state.queue
+    Lit(Icons.Shuffle, if (q.shuffled) "Shuffle is on" else "Shuffle is off", q.shuffled, size, of, model.player::toggleShuffle)
+    Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+        Skip(model, -1, size, of = of, tint = Color.White, solid = true)
+        Box(Modifier.shadow(10.dp, CircleShape)) {
+            PlayRound(state, round, if (fit.tall) fit.by(26f, 3.8f * fit.vw, 46f) else fit.by(24f, 2 * fit.vw, 38f), back = Color.hsl(tone.hue.h, tone.hue.s * 0.7f, 0.92f), front = tone.hue.at(0.28f), onClick = model.player::toggle)
         }
-        MenuItem(spotIcon(id), spotTitle(id) + now) { press(id) }
-    } + MenuItem(Icons.Drop, "Colour behind this album") { press("color") } + MenuItem(Icons.Playlist, "Save the queue as a playlist") { model.adding = state.queue.items.map { it.track } } +
-        MenuItem(Icons.Palette, "Customize the player") { model.open(com.plexora.app.Page.Customize("buttons")) }
-    SongMenu(model, t, more) { open = false }
+        Skip(model, 1, size, enabled = q.next() != null, of = of, tint = Color.White, solid = true)
+    }
+    Lit(
+        if (q.repeat == Repeat.ONE) Icons.RepeatOne else Icons.Repeat, when (q.repeat) { Repeat.OFF -> "Repeat is off"; Repeat.ALL -> "Repeating the queue"; Repeat.ONE -> "Repeating this song" },
+        q.repeat != Repeat.OFF, size, of, model.player::cycleRepeat,
+    )
+}
+
+/** Along the bottom: Up next, Lyrics and the others, under a small arrow that hints there's more below. */
+@Composable
+private fun Tabs(ids: List<String>, fit: Fit, lyrics: Boolean, state: PlayerState, modifier: Modifier, press: (String) -> Unit, onPull: () -> Unit) {
+    val nudge by rememberInfiniteTransition(label = "arrow").animateFloat(0f, -3f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "arrow")
+    val narrow = fit.w <= 760.dp
+    val foot = fit.foot + if (fit.low) 2.dp else if (narrow) 8.dp else fit.by(10f, 2 * fit.vh, 26f)
+    Box(modifier.padding(bottom = foot), Alignment.BottomCenter) {
+        if (ids.isEmpty()) IconBtn(Icons.Up, "Up next, lyrics, history and related songs", Modifier.graphicsLayer { translationY = nudge.dp.toPx() }, 44.dp, 18.dp, Color.White, onClick = onPull)
+        else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Up, null, Modifier.graphicsLayer { translationY = nudge.dp.toPx() }.size(18.dp), Color.White.copy(alpha = 0.7f))
+            val gap = if (fit.tall) fit.by(36f, 14 * fit.vw, 200f) else fit.by(28f, 9 * fit.vw - 50, 170f)
+            Row(
+                if (narrow) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).widthIn(min = fit.w - 16.dp).padding(horizontal = 8.dp) else Modifier.wrapContentWidth(unbounded = true),
+                if (narrow) Arrangement.SpaceEvenly else Arrangement.spacedBy(gap),
+            ) {
+                for (id in ids) {
+                    val on = id == "lyrics" && lyrics || id == "dj" && state.dj.mode != null
+                    Box(contentAlignment = Alignment.BottomCenter) {
+                        Words(
+                            tabTitle(id).uppercase(), Modifier.clip(RoundedCornerShape(10.dp)).clickable(remember { MutableInteractionSource() }, null) { press(id) }.padding(horizontal = 14.dp, vertical = if (fit.low) 6.dp else 10.dp),
+                            if (fit.low) 12f else if (narrow) 12.5f else fit.pillText, 700, if (on) Color.White else faint, 1, spacing = if (narrow) 0.6f else 1f,
+                        )
+                        if (on) Box(Modifier.padding(bottom = 1.dp).size(4.dp).clip(CircleShape).background(Color.White))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The names of the player's buttons, and their icons. */
+internal fun spotTitle(id: String): String = when (id) {
+    "like" -> "Like or rating"
+    "format" -> "Format"
+    "playlist" -> "Add to playlist"
+    "cast" -> "Play on another player"
+    "dj" -> "Guest DJ"
+    "related" -> "Related songs"
+    else -> tabTitle(id)
+}
+
+internal fun tabTitle(id: String): String = when (id) {
+    "history" -> "History"
+    "queue" -> "Up next"
+    "lyrics" -> "Lyrics"
+    "related" -> "Related"
+    else -> spotTitle(id)
+}
+
+internal fun spotIcon(id: String) = when (id) {
+    "like" -> Icons.Heart
+    "format" -> Icons.Tracks
+    "playlist" -> Icons.PlaylistAdd
+    "cast" -> Icons.Cast
+    "dj" -> Icons.Dj
+    "history" -> Icons.History
+    "queue" -> Icons.Queue
+    "lyrics" -> Icons.Lyrics
+    else -> Icons.Related
+}
+
+/** The time left on the sleep timer: "12:30", or "End of song". */
+@Composable
+internal fun sleepWords(state: PlayerState): String {
+    val at = state.sleepAt ?: return if (state.sleepAtEnd) "End of song" else ""
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(at) {
+        while (true) {
+            now = SystemClock.elapsedRealtime()
+            delay(1000 - (now % 1000).coerceAtMost(900))
+        }
+    }
+    return time((at - now).coerceAtLeast(0))
+}
+
+/** The ⋮ button's menu. */
+@Composable
+private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () -> Unit, press: (String) -> Unit) {
+    val ratings by model.ratings.collectAsState()
+    val rating = ratings[t.key] ?: t.rating
+    val placed = model.look.spots("menu")
+    val rate = "like" in placed && model.stars
+    val items = buildList {
+        for (id in placed) when (id) {
+            "like" -> if (!model.stars) add(MenuItem(if (rating >= 9) Icons.HeartFull else Icons.Heart, if (rating >= 9) "Unlike" else "Like") { model.rate(t, if (rating >= 9) 0 else 10) })
+            "format" -> add(MenuItem(Icons.Tracks, "Format", about = format(t)) {})
+            else -> add(
+                MenuItem(
+                    spotIcon(id), spotTitle(id), stays = id == "dj", about = when (id) { "dj" -> state.dj.mode?.title ?: "Off"; "lyrics" -> if (model.lyricsOn) "On" else "Off"; "cast" -> state.cast?.let { "Playing on ${it.name}" }.orEmpty(); else -> "" },
+                ) { press(id) },
+            )
+        }
+        if (isNotEmpty()) add(MenuLine)
+        add(MenuItem(Icons.Palette, "Background colour", stays = true) { press("color") })
+        add(MenuItem(Icons.Moon, "Sleep timer", stays = true, about = if (!state.sleeping) "Off" else if (state.sleepAtEnd) "At the end of this song" else "Pauses in ${sleepWords(state)}") { press("sleep") })
+        add(MenuItem(Icons.Equalizer, "Equalizer", about = if (model.player.sound.eq.on) "On" else "Off") { model.open(Page.Sound) })
+        add(MenuItem(Icons.Share, "Share") { model.share(t) })
+        add(MenuLine)
+        if (t.albumKey.isNotEmpty()) add(MenuItem(Icons.Album, "Go to album") { model.open(Page.AlbumPage(Album(t.albumKey, t.album, t.artist, t.artistKey, t.year, thumb = t.thumb))) })
+        if (t.artistKey.isNotEmpty()) add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(t.artistKey, t.artist)) })
+    }
+    Menu(t.title, t.artist, items, onClose, t.thumb, top = if (!rate) null else ({
+        Row(Modifier.padding(horizontal = 6.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+            Icon(Icons.Heart, null, Modifier.size(17.dp), Colors.text2)
+            Words("Rating", Modifier.weight(1f))
+            Stars(rating) { model.rate(t, it) }
+        }
+    }))
 }
 
 @Composable
 internal fun SleepMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
-    val times = listOf(15, 30, 45, 60, 90, 120).map { m -> MenuItem(Icons.Moon, "$m minutes") { model.player.sleep(m) } } +
-        MenuItem(Icons.Moon, "At the end of this song") { model.player.sleepAtEnd() }
-    val off = if (state.sleeping) listOf(MenuItem(Icons.Close, "Turn off") { model.player.sleep(null) }) else emptyList()
-    Menu("Stop the music in", "", off + times, onClose)
-}
-
-@Composable
-private fun Controls(model: AppModel, state: PlayerState, t: Track, names: Boolean = true, press: (String) -> Unit) = Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-    val look = model.look
-    if (names) {
-        Text(t.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        OneLine(t.artist, color = Color.White.copy(alpha = 0.75f))
-        val row = look.spots("row")
-        if (row.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            for (id in row) SpotButton(id, model, state, t, false) { press(id) }
-        }
-    }
-    val at = position(model, state)
-    val total = model.player.durationMs.coerceAtLeast(1)
-    var dragged by remember(state.queue.current?.id) { mutableStateOf<Float?>(null) }
-    Slider(
-        value = dragged ?: (at.toFloat() / total).coerceIn(0f, 1f),
-        onValueChange = { dragged = it },
-        onValueChangeFinished = {
-            dragged?.let { model.player.seek((it * total).toLong()) }
-            dragged = null
+    val times = listOf(15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour", 120 to "2 hours")
+    Menu(
+        if (!state.sleeping) "Sleep timer" else if (state.sleepAtEnd) "Sleep timer: at the end of this song" else "Sleep timer: ${sleepWords(state)} left", "",
+        buildList {
+            for ((m, name) in times) add(MenuItem(Icons.Blank, name) {
+                model.player.sleep(m)
+                model.say("The music will fade out and pause in $name.")
+            })
+            add(MenuItem(if (state.sleepAtEnd) Icons.Check else Icons.Blank, "End of this song") {
+                model.player.sleepAtEnd()
+                model.say("The music will stop at the end of this song.")
+            })
+            if (state.sleeping) {
+                add(MenuLine)
+                add(MenuItem(Icons.Close, "Turn off the sleep timer") {
+                    model.player.sleep(null)
+                    model.say("The sleep timer is off.")
+                })
+            }
         },
-        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
+        onClose, state.track?.thumb.orEmpty(),
     )
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        val shown = dragged?.let { (it * total).toLong() } ?: at
-        OneLine(time(shown), Modifier.weight(1f), Color.White.copy(alpha = 0.75f), small = true)
-        for (id in look.spots("bar")) SpotButton(id, model, state, t, false) { press(id) }
-        Text(time(total), Modifier.weight(1f), Color.White.copy(alpha = 0.75f), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
-    }
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        val dim = Color.White.copy(alpha = 0.6f)
-        Action(Icons.Shuffle, if (state.queue.shuffled) "Shuffle is on" else "Shuffle is off", tint = if (state.queue.shuffled) Color.White else dim, onClick = model.player::toggleShuffle)
-        Action(Icons.Previous, "Previous song", onClick = model.player::previous)
-        PlayRound(state, 68.dp, 30.dp, onClick = model.player::toggle)
-        Action(Icons.Next, "Next song", enabled = state.queue.next() != null, onClick = model.player::next)
-        val r = state.queue.repeat
-        Action(
-            if (r == Repeat.ONE) Icons.RepeatOne else Icons.Repeat,
-            when (r) { Repeat.OFF -> "Repeat is off"; Repeat.ALL -> "Repeating the queue"; Repeat.ONE -> "Repeating this song" },
-            tint = if (r == Repeat.OFF) dim else Color.White, onClick = model.player::cycleRepeat,
-        )
-    }
-}
-
-@Composable
-private fun SideList(model: AppModel, state: PlayerState, t: Track, side: Side, modifier: Modifier) = Box(modifier.fillMaxWidth()) {
-    when (side) {
-        Side.QUEUE -> UpNext(model, state)
-        Side.LYRICS -> LyricsView(model, state, t)
-        Side.RELATED -> Related(model, t)
-        Side.HISTORY -> HeardBefore(model, t)
-    }
 }
 
 /** Which DJ, and how often it plays. */
@@ -327,142 +784,14 @@ internal fun DjMenu(model: AppModel, state: PlayerState, onClose: () -> Unit) {
     val (mode, every) = state.dj
     fun mark(on: Boolean) = if (on) Icons.Check else Icons.Blank
     Menu(
-        "Guest DJ", "Plays songs of its own choosing between yours",
-        listOf(MenuItem(mark(mode == null), "Off") { model.player.setDj(null) }) +
-            DjMode.entries.map { m -> MenuItem(mark(m == mode), m.title, about = m.about) { model.player.setDj(m) } },
-        onClose, own = model.look.popDj,
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (n in 1..3) FilterChip(n == every, { model.player.setDj(mode, n) }, { Text(if (n == 1) "After each song" else "Every $n songs") })
-        }
-    }
-}
-
-/** The songs to come. Drag one by its handle to move it. */
-@Composable
-private fun UpNext(model: AppModel, state: PlayerState) {
-    val queue = state.queue
-    val list = rememberLazyListState()
-    val first = queue.index + 1
-    val next = queue.upNext
-    var dj by remember { mutableStateOf(false) }
-    val mover = rememberRowMover(list) { from, to ->
-        val items = model.player.state.value.queue.items
-        val a = items.indexOfFirst { it.id == from }
-        val b = items.indexOfFirst { it.id == to }
-        (a >= 0 && b >= 0).also { if (it) model.player.move(a, b) }
-    }
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val left = next.sumOf { it.track.durationMs } / 1000
-            OneLine(if (next.isEmpty()) "Nothing after this song" else "${count(next.size, "song")} • ${length(left)}", Modifier.weight(1f), Color.White.copy(alpha = 0.75f), small = true)
-            val mode = state.dj.mode
-            TextButton({ dj = true }) {
-                Icon(Icons.Dj, null, Modifier.size(18.dp), Color.White)
-                Text(mode?.title ?: "Guest DJ", Modifier.padding(start = 6.dp), color = Color.White, fontWeight = if (mode != null) FontWeight.Bold else null)
-            }
-            if (next.isNotEmpty()) TextButton(model.player::clearUpNext) { Text("Clear", color = Color.White) }
-        }
-        LazyColumn(Modifier.fillMaxSize(), list) {
-            itemsIndexed(next, key = { _, i -> i.id }) { _, item ->
-                Row(Modifier.moving(mover, item.id), verticalAlignment = Alignment.CenterVertically) {
-                    MoveHandle(mover, item.id, item.track.title)
-                    ItemRow(
-                        item.track.title, if (item.dj) "Guest DJ • ${item.track.artist}" else item.track.artist, Modifier.weight(1f),
-                        lead = { CoverImage(item.track.thumb, 200, Modifier.size(42.dp), 6.dp) },
-                        trail = { Action(Icons.Close, "Remove ${item.track.title}", tint = Color.White.copy(alpha = 0.6f)) { model.player.remove(item.id) } },
-                    ) { model.player.jump(item.id) }
-                }
-            }
-        }
-    }
-    LaunchedEffect(first) { if (!mover.busy) list.scrollToItem(0) }
-    if (dj) DjMenu(model, state) { dj = false }
-}
-
-/** The songs played here before this one. Tapped, one plays now and the queue goes on after it. */
-@Composable
-private fun HeardBefore(model: AppModel, t: Track) {
-    val heard by model.player.heard.collectAsState()
-    val before = if (heard.firstOrNull()?.track?.key == t.key) heard.drop(1) else heard
-    if (before.isEmpty()) {
-        Empty("Songs you play show here, newest first.")
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OneLine("Tap a song to play it now", Modifier.weight(1f), Color.White.copy(alpha = 0.75f), small = true)
-                TextButton(model::clearHeard) { Text("Clear", color = Color.White) }
-            }
-        }
-        items(before) { h -> SongRow(model, h.track, subtitle = "${h.track.artist} • ${ago(h.at)}") { model.player.playNow(h.track) } }
-    }
-}
-
-private fun ago(at: Long): String {
-    val now = System.currentTimeMillis()
-    return if (now - at * 1000 < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(at * 1000, now, DateUtils.MINUTE_IN_MILLIS).toString()
-}
-
-@Composable
-private fun Related(model: AppModel, t: Track) {
-    val read = { model.parts.library.related(t) }
-    val songs by model.load("related/${t.key}", read = read).collectAsState()
-    Loaded(songs, { model.reload("related/${t.key}", read) }) { list ->
-        if (list.isEmpty()) Empty("Plex hasn't found songs like this one. It needs sonic analysis turned on in your server's settings.")
-        LazyColumn(Modifier.fillMaxSize()) {
-            itemsIndexed(list, key = { _, s -> s.key }) { _, s -> SongRow(model, s) { model.player.playNow(s) } }
-        }
-    }
-}
-
-/** Plex's lyrics as soon as they're there, then LRCLIB's when those are better. */
-@Composable
-private fun LyricsView(model: AppModel, state: PlayerState, t: Track) {
-    val readPlex = { model.parts.lyrics.fromPlex(t) }
-    val fromPlex by model.load("lyrics/${t.key}", read = readPlex).collectAsState()
-    val plex = (fromPlex as? Load.Ready)?.value
-    var best: Lyrics? = plex
-    var waiting = fromPlex is Load.Loading
-    if (!waiting && plex?.synced != true) {
-        val online by model.load("lyrics-online/${t.key}") { model.parts.lyrics.online(t) }.collectAsState()
-        waiting = online is Load.Loading
-        best = better(plex, (online as? Load.Ready)?.value)
-    }
-    val l = best
-    when {
-        l == null && waiting -> Loaded(Load.Loading, {}) {}
-        l == null -> Empty("No lyrics found for this song.")
-        l.instrumental -> Empty("This song has no words.")
-        else -> LyricLines(model, state, l)
-    }
-}
-
-@Composable
-private fun LyricLines(model: AppModel, state: PlayerState, l: Lyrics) {
-    val on = if (l.synced) l.lineAt(position(model, state) + 200) else -1
-    val list = rememberLazyListState()
-    BoxWithConstraints {
-        val half = maxHeight / 2
-        LaunchedEffect(on, l) {
-            // (not while the list is being read further along)
-            if (on >= 0 && !list.isScrollInProgress) list.animateScrollToItem(on)
-        }
-        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = if (l.synced) PaddingValues(top = half * 0.7f, bottom = half) else PaddingValues(vertical = 16.dp)) {
-            itemsIndexed(l.lines) { i, line ->
-                val ms = line.ms
-                Text(
-                    line.text,
-                    Modifier.fillMaxWidth()
-                        .then(if (ms != null) Modifier.clickable { model.player.seek(ms) } else Modifier)
-                        .padding(vertical = if (l.synced) 8.dp else 3.dp),
-                    color = Color.White.copy(alpha = if (!l.synced || i == on) 1f else 0.5f),
-                    style = if (l.synced) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (l.synced) FontWeight.Bold else null,
-                )
-            }
-            item { Text("Lyrics from ${l.source}", Modifier.fillMaxWidth().padding(16.dp), Color.White.copy(alpha = 0.6f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
-        }
-    }
+        "Guest DJ", "",
+        buildList {
+            add(MenuItem(mark(mode == null), "Off") { model.player.setDj(null) })
+            for (m in DjMode.entries) add(MenuItem(mark(m == mode), m.title, about = m.about) { model.player.setDj(m) })
+            add(MenuLine)
+            add(menuHead("How often"))
+            for (n in 1..3) add(MenuItem(mark(n == every), if (n == 1) "After each of your songs" else "Every $n songs") { model.player.setDj(mode, n) })
+        },
+        onClose, state.track?.thumb.orEmpty(), own = model.look.popDj,
+    )
 }

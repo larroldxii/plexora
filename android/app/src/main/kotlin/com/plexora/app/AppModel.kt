@@ -274,6 +274,31 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var lastVisual = Visual.of(parts.looks.lastVisual) ?: Visual.SPECTRUM
         private set
 
+    /** The full-screen player has the lyrics over the cover. */
+    var lyricsOn by mutableStateOf(parts.looks.lyrics)
+        private set
+
+    fun showLyrics(on: Boolean) {
+        lyricsOn = on
+        keepLook()
+    }
+
+    /** The list under the full-screen player, or beside it: "queue", "lyrics", "related" or "history". */
+    var playerTab by mutableStateOf(parts.looks.tab.ifEmpty { "queue" })
+        private set
+
+    fun showTab(id: String) {
+        playerTab = id
+        keepLook()
+    }
+
+    /** Takes a song out of the queue, with a way back. */
+    fun unqueue(item: com.plexora.core.QueueItem) {
+        val was = player.state.value.queue
+        player.remove(item.id)
+        say("Took “${item.track.title}” out of the queue.") { player.putBack(was, item.id) }
+    }
+
     /** The visualizers' colour, or null for the cover's. */
     var visualColor by mutableStateOf(parts.looks.visualColor.ifEmpty { null })
         private set
@@ -283,7 +308,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun keepLook() {
         val (l, s) = look to savedLooks
-        val rest = mapOf("visual" to visual?.id.orEmpty(), "lastVisual" to lastVisual.id, "visualColor" to visualColor.orEmpty())
+        val rest = mapOf("visual" to visual?.id.orEmpty(), "lastVisual" to lastVisual.id, "visualColor" to visualColor.orEmpty(), "lyrics" to if (lyricsOn) "1" else "", "tab" to playerTab)
         act { withContext(keeper) { parts.looks.set(l, s, rest) } }
     }
 

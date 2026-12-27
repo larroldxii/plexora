@@ -85,6 +85,9 @@ private val hues = listOf(0xFFD9408F, 0xFF5B63E6, 0xFF129AA0, 0xFFD9702A, 0xFF7D
 /** A line between a menu's choices. */
 val MenuLine = MenuItem(Icons.Blank, "") {}
 
+/** The heading of the choices after it. */
+fun menuHead(text: String) = MenuItem(Icons.Blank, text, head = true) {}
+
 private class Looks(val rich: Boolean, val layout: String, val look: Look) {
     val text = when { !rich -> 0f; look.popSize == "s" -> 13.5f; look.popSize == "l" -> 17.5f; else -> 0f }
     val small = if (!rich) 12f else when (look.popSize) { "s" -> 11f; "l" -> 14f; else -> 12f }
@@ -102,10 +105,10 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
     val style = LocalMenuStyle.current
     val look = style.look
     val usual = Look()
-    val picking = items.any { it.icon === Icons.Check && !it.mark || it.icon === Icons.Blank && it !== MenuLine }
+    val picking = items.any { it.icon === Icons.Check && !it.mark || it.icon === Icons.Blank && it !== MenuLine && !it.head }
     val wide = LocalConfiguration.current.screenWidthDp > 760
     val wanted = if (picking && own == "same") if (look.popLayout == "bubble") "bubble" else "list" else if (own == "same") look.popLayout else own
-    val choices = items.filter { it !== MenuLine }
+    val choices = items.filter { it !== MenuLine && !it.head }
     val layout = when {
         wanted == "strip" && (choices.size !in 3..10 || look.popIcons == "none") -> "two"
         wanted == "quick" && choices.size < 3 -> "list"
@@ -222,7 +225,7 @@ private fun Inside(z: Looks, title: String, subtitle: String, thumb: String, ite
                 val quick = if (z.layout == "quick") choices.filter { it.icon !== Icons.Trash && it.icon !== Icons.Close && it.icon !== Icons.Check }.take(3).takeIf { it.size == 3 }.orEmpty() else emptyList()
                 if (quick.isNotEmpty()) item { Quick(z, quick, pick) }
                 val rest = items.filter { it !in quick }.let { l -> l.filterIndexed { i, m -> m !== MenuLine || i > 0 && i < l.lastIndex && l[i - 1] !== MenuLine } }
-                items(rest) { if (it === MenuLine) Rule(z) else OneChoice(z, it, choices.indexOf(it), wide, corner, Modifier, pick) }
+                items(rest) { if (it === MenuLine) Rule(z) else if (it.head) Words(it.text, Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp), 12f, 600, Colors.text3, 1) else OneChoice(z, it, choices.indexOf(it), wide, corner, Modifier, pick) }
             }
         }
     }

@@ -1,5 +1,9 @@
 package com.plexora.app.ui
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import android.graphics.Color as AndroidColor
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
@@ -53,10 +57,6 @@ import kotlin.math.max
 @Composable
 fun Visualizer(model: AppModel, state: PlayerState, t: Track, visual: Visual, place: Rect?, modifier: Modifier) {
     val listener = model.player.listener
-    LifecycleStartEffect(listener) {
-        listener.on = true
-        onStopOrDispose { listener.on = false }
-    }
     val cover = coverTones(LocalContext.current, t.thumb)
     val tones = remember(cover, model.visualColor) { model.visualColor?.let { Tones.of(AndroidColor.parseColor(it)) } ?: cover }
     val drawing = remember(visual) { Drawing(visual) }
@@ -85,45 +85,41 @@ fun Visualizer(model: AppModel, state: PlayerState, t: Track, visual: Visual, pl
                 Box(p.center.x, p.center.y, max(40f, p.width * 0.48f), max(40f, p.height * 0.46f)), density, ms, sound, listener.tape.rate,
                 SongAt(t.key, (model.player.positionMs.toFloat() / total).coerceIn(0f, 1f), state.playing), tones,
             )
-            // It fades out towards the words and buttons below it.
+            // It fades towards the words and buttons beside it, or below it.
+            if (p.width < size.width * 0.9f) return@Canvas drawRect(Brush.horizontalGradient(0.46f to Color.Black, 0.74f to Color.Black.copy(alpha = 0.35f)), blendMode = BlendMode.DstIn)
             val end = (p.bottom / size.height).coerceIn(0.1f, 0.98f)
             drawRect(Brush.verticalGradient(end - 0.03f to Color.Black, (end + 0.1f).coerceAtMost(1f) to Color.Transparent), blendMode = BlendMode.DstIn)
         }
         place?.let { p ->
-            Text(
+            Words(
                 visual.title,
-                Modifier.align(Alignment.TopCenter).offset { IntOffset(0, p.center.y.toInt()) }.graphicsLayer { alpha = name.value },
-                color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                Modifier.layout { m, c ->
+                    val one = m.measure(c.copy(minWidth = 0, minHeight = 0))
+                    layout(one.width, one.height) { one.place(p.center.x.toInt() - one.width / 2, 120.dp.roundToPx()) }
+                }.graphicsLayer { alpha = name.value }.clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 16.dp, vertical = 7.dp),
+                14f, 600, Color.White, 1,
             )
         }
     }
 }
 
 /** Every visualizer, the cover, and their colour. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VisualMenu(model: AppModel, onClose: () -> Unit) {
     var coloring by remember { mutableStateOf(false) }
-    if (coloring) {
-        ColorDialog("Visualizers' colour", model.visualColor ?: "#4a84f5", onClose, "From the cover", { model.colorVisuals(null) }) { model.colorVisuals(it) }
-        return
-    }
-    fun mark(on: Boolean) = if (on) Icons.Check else Icons.Blank
-    ModalBottomSheet(onClose, containerColor = Colors.raised, contentColor = Colors.text) {
-        LazyColumn {
-            item {
-                ItemRow("The cover", "No visualizer", lead = { Icon(mark(model.visual == null), null) }) { onClose(); model.show(null) }
-                ItemRow(
-                    "Colour", if (model.visualColor == null) "From each song's cover" else "A colour of your own",
-                    lead = { Icon(Icons.Palette, null) },
-                ) { coloring = true }
-            }
-            for (v in Visual.entries) item {
-                if (v.kind.isNotEmpty()) Text(v.kind, Modifier.padding(start = 16.dp, top = 12.dp), color = Colors.text2, fontWeight = FontWeight.SemiBold)
-                ItemRow(v.title, "", lead = { Icon(mark(model.visual == v), null) }) { onClose(); model.show(v) }
-            }
+    if (coloring) return ColorDialog("Visualizer colour", model.visualColor ?: "#4a84f5", onClose, "Match the cover", { model.colorVisuals(null) }) { model.colorVisuals(it) }
+    val own = model.visualColor != null
+    val items = buildList {
+        add(MenuItem(if (model.visual == null) Icons.Check else Icons.Image, "Cover") { model.show(null) })
+        for (v in Visual.entries) {
+            if (v.kind.isNotEmpty()) add(menuHead(v.kind))
+            add(MenuItem(if (model.visual == v) Icons.Check else Icons.Pulse, v.title) { model.show(v) })
         }
+        add(MenuLine)
+        add(MenuItem(if (own) Icons.Image else Icons.Check, "Colour from the cover") { model.colorVisuals(null) })
+        add(MenuItem(if (own) Icons.Check else Icons.Edit, if (own) "Your colour (change…)" else "Choose a colour…", stays = true) { coloring = true })
     }
+    Menu("Visualizers", "", items, { if (!coloring) onClose() })
 }
 
 /** Follows a finger that drags it, and tells which way it was let go: [onSide] gets 1 to the left, for the next. */
