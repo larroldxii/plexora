@@ -141,8 +141,8 @@ private fun Top(
     Shaded(if (under == null || under.soft && under.solid) shades else remember(look) { Shades.player(look) }) {
         if (narrow) Column(frame.padding(start = 6.dp, end = 12.dp, top = 8.dp + sat, bottom = 8.dp).heightIn(min = 40.dp), Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (back) IconBtn(Icons.Back, "Back", size = 40.dp, tint = Colors.text, back = if (round && clear) Color.Black.copy(alpha = 0.32f) else Color.Transparent, onClick = model::back)
-                else if (shell.toggle) IconBtn(Icons.Menu, "Menu", size = 42.dp, tint = Colors.text) { model.menuOpen = true }
+                if (shell.toggle) IconBtn(Icons.Menu, "Menu", size = 42.dp, tint = Colors.text) { model.menuOpen = true }
+                if (back) IconBtn(Icons.Back, "Back", Modifier.padding(start = if (shell.toggle) 4.dp else 0.dp), size = 40.dp, tint = Colors.text, back = if (round && clear) Color.Black.copy(alpha = 0.32f) else Color.Transparent, onClick = model::back)
                 if (!nameless) Crumb(model, title, parent, icon, cover, big, Modifier.weight(1f).padding(start = if (back || shell.toggle) 8.dp else 8.dp).alpha(if (clear && round) 0f else 1f))
                 else Spacer(Modifier.weight(1f))
                 if (beside) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { actions?.invoke(this) }

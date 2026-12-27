@@ -1,6 +1,5 @@
 package com.plexora.app.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -43,7 +42,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.app.Load
-import com.plexora.app.Page
 import com.plexora.core.HomePart
 import com.plexora.core.Pinned
 import com.plexora.core.Track

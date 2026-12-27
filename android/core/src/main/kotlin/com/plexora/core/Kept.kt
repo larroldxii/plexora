@@ -59,10 +59,18 @@ data class Favourites(val pl: List<String> = emptyList(), val ar: List<String> =
 @Serializable
 data class Searched(val kind: String, val id: String, val name: String, val about: String = "", val thumb: String = "", val song: Track? = null)
 
+/** A new playlist that has no songs yet. Plex won't make an empty one, so it's kept here until its first song. */
+@Serializable
+data class Draft(val key: String, val title: String, val summary: String = "") {
+    fun playlist() = Playlist(key, title, 0, 0, smart = false, thumb = "", summary = summary, updated = 0)
+}
+
+val Playlist.isDraft: Boolean get() = key.startsWith("new-")
+
 /** What's pinned to Home and the last searches, on this device. */
 class KeptStore(private val file: File) {
     @Serializable
-    private data class All(val pins: List<Pinned> = emptyList(), val searches: List<Searched> = emptyList(), val favourites: Favourites = Favourites(), val colors: Map<String, String> = emptyMap(), val auto: AutoDownload = AutoDownload())
+    private data class All(val pins: List<Pinned> = emptyList(), val searches: List<Searched> = emptyList(), val favourites: Favourites = Favourites(), val colors: Map<String, String> = emptyMap(), val auto: AutoDownload = AutoDownload(), val drafts: List<Draft> = emptyList())
 
     @Volatile
     private var all = try {
@@ -82,10 +90,11 @@ class KeptStore(private val file: File) {
     val colors: Map<String, String> get() = all.colors
 
     val auto: AutoDownload get() = all.auto
+    val drafts: List<Draft> get() = all.drafts
 
     @Synchronized
-    fun keep(pins: List<Pinned> = this.pins, searches: List<Searched> = this.searches, favourites: Favourites = this.favourites, colors: Map<String, String> = this.colors, auto: AutoDownload = this.auto) {
-        all = All(pins, searches, favourites, colors, auto)
+    fun keep(pins: List<Pinned> = this.pins, searches: List<Searched> = this.searches, favourites: Favourites = this.favourites, colors: Map<String, String> = this.colors, auto: AutoDownload = this.auto, drafts: List<Draft> = this.drafts) {
+        all = All(pins, searches, favourites, colors, auto, drafts)
         writeAtomic(file, json.encodeToString(All.serializer(), all))
     }
 }

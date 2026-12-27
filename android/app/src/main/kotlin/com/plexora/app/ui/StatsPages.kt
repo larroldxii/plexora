@@ -49,17 +49,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
-import com.plexora.app.Gift
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.RecapCard
 import com.plexora.app.decode
 import com.plexora.app.jpeg
 import com.plexora.app.share
-import com.plexora.app.shareText
 import com.plexora.core.Album
 import com.plexora.core.Bar
-import com.plexora.core.Mix
 import com.plexora.core.Period
 import com.plexora.core.Played
 import com.plexora.core.Stats
@@ -271,45 +268,5 @@ fun RecapPage(model: AppModel) {
             }
             Text("Save makes a playlist of your top songs in Plex.", Modifier.padding(12.dp), color = Colors.text3, style = MaterialTheme.typography.bodySmall)
         }
-    }
-}
-
-/** A mix's card: the picture of the artist it's made around, and who else is in it. */
-@Composable
-fun MixCard(m: Mix, onClick: () -> Unit) = Tile(m.title, m.artists, m.thumb, Modifier.width(168.dp), onClick = onClick)
-
-@Composable
-fun MixPageView(model: AppModel, m: Mix) {
-    val key = "mix/${m.songs.hashCode()}"
-    val context = LocalContext.current
-    val read = { model.parts.library.songs(m.songs) }
-    val songs by model.load(key, read = read).collectAsState()
-    val list = (songs as? Load.Ready)?.value
-    var menu by androidx.compose.runtime.remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(gap)) {
-        item {
-            Header(
-                m.title, m.thumb,
-                listOf(if (list == null) count(m.songs.size, "song") else "${count(list.size, "song")} • ${length(list.sumOf { it.durationMs } / 1000)}", m.artists),
-                onPlay = list?.ifEmpty { null }?.let { { model.player.play(it) } },
-                onShuffle = list?.ifEmpty { null }?.let { { model.player.play(it, null, shuffle = true) } },
-                onMenu = { menu = true },
-            )
-        }
-        if (list == null) item { Loaded(songs, { model.reload(key, read) }) {} }
-        else itemsIndexed(list, key = { _, t -> t.key }) { i, t -> SongRow(model, t) { model.player.play(list, i) } }
-    }
-    if (menu) {
-        Menu(
-            m.title, m.artists,
-            listOf(
-                MenuItem(Icons.Queue, "Play next") { list?.let(model::queueNext) },
-                MenuItem(Icons.Plus, "Add to queue") { list?.let(model::queueLast) },
-                MenuItem(Icons.Playlist, "Save as a playlist") { list?.let { model.createPlaylist(m.title, it) } },
-                MenuItem(Icons.Share, "Share the song list") { list?.let { l -> shareText(context, songList(m.title, l.map { it.music() })) } },
-                MenuItem(Icons.People, "Share with a friend") { model.giving = Gift(m.title, one = false) { m.songs } },
-            ),
-            { menu = false },
-        )
     }
 }

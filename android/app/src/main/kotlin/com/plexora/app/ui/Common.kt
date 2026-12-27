@@ -2,6 +2,7 @@ package com.plexora.app.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,16 +19,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -198,31 +197,47 @@ fun SongRow(
 
 fun stars(rating: Int): String = if (rating % 2 == 0) "${rating / 2}" else "${rating / 2}½"
 
-class MenuItem(val icon: ImageVector, val text: String, val danger: Boolean = false, val about: String = "", /** The menu stays open. */ val stays: Boolean = false, val onClick: () -> Unit)
+class MenuItem(
+    val icon: ImageVector, val text: String, val danger: Boolean = false, val about: String = "",
+    /** The menu stays open. */
+    val stays: Boolean = false,
+    /** Shown in place of the icon: something's cover ("" for one without). */
+    val pic: String? = null,
+    /** The ✓ is only its icon, not what's chosen now. */
+    val mark: Boolean = false,
+    val onClick: () -> Unit,
+) {
+    fun plainIcon() = MenuItem(icon, text, danger, about, stays, pic, true, onClick)
+}
 
-/** The song's menu: rating it, the queue, playlists, and its album and artist. */
+/** The song's menu: playing it [onPlay], the queue, playlists, sharing it, its album and artist, and what its page adds. */
 @Composable
-fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onClose: () -> Unit) {
+fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onPlay: (() -> Unit)? = null, onClose: () -> Unit) {
     val ratings by model.ratings.collectAsState()
+    val download = downloadItem(model, songDownload(t))
     val items = buildList {
-        add(MenuItem(Icons.Queue, "Play next") { model.queueNext(listOf(t)) })
-        add(MenuItem(Icons.Plus, "Add to queue") { model.queueLast(listOf(t)) })
-        add(MenuItem(Icons.Playlist, "Add to playlist") { model.adding = listOf(t) })
-        if (t.albumKey.isNotEmpty() && (model.page as? Page.AlbumPage)?.album?.key != t.albumKey) {
-            add(MenuItem(Icons.Album, "Go to album") {
-                model.open(Page.AlbumPage(Album(t.albumKey, t.album, t.artist, t.artistKey, t.year, thumb = t.thumb)))
-            })
-        }
-        if (t.artistKey.isNotEmpty() && (model.page as? Page.ArtistPage)?.key != t.artistKey) {
-            add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(t.artistKey, t.artist)) })
-        }
-        add(downloadItem(model, songDownload(t)))
+        if (onPlay != null) add(MenuItem(Icons.Play, if (model.page is Page.AlbumPage || model.page is Page.PlaylistPage) "Play from here" else "Play", onClick = onPlay))
+        add(MenuItem(Icons.Next, "Play next") { model.queueNext(listOf(t)) })
+        add(MenuItem(Icons.Queue, "Add to queue") { model.queueLast(listOf(t)) })
+        add(MenuItem(Icons.PlaylistAdd, "Add to playlist…") { model.adding = listOf(t) })
         add(MenuItem(Icons.Share, "Share") { model.share(t) })
+        add(download)
+        val on = model.page
+        val album = t.albumKey.isNotEmpty() && (on as? Page.AlbumPage)?.album?.key != t.albumKey
+        val artist = t.artistKey.isNotEmpty() && (on as? Page.ArtistPage)?.key != t.artistKey
+        if (album || artist) add(MenuLine)
+        if (album) add(MenuItem(Icons.Album, "Go to album") { model.open(Page.AlbumPage(Album(t.albumKey, t.album, t.artist, t.artistKey, t.year, thumb = t.thumb))) })
+        if (artist) add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(t.artistKey, t.artist)) })
+        if (extra.isNotEmpty()) add(MenuLine)
         addAll(extra)
     }
-    Menu(t.title, listOf(t.artist, format(t)).filter { it.isNotEmpty() }.joinToString(" • "), items, onClose, t.thumb) {
-        Stars(ratings[t.key] ?: t.rating) { model.rate(t, it) }
-    }
+    Menu(t.title, listOf(t.artist, format(t)).filter { it.isNotEmpty() }.joinToString(" • "), items, onClose, t.thumb, top = if (!model.stars) null else ({
+        Row(Modifier.padding(horizontal = 6.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+            Icon(Icons.Heart, null, Modifier.size(17.dp), Colors.text2)
+            Words("Rating", Modifier.weight(1f))
+            Stars(ratings[t.key] ?: t.rating) { model.rate(t, it) }
+        }
+    }))
 }
 
 /** Five stars. Tapping the last one lit makes it half, then takes the rating away. */
@@ -231,11 +246,11 @@ fun Stars(rating: Int, onRate: (Int) -> Unit) = Row {
     for (i in 1..5) {
         val on = rating >= i * 2
         val half = rating == i * 2 - 1
-        IconButton({ onRate(if (rating == i * 2) i * 2 - 1 else if (half) 0 else i * 2) }) {
+        Box(Modifier.size(36.dp).clip(CircleShape).clickable { onRate(if (rating == i * 2) i * 2 - 1 else if (half) 0 else i * 2) }, Alignment.Center) {
             Icon(
                 if (on) Icons.StarFull else if (half) Icons.StarHalf else Icons.Star,
-                if (i == 1) "1 star" else "$i stars",
-                tint = if (on || half) Colors.accentText else Colors.text3,
+                if (i == 1) "1 star" else "$i stars", Modifier.size(26.dp),
+                tint = if (on || half) Colors.text else Colors.text3,
             )
         }
     }
@@ -259,16 +274,18 @@ fun <T> Pick(title: String, choices: List<Choice<T>>, value: T, set: (T) -> Unit
 val fieldDialog = DialogProperties(usePlatformDefaultWidth = false)
 val fieldDialogWidth = Modifier.padding(horizontal = 28.dp).widthIn(max = 480.dp)
 
+/** Asks for a name, or something longer. */
 @Composable
-fun NameDialog(title: String, start: String, button: String, onClose: () -> Unit, label: String = "Name", long: Boolean = false, onDone: (String) -> Unit) {
+fun NameDialog(title: String, start: String, button: String, onClose: () -> Unit, label: String = "Name", long: Boolean = false, about: String = "", onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(start) }
-    AlertDialog(
-        onClose, modifier = fieldDialogWidth, properties = fieldDialog,
-        title = { Text(title) },
-        text = { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = !long, minLines = if (long) 3 else 1) },
-        confirmButton = { TextButton({ onClose(); onDone(name) }, enabled = long || name.isNotBlank()) { Text(button) } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
-    )
+    val go = { if (long || name.isNotBlank()) { onClose(); onDone(name) } }
+    Modal(title, onClose, wide = 480.dp, foot = {
+        Btn("Cancel", kind = Kind.GHOST, onClick = onClose)
+        Btn(button, kind = Kind.PRIMARY, enabled = long || name.isNotBlank(), onClick = go)
+    }) {
+        Field(name, { name = it }, Modifier.fillMaxWidth(), label, title, lines = if (long) 4 else 1, onDone = go)
+        if (about.isNotEmpty()) Words(about, Modifier.padding(top = 8.dp), 12.5f, color = Colors.text2)
+    }
 }
 
 @Composable
@@ -296,22 +313,32 @@ fun Modifier.pressable(onClick: () -> Unit, onHold: (() -> Unit)? = null): Modif
 @Composable
 fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
     val songs = { model.parts.library.albumTracks(a.key) }
+    var naming by remember { mutableStateOf(false) }
+    if (naming) return NameDialog("New Plex playlist", "", "Create playlist", onClose, "Playlist name", about = "A Plex playlist with this album's songs, in their order.") { n -> model.act { model.createPlaylist(n, model.io(songs)) } }
+    val here = (model.page as? Page.AlbumPage)?.album?.key == a.key
+    val download = downloadItem(model, albumDownload(a))
     Menu(
         a.title, a.artist,
         buildList {
-            add(MenuItem(Icons.Play, "Play") { model.playFrom { songs() } })
-            add(MenuItem(Icons.Shuffle, "Shuffle") { model.playFrom(shuffle = true) { songs() } })
-            add(MenuItem(Icons.Queue, "Play next") { model.act { model.queueNext(model.io(songs)) } })
-            add(MenuItem(Icons.Plus, "Add to queue") { model.act { model.queueLast(model.io(songs)) } })
-            add(MenuItem(Icons.Playlist, "Add to playlist") { model.act { model.adding = model.io(songs) } })
-            if (a.artistKey.isNotEmpty() && model.page !is Page.ArtistPage) {
-                add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(a.artistKey, a.artist)) })
+            if (!here) {
+                add(MenuItem(Icons.Play, "Play") { model.playFrom { songs() } })
+                add(MenuItem(Icons.Shuffle, "Shuffle") { model.playFrom(shuffle = true) { songs() } })
             }
-            add(downloadItem(model, albumDownload(a)))
-            add(MenuItem(Icons.Share, "Share") { model.share(a) })
-            add(favourItem(model, Pinned.album(a)))
+            add(MenuItem(Icons.Next, "Play next") { model.act { model.queueNext(model.io(songs)) } })
+            add(MenuItem(Icons.Queue, "Add to queue") { model.act { model.queueLast(model.io(songs)) } })
+            add(MenuLine)
+            add(MenuItem(Icons.Playlist, "New Plex playlist…", stays = true) { naming = true })
+            add(MenuItem(Icons.PlaylistAdd, "Add to playlist…") { model.act { model.adding = model.io(songs) } })
+            add(download)
             add(pinItem(model, Pinned.album(a)))
-            add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.ALBUM, a.key, a.title, a.artist)) })
+            if (!here) {
+                add(favourItem(model, Pinned.album(a)))
+                add(MenuItem(Icons.Share, "Share") { model.share(a) })
+            }
+            add(MenuItem(Icons.Image, "Change cover…") { model.open(Page.ArtworkPage(ArtKind.ALBUM, a.key, a.title, a.artist)) })
+            add(MenuLine)
+            if (!here) add(MenuItem(Icons.Album, "Open album") { model.open(Page.AlbumPage(a)) })
+            if (a.artistKey.isNotEmpty() && model.page !is Page.ArtistPage) add(MenuItem(Icons.Artist, "Go to artist") { model.open(Page.ArtistPage(a.artistKey, a.artist)) })
         },
         onClose, a.thumb,
     )

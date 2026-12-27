@@ -3,7 +3,6 @@ package com.plexora.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -96,7 +95,7 @@ private fun Entry(model: AppModel, id: String, icon: ImageVector, name: String) 
 @Composable
 internal fun NewPlaylistMenu(model: AppModel, onClose: () -> Unit) {
     var naming by remember { mutableStateOf(false) }
-    if (naming) NameDialog("New playlist", "", "Create", onClose) { model.createPlaylist(it, emptyList()) }
+    if (naming) NameDialog("New playlist", "", "Create playlist", onClose) { model.newPlaylist(it) }
     else Menu(
         "New playlist", "",
         listOf(

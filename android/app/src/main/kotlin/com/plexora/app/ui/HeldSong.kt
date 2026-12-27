@@ -38,10 +38,11 @@ import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.core.Track
 
-/** Held and let go: the song's menu. Held and dragged: it's taken along, to be dropped on the small player. */
-internal fun Modifier.held(model: AppModel, t: Track, menu: () -> Unit): Modifier = composed {
+/** Held and let go: the song's menu. Held and dragged: it's taken along, to be dropped on the small player, or it's moved in its list by a [mover]. */
+internal fun Modifier.held(model: AppModel, t: Track, mover: Pair<RowMover, Any>? = null, menu: () -> Unit): Modifier = composed {
     val open by rememberUpdatedState(menu)
     val song by rememberUpdatedState(t)
+    val moving by rememberUpdatedState(mover)
     val haptic = LocalHapticFeedback.current
     val place = androidx.compose.runtime.remember { arrayOfNulls<LayoutCoordinates>(1) }
     semantics { onLongClick("More") { open(); true } }.onGloballyPositioned { place[0] = it }.pointerInput(Unit) {
@@ -63,20 +64,24 @@ internal fun Modifier.held(model: AppModel, t: Track, menu: () -> Unit): Modifie
             if (!held) return@awaitEachGesture
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             var moved = false
+            val list = moving
+            list?.first?.start(list.second)
             try {
                 while (true) {
                     val e = awaitPointerEvent(PointerEventPass.Initial)
                     val c = e.changes.find { it.id == down.id } ?: break
                     c.consume()
                     if (!c.pressed) {
-                        if (moved) model.drop() else open()
+                        if (!moved) open() else if (list == null) model.drop()
                         break
                     }
                     if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
-                    if (moved) model.dragged = song to (place[0]?.takeIf { it.isAttached }?.positionInRoot() ?: Offset.Zero) + c.position
+                    if (moved && list != null) list.first.drag((c.position - c.previousPosition).y)
+                    else if (moved) model.dragged = song to (place[0]?.takeIf { it.isAttached }?.positionInRoot() ?: Offset.Zero) + c.position
                 }
             } finally {
                 model.dragged = null
+                list?.first?.end()
             }
         }
     }

@@ -1,9 +1,11 @@
 package com.plexora.app
 
+import java.util.concurrent.ConcurrentHashMap
+import com.plexora.core.isDraft
+import com.plexora.core.Draft
 import android.app.Application
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -322,6 +324,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Whether the Albums page shows only the ones without a cover. */
     var bareAlbums by mutableStateOf(false)
+
+    /** Songs of a playlist are being picked: their buttons are where the player is. */
+    var picking by mutableStateOf(false)
 
     /** The playlist what's playing was started from. */
     var playedFrom by mutableStateOf("")
@@ -647,7 +652,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun reloadPlaylists() = reload("playlists", ::readPlaylists)
 
     /** Downloaded playlists that have changed are downloaded again. */
-    private fun readPlaylists() = parts.playlists.all().also {
+    private fun readPlaylists() = parts.kept.drafts.map(Draft::playlist) + parts.playlists.all().also {
         parts.downloads.follow(it)
         val auto = parts.kept.auto
         if (auto.on) for (key in parts.kept.favourites.pl) {
@@ -812,7 +817,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var adding by mutableStateOf<List<Track>?>(null)
 
     fun addTo(p: Playlist, tracks: List<Track>) = act {
-        val n = io { parts.playlists.add(p.key, tracks.map { it.key }) }
+        val n = drafting.withLock {
+            val d = parts.kept.drafts.find { it.key == p.key }
+            if (d == null) io { parts.playlists.add(made[p.key] ?: p.key, tracks.map { it.key }) } else begin(d, tracks)
+        }
         say(
             when {
                 n == 0 && tracks.size == 1 -> "Already in ${p.title}"
@@ -821,8 +829,43 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 else -> "$n songs added to ${p.title}"
             },
         )
-        playlistChanged(p.key)
+        playlistChanged(made[p.key] ?: p.key)
     }
+
+    private val drafting = Mutex()
+
+    /** The keys new playlists got in Plex with their first songs. */
+    private val made = ConcurrentHashMap<String, String>()
+
+    /** Makes a new playlist in Plex with its first songs; what knew it by its old key gets the new one. */
+    private suspend fun begin(d: Draft, tracks: List<Track>): Int {
+        val songs = tracks.map { it.key }.distinct()
+        val key = io { parts.playlists.create(d.title, songs) }
+        made[d.key] = key
+        keepDrafts(parts.kept.drafts.filter { it.key != d.key })
+        if (d.key in favourites.pl) keepFavourites(favourites.copy(pl = favourites.pl.map { if (it == d.key) key else it }))
+        if (pins.any { it.id == d.key }) keepPins(pins.map { if (it.id == d.key) it.copy(id = key) else it })
+        changePages { if ((it as? Page.PlaylistPage)?.playlist?.key == d.key) Page.PlaylistPage(it.playlist.copy(key = key, songs = songs.size)) else it }
+        if (d.summary.isNotEmpty()) io { parts.playlists.describe(key, d.summary) }
+        return songs.size
+    }
+
+    private suspend fun keepDrafts(list: List<Draft>) = withContext(keeper) { parts.kept.keep(drafts = list) }
+
+    private fun changeDraft(p: Playlist, change: (Draft) -> Draft?) = act {
+        keepDrafts(parts.kept.drafts.mapNotNull { if (it.key == p.key) change(it) else it })
+        reloadPlaylists()
+    }
+
+    /** A new playlist with only a name: it opens empty, for songs to be added. */
+    fun newPlaylist(title: String) = act {
+        val d = Draft("new-${System.currentTimeMillis()}", title.trim())
+        keepDrafts(listOf(d) + parts.kept.drafts)
+        reloadPlaylists()
+        open(Page.PlaylistPage(d.playlist()))
+    }
+
+    private fun songsOf(key: String) = if (key.startsWith("new-")) emptyList() else parts.playlists.tracks(key)
 
     fun createPlaylist(title: String, tracks: List<Track>) = act {
         io { parts.playlists.create(title, tracks.map { it.key }) }
@@ -830,10 +873,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reloadPlaylists()
     }
 
-    fun playlistTracks(key: String) = load("playlist/$key", kept(DownloadKind.PLAYLIST, key)) { parts.playlists.tracks(key) }
+    fun playlistTracks(key: String) = load("playlist/$key", kept(DownloadKind.PLAYLIST, key)) { songsOf(key) }
 
     fun playlistChanged(key: String) {
-        reload("playlist/$key") { parts.playlists.tracks(key) }
+        reload("playlist/$key") { songsOf(key) }
         reloadPlaylists()
     }
 
@@ -881,7 +924,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun describe(p: Playlist, text: String) = act {
-        io { parts.playlists.describe(p.key, text) }
+        if (p.isDraft) changeDraft(p) { it.copy(summary = text.trim()) } else io { parts.playlists.describe(p.key, text) }
         changePage(p.copy(summary = text.trim()))
         reloadPlaylists()
     }
@@ -1197,13 +1240,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun showNews() = act { news = io { parts.updates.notes() }.ifEmpty { "This version has no notes." } }
 
     fun rename(p: Playlist, title: String) = act {
-        io { parts.playlists.rename(p.key, title) }
+        if (p.isDraft) changeDraft(p) { it.copy(title = title.trim()) } else io { parts.playlists.rename(p.key, title) }
         changePage(p.copy(title = title.trim()))
         reloadPlaylists()
     }
 
     fun delete(p: Playlist) = act {
-        io {
+        if (p.isDraft) changeDraft(p) { null }
+        else io {
             parts.playlists.delete(p.key)
             parts.downloads.remove("${DownloadKind.PLAYLIST}/${p.key}")
         }

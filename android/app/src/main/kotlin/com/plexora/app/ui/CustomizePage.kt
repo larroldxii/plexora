@@ -27,7 +27,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,7 +49,6 @@ import com.plexora.app.AppModel
 import com.plexora.app.Banner
 import com.plexora.app.Load
 import com.plexora.app.Page
-import com.plexora.core.HomePart
 import com.plexora.core.Look
 import com.plexora.core.SavedLook
 import com.plexora.core.Shades
@@ -108,12 +106,12 @@ private fun Note(text: String) = Text(text, Modifier.padding(8.dp), color = Colo
 
 // ---------- colours ----------
 
-private val accents = listOf(
+internal val accents = listOf(
     "#2f6fed" to "Blue", "#8b5cf6" to "Purple", "#d946ef" to "Magenta", "#ec4899" to "Pink", "#ef4444" to "Red", "#f97316" to "Orange",
     "#eab308" to "Yellow", "#22c55e" to "Green", "#14b8a6" to "Teal", "#06b6d4" to "Cyan", "#64748b" to "Slate",
 )
 
-private fun colorOf(hex: String) = solid(Shades.rgb(hex))
+internal fun colorOf(hex: String) = solid(Shades.rgb(hex))
 
 @Composable
 internal fun Swatch(hex: String, name: String, on: Boolean, onClick: () -> Unit) = Box(

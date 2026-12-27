@@ -1,7 +1,6 @@
 package com.plexora.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -49,7 +47,7 @@ fun size(bytes: Long): String {
 }
 
 /** How a download is getting on. */
-private fun DownloadsState.statusOf(d: Download): String {
+internal fun DownloadsState.statusOf(d: Download): String {
     val n = savedOf(d)
     val total = d.tracks.size
     return when {
@@ -62,18 +60,18 @@ private fun DownloadsState.statusOf(d: Download): String {
 }
 
 /** What a download's menu offers, whether it's asked for already or not. */
-private fun downloadItems(model: AppModel, state: DownloadsState, wanted: Download): List<MenuItem> {
+internal fun downloadItems(model: AppModel, state: DownloadsState, wanted: Download): List<MenuItem> {
     val d = state[wanted.id] ?: return listOf(MenuItem(Icons.Download, "Download") { model.downloading = wanted })
     return buildList {
         if (d.pending) {
-            add(MenuItem(Icons.Pause, "Stop downloading") { model.stopDownload(d) })
+            add(MenuItem(Icons.Stop, "Stop downloading", about = "The songs saved so far stay") { model.stopDownload(d) })
         } else {
             val done = state.savedOf(d) == d.tracks.size && d.error.isEmpty()
             if (!done || d.kind != DownloadKind.SONG) {
-                add(MenuItem(Icons.Repeat, if (done) "Update the download" else "Finish the download") { model.download(d) })
+                add(MenuItem(Icons.Sync, if (done) "Update the download" else "Finish the download", about = "Fetches songs added since, and drops ones taken out") { model.download(d) })
             }
         }
-        add(MenuItem(Icons.Trash, "Remove the download") { model.removeDownload(d) })
+        add(MenuItem(Icons.Close, "Remove the download", about = "It streams again") { model.removeDownload(d) })
     }
 }
 
@@ -84,39 +82,15 @@ fun downloadItem(model: AppModel, wanted: Download): MenuItem {
     return downloadItems(model, state, wanted).last()
 }
 
-/** The round button beside Play: downloads it, or shows how far that is. */
-@Composable
-fun DownloadButton(model: AppModel, wanted: Download) {
-    val state by model.downloads.collectAsState()
-    var menu by remember { mutableStateOf(false) }
-    val d = state[wanted.id]
-    if (d == null) {
-        Action(Icons.Download, "Download") { model.downloading = wanted }
-        return
-    }
-    val total = d.tracks.size
-    val done = state.savedOf(d)
-    Box(contentAlignment = Alignment.Center) {
-        if (d.pending) {
-            if (total > 0) CircularProgressIndicator({ done.toFloat() / total }, Modifier.size(36.dp), color = Colors.accentText, strokeWidth = 2.dp)
-            else CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 2.dp)
-        }
-        Action(if (d.pending || done < total) Icons.Download else Icons.Check, state.statusOf(d), tint = Colors.accentText) { menu = true }
-    }
-    if (menu) Menu(d.title, state.statusOf(d), downloadItems(model, state, wanted), { menu = false })
-}
-
 @Composable
 fun PickQuality(model: AppModel, d: Download) = Menu(
-    "Download ${d.title}", "Plays with no connection",
+    "Download to play offline", d.title,
     listOf(
-        MenuItem(Icons.Download, "Original quality") { model.download(d) },
-        MenuItem(Icons.Download, "MP3 320, smaller") { model.download(d.copy(mp3 = true)) },
+        MenuItem(Icons.Download, "Original quality", about = "The files as they are in Plex; lossless ones are big (about 30 MB a song)") { model.download(d) },
+        MenuItem(Icons.Download, "MP3 320", about = "Smaller (about 10 MB a song)") { model.download(d.copy(mp3 = true)) },
     ),
-    { model.downloading = null },
-) {
-    Text("A lossless original is about 30 MB a song. An MP3 is about 10 MB.", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Colors.text2)
-}
+    { model.downloading = null }, d.thumb, top = {},
+)
 
 @Composable
 fun DownloadRow(model: AppModel, state: DownloadsState, d: Download) {
@@ -185,3 +159,5 @@ fun DownloadsPage(model: AppModel) {
         }
     }
 }
+
+internal val gap = 14.dp

@@ -1,11 +1,33 @@
 package com.plexora.app.ui
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,7 +36,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -22,14 +43,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +88,7 @@ import com.plexora.core.SmartRules
 import com.plexora.core.Track
 import com.plexora.core.Pinned
 import com.plexora.core.fileName
+import com.plexora.core.isDraft
 import com.plexora.core.music
 import com.plexora.core.playlistCsv
 import kotlinx.coroutines.delay
@@ -148,9 +167,11 @@ fun PlaylistCard(model: AppModel, p: Playlist, modifier: Modifier = Modifier) {
 fun DownloadedMark(modifier: Modifier = Modifier) = Box(modifier.size(22.dp).clip(CircleShape).background(Colors.accent), Alignment.Center) { Icon(Icons.Download, "Downloaded", Modifier.size(14.dp), Colors.onAccent) }
 
 @Composable
-fun PlaylistPageView(model: AppModel, p: Playlist) {
+fun PlaylistPageView(model: AppModel, given: Playlist) {
     val context = LocalContext.current
-    val songs by model.playlistTracks(p.key).collectAsState()
+    val songs by model.playlistTracks(given.key).collectAsState()
+    val lists by model.playlists.collectAsState()
+    val p = remember(lists, given) { (lists as? Load.Ready)?.value?.find { it.key == given.key } ?: given }
     // (for tools that copy playlists to other services)
     val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { to ->
         if (to != null) model.act {
@@ -159,13 +180,9 @@ fun PlaylistPageView(model: AppModel, p: Playlist) {
             model.say("Saved ${count(list.size, "song")} from ${p.title}")
         }
     }
-    var menu by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
-    var describing by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
-    var sorting by remember { mutableStateOf(false) }
+    var ask by remember { mutableStateOf(Ask.NOTHING) }
     var extras by remember { mutableStateOf<List<Track>?>(null) }
-    var find by rememberSaveable { mutableStateOf<String?>(null) }
+    var find by rememberSaveable { mutableStateOf("") }
     /** The songs picked, by their entry, while picking. */
     var picked by remember { mutableStateOf<Set<String>?>(null) }
     var dropping by remember { mutableStateOf<List<Track>?>(null) }
@@ -176,12 +193,15 @@ fun PlaylistPageView(model: AppModel, p: Playlist) {
     LaunchedEffect(list) { dragged = null }
     val sort = model.sorts[p.key] ?: PlaylistSort.MINE
     val sorted = remember(list, sort) { sort.order?.let { list?.sortedWith(it) } ?: list }
-    val words = find.orEmpty().lowercase().split(' ').filter { it.isNotEmpty() }
-    val shown = dragged ?: remember(sorted, words) {
-        if (words.isEmpty()) sorted else sorted?.filter { t -> "${t.title} ${t.artist} ${t.album}".lowercase().let { s -> words.all { it in s } } }
-    }
+    val words = plain(find).split(' ').filter { it.isNotEmpty() }
+    val shown = dragged ?: remember(sorted, words) { if (words.isEmpty()) sorted else sorted?.filter { t -> plain("${t.title} ${t.artist} ${t.album}").let { s -> words.all { it in s } } } }
     val state = rememberLazyListState()
-    val movable = !p.smart && sort == PlaylistSort.MINE && words.isEmpty() && picked == null && (list?.size ?: 0) > 1 && list?.all { it.playlistItemId.isNotEmpty() } == true
+    val mine = !p.smart && list?.all { it.playlistItemId.isNotEmpty() } == true
+    val movable = mine && sort == PlaylistSort.MINE && words.isEmpty() && picked == null && list.orEmpty().size > 1
+    fun move(from: Int, to: Int) {
+        val now = list.orEmpty().toMutableList().apply { add(to, removeAt(from)) }
+        model.moved(p, now, to)
+    }
     val mover = rememberRowMover(
         state,
         onDone = { key ->
@@ -196,150 +216,296 @@ fun PlaylistPageView(model: AppModel, p: Playlist) {
         (a >= 0 && b >= 0).also { if (it) dragged = now.toMutableList().apply { add(b, removeAt(a)) } }
     }
     BackHandler(picked != null) { picked = null }
+    val picking = picked != null
+    DisposableEffect(picking) {
+        model.picking = picking
+        onDispose { model.picking = false }
+    }
+    fun play(shuffle: Boolean) {
+        model.playedFrom = p.key
+        model.player.play(sorted.orEmpty(), if (shuffle) null else 0, shuffle)
+    }
+    fun duplicates() {
+        val more = list.orEmpty().groupBy { it.key }.values.flatMap { it.drop(1) }
+        if (more.isEmpty()) model.say("No song is in ${p.title} more than once.") else extras = more
+    }
+    val side = pageSide
 
-    PageBack(model, p.thumb)
-    Column {
-        picked?.let { ids ->
-            val chosen = sorted.orEmpty().filter { it.playlistItemId in ids }
-            PickBar(
-                chosen.size, chosen.size == shown?.size,
-                onAll = { picked = if (chosen.size == shown?.size) emptySet() else shown.orEmpty().mapTo(HashSet()) { it.playlistItemId } },
-                onPlaylist = { model.adding = chosen; picked = null },
-                onNext = { model.queueNext(chosen); picked = null },
-                onLast = { model.queueLast(chosen); picked = null },
-                onRemove = if (p.smart) null else ({ if (chosen.size > 20) dropping = chosen else model.removeFrom(p, list.orEmpty(), chosen); picked = null }),
-                onEnd = { picked = null },
-            )
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state, contentPadding = PaddingValues(gap)) {
+    Box {
+        MusicPage(
+            model, p.title, "Playlists", Icons.Playlist, p.thumb, model.look.plBg, state = state,
+            actions = { if (!p.isDraft) RoundBtn(Icons.Share, "Share", it) { ask = Ask.SHARE } },
+        ) { look ->
             item {
-                Header(
-                    p.title, p.thumb,
-                    listOf(
-                        if (list == null) count(p.songs, "song") else "${count(list.size, "song")} • ${length(list.sumOf(Track::durationMs) / 1000)}",
-                        if (p.smart) "Smart playlist: Plex picks its songs" else "",
-                        p.summary,
-                    ),
-                    icon = Icons.Playlist,
-                    onPlay = sorted?.ifEmpty { null }?.let { { model.player.play(it) } },
-                    onShuffle = list?.ifEmpty { null }?.let { { model.player.play(it, null, shuffle = true) } },
-                    onMenu = { menu = true },
-                    download = { DownloadButton(model, playlistDownload(p)) },
-                )
-                if ((list?.size ?: 0) > 1) Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ sorting = true }) {
-                        Text(sort.title)
-                        Icon(Icons.Down, null, Modifier.padding(start = 6.dp).size(16.dp))
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Action(if (find == null) Icons.Search else Icons.Close, if (find == null) "Find in this playlist" else "Stop finding", tint = Colors.text2) { find = if (find == null) "" else null }
-                    Action(Icons.Check, "Select songs", tint = Colors.text2) { picked = emptySet() }
+                val n = list?.size ?: p.songs
+                val long = list?.sumOf(Track::durationMs)?.div(1000) ?: p.seconds
+                ListHead(
+                    { CoverImage(p.thumb, 800, it, 10.dp, Icons.Playlist) }, if (p.smart) "Smart playlist" else "Playlist", p.title,
+                    listOf(if (n > 0) count(n, "song") else "", if (long > 0) length(long) else "").filter { it.isNotEmpty() }.joinToString(" · "), p.summary, look,
+                ) {
+                    val on = !list.isNullOrEmpty()
+                    GlassAct(Icons.Shuffle, "Shuffle", look, on) { play(true) }
+                    GlassPlay(if (look.slim) Modifier.weight(1f, false) else Modifier, on) { play(false) }
+                    GlassFav(model, Pinned.playlist(p), look)
+                    if (!p.isDraft) DownloadAct(model, playlistDownload(p), look)
+                    GlassAct(Icons.MoreV, "More", look) { ask = Ask.MENU }
                 }
-                find?.let { OutlinedTextField(it, { new -> find = new }, Modifier.fillMaxWidth().padding(bottom = 8.dp), placeholder = { Text("Find in this playlist") }, singleLine = true) }
             }
-            if (shown == null) {
-                item { Loaded(songs, { model.playlistChanged(p.key) }) {} }
-            } else {
-                if (shown.isEmpty()) item { Empty(if (words.isEmpty()) "No songs yet. Choose Add to playlist in a song's menu." else "No songs here match \"${find.orEmpty().trim()}\".") }
-                itemsIndexed(shown, key = { i, t -> t.playlistItemId.ifEmpty { "$i" } }) { i, t ->
-                    val id = t.playlistItemId
-                    val ids = picked
-                    if (ids != null) {
-                        ItemRow(
-                            t.title, t.artist,
-                            lead = { Icon(if (id in ids) Icons.Check else Icons.Blank, if (id in ids) "Selected" else null, Modifier.size(24.dp)); Spacer(Modifier.width(12.dp)); CoverImage(t.thumb, 200, Modifier.size(46.dp), 6.dp) },
-                            highlight = id in ids,
-                        ) { picked = if (id in ids) ids - id else ids + id }
-                    } else {
-                        val remove = if (p.smart) emptyList() else listOf(MenuItem(Icons.Trash, "Remove from playlist", danger = true) { model.removeFrom(p, list.orEmpty(), listOf(t)) })
-                        Row(Modifier.moving(mover, id), verticalAlignment = Alignment.CenterVertically) {
-                            if (movable) MoveHandle(mover, id, t.title)
-                            // (playing a song found goes on through the whole playlist)
-                            SongRow(model, t, Modifier.weight(1f), menu = remove) { sorted.orEmpty().let { model.player.play(it, it.indexOf(t)) } }
+            val hint = if (p.smart) "Plex picks a smart playlist's songs, so they can't be moved or removed here." else if (movable) "Hold a song, then drag it up or down to move it." else ""
+            item { if (hint.isNotEmpty() && list != null) Words(hint, Modifier.padding(horizontal = side).padding(start = 8.dp, top = 18.dp), 13f, color = Color.White.copy(alpha = 0.5f)) }
+            if ((list?.size ?: 0) > 1) item {
+                Row(Modifier.padding(horizontal = side).padding(vertical = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                    FindPill(find, { find = it }, "Find in this playlist", look.glass.button, Modifier.weight(1f))
+                    Row(Modifier.height(46.dp).clip(CircleShape).background(look.glass.button).clickable { ask = Ask.SORT }.padding(start = 14.dp, end = 18.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        Icon(Icons.Down, "Sort by", Modifier.size(18.dp), Color.White)
+                        Words(sort.title, size = 14f, weight = 600, color = Color.White, lines = 1)
+                    }
+                }
+            } else item { Spacer(Modifier.height(22.dp)) }
+            when (val s = songs) {
+                is Load.Ready -> {
+                    val now = shown.orEmpty()
+                    if (now.isEmpty()) item {
+                        Column(Modifier.padding(horizontal = side).slab(look, true, true).fillMaxWidth().padding(horizontal = 10.dp, vertical = 28.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+                            Words(if (words.isEmpty()) "This playlist has no songs${if (p.smart) "" else " yet"}." else "No songs here match “${find.trim()}”.", color = Colors.text2, align = TextAlign.Center)
+                            if (words.isEmpty() && !p.smart) Btn("Add songs", icon = Icons.Plus, kind = Kind.PRIMARY) { ask = Ask.ADD }
+                            if (p.isDraft) Words("Your other Plex apps show it once it has a song.", size = 13f, color = Colors.text2, align = TextAlign.Center)
+                        }
+                    }
+                    itemsIndexed(now, key = { i, t -> t.playlistItemId.ifEmpty { "$i" } }) { i, t ->
+                        val id = t.playlistItemId
+                        val at = if (mine) list.orEmpty().indexOfFirst { it.playlistItemId == id } else -1
+                        val extra = buildList {
+                            add(MenuItem(Icons.Check, "Select") { picked = setOf(id) }.plainIcon())
+                            if (movable && at > 0) add(MenuItem(Icons.Up, "Move to top") { move(at, 0) })
+                            if (movable && at in 0 until list.orEmpty().lastIndex) add(MenuItem(Icons.Down, "Move to bottom") { move(at, list.orEmpty().lastIndex) })
+                            if (mine) add(MenuItem(Icons.Stop, "Remove from playlist") { model.removeFrom(p, list.orEmpty(), listOf(t)) })
+                        }
+                        val ids = picked
+                        SongLine(
+                            model, t, RowKind.PLAYLIST, i, t.artist, look, i == 0, i == now.lastIndex, Modifier.zIndex(if (mover.row == id) 1f else 0f).padding(horizontal = side - if (side < 20.dp) 2.dp else 0.dp), extra,
+                            picked = ids?.let { id in it }, mover = mover.takeIf { movable },
+                        ) {
+                            if (ids != null) picked = if (id in ids) ids - id else ids + id
+                            else {
+                                // (playing a song found goes on through the whole playlist)
+                                model.playedFrom = p.key
+                                sorted.orEmpty().let { model.player.play(it, it.indexOf(t)) }
+                            }
                         }
                     }
                 }
+                is Load.Loading -> waiting(if (p.songs > 0) p.songs else 6, look, RowKind.PLAYLIST, side)
+                is Load.Failed -> item { Failed(s.message) { model.playlistChanged(p.key) } }
             }
+        }
+        picked?.let { ids ->
+            val chosen = sorted.orEmpty().filter { it.playlistItemId in ids }
+            val every = shown.orEmpty().isNotEmpty() && shown.orEmpty().all { it.playlistItemId in ids }
+            PickTop(chosen.size, every, { val these = shown.orEmpty().mapTo(HashSet()) { it.playlistItemId }; picked = if (every) ids - these else ids + these }) { picked = null }
+            PickBar(
+                Modifier.align(Alignment.BottomCenter), chosen.isNotEmpty(),
+                listOfNotNull(
+                    Triple(Icons.PlaylistAdd, "Playlist") { model.adding = chosen; picked = null },
+                    Triple(Icons.Next, "Play next") { model.queueNext(chosen); picked = null },
+                    Triple(Icons.Queue, "Queue") { model.queueLast(chosen); picked = null },
+                    if (!mine) null else Triple(Icons.Trash, "Remove") { if (chosen.size > 20) dropping = chosen else model.removeFrom(p, list.orEmpty(), chosen); picked = null },
+                ),
+            )
         }
     }
 
-    if (menu) {
-        Menu(
+    val gift = { model.giving = Gift(p.title, one = false) { sorted.orEmpty().map { it.key } } }
+    val done = { ask = Ask.NOTHING }
+    when (ask) {
+        Ask.NOTHING -> {}
+        Ask.MENU -> Menu(
             p.title, count(list?.size ?: p.songs, "song"),
             buildList {
-                if (!list.isNullOrEmpty()) {
-                    add(MenuItem(Icons.Queue, "Play next") { model.queueNext(sorted.orEmpty()) })
-                    add(MenuItem(Icons.Plus, "Add to queue") { model.queueLast(sorted.orEmpty()) })
-                    if (!p.smart) add(MenuItem(Icons.Copies, "Find duplicates") {
-                        val more = list.groupBy { it.key }.values.flatMap { it.drop(1) }
-                        if (more.isEmpty()) model.say("No song is in ${p.title} more than once") else extras = more
-                    })
+                val some = !list.isNullOrEmpty()
+                if (mine || list?.isEmpty() == true && !p.smart) add(MenuItem(Icons.Plus, "Add songs…", stays = true) { ask = Ask.ADD })
+                if (some) {
+                    add(MenuItem(Icons.Next, "Play next") { model.queueNext(sorted.orEmpty()) })
+                    add(MenuItem(Icons.Queue, "Add to queue") { model.queueLast(sorted.orEmpty()) })
+                    add(MenuItem(Icons.Check, "Select songs") { picked = emptySet() }.plainIcon())
+                    if (mine) add(MenuItem(Icons.Cleanup, "Find duplicates…", onClick = ::duplicates))
+                    add(MenuLine)
                 }
-                if (!list.isNullOrEmpty()) add(MenuItem(Icons.Share, "Share the song list") { shareText(context, songList(p.title, sorted.orEmpty().map { it.music() })) })
-                if (!list.isNullOrEmpty()) {
-                    add(MenuItem(Icons.People, "Share with a friend") { model.giving = Gift(p.title, one = false) { sorted.orEmpty().map { it.key } } })
-                    add(MenuItem(Icons.Globe, "Copy to Spotify") { model.copyToSpotify(p, sorted.orEmpty()) })
-                }
-                if (!list.isNullOrEmpty()) add(MenuItem(Icons.Download, "Save as a CSV file") { saveCsv.launch("${fileName(p.title)}.csv") })
-                add(favourItem(model, Pinned.playlist(p)))
                 add(pinItem(model, Pinned.playlist(p)))
-                add(MenuItem(Icons.Edit, "Rename") { renaming = true })
-                add(MenuItem(Icons.Edit, if (p.summary.isEmpty()) "Add a description" else "Edit the description") { describing = true })
-                add(MenuItem(Icons.Image, "Change cover") { model.open(Page.ArtworkPage(ArtKind.PLAYLIST, p.key, p.title)) })
-                add(MenuItem(Icons.Trash, "Delete playlist", danger = true) { deleting = true })
+                add(MenuItem(Icons.Palette, "Background and glass…", about = "For every playlist", stays = true) { ask = Ask.LOOK })
+                add(MenuItem(Icons.Edit, "Rename…", stays = true) { ask = Ask.RENAME })
+                add(MenuItem(Icons.Edit, if (p.summary.isEmpty()) "Add a description…" else "Edit description…", stays = true) { ask = Ask.DESCRIBE })
+                if (!p.isDraft) add(MenuItem(Icons.Image, "Change cover…") { model.open(Page.ArtworkPage(ArtKind.PLAYLIST, p.key, p.title)) })
+                if (some) {
+                    add(MenuItem(Icons.Share, "Copy to Spotify…") { model.copyToSpotify(p, sorted.orEmpty()) })
+                    add(MenuItem(Icons.Import, "Save as CSV file…") { saveCsv.launch("${fileName(p.title)}.csv") })
+                }
+                add(MenuLine)
+                add(MenuItem(Icons.Trash, "Delete playlist…", danger = true, stays = true) { ask = Ask.DELETE })
             },
-            { menu = false }, p.thumb,
+            { if (ask == Ask.MENU) done() }, p.thumb,
         )
+        Ask.SHARE -> Menu(
+            "Share playlist", p.title,
+            listOf(
+                MenuItem(Icons.People, "Friend on Plex", about = "Adds it to their Plex", onClick = gift),
+                MenuItem(Icons.Globe, "Copy to Spotify…", about = "To send its link") { model.copyToSpotify(p, sorted.orEmpty()) },
+                MenuItem(Icons.Copies, "The song list", about = "As text") { shareText(context, songList(p.title, sorted.orEmpty().map { it.music() })) },
+            ),
+            done, p.thumb, top = {},
+        )
+        Ask.SORT -> Menu("Sort by", "", PlaylistSort.entries.map { s -> MenuItem(if (s == sort) Icons.Check else Icons.Blank, s.title) { model.sorts[p.key] = s } }, done, p.thumb)
+        Ask.RENAME -> NameDialog("Rename playlist", p.title, "Rename", done) { model.rename(p, it) }
+        Ask.DESCRIBE -> NameDialog("Description", p.summary, "Save", done, "What's in this playlist", long = true, about = "Saved in Plex, so its other apps show it too. Leave it empty for none.") { model.describe(p, it) }
+        Ask.DELETE -> Sure("Delete this playlist?", "“${p.title}” is deleted from Plex. Its songs stay in your library.", "Delete", done) { model.delete(p) }
+        Ask.ADD -> AddSongs(model, "Add songs", done) { model.addTo(p, it) }
+        Ask.LOOK -> GlassLook(model, p.thumb, done)
     }
-    if (sorting) {
-        Menu("Sort by", "", PlaylistSort.entries.map { s -> MenuItem(if (s == sort) Icons.Check else Icons.Blank, s.title) { model.sorts[p.key] = s } }, { sorting = false })
-    }
-    if (renaming) NameDialog("Rename playlist", p.title, "Rename", { renaming = false }) { model.rename(p, it) }
-    if (describing) NameDialog("Description", p.summary, "Save", { describing = false }, label = "Shown in every Plex app", long = true) { model.describe(p, it) }
-    if (deleting) {
-        Sure("Delete ${p.title}?", "It's deleted from Plex for good, on every device. Its songs stay in your library.", "Delete", { deleting = false }) { model.delete(p) }
-    }
-    dropping?.let { l ->
-        Sure("Remove ${l.size} songs?", "They come out of ${p.title}. They stay in your library.", "Remove", { dropping = null }) { model.removeFrom(p, list.orEmpty(), l) }
-    }
+    dropping?.let { l -> Sure("Remove ${l.size} songs?", "They come out of ${p.title}. They stay in your library.", "Remove ${l.size}", { dropping = null }) { model.removeFrom(p, list.orEmpty(), l) } }
     extras?.let { l ->
-        val names = l.distinctBy { it.key }.joinToString("\n") { "${it.title}, ${it.artist}" }
-        Sure("In here more than once", names, if (l.size == 1) "Remove the extra one" else "Remove ${l.size} extras", { extras = null }) { model.removeFrom(p, list.orEmpty(), l) }
+        val close = { extras = null }
+        Modal("In here more than once", close, foot = {
+            Btn("Cancel", kind = Kind.GHOST, onClick = close)
+            Btn(if (l.size == 1) "Remove the extra" else "Remove ${l.size} extras", kind = Kind.PRIMARY) { close(); model.removeFrom(p, list.orEmpty(), l) }
+        }) {
+            for ((_, more) in l.groupBy { it.key }) Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                val t = more[0]
+                CoverImage(t.thumb, 200, Modifier.size(44.dp), 9.dp)
+                Column(Modifier.weight(1f)) {
+                    Words(t.title, size = 15f, weight = 600, lines = 1)
+                    Words(t.artist, size = 13f, color = Colors.text2, lines = 1)
+                }
+                Words(if (more.size == 1) "Twice" else "${more.size + 1} times", Modifier.clip(CircleShape).background(Colors.active).padding(horizontal = 11.dp, vertical = 5.dp), 13f, 600)
+            }
+            Words("Keeps the first of each and removes the ${if (l.size == 1) "other" else "other ${l.size}"}. You can undo it.", Modifier.padding(top = 12.dp), color = Colors.text2)
+        }
     }
 }
 
-/** Asks before something that can't be undone, or is easily done by accident. */
+private enum class Ask { NOTHING, MENU, SHARE, SORT, RENAME, DESCRIBE, DELETE, ADD, LOOK }
+
+/** Letters without their accents, small, to look for words in. */
+internal fun plain(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(marks, "").lowercase()
+private val marks = Regex("\\p{Mn}+")
+
+/** A search box in glass (.pl-find). */
 @Composable
-fun Sure(title: String, text: String, button: String, onClose: () -> Unit, onYes: () -> Unit) = AlertDialog(
-    onClose,
-    title = { Text(title) },
-    text = { Text(text, Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) },
-    confirmButton = { TextButton({ onClose(); onYes() }) { Text(button, color = Colors.red) } },
-    dismissButton = { TextButton(onClose) { Text("Cancel") } },
-)
+fun FindPill(value: String, set: (String) -> Unit, hint: String, back: Color, modifier: Modifier = Modifier) = Row(
+    modifier.height(46.dp).clip(CircleShape).background(back).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+) {
+    Icon(Icons.Search, null, Modifier.size(18.dp), Colors.text.copy(alpha = 0.7f))
+    BasicTextField(
+        value, set, Modifier.weight(1f).semantics { contentDescription = hint }, textStyle = words(15f).copy(color = Colors.text), singleLine = true, cursorBrush = SolidColor(Colors.text), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        decorationBox = { inner -> Box { if (value.isEmpty()) Words(hint, size = 15f, color = Colors.text.copy(alpha = 0.6f), lines = 1); inner() } },
+    )
+    if (value.isNotEmpty()) IconBtn(Icons.Close, "Clear", size = 28.dp, of = 16.dp) { set("") }
+}
+
+/** Songs from the library, looked for and ticked (addSongs). */
+@Composable
+fun AddSongs(model: AppModel, title: String, onClose: () -> Unit, onAdd: (List<Track>) -> Unit) {
+    val songs by model.load("songs") { model.parts.library.songs() }.collectAsState()
+    var find by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf(emptyMap<String, Track>()) }
+    val all = (songs as? Load.Ready)?.value
+    val names = remember(all) { all?.map { plain("${it.title} ${it.artist} ${it.album}") }.orEmpty() }
+    val words = plain(find).split(' ').filter { it.isNotEmpty() }
+    val shown = remember(all, words) {
+        if (all == null) emptyList() else if (words.isEmpty()) top(all, "new").take(40)
+        else all.indices.filter { i -> words.all { it in names[i] } }.sortedWith(compareBy({ !names[it].startsWith(words[0]) }, { names[it] })).take(80).map { all[it] }
+    }
+    Modal(title, onClose, scrolls = false, foot = {
+        Btn("Cancel", kind = Kind.GHOST, onClick = onClose)
+        Btn(if (picked.isEmpty()) "Add songs" else "Add ${count(picked.size, "song")}", kind = Kind.PRIMARY, enabled = picked.isNotEmpty()) { onClose(); onAdd(picked.values.toList()) }
+    }) {
+        FindPill(find, { find = it }, "Songs, artists, albums", Colors.raised, Modifier.fillMaxWidth())
+        val head = when { all == null -> ""; words.isNotEmpty() -> if (shown.isEmpty()) "No songs match." else ""; shown.isEmpty() -> "Your library has no songs yet."; else -> "Newest in your library" }
+        Words(head, Modifier.padding(top = 12.dp, bottom = 6.dp), 13f, color = Colors.text2)
+        when (val s = songs) {
+            is Load.Loading -> Box(Modifier.fillMaxWidth().padding(30.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), Colors.text2, 2.dp) }
+            is Load.Failed -> Words(s.message, color = Colors.text2)
+            is Load.Ready -> LazyColumn(Modifier.weight(1f, false).height((LocalConfiguration.current.screenHeightDp * 0.52f).dp)) {
+                items(shown, key = { it.key }) { t ->
+                    val on = t.key in picked
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { picked = if (on) picked - t.key else picked + (t.key to t) }.semantics { selected = on }.padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        CoverImage(t.thumb, 200, Modifier.size(44.dp), 5.dp)
+                        Column(Modifier.weight(1f)) {
+                            Words(t.title, size = 15f, weight = 600, lines = 1)
+                            Words("${t.artist} · ${t.album}", size = 13f, color = Colors.text2, lines = 1)
+                        }
+                        Box(Modifier.size(28.dp).clip(CircleShape).then(if (on) Modifier.background(Colors.text) else Modifier.border(1.dp, Colors.line2, CircleShape)), Alignment.Center) { Icon(if (on) Icons.Check else Icons.Plus, null, Modifier.size(15.dp), if (on) Colors.onText else Colors.text2) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A playlist's background and glass, changed with the page behind it (plLookPanel). */
+@Composable
+private fun GlassLook(model: AppModel, thumb: String, onDone: () -> Unit) = Modal("Background and glass", onDone, aside = true, foot = { Btn("Done", kind = Kind.PRIMARY, onClick = onDone) }) {
+    GlassChoices(model, thumb)
+    Words("For every playlist (the song panel and its colour for albums and artists too). It’s also in Customize › Album, artist and playlist pages.", size = 12.5f, color = Colors.text3)
+}
 
 @Composable
-private fun PickBar(
-    n: Int,
-    all: Boolean,
-    onAll: () -> Unit,
-    onPlaylist: () -> Unit,
-    onNext: () -> Unit,
-    onLast: () -> Unit,
-    onRemove: (() -> Unit)?,
-    onEnd: () -> Unit,
-) = Column(Modifier.padding(horizontal = 4.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Action(Icons.Close, "Done selecting", onClick = onEnd)
-        OneLine("$n selected", Modifier.weight(1f), bold = true)
-        TextButton(onAll) { Text(if (all) "Select none" else "Select all") }
+fun ColumnScope.GlassChoices(model: AppModel, thumb: String) {
+    val look = model.look
+    var any by remember { mutableStateOf(false) }
+    fun glass(v: String) = model.customize { it.copy(plGlass = v) }
+    LookRow("Background") { Seg(listOf("blur" to "Blurred top", "wash" to "Blurred page", "fade" to "Colour fade", "plain" to "Plain"), look.plBg) { v -> model.customize { it.copy(plBg = v) } } }
+    LookRow("Glass") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Dab(Brush.verticalGradient(List(2) { tintOf(thumb).at(0.4f) }), "From the cover", look.plGlass == "art", "Auto") { glass("art") }
+            Dab(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.4f), Color.White.copy(alpha = 0.07f))), "Clear", look.plGlass == "clear") { glass("clear") }
+            Dab(Brush.verticalGradient(List(2) { Color.Black }), "Dark", look.plGlass == "dark") { glass("dark") }
+            for ((hex, name) in accents) Dab(Brush.verticalGradient(List(2) { colorOf(hex) }), name, look.plGlass == hex) { glass(hex) }
+        }
     }
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-        val on = n > 0
-        Action(Icons.Playlist, "Add to playlist", enabled = on, onClick = onPlaylist)
-        Action(Icons.Queue, "Play next", enabled = on, onClick = onNext)
-        Action(Icons.Plus, "Add to queue", enabled = on, onClick = onLast)
-        if (onRemove != null) Action(Icons.Trash, "Remove from playlist", tint = Colors.red, enabled = on, onClick = onRemove)
+    Row(Modifier.padding(bottom = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Btn("Any colour", icon = Icons.Palette, small = true) { any = true }
+        if (look.plGlass.startsWith("#") && accents.none { it.first == look.plGlass }) Badge("In use", tone = BadgeTone.BLUE)
+    }
+    Check("Glass panel behind the songs", look.songsGlass, Modifier.padding(bottom = 16.dp)) { on -> model.customize { it.copy(songsGlass = on) } }
+    if (any) ColorDialog("Glass", look.plGlass.takeIf { it.startsWith("#") } ?: "#7a8aa6", { any = false }) { glass(it) }
+}
+
+/** A round colour to pick (.vc-sw). */
+@Composable
+fun Dab(brush: Brush, name: String, on: Boolean, inner: String = "", onClick: () -> Unit) = Box(
+    Modifier.size(34.dp).clip(CircleShape).then(if (on) Modifier.border(2.dp, Colors.text, CircleShape).padding(4.dp) else Modifier).clip(CircleShape).background(brush).border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape).clickable(onClick = onClick).semantics { contentDescription = name; selected = on },
+    Alignment.Center,
+) { if (inner.isNotEmpty()) Words(inner, size = 10f, weight = 700, color = Color.White) }
+
+/** Asks before something that can't be undone, or is easily done by accident. */
+@Composable
+fun Sure(title: String, text: String, button: String, onClose: () -> Unit, onYes: () -> Unit) = Modal(title, onClose, wide = 480.dp, foot = {
+    Btn("Cancel", kind = Kind.GHOST, onClick = onClose)
+    Btn(button, kind = Kind.PRIMARY) { onClose(); onYes() }
+}) { Words(text) }
+
+/** Over the top bar while songs are picked: how many are (.ps-top). */
+@Composable
+private fun PickTop(n: Int, all: Boolean, onAll: () -> Unit, onEnd: () -> Unit) = Row(
+    Modifier.fillMaxWidth().background(Color(0xFF0D0D0F)).clickable(remember { MutableInteractionSource() }, null) {}.statusBarsPadding().padding(horizontal = 6.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+) {
+    IconBtn(Icons.Close, "Done picking", size = 44.dp, tint = Color.White, onClick = onEnd)
+    Words("$n selected", Modifier.weight(1f), 19f, 700, Color.White, 1)
+    Words(if (all) "Select none" else "Select all", Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onAll).padding(horizontal = 10.dp, vertical = 12.dp), 15f, 600, Color.White, 1)
+}
+
+/** What to do with the songs picked, where the player is (.ps-bar). */
+@Composable
+private fun PickBar(modifier: Modifier, on: Boolean, all: List<Triple<ImageVector, String, () -> Unit>>) {
+    val shape = RoundedCornerShape(24.dp)
+    Row(
+        modifier.padding(LocalBars.current).padding(horizontal = 14.dp).padding(bottom = 16.dp).widthIn(max = 520.dp).fillMaxWidth().shadow(14.dp, shape).clip(shape).background(Color(0xF20E0E11)).background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.1f), Color.White.copy(alpha = 0.02f))))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape).padding(8.dp),
+    ) {
+        for ((icon, name, act) in all) Column(Modifier.weight(1f).heightIn(min = 58.dp).clip(RoundedCornerShape(16.dp)).alpha(if (on) 1f else 0.4f).clickable(enabled = on, onClick = act), Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            Icon(icon, null, Modifier.size(22.dp), Color.White)
+            Words(name, size = 13f, weight = 600, color = Color.White, lines = 1)
+        }
     }
 }
 

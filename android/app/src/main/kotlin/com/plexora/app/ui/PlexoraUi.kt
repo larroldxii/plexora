@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -44,16 +43,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +62,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -93,7 +85,6 @@ import com.plexora.app.mainPage
 import com.plexora.core.ArtKind
 import com.plexora.core.Look
 import com.plexora.core.Shades
-import kotlinx.coroutines.flow.collectLatest
 
 /** A button of the bottom bar (BAR_ITEMS in ui/js/02-shell.js). */
 internal class Place(val id: String, val title: String, val icon: ImageVector, val about: String = "")
@@ -137,7 +128,10 @@ private fun lit(id: String, page: Page, downloads: Boolean): Boolean = when (pag
 @Composable
 fun PlexoraUi(model: AppModel) = Shaded(remember(model.look) { Shades.page(model.look) }) {
     val playing by model.player.state.collectAsState()
-    CompositionLocalProvider(LocalMenuStyle provides MenuStyle(model.look, playing.track?.thumb.orEmpty())) { Whole(model) }
+    val touch = remember { Touch() }
+    CompositionLocalProvider(LocalMenuStyle provides MenuStyle(model.look, playing.track?.thumb.orEmpty(), touch)) {
+        Box(Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.let { touch.at = it.position } } }) { Whole(model) }
+    }
 }
 
 @Composable
@@ -191,7 +185,7 @@ private fun Everything(model: AppModel) {
         val rail = when { beside == null -> 0.dp; beside is Page.Browse || beside == Page.Library(LibraryTab.BROWSE) -> maxWidth * 0.27f; else -> maxWidth * 0.38f }
         val page = model.page
         val mini = narrow || floats
-        val shown = !typing && (playing.track != null || !mini)
+        val shown = !typing && !(model.picking && mini) && (playing.track != null || !mini)
         CompositionLocalProvider(
             LocalNarrow provides narrow,
             LocalShell provides Shell(toggle = !floats && narrow, named = floats && (page is Page.TopSongs || places.any { mainPage(it.id) == page }), cover = all, tinted = all != null),
@@ -215,7 +209,7 @@ private fun Everything(model: AppModel) {
                     }
                 },
                 bar = {
-                    if (bar.isNotEmpty() && !typing) Shaded(below) {
+                    if (bar.isNotEmpty() && !typing && !model.picking) Shaded(below) {
                         val round = RoundedCornerShape(if (look.barShape == "soft") 16.dp else 100.dp)
                         BottomBar(model, bar, Modifier.shadow(14.dp, round).bar(look, "bar", below, all != null, behind, round, true))
                     }
@@ -334,11 +328,11 @@ private fun Pages(model: AppModel) {
             is Page.BrowseAlbums -> BrowseAlbumsPage(model, page.what)
             is Page.TopSongs -> TracksPage(model, page.by)
             is Page.Customize -> Plain(model, customizeTitle(page.part), if (page.part.isEmpty()) "" else "Customize") { CustomizePage(model, page.part) }
-            is Page.MixPage -> Plain(model, page.mix.title, "Home") { MixPageView(model, page.mix) }
+            is Page.MixPage -> MixPageView(model, page.mix)
             is Page.ArtworkPage -> Plain(model, if (page.kind == ArtKind.ARTIST) "Change photo" else "Change cover", page.title) { ArtworkPageView(model, page) }
-            is Page.AlbumPage -> Plain(model, page.album.title, page.album.artist) { AlbumPageView(model, page.album) }
-            is Page.ArtistPage -> Plain(model, page.name, "Artists") { ArtistPageView(model, page) }
-            is Page.PlaylistPage -> Plain(model, page.playlist.title, "Playlists") { PlaylistPageView(model, page.playlist) }
+            is Page.AlbumPage -> AlbumPageView(model, page.album)
+            is Page.ArtistPage -> ArtistPageView(model, page)
+            is Page.PlaylistPage -> PlaylistPageView(model, page.playlist)
         }
     }
 }
@@ -361,8 +355,8 @@ private fun AddToPlaylist(model: AppModel, tracks: List<com.plexora.core.Track>)
     val mine = (playlists as? Load.Ready)?.value.orEmpty().filter { !it.smart }
     Menu(
         "Add to playlist", if (tracks.size == 1) tracks[0].title else count(tracks.size, "song"),
-        listOf(MenuItem(Icons.Plus, "New playlist") { naming = true; model.adding = tracks }) +
-            mine.map { p -> MenuItem(Icons.Playlist, p.title) { model.addTo(p, tracks) } },
-        close, own = model.look.popPl,
+        listOf(MenuItem(Icons.Plus, "New playlist…", stays = true) { naming = true }) +
+            mine.map { p -> MenuItem(Icons.Playlist, p.title, about = count(p.songs, "song"), pic = p.thumb) { model.addTo(p, tracks) } },
+        { if (!naming) close() }, tracks.firstOrNull()?.thumb.orEmpty(), own = model.look.popPl, top = {},
     )
 }

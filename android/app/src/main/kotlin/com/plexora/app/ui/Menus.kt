@@ -1,183 +1,311 @@
 package com.plexora.app.ui
 
-import androidx.compose.foundation.BorderStroke
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.plexora.core.Look
-import com.plexora.core.Shades
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** How menus look, and the cover of the song playing for the ones that aren't about something with a cover. */
-data class MenuStyle(val look: Look = Look(), val thumb: String = "")
+data class MenuStyle(val look: Look = Look(), val thumb: String = "", /** Where the screen was touched last: a wide screen's menus open there. */ val touch: Touch = Touch())
+
+class Touch { var at: Offset = Offset.Zero }
 
 val LocalMenuStyle = staticCompositionLocalOf { MenuStyle() }
 
-private val hues = listOf(0xFF5B9CFF, 0xFF2FC5CC, 0xFFA98BFF, 0xFFFF9D5C, 0xFFF77FB4, 0xFF6FD08C, 0xFFEBC454).map { Color(it) }
+private val hues = listOf(0xFFD9408F, 0xFF5B63E6, 0xFF129AA0, 0xFFD9702A, 0xFF7D4BE0, 0xFF2B9553).map { Color(it) }
 
-/** A menu of choices, laid out as picked under Customize. [thumb]: the cover of what it's about. [own]: the layout picked for just this kind, unless "same". */
-@OptIn(ExperimentalMaterial3Api::class)
+/** A line between a menu's choices. */
+val MenuLine = MenuItem(Icons.Blank, "") {}
+
+private class Looks(val rich: Boolean, val layout: String, val look: Look) {
+    val text = when { !rich -> 0f; look.popSize == "s" -> 13.5f; look.popSize == "l" -> 17.5f; else -> 0f }
+    val small = if (!rich) 12f else when (look.popSize) { "s" -> 11f; "l" -> 14f; else -> 12f }
+    val icon = if (!rich) 17.dp else when (look.popSize) { "s" -> 15.dp; "l" -> 23.dp; else -> 17.dp }
+    val icons = if (rich) look.popIcons else "plain"
+}
+
+/**
+ * A menu of choices, laid out as picked under Customize (contextMenu and popDress in ui/js): along the
+ * bottom of a phone's screen, where it was asked for on a wide one. [title] only shows over a few
+ * choices to pick one of, or with the song on top. [own]: the layout picked for just this kind.
+ */
 @Composable
 fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> Unit, thumb: String = "", own: String = "same", top: (@Composable () -> Unit)? = null) {
     val style = LocalMenuStyle.current
     val look = style.look
-    // (picking one of a few is a list or a bubble: its marks say which it is now)
-    val picking = items.any { it.icon === Icons.Check || it.icon === Icons.Blank }
-    val wanted = if (own == "same") look.popLayout else own
+    val usual = Look()
+    val picking = items.any { it.icon === Icons.Check && !it.mark || it.icon === Icons.Blank && it !== MenuLine }
+    val wide = LocalConfiguration.current.screenWidthDp > 760
+    val wanted = if (picking && own == "same") if (look.popLayout == "bubble") "bubble" else "list" else if (own == "same") look.popLayout else own
+    val choices = items.filter { it !== MenuLine }
     val layout = when {
-        wanted == "bubble" -> "bubble"
-        picking && own == "same" -> "list"
-        wanted == "strip" && (items.size < 3 || look.popIcons == "none") -> "list"
-        wanted == "quick" && items.size < 4 -> "list"
+        wanted == "strip" && (choices.size !in 3..10 || look.popIcons == "none") -> "two"
+        wanted == "quick" && choices.size < 3 -> "list"
         else -> wanted
     }
-    val cover = if (look.popLook == "color") coverColor(LocalContext.current, thumb.ifEmpty { style.thumb }) else Color.Black
-    val shades = if (look.popLook == "dark") LocalShades.current else Shades.on(cover.rgb, Colors.accent.rgb)
-    val back = when (look.popLook) {
-        "clear" -> Color.Black.copy(alpha = 0.8f)
-        "black" -> Color.Black.copy(alpha = 0.92f)
-        "color" -> cover.copy(alpha = 0.96f)
-        else -> Colors.raised
-    }
-    val corner = when (look.popRound) { "soft" -> 8.dp; "extra" -> 40.dp; else -> 28.dp }
-    val usual = LocalDensity.current
-    val scale = when (look.popSize) { "s" -> 0.88f; "l" -> 1.14f; else -> 1f }
+    val rich = layout != "list" || listOf(Look::popLook, Look::popSize, Look::popRound, Look::popIcons, Look::popBehind, Look::popOpen).any { it.get(look) != it.get(usual) }
+    val z = Looks(rich, layout, look)
+    val cover = if (rich && look.popLook == "color") coverColor(LocalContext.current, thumb.ifEmpty { style.thumb }) else Color.Black
     val pick: (MenuItem) -> Unit = {
         if (!it.stays) onClose()
         it.onClick()
     }
+    val bubble = layout == "bubble"
+    val corner = when {
+        !rich -> if (wide) 10.dp else 14.dp
+        look.popRound == "soft" -> 8.dp
+        look.popRound == "extra" -> 30.dp
+        else -> 18.dp
+    }
+    val shape = RoundedCornerShape(corner)
+    val sheen = { from: Float, to: Float -> Brush.verticalGradient(listOf(Color.White.copy(alpha = from), Color.White.copy(alpha = to))) }
+    val back = when {
+        !rich -> Modifier.background(Colors.menu)
+        look.popLook == "clear" -> Modifier.background(Color(0xE0101013)).background(sheen(0.12f, 0.03f))
+        look.popLook == "black" -> Modifier.background(Color(0xF0000000)).background(sheen(0.055f, 0f))
+        look.popLook == "color" -> Modifier.background(cover.copy(alpha = 0.95f)).background(sheen(0.11f, 0.02f))
+        else -> Modifier.background(sheen(1f, 1f)).background(Brush.verticalGradient(listOf(Color(0xFF27272B), Color(0xFF161618))))
+    }
+    val edge = if (!rich) Colors.line2 else Color.White.copy(alpha = if (look.popLook == "black") 0.12f else 0.17f)
 
-    @Composable
-    fun Inside(modifier: Modifier) = CompositionLocalProvider(LocalDensity provides Density(usual.density * scale, usual.fontScale)) {
-        Column(modifier) {
-            Row(Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (layout == "song" && thumb.isNotEmpty()) {
-                    CoverImage(thumb, 200, Modifier.size(56.dp))
-                    Spacer(Modifier.width(14.dp))
-                }
-                Column {
-                    if (layout == "song") Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis) else OneLine(title, bold = true)
-                    if (subtitle.isNotEmpty()) OneLine(subtitle, color = Colors.text2, small = true)
-                }
+    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val blur = rich && look.popBehind == "blur"
+        SideEffect {
+            window?.setWindowAnimations(0)
+            window?.setDimAmount(if (!rich || look.popBehind == "clear") 0f else if (blur) 0.25f else 0.55f)
+            if (blur && Build.VERSION.SDK_INT >= 31) window?.run {
+                addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                attributes = attributes.apply { blurBehindRadius = 40 }
             }
-            LazyColumn(Modifier.weight(1f, fill = false)) {
-                if (top != null) item { Box(Modifier.padding(horizontal = 8.dp)) { top() } }
-                when (layout) {
-                    "strip" -> item { Strip(items, look.popIcons, pick) }
-                    "two" -> items(items.chunked(2)) { pair ->
-                        Row(Modifier.padding(horizontal = 12.dp)) {
-                            for (m in pair) OneChoice(m, items.indexOf(m), look.popIcons, Modifier.weight(1f), pick)
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
+        }
+        val open = if (!rich) "" else if (look.popOpen == "auto") if (bubble) "pop" else "" else look.popOpen
+        val opened = remember { Animatable(if (open.isEmpty()) 1f else 0f) }
+        LaunchedEffect(Unit) { opened.animateTo(1f, tween(if (open == "unfold") 300 else 260, easing = if (open == "pop") CubicBezierEasing(0.25f, 1.35f, 0.45f, 1f) else CubicBezierEasing(0.2f, 0.8f, 0.3f, 1f))) }
+        val shades = LocalShades.current
+        CompositionLocalProvider(LocalNarrow provides !wide, LocalTight provides true) {
+            Shaded(if (rich) remember(look) { com.plexora.core.Shades.player(look) } else shades) {
+                BoxWithConstraints(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = onClose).safeDrawingPadding().padding(8.dp)) {
+                    val place = when {
+                        bubble -> Modifier.align(Alignment.Center).widthIn(max = 300.dp).fillMaxWidth().height(284.dp)
+                        !wide -> Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.72f).dp)
+                        else -> Modifier.at(style.touch.at).widthIn(230.dp, when (layout) { "song", "quick", "strip" -> 390.dp; "two" -> 430.dp; else -> 330.dp }).then(if (layout in listOf("song", "quick", "strip", "two")) Modifier.fillMaxWidth() else Modifier)
+                            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.74f).dp)
                     }
-                    else -> {
-                        if (layout == "quick") item { Quick(items.take(3), look.popIcons, pick) }
-                        items(if (layout == "quick") items.drop(3) else items) { OneChoice(it, items.indexOf(it), look.popIcons, Modifier.padding(horizontal = 12.dp), pick) }
-                    }
+                    Box(
+                        place.graphicsLayer {
+                            val by = opened.value
+                            if (open.isNotEmpty()) alpha = by.coerceIn(0f, 1f)
+                            when (open) {
+                                "slide" -> translationY = size.height * 0.6f * (1 - by)
+                                "pop" -> { scaleX = 0.6f + 0.4f * by; scaleY = scaleX }
+                                "unfold" -> { transformOrigin = TransformOrigin(0.5f, if (bubble) 0.5f else 1f); rotationX = -70 * (1 - by); scaleY = 0.5f + 0.5f * by }
+                            }
+                        }.shadow(20.dp, shape).clip(shape).then(back).border(1.dp, edge, shape).clickable(remember { MutableInteractionSource() }, null) {}.semantics { paneTitle = title }
+                            .padding(if (rich && look.popRound == "extra") 9.dp else if (wide || bubble) 5.dp else 6.dp),
+                    ) { Inside(z, title, subtitle, thumb, items, choices, picking, wide, corner, pick, top) }
                 }
             }
         }
     }
-    Shaded(shades) {
-        if (layout == "bubble") {
-            Dialog(onClose) {
-                Surface(
-                    Modifier.widthIn(max = 300.dp).heightIn(max = 460.dp), RoundedCornerShape(corner.coerceAtMost(32.dp)), color = if (look.popLook == "clear") Color.Black.copy(alpha = 0.86f) else back, contentColor = Colors.text,
-                    border = BorderStroke(1.dp, Colors.text3.copy(alpha = 0.35f)),
-                ) { Inside(Modifier.padding(vertical = 18.dp)) }
+}
+
+/** Under where it was asked for and in line with it, or over it when there's no room there. */
+private fun Modifier.at(touch: Offset) = layout { m, c ->
+    val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
+    layout(c.maxWidth, c.maxHeight) {
+        // (from the screen's corner to this box's, clear of the bars)
+        val from = coordinates?.localToRoot(Offset.Zero) ?: Offset.Zero
+        val x = touch.x - from.x + 18.dp.toPx() - p.width
+        val y = touch.y - from.y + 22.dp.toPx()
+        p.place(x.roundToInt().coerceIn(0, (c.maxWidth - p.width).coerceAtLeast(0)), (if (y + p.height <= c.maxHeight) y else touch.y - from.y - 22.dp.toPx() - p.height).roundToInt().coerceIn(0, (c.maxHeight - p.height).coerceAtLeast(0)))
+    }
+}
+
+@Composable
+private fun Inside(z: Looks, title: String, subtitle: String, thumb: String, items: List<MenuItem>, choices: List<MenuItem>, picking: Boolean, wide: Boolean, corner: androidx.compose.ui.unit.Dp, pick: (MenuItem) -> Unit, top: (@Composable () -> Unit)?) = Column {
+    val white = Color.White
+    if (z.layout == "song") {
+        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp, bottom = 9.dp).size(40.dp, 5.dp).clip(CircleShape).background(white.copy(alpha = 0.34f)))
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), Arrangement.spacedBy(13.dp), Alignment.CenterVertically) {
+            if (thumb.isNotEmpty()) CoverImage(thumb, 200, Modifier.size(54.dp), 9.dp)
+            Column {
+                Words(title, size = 17f, weight = 700, color = white, lines = 1, line = 1.3f)
+                if (subtitle.isNotEmpty()) Words(subtitle, size = 13.5f, color = white.copy(alpha = 0.66f), lines = 1)
             }
-        } else {
-            ModalBottomSheet(
-                onClose, containerColor = back, contentColor = Colors.text, shape = RoundedCornerShape(topStart = corner, topEnd = corner),
-                scrimColor = if (look.popBehind == "clear") Color.Transparent else BottomSheetDefaults.ScrimColor,
-            ) { Inside(Modifier.navigationBarsPadding()) }
+        }
+        Rule(z)
+    }
+    val state = rememberLazyListState(if (z.layout == "bubble") choices.indexOfFirst { it.icon === Icons.Check }.coerceAtLeast(0) else 0)
+    LazyColumn(Modifier.weight(1f, fill = false), state, verticalArrangement = if (z.layout == "bubble") Arrangement.Center else Arrangement.Top) {
+        if ((picking || top != null && title.isNotEmpty()) && z.layout != "song" && title.isNotEmpty()) item {
+            Words(title, Modifier.padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 3.dp), if (z.rich) 13f else 12f, 600, if (z.rich) white.copy(alpha = 0.62f) else Colors.text3, spacing = 0.24f)
+        }
+        if (top != null) item { Box(Modifier.padding(horizontal = 4.dp)) { top() } }
+        when (z.layout) {
+            "strip" -> item { Strip(z, choices, pick) }
+            "two" -> items(choices.chunked(2)) { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (m in pair) OneChoice(z, m, choices.indexOf(m), wide, corner, Modifier.weight(1f), pick)
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            else -> {
+                val quick = if (z.layout == "quick") choices.filter { it.icon !== Icons.Trash && it.icon !== Icons.Close && it.icon !== Icons.Check }.take(3).takeIf { it.size == 3 }.orEmpty() else emptyList()
+                if (quick.isNotEmpty()) item { Quick(z, quick, pick) }
+                val rest = items.filter { it !in quick }.let { l -> l.filterIndexed { i, m -> m !== MenuLine || i > 0 && i < l.lastIndex && l[i - 1] !== MenuLine } }
+                items(rest) { if (it === MenuLine) Rule(z) else OneChoice(z, it, choices.indexOf(it), wide, corner, Modifier, pick) }
+            }
         }
     }
 }
 
 @Composable
-private fun tintOf(m: MenuItem, i: Int, icons: String) = if (m.danger) Colors.red else if (icons == "color") hues[i.coerceAtLeast(0) % hues.size] else Colors.text
+private fun Rule(z: Looks) = Box(Modifier.padding(horizontal = 6.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(if (z.rich) Color.White.copy(alpha = 0.13f) else Color(0xFF333338)))
 
 @Composable
-private fun OneChoice(m: MenuItem, i: Int, icons: String, modifier: Modifier, pick: (MenuItem) -> Unit) = ItemRow(
-    m.text, m.about, modifier,
-    lead = if (icons == "none" && m.icon !== Icons.Check && m.icon !== Icons.Blank) null else ({ Icon(m.icon, null, tint = tintOf(m, i, icons)) }),
-    lines = 4,
-) { pick(m) }
+private fun OneIcon(z: Looks, m: MenuItem, i: Int, size: androidx.compose.ui.unit.Dp = z.icon) = when {
+    m.pic != null -> CoverImage(m.pic, 100, Modifier.size(if (!z.rich) 26.dp else when (z.look.popSize) { "s" -> 28.dp; "l" -> 50.dp; else -> 38.dp }), if (z.look.popRound == "extra") 14.dp else 7.dp, m.icon)
+    z.icons == "color" && m.icon !== Icons.Check && m.icon !== Icons.Blank -> Box(Modifier.clip(RoundedCornerShape(10.dp)).background(hues[i.coerceAtLeast(0) % hues.size]).padding(6.dp)) { Icon(m.icon, null, Modifier.size(size), Color.White) }
+    else -> Icon(m.icon, null, Modifier.size(size), if (z.rich) Color.White.copy(alpha = 0.8f) else Colors.text2)
+}
+
+@Composable
+private fun OneChoice(z: Looks, m: MenuItem, i: Int, wide: Boolean, corner: androidx.compose.ui.unit.Dp, modifier: Modifier, pick: (MenuItem) -> Unit) {
+    val on = m.icon === Icons.Check && !m.mark
+    val tight = z.layout == "bubble"
+    val side = if (tight) 11.dp else if (wide) 10.dp else 12.dp
+    val up = if (tight) 9.dp else when { !z.rich || z.look.popSize == "m" -> if (wide) 7.dp else 12.dp; z.look.popSize == "s" -> 7.dp; else -> 16.dp }
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(if (!z.rich) 6.dp else if (corner == 8.dp) 5.dp else if (corner == 30.dp) 22.dp else 12.dp)).background(if (on && z.rich) Color.White.copy(alpha = 0.13f) else Color.Transparent)
+            .clickable { pick(m) }.semantics { if (on) selected = true }.padding(horizontal = side, vertical = up),
+        Arrangement.spacedBy(if (z.rich && !tight) 14.dp else 11.dp), Alignment.CenterVertically,
+    ) {
+        if (!(z.icons == "none" && !on && m.icon !== Icons.Blank) && !(z.rich && (on || m.icon === Icons.Blank))) OneIcon(z, m, i)
+        Column(Modifier.weight(1f)) {
+            Words(m.text, size = if (z.text > 0) z.text else if (tight || z.layout == "two") 14.5f else if (wide) 14f else 15f, color = if (z.rich) Color.White else Colors.text, lines = if (z.layout == "two") 2 else 3)
+            if (m.about.isNotEmpty()) Words(m.about, size = z.small, color = if (z.rich) Color.White.copy(alpha = 0.64f) else Colors.text2, line = 1.35f, lines = 4)
+        }
+        if (z.rich && on && z.layout != "two") Icon(Icons.Check, "Chosen now", Modifier.size(z.icon), Color.White)
+    }
+}
 
 /** The first few, big, beside each other. */
 @Composable
-private fun Quick(items: List<MenuItem>, icons: String, pick: (MenuItem) -> Unit) = Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
+private fun Quick(z: Looks, items: List<MenuItem>, pick: (MenuItem) -> Unit) = Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
     items.forEachIndexed { i, m ->
         Column(
-            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Colors.active).clickable { pick(m) }.heightIn(min = 96.dp).padding(8.dp),
-            Arrangement.spacedBy(8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+            Modifier.weight(1f).clip(RoundedCornerShape(17.dp)).background(Color.White.copy(alpha = 0.11f)).clickable { pick(m) }.heightIn(min = when (z.look.popSize) { "s" -> 82.dp; "l" -> 126.dp; else -> 104.dp }).padding(horizontal = 7.dp, vertical = 13.dp),
+            Arrangement.spacedBy(9.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
         ) {
-            if (icons != "none") Icon(m.icon, null, Modifier.size(28.dp), tintOf(m, i, icons))
-            Text(m.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            if (z.icons != "none") OneIcon(z, m, i, when (z.look.popSize) { "s" -> 22.dp; "l" -> 34.dp; else -> 28.dp })
+            Words(m.text, size = when (z.look.popSize) { "s" -> 12.5f; "l" -> 16.5f; else -> 14f }, weight = 600, color = Color.White, lines = 2, line = 1.25f, align = TextAlign.Center)
         }
     }
 }
 
-/** A row of icons. Tapped, one says what it does on the button under them. */
+/** The choices as a row of their icons, slid sideways, with the name of the middle one, tapped to choose it, under them. */
 @Composable
-private fun Strip(items: List<MenuItem>, icons: String, pick: (MenuItem) -> Unit) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-    var at by remember { mutableIntStateOf(0) }
+private fun Strip(z: Looks, items: List<MenuItem>, pick: (MenuItem) -> Unit) = Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    val state = rememberLazyListState(items.indexOfFirst { it.icon === Icons.Check }.let { if (it < 0) (items.size - 1) / 2 else it })
+    val scope = rememberCoroutineScope()
+    val at by remember { derivedStateOf { state.layoutInfo.run { val mid = (viewportStartOffset + viewportEndOffset) / 2; visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset + it.size / 2 - mid) }?.index ?: state.firstVisibleItemIndex } } }
     val now = items[at.coerceIn(items.indices)]
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
-        items.forEachIndexed { i, m ->
-            Box(
-                Modifier.size(56.dp).clip(CircleShape).background(if (m === now) Colors.active else Color.Transparent).clickable { at = i }.semantics { contentDescription = m.text; selected = m === now },
-                Alignment.Center,
-            ) { Icon(m.icon, null, tint = tintOf(m, i, icons)) }
+    BoxWithConstraints(Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp).fillMaxWidth().height(74.dp)) {
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 9.dp).size(56.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)).border(1.5.dp, Color.White.copy(alpha = 0.75f), CircleShape))
+        LazyRow(
+            Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+                drawContent()
+                drawRect(Brush.horizontalGradient(0f to Color.Transparent, 0.14f to Color.Black, 0.86f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            },
+            state, contentPadding = PaddingValues(horizontal = (maxWidth - 62.dp) / 2), flingBehavior = rememberSnapFlingBehavior(state),
+        ) {
+            itemsIndexed(items) { i, m ->
+                Box(
+                    Modifier.size(62.dp, 74.dp).clip(CircleShape).clickable(remember { MutableInteractionSource() }, null) {
+                        val info = state.layoutInfo
+                        val me = info.visibleItemsInfo.find { it.index == i }
+                        if (i == at) pick(m) else if (me != null) scope.launch { state.animateScrollBy(me.offset + me.size / 2f - (info.viewportStartOffset + info.viewportEndOffset) / 2f) }
+                    }.semantics { contentDescription = m.text; selected = i == at },
+                    Alignment.Center,
+                ) { OneIcon(z, m, i, 24.dp) }
+            }
         }
     }
-    if (now.about.isNotEmpty()) Text(now.about, Modifier.padding(horizontal = 20.dp), color = Colors.text2, style = MaterialTheme.typography.bodyMedium)
-    Button({ pick(now) }, Modifier.padding(16.dp).heightIn(min = 52.dp)) { Text(now.text) }
+    Column(
+        Modifier.padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp).fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.11f)).clickable { pick(now) }.padding(horizontal = 14.dp, vertical = 7.dp),
+        Arrangement.Center, Alignment.CenterHorizontally,
+    ) {
+        Words(now.text, size = when (z.look.popSize) { "s" -> 14f; "l" -> 18f; else -> 15.5f }, weight = 600, color = Color.White, align = TextAlign.Center)
+        val say = now.about.ifEmpty { if (now.icon === Icons.Check) "Chosen now" else "" }
+        if (say.isNotEmpty()) Words(say, size = 12f, color = Color.White.copy(alpha = 0.66f), align = TextAlign.Center)
+    }
 }
