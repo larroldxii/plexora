@@ -1,6 +1,5 @@
 package com.plexora.app.ui
 
-import com.plexora.app.shareText
 import com.plexora.core.music
 import android.os.Build
 import androidx.compose.foundation.background
@@ -309,7 +308,7 @@ internal enum class RowKind { ALBUM, ARTIST, PLAYLIST }
 @Composable
 internal fun SongLine(
     model: AppModel, t: Track, kind: RowKind, number: Int, sub: String, look: MusicLook, first: Boolean, last: Boolean, modifier: Modifier = Modifier,
-    extra: List<MenuItem> = emptyList(), picked: Boolean? = null, mover: RowMover? = null, onClick: () -> Unit,
+    extra: List<MenuItem> = emptyList(), picked: Boolean? = null, mover: RowMover? = null, new: Boolean = false, onClick: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val player by model.player.state.collectAsState()
@@ -346,6 +345,7 @@ internal fun SongLine(
                 val stars = kind == RowKind.PLAYLIST && model.stars && rating > 0
                 if (sub.isNotEmpty() || stars) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(sub, Modifier.weight(1f, false), 13f, color = white(0.55f), lines = 1)
+                    if (new) Words("New to you", Modifier.background(look.glass.button, RoundedCornerShape(9.dp)).padding(horizontal = 7.dp, vertical = 1.dp), 11f, 700, Color(0xFFDBE6FF), 1)
                     if (stars) StarMarks(rating, size = 12.dp)
                 }
             }
@@ -542,19 +542,19 @@ internal fun GlassPlay(modifier: Modifier, enabled: Boolean, onClick: () -> Unit
 @Composable
 fun MixPageView(model: AppModel, m: Mix) {
     val key = "mix/${m.songs.hashCode()}"
-    val context = LocalContext.current
     val read = { model.parts.library.songs(m.songs) }
     val songs by model.load(key, read = read).collectAsState()
     val list = (songs as? Load.Ready)?.value
     var menu by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
     val side = pageSide
-    val gift = { model.giving = Gift(m.title, one = false) { m.songs } }
-    MusicPage(model, m.title, "Home", Icons.Copies, m.thumb, model.look.plBg, actions = { RoundBtn(Icons.Share, "Share", it, onClick = gift) }) { look ->
+    var sharing by remember { mutableStateOf(false) }
+    val gift = Gift(m.title, one = false) { m.songs }
+    MusicPage(model, m.title, "Home", Icons.Copies, m.thumb, model.look.plBg, actions = { RoundBtn(Icons.Share, "Share", it) { sharing = true } }) { look ->
         item {
             ListHead(
                 { CoverImage(m.thumb, 800, it, 10.dp, Icons.Copies) }, "Mix for you", m.title, dots(count(list?.size ?: m.songs.size, "song"), list?.sumOf(Track::durationMs)?.let { length(it / 1000) }.orEmpty()),
-                "With ${m.artists}. A new mix every day.", look,
+                "${listOf(m.title.removeSuffix(" Mix"), m.artists).filter { it.isNotEmpty() }.joinToString(", ")}, and songs that sound like them${if (list?.any { it.plays == 0 } == true) " that you've hardly played" else ""}. A new mix every day.", look,
             ) {
                 GlassAct(Icons.Shuffle, "Shuffle", look, !list.isNullOrEmpty()) { model.player.play(list.orEmpty(), null, shuffle = true) }
                 GlassPlay(if (look.slim) Modifier.weight(1f, false) else Modifier, !list.isNullOrEmpty()) { model.player.play(list.orEmpty()) }
@@ -565,7 +565,7 @@ fun MixPageView(model: AppModel, m: Mix) {
         }
         item { Spacer(Modifier.height(22.dp)) }
         when (val s = songs) {
-            is Load.Ready -> itemsIndexed(s.value, key = { _, t -> t.key }) { i, t -> SongLine(model, t, RowKind.PLAYLIST, i, t.artist, look, i == 0, i == s.value.lastIndex, Modifier.padding(horizontal = side)) { model.player.play(s.value, i) } }
+            is Load.Ready -> itemsIndexed(s.value, key = { _, t -> t.key }) { i, t -> SongLine(model, t, RowKind.PLAYLIST, i, t.artist, look, i == 0, i == s.value.lastIndex, Modifier.padding(horizontal = side), new = t.plays == 0) { model.player.play(s.value, i) } }
             is Load.Loading -> waiting(10, look, RowKind.PLAYLIST, side)
             is Load.Failed -> item { Failed(s.message) { model.reload(key, read) } }
         }
@@ -575,14 +575,13 @@ fun MixPageView(model: AppModel, m: Mix) {
         listOf(
             MenuItem(Icons.Next, "Play next") { list?.let(model::queueNext) },
             MenuItem(Icons.Queue, "Add to queue") { list?.let(model::queueLast) },
-            MenuItem(Icons.PlaylistAdd, "Save as a playlist…") { naming = true },
-            MenuItem(Icons.Share, "Share the song list") { list?.let { l -> shareText(context, songList(m.title, l.map { it.music() })) } },
-            MenuItem(Icons.People, "Share with a friend", onClick = gift),
             MenuLine,
-            MenuItem(Icons.Sync, "Make new mixes", about = "Around other artists you play") { model.newMixes() },
+            MenuItem(Icons.PlaylistAdd, "Save as a playlist…") { naming = true },
+            MenuItem(Icons.People, "Share with a friend…") { model.giving = gift },
         ),
         { menu = false }, m.thumb,
     )
+    if (sharing) ShareListSheet(model, "mix", m.title, m.thumb, count(m.songs.size, "song"), { list.orEmpty().map { it.music() } }, gift) { sharing = false }
     if (naming) NameDialog("Save as a playlist", m.title, "Save", { naming = false }) { n -> list?.let { model.createPlaylist(n, it) } }
 }
 

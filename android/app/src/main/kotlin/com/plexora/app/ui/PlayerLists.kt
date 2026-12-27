@@ -1,10 +1,13 @@
 package com.plexora.app.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.runtime.mutableFloatStateOf
 import android.content.Context
 import android.os.SystemClock
 import android.text.format.DateUtils
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,7 +46,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,7 +76,6 @@ import com.plexora.core.Repeat
 import com.plexora.core.Spectrum
 import com.plexora.core.Track
 import com.plexora.core.better
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -82,6 +83,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
+import kotlinx.coroutines.launch
 
 // ---------- the lists under the player, or beside it ----------
 
@@ -253,21 +255,20 @@ private fun Line(model: AppModel, t: Track, modifier: Modifier, end: String = ti
 /** Swiped far enough to a side, a song goes out that way. */
 @Composable
 internal fun Modifier.swipedAway(gone: () -> Unit): Modifier {
-    val x = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    var wide by remember { mutableStateOf(1f) }
+    var x by remember { mutableFloatStateOf(0f) }
+    var wide by remember { mutableFloatStateOf(1f) }
     return draggable(
-        rememberDraggableState { scope.launch { x.snapTo(x.value + it) } }, Orientation.Horizontal,
+        rememberDraggableState { x += it }, Orientation.Horizontal,
         onDragStopped = { speed ->
-            if (abs(x.value) > wide * 0.35f || abs(speed) > 1500 && sign(speed) == sign(x.value)) {
-                x.animateTo(sign(x.value) * wide, tween(160))
+            if (abs(x) > wide * 0.35f || abs(speed) > 1500 && sign(speed) == sign(x)) {
+                animate(x, sign(x) * wide, animationSpec = tween(160)) { v, _ -> x = v }
                 gone()
-            } else x.animateTo(0f, tween(180))
+            } else animate(x, 0f, animationSpec = tween(180)) { v, _ -> x = v }
         },
     ).graphicsLayer {
         wide = size.width.coerceAtLeast(1f)
-        translationX = x.value
-        alpha = 1 - (abs(x.value) / wide).coerceIn(0f, 1f) * 0.7f
+        translationX = x
+        alpha = 1 - (abs(x) / wide).coerceIn(0f, 1f) * 0.7f
     }
 }
 
@@ -432,7 +433,7 @@ internal fun Hill(model: AppModel, state: PlayerState, played: Float, tone: Play
     LaunchedEffect(state.playing) {
         var last = 0L
         while (true) {
-            val ms = withFrameNanos { it / 1_000_000 }
+            val ms = withInfiniteAnimationFrameNanos { it / 1_000_000 }
             // (30 a second is plenty for it)
             if (last != 0L && ms - last < 30) continue
             val by = if (last == 0L) 16f else (ms - last).coerceAtMost(100).toFloat()

@@ -1,5 +1,7 @@
 package com.plexora.app.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onLongClick
 import android.content.Context
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
@@ -434,7 +436,7 @@ private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: Play
     var slides by remember { mutableStateOf(false) }
     LaunchedEffect(q.current?.id) { at.snapTo(0f) }
     Box(
-        modifier.pointerInput(Unit) {
+        modifier.semantics { onLongClick(if (visual == null) "Show a visualizer" else "Pick a visualizer") { holding(); true } }.pointerInput(Unit) {
             detectTapGestures(onLongPress = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 holding()

@@ -1228,7 +1228,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         told.retainAll(invites.mapTo(HashSet()) { it.playlist })
         for (i in invites) if (told.add(i.playlist)) {
             val what = i.session.title.let { if (it.isEmpty()) "" else ": $it" }
-            say("${i.session.host} is playing music$what", "Listen along") { together.join(i) }
+            say("${i.session.host.ifEmpty { "A friend" }} is playing music$what. Listen along?", "Listen") { together.join(i) }
         }
     }
 

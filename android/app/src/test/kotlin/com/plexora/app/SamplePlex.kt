@@ -100,6 +100,7 @@ class SamplePlex : AutoCloseable {
         "year":${2009 + i},"leafCount":10,"addedAt":${1700000000 + i * 5000},"thumb":"/cover/${picked[100 + i] ?: i}","Genre":[{"tag":"Indie pop"}],
         "summary":"Recorded over one winter in a borrowed house by the sea, with the windows open. The rain on the third song is real, and so is the dog. It was made quickly, on old machines, and mixed to be played loud in small rooms with friends around.","studio":"Tin Roof","originallyAvailableAt":"${2009 + i}-03-14"}"""
 
+    fun titleOf(key: Int) = words[(key - 1000) % 10]
     private val words = listOf("Morning Static", "Paper Boats", "Half a Mile", "Winter Coat", "The Long Exhale", "Signal Fires", "Blue Hour", "Undertow", "Telephone Wire", "Leave the Light On")
 
     private fun song(key: Int, item: Int? = null): String {
@@ -164,7 +165,7 @@ class SamplePlex : AutoCloseable {
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
             u.encodedPath.endsWith(".wav") -> MockResponse().setBody(wav(20))
-            "/library/parts/" in u.encodedPath -> MockResponse().setBody(Buffer().write(ByteArray(24_000_000 / 100)))
+            "/library/parts/" in u.encodedPath -> MockResponse().setBody(song.clone())
             u.encodedPath == "/lyrics" -> MockResponse().setBody(
                 listOf("Static on the morning line", "I can hear the kettle sing", "All the boats are made of paper", "", "Fold the map and throw it in", "Half a mile and we'll be home", "Leave the light on, leave the light on")
                     .mapIndexed { i, l -> "[00:%02d.00]%s".format(i * 5, l) }.joinToString("\n"),
@@ -237,6 +238,9 @@ class SamplePlex : AutoCloseable {
     }
 
     /** Seconds of a low hum, 8 kHz mono. */
+    /** (longer than any of the songs says it is) */
+    private val song by lazy { wav(320) }
+
     private fun wav(seconds: Int): Buffer {
         val size = seconds * 16_000
         val b = Buffer().writeUtf8("RIFF").writeIntLe(36 + size).writeUtf8("WAVEfmt ").writeIntLe(16).writeShortLe(1).writeShortLe(1)
