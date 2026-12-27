@@ -59,6 +59,13 @@ data class Queue(
     /** Shuffled or not, as something else put it in the order it's in. */
     fun marked(shuffled: Boolean): Queue = if (shuffled == this.shuffled) this else copy(unshuffled = if (shuffled) items.map { it.id } else null)
 
+    /** The song playing goes on, and these are all that's queued after it, unshuffled. */
+    fun goOnWith(tracks: List<Track>): Queue {
+        val now = current ?: return play(tracks)
+        val new = number(tracks)
+        return copy(items = listOf(now) + new, index = 0, unshuffled = null, nextId = nextId + new.size)
+    }
+
     fun addNext(tracks: List<Track>): Queue = insert(tracks, index + 1)
 
     fun addLast(tracks: List<Track>): Queue = insert(tracks, items.size)

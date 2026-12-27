@@ -1975,6 +1975,7 @@ function npMoreMenu(anchor) {
   const placed = npPlaced('menu').map((id) => npMenuItem(id, t, anchor));
   npMenuAt(anchor, [
     ...(placed.length ? [...placed, '-'] : []),
+    ...likeItem(t),
     { icon: 'palette', label: 'Background colour', run: npColorPanel },
     { icon: 'moon', label: 'Sleep timer', hint: sleep, run: () => sleepMenu(anchor) },
     { icon: 'eq', label: 'Equalizer', hint: EQ.on ? eqName() : 'Off', run: () => { closeNowPlaying(); go('eq'); } },

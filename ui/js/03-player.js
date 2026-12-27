@@ -75,6 +75,42 @@ function enqueue(list, playNext = false, quiet = false) {
   if (CAST.on) castAddSongs(list, playNext);
   if (!quiet) toast(playNext ? `Playing next: ${list.length === 1 ? list[0].title : plural(list.length, 'track')}` : `Added ${list.length === 1 ? `"${list[0].title}"` : plural(list.length, 'track')} to the queue.`);
 }
+/* Play songs like this, in a song's menu: a queue made from that song (plex_songs_like), which comes
+   first. When it's the one playing it isn't started again: the rest replaces what was to come. */
+let LIKE_ASK = 0;
+async function playLike(t) {
+  if (needPlex()) return;
+  const ask = ++LIKE_ASK;
+  toast(`Finding songs like “${t.title}”…`);
+  // The library folder's songs have their Plex keys once their ratings have come.
+  const inPlex = () => libRating({ path: t.path || t.local_path })?.key;
+  if (!t.key && !inPlex()) await loadRatings();
+  const key = t.key || inPlex();
+  if (ask !== LIKE_ASK) return;
+  if (!key) { toast(`“${t.title}” isn't in your Plex library.`, 'warn'); return; }
+  let r;
+  try { r = await call('plex_songs_like', { key }); } catch { return; }
+  if (ask !== LIKE_ASK || !r) return;
+  const n = r.songs.length - 1;
+  if (n < 1) { toast(`Plex found no songs like “${t.title}”.`, 'warn'); return; }
+  const cur = curTrack();
+  if (cur?.key === key && !P.idle && !CAST.on && !TG.follow && !LIVE.follow) {
+    P.queue = [cur, ...r.songs.slice(1)];
+    P.idx = 0;
+    P.shuffle = false;
+    P.fwd = [];
+    P.order = [];
+    P.remote = null;
+    P.from = '';
+    saveQueue();
+    renderDock();
+    if (P.audio.paused) P.audio.play().catch(() => {});
+  } else playTracks(r.songs, 0, false);
+  toast(r.alike ? `Playing “${t.title}”, then ${plural(n, 'song')} like it.`
+    : `Plex hasn't analysed how “${t.title}” sounds, so the ${plural(n, 'song')} after it share its artist or genre.`, 'ok', 6000);
+}
+// For a song's menu.
+const likeItem = (t) => (t?.title && (t.key || t.path || t.local_path) && S.settings?.plex?.section_key ? [{ icon: 'related', label: 'Play songs like this', run: () => playLike(t) }] : []);
 // The song is being played as part of its album: not shuffled, with a song from the same album
 // before or after it in the queue. Volume levelling's Auto then keeps the album's own balance
 // between quiet and loud songs.

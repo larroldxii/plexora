@@ -218,6 +218,14 @@ class MusicPlayer(
         if (paused) out.pause() else out.play()
     }
 
+    /** Plays the first of these and then the rest. When it's on already, it isn't started again. */
+    fun playOnFrom(tracks: List<Track>) {
+        // (listening along with a friend, music of one's own ends that)
+        if (tracks.isEmpty() || djRests || queue.current?.track?.key != tracks[0].key) return play(tracks)
+        edit(queue.goOnWith(tracks.drop(1)))
+        if (!out.playWhenReady || out.playbackState == Player.STATE_ENDED || out.playbackState == Player.STATE_IDLE) toggle()
+    }
+
     /** The same for songs picked in a car: the session gives what this returns to [out], and has it play. */
     fun hand(picked: Picked): MediaSession.MediaItemsWithStartPosition {
         fader.drop()

@@ -410,6 +410,7 @@ async function viewPlaylist(key) {
       { icon: 'play', label: 'Play from here', run: () => playFrom(t) },
       { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
+      ...(offline ? [] : likeItem(t)),
       ...(offline ? [] : [{ icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.pl-song[data-i="${i}"]`, box), t) }]),
       ...(offline ? [] : dlSongItem(t)),
       ...shareItem(t, !offline),

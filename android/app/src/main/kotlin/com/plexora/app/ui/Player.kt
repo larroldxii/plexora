@@ -795,6 +795,7 @@ private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () 
             )
         }
         if (isNotEmpty()) add(MenuLine)
+        add(MenuItem(Icons.Related, "Play songs like this") { model.playLike(t) })
         add(MenuItem(Icons.Palette, "Background colour", stays = true) { press("color") })
         add(MenuItem(Icons.Moon, "Sleep timer", stays = true, about = if (!state.sleeping) "Off" else if (state.sleepAtEnd) "At the end of this song" else "Pauses in ${sleepWords(state)}") { press("sleep") })
         add(MenuItem(Icons.Equalizer, "Equalizer", about = if (model.player.sound.eq.on) "On" else "Off") { model.open(Page.Equalizer) })

@@ -4,15 +4,16 @@
 //!   account, by Plexora, Plexamp or Plex's other apps.
 //! - The songs friends are playing from this server right now (Friends listening now on Home):
 //!   the server's own list of who's streaming, which only its owner can read.
-//! - Songs that sound like a few others (Mixes for you), from Plex's sonic analysis.
+//! - Songs that sound like a few others (Mixes for you) or like one (Play songs like this), from
+//!   Plex's sonic analysis.
 
 use crate::plex::{photo_url, s, PlexTrack};
 use crate::Core;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use reqwest::Method;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The owner's account on their own server (Plex numbers it 1).
 const OWNER: &str = "1";
@@ -55,6 +56,83 @@ pub struct Listening {
     pub state: String,
     /// The app they're playing it in ("Plexamp", "Plexora"...).
     pub player: String,
+}
+
+/// A queue made from one song, which comes first (Play songs like this).
+#[derive(Serialize, Clone, Debug)]
+pub struct Likes {
+    pub songs: Vec<PlexTrack>,
+    /// False when Plex hasn't analysed how the song sounds: they share its artist and genre instead.
+    pub alike: bool,
+}
+
+/// How many songs such a queue has after the first, and how few are too few.
+const LIKE_SIZE: usize = 49;
+const LIKE_ENOUGH: usize = 24;
+
+/// Who a song is by; on a compilation, the song's own artist.
+fn by(t: &Value) -> String {
+    let artist = s(&t["grandparentTitle"]);
+    let own = s(&t["originalTitle"]);
+    if artist.eq_ignore_ascii_case("Various Artists") && !own.is_empty() { own.to_lowercase() } else { artist.to_lowercase() }
+}
+
+/// The songs picked for a queue, from Plex's lists.
+struct Picked {
+    songs: Vec<Value>,
+    keys: HashSet<String>,
+    names: HashSet<(String, String)>,
+    per: HashMap<String, usize>,
+}
+
+impl Picked {
+    fn after(seed: &Value) -> Picked {
+        Picked {
+            songs: Vec::new(),
+            keys: HashSet::from([s(&seed["ratingKey"])]),
+            names: HashSet::from([(by(seed), s(&seed["title"]).to_lowercase())]),
+            per: HashMap::from([(by(seed), 1)]),
+        }
+    }
+
+    /// Adds songs until there are `up_to`, at most `most` by an artist. Not one rated under 2½
+    /// stars, nor another version of a song that's in already.
+    fn add(&mut self, from: &[Value], most: usize, up_to: usize) {
+        for t in from {
+            if self.songs.len() >= up_to {
+                return;
+            }
+            let key = s(&t["ratingKey"]);
+            let r = t["userRating"].as_f64().unwrap_or(0.0);
+            let artist = by(t);
+            let name = (artist.clone(), s(&t["title"]).to_lowercase());
+            if !is_key(&key) || self.keys.contains(&key) || (r > 0.0 && r < 5.0) || self.names.contains(&name) || self.per.get(&artist).copied().unwrap_or(0) >= most {
+                continue;
+            }
+            self.keys.insert(key);
+            self.names.insert(name);
+            *self.per.entry(artist).or_insert(0) += 1;
+            self.songs.push(t.clone());
+        }
+    }
+
+    /// Their keys in the same order, but for an artist's songs that would follow each other, where
+    /// there are others to put between.
+    fn spread(self, seed: &Value) -> Vec<String> {
+        let mut left = self.songs;
+        let mut last = by(seed);
+        let mut out = Vec::new();
+        while !left.is_empty() {
+            let t = left.remove(left.iter().position(|t| by(t) != last).unwrap_or(0));
+            last = by(&t);
+            out.push(s(&t["ratingKey"]));
+        }
+        out
+    }
+}
+
+fn shuffle(list: &mut [Value]) {
+    list.sort_by_cached_key(|_| getrandom::u64().unwrap_or(0));
 }
 
 fn is_key(k: &str) -> bool {
@@ -192,6 +270,57 @@ impl Core {
         Ok(out)
     }
 
+    /// "Play songs like this": the song, then those that sound most like it, the closest first
+    /// (SongsLike.kt in the Android app).
+    pub fn plex_songs_like(&self, key: &str) -> Result<Likes> {
+        if !is_key(key) {
+            bail!("Plex doesn't have that song.");
+        }
+        let list = |path: &str, q: &[(&str, String)]| -> Result<Vec<Value>> { Ok(self.plex_get(path, q)?["MediaContainer"]["Metadata"].as_array().cloned().unwrap_or_default()) };
+        let seed = list(&format!("/library/metadata/{key}"), &[])?.into_iter().next().context("Plex doesn't have that song any more.")?;
+        let album = s(&seed["parentRatingKey"]);
+        let mut q: Vec<(&str, String)> = vec![("limit", "150".into()), ("maxDistance", "0.5".into())];
+        if !album.is_empty() {
+            q.push(("excludeParentID", album.clone()));
+        }
+        // (a server without sonic analysis has no such list)
+        let near = list(&format!("/library/metadata/{key}/nearest"), &q).unwrap_or_default();
+        // The closest first, though not in the same order every time.
+        let mut close: Vec<(usize, Value)> = near.into_iter().enumerate().map(|(i, t)| (i + getrandom::u64().unwrap_or(0) as usize % 20, t)).collect();
+        close.sort_by_key(|(at, _)| *at);
+        let close: Vec<Value> = close.into_iter().map(|(_, t)| t).collect();
+        let mut picked = Picked::after(&seed);
+        picked.add(&close, 3, LIKE_SIZE);
+        // A small library: more by each artist rather than a short queue.
+        if picked.songs.len() < LIKE_ENOUGH {
+            picked.add(&close, 8, LIKE_SIZE);
+        }
+        let had = picked.songs.len();
+        if had < LIKE_ENOUGH {
+            let artist = s(&seed["grandparentRatingKey"]);
+            let mut theirs = if is_key(&artist) { list(&format!("/library/metadata/{artist}/allLeaves"), &[]).unwrap_or_default() } else { Vec::new() };
+            shuffle(&mut theirs);
+            picked.add(&theirs, 8, LIKE_SIZE);
+            let genre = if is_key(&album) { list(&format!("/library/metadata/{album}"), &[]).unwrap_or_default() } else { Vec::new() };
+            let genre = genre.first().map(|a| s(&a["Genre"][0]["id"])).unwrap_or_default();
+            if is_key(&genre) {
+                let q = [("album.genre", genre), ("type", "10".into()), ("sort", "random".into()), ("X-Plex-Container-Start", "0".into()), ("X-Plex-Container-Size", "100".into())];
+                let others = list(&format!("/library/sections/{}/all", self.section_key()?), &q).unwrap_or_default();
+                picked.add(&others, 3, LIKE_ENOUGH);
+            }
+            shuffle(&mut picked.songs[had..]);
+        }
+        // Plex's lists of songs that sound alike leave out what's needed to play them.
+        let mut keys = vec![key.to_string()];
+        keys.extend(picked.spread(&seed));
+        let mut songs = self.plex_tracks(&keys)?;
+        songs.retain(|t| !t.stream_url.is_empty() || !t.transcode_url.is_empty());
+        if songs.first().map_or(true, |t| t.key != key) {
+            bail!("Plex can't play that song.");
+        }
+        Ok(Likes { songs, alike: had > 0 })
+    }
+
     /// A new playlist of these songs, in this order. Returns its key.
     pub fn plex_playlist_from(&self, title: &str, keys: &[String]) -> Result<String> {
         let title = title.trim();
@@ -222,6 +351,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::{plex, Asked};
     use serde_json::json;
 
     #[test]
@@ -253,5 +383,59 @@ mod tests {
         assert_eq!((l[0].user.as_str(), l[0].key.as_str(), l[0].album_key.as_str()), ("Alex", "7", "6"));
         assert_eq!((l[0].offset, l[0].duration), (61.0, 198.0));
         assert_eq!(l[0].player, "Alex's phone");
+    }
+
+    fn track(key: usize, artist: usize) -> Value {
+        json!({"ratingKey": key.to_string(), "title": format!("T{key}"), "grandparentRatingKey": artist.to_string(), "grandparentTitle": format!("A{artist}"),
+               "parentRatingKey": "900", "Media": [{"audioCodec": "mp3", "Part": [{"key": format!("/p/{key}"), "file": format!("/m/{key}.mp3")}]}]})
+    }
+
+    fn many(v: Vec<Value>) -> Option<String> {
+        Some(json!({"MediaContainer": {"Metadata": v}}).to_string())
+    }
+
+    /// What Plex says about the songs asked for by key.
+    fn whole(a: &Asked) -> Option<String> {
+        many(a.path.rsplit('/').next()?.split(',').filter_map(|k| k.parse().ok()).map(|k: usize| track(k, k % 100)).collect())
+    }
+
+    #[test]
+    fn makes_a_queue_of_songs_like_one() {
+        // 100 songs by 20 artists, one of them rated low.
+        let (bx, asked) = plex("songs-like", |a| {
+            if a.path.ends_with("/nearest") {
+                let mut near: Vec<Value> = (0..100).map(|i| track(1000 + i / 20 * 100 + i % 20, i % 20)).collect();
+                near[0]["userRating"] = json!(4.0);
+                return many(near);
+            }
+            whole(a)
+        });
+        let l = bx.core().plex_songs_like("100").unwrap();
+        assert!(l.alike);
+        assert_eq!(l.songs.len(), 50);
+        assert_eq!(l.songs[0].key, "100");
+        assert!(l.songs.iter().all(|t| t.key != "1000"));
+        // (only the last few can run out of others to put between)
+        assert!(l.songs.windows(2).filter(|w| w[0].artist == w[1].artist).count() <= 2);
+        for t in &l.songs {
+            assert!(l.songs.iter().filter(|x| x.artist == t.artist).count() <= 3);
+        }
+        assert_eq!(asked.lock().unwrap().iter().find(|a| a.path.ends_with("/nearest")).unwrap().get("excludeParentID").as_deref(), Some("900"));
+    }
+
+    #[test]
+    fn songs_like_one_without_sonic_analysis_share_its_artist_and_genre() {
+        let (bx, asked) = plex("songs-like-none", |a| match a.path.as_str() {
+            p if p.ends_with("/nearest") => None,
+            "/library/metadata/7/allLeaves" => many((1..=20).map(|i| track(i * 100 + 7, 7)).collect()),
+            "/library/metadata/900" => many(vec![json!({"ratingKey": "900", "Genre": [{"id": 12, "tag": "Rock"}]})]),
+            "/library/sections/1/all" => many((0..60).map(|i| track(5000 + i, i)).collect()),
+            _ => whole(a),
+        });
+        let l = bx.core().plex_songs_like("107").unwrap();
+        assert!(!l.alike);
+        assert_eq!(l.songs.len(), 25);
+        assert_eq!(l.songs.iter().filter(|t| t.artist == "A7").count(), 8);
+        assert_eq!(asked.lock().unwrap().iter().find(|a| a.path.ends_with("/all")).unwrap().get("album.genre").as_deref(), Some("12"));
     }
 }

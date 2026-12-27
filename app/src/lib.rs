@@ -912,6 +912,12 @@ async fn plex_similar(state: State<'_, AppState>, keys: Vec<String>, per: u32) -
     work(&state, move |c| c.plex_similar(&keys, per)).await
 }
 
+/// A queue of songs that sound like this one, after it.
+#[tauri::command]
+async fn plex_songs_like(state: State<'_, AppState>, key: String) -> Res<mh::listening::Likes> {
+    work(&state, move |c| c.plex_songs_like(&key)).await
+}
+
 /// A new playlist of these songs; its key.
 #[tauri::command]
 async fn plex_playlist_from(state: State<'_, AppState>, title: String, keys: Vec<String>) -> Res<String> {
@@ -1480,6 +1486,7 @@ pub fn run() {
             plex_history,
             plex_sessions,
             plex_similar,
+            plex_songs_like,
             plex_playlist_from,
             offline_free,
             plex_playlist_cover,

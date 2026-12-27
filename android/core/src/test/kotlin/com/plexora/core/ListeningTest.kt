@@ -153,4 +153,55 @@ class ListeningTest {
         assertEquals(asked, it.asked.size)
         assertTrue(mixes != Mixes(c, library, file).of(20_000, anew = true))
     }
+
+    private fun by(key: Int, artist: Int, more: String = "") = s(key, artist, 900, ""","grandparentTitle":"A$artist"$more""")
+
+    /** What Plex says about the songs asked for by key. */
+    private fun whole(path: String) = list(path.substringAfterLast('/').split(',').map { by(it.toInt(), it.toInt() % 100) })
+
+    private fun like(key: String, answer: (String) -> String?, test: (Likes, FakePlex) -> Unit) = FakePlex { r -> answer(r.requestUrl!!.encodedPath) }.use {
+        val c = it.client()
+        test(SongsLike(c, Library(c, File(tempDir(), "albums.json")), Random(1)).of(key), it)
+    }
+
+    @Test
+    fun makesAQueueOfSongsLikeOne() = like("100", { path ->
+        // 100 songs by 20 artists, one of them rated low.
+        if (path.endsWith("/nearest")) list((0 until 100).map { by(1000 + it / 20 * 100 + it % 20, it % 20, if (it == 0) ""","userRating":4""" else "") }) else whole(path)
+    }) { l, plex ->
+        assertTrue(l.alike)
+        assertEquals(50, l.songs.size)
+        assertEquals("100", l.songs[0].key)
+        assertTrue(l.songs.none { it.key == "1000" })
+        // (only the last few can run out of others to put between)
+        assertTrue(l.songs.zipWithNext().count { (a, b) -> a.artist == b.artist } <= 2)
+        assertTrue(l.songs.groupBy { it.artist }.all { it.value.size <= 3 })
+        assertEquals("900", plex.asked.first { "nearest" in it.path!! }.param("excludeParentID"))
+    }
+
+    @Test
+    fun songsLikeOneWithoutSonicAnalysisShareItsArtistAndGenre() = like("107", { path ->
+        when {
+            path.endsWith("/nearest") -> null
+            path == "/library/metadata/7/allLeaves" -> list((1..20).map { by(it * 100 + 7, 7) })
+            path == "/library/metadata/900" -> list(listOf("""{"ratingKey":"900","Genre":[{"id":12,"tag":"Rock"}]}"""))
+            path == "/library/sections/1/all" -> list((0 until 60).map { by(5000 + it, it) })
+            else -> whole(path)
+        }
+    }) { l, plex ->
+        assertTrue(!l.alike)
+        assertEquals(25, l.songs.size)
+        assertEquals(8, l.songs.count { it.artist == "A7" })
+        assertEquals("12", plex.asked.first { it.path!!.startsWith("/library/sections/1/all") }.param("album.genre"))
+    }
+
+    @Test
+    fun goesOnWithOtherSongs() {
+        val q = Queue().play(listOf(song(1), song(2), song(3)), 1, shuffle = true)
+        val on = q.goOnWith(listOf(song(8), song(9)))
+        assertEquals(listOf("2", "8", "9"), on.items.map { it.track.key })
+        assertEquals(q.current, on.current)
+        assertTrue(!on.shuffled)
+        assertEquals(3, on.items.distinctBy { it.id }.size)
+    }
 }
