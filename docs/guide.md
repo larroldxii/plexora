@@ -13,6 +13,7 @@ How each part of Plexora works, on Windows and Android. New here? Start with the
 - [Playing](#playing)
 - [Playlists](#playlists)
 - [Downloads](#downloads)
+- [In the car](#in-the-car)
 - [Casting and speakers](#casting-and-speakers)
 - [Sharing and the Wishlist](#sharing-and-the-wishlist)
 - [Connecting to your server](#connecting-to-your-server)
@@ -112,6 +113,24 @@ Players the Windows app can sync music to.
 ## Downloads
 
 - **Downloads:** open a playlist and tap **Download** to keep its songs on the device and play them with no connection, as the original files or smaller ones (about 10 MB a song). The Downloads page lists them with the space they take. With **Keep favourites downloaded** there, every playlist you've given a ♥ downloads by itself and picks up its new songs. On Android downloads go on with the screen off, with a notification that shows how far they are.
+
+## In the car
+
+Plexora works with **Android Auto**, on phones with Android 9 or later. As it isn't from the Play Store, Android Auto hides it until you allow that, once:
+
+1. Open the Android Auto settings on the phone (search for *Android Auto* in the phone's settings).
+2. Scroll down to **Version** and tap it, then tap the version and permission details about 10 times, until it asks to allow development settings. Choose **OK**.
+3. Tap ⋮ at the top, then **Developer settings**, and tick **Unknown sources**.
+4. Connect to the car again. If Plexora still isn't among its apps, look under **Customise launcher** in the Android Auto settings.
+
+On the car's screen:
+
+- **Home** has a shuffle of your whole library, your mixes for the day, what you played lately, your downloads, what you've pinned to Home and the newest albums. **Playlists** starts with your favourites. **Albums** and **Artists** are in order of name, by letter when there are more than 300.
+- Tap a song to play its list from there, or **Shuffle** at the top. Very long lists show their first 300 songs, and all of them play.
+- **Search and voice:** ask for a playlist, artist, album, song or genre by name, such as "play Late drive on Plexora".
+- **Without a signal** your downloads still play. A playlist or album that's downloaded in full doesn't use any data.
+
+Set Plexora up on the phone first: signing in can't be done in the car.
 
 ## Casting and speakers
 
