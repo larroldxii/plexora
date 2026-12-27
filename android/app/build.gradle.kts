@@ -8,8 +8,7 @@ plugins {
 
 // Three apps come out of this. Built with -Pplexora.real (scripts/build-android.ps1 does) it's Plexora.
 // With -Pplexora.old it's the same app under the id it had up to 0.5: Android takes a new id for another
-// app, so this one is what the phones that have the old one update to, and it hands everything it has to
-// the new one (Move.kt). Its signing key and version numbers go on from the app made with Tauri. Otherwise it's "Plexora Kotlin", to try things out beside it, signed with the key of the
+// app, so this one hands everything it has to the new one (Move.kt). Only 0.6.0 was published with it. Its signing key and version numbers go on from the app made with Tauri. Otherwise it's "Plexora Kotlin", to try things out beside it, signed with the key of the
 // machine building it (PLEXORA_TEST_KEYSTORE) or Android's debug key.
 val old = providers.gradleProperty("plexora.old").isPresent
 val real = old || providers.gradleProperty("plexora.real").isPresent

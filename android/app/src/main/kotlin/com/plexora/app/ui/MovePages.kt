@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.app.MoveModel
 import com.plexora.app.NEW_APK
-import com.plexora.app.OLD_APK
 import com.plexora.app.openLink
 import com.plexora.core.Look
 import com.plexora.core.Shades
@@ -41,14 +40,12 @@ fun MoveScreen(model: MoveModel, again: () -> Unit, skip: () -> Unit, remove: ()
     BoxWithConstraints(Modifier.fillMaxSize().background(Colors.bg).safeDrawingPadding(), Alignment.Center) {
         CompositionLocalProvider(LocalNarrow provides (maxWidth <= 760.dp), LocalTight provides true) {
             Column(Modifier.widthIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(horizontal = pageSide, vertical = 28.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
-                val context = LocalContext.current
                 val found = model.found
                 when (model.at) {
                     MoveModel.At.LOOKING -> Turning()
                     MoveModel.At.OLD_FIRST -> {
-                        Head(Icons.Download, "Update your old Plexora first", "It has to hand over your sign-in, looks and downloads. Get its last update, open it once, then come back here. Don't uninstall it.")
-                        Btn("Get the update", kind = Kind.PRIMARY, large = true) { openLink(context, OLD_APK) }
-                        Btn("Check again") { model.look() }
+                        Head(Icons.Download, "Open your old Plexora once", "Then come back here, and it can hand over your sign-in, looks and downloads. If it's version 0.5.0 or earlier, it can't: start fresh and sign in again.")
+                        Btn("Check again", kind = Kind.PRIMARY, large = true) { model.look() }
                         Fresh(skip)
                     }
                     MoveModel.At.READY -> {
