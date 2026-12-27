@@ -34,6 +34,9 @@ data class Said(
     val volume: Int? = null,
     /** Its queue, when something else has changed it. */
     val queue: Adopted? = null,
+    /** Shuffle there, from a Plexora: its queue is still in the order it had, for this side to shuffle. */
+    val shuffled: Boolean? = null,
+    val repeat: Repeat? = null,
 )
 
 /** A player's own queue: its songs, with their ids in ours where they have one. [sent]: all it was given. */
@@ -53,6 +56,9 @@ interface CastLink {
     val led: Boolean
 
     fun play(items: List<QueueItem>, index: Int, positionMs: Long, repeat: Repeat)
+
+    /** Whether the songs of the next [play] or [update] are shuffled: they come in the order to play either way. */
+    fun shuffled(on: Boolean) {}
 
     /** The songs around the one playing have changed, or it's on to another one of them. */
     fun update(items: List<QueueItem>, index: Int, repeat: Repeat)
@@ -135,6 +141,10 @@ internal class PlexPlayer(private val plex: PlexClient, override val target: Cas
     private val sent = HashSet<Long>()
     private var repeat = Repeat.OFF
 
+    /** Whether the songs are shuffled, and what it has been told of that. */
+    private var shuffled = false
+    private var toldShuffled = false
+
     private fun ask(path: String, vararg query: Pair<String, String>, seconds: Long = 8): String = try {
         plex.askPlayer(at + path, query.toList() + ("commandID" to "${commands.incrementAndGet()}"), target.id, seconds)
     } catch (e: PlexException) {
@@ -149,6 +159,17 @@ internal class PlexPlayer(private val plex: PlexClient, override val target: Cas
 
     private fun uri(songs: List<QueueItem>) =
         "server://${plex.machineId()}/com.plexapp.plugins.library/library/metadata/${songs.joinToString(",") { it.track.key }}"
+
+    @Synchronized
+    override fun shuffled(on: Boolean) {
+        shuffled = on
+    }
+
+    /** Has it read its queue again. ("shuffled" only lights the button of a Plexora: "shuffle" would have it shuffle them again.) */
+    private fun refresh() {
+        tell("refreshPlayQueue", "playQueueID" to queue, "shuffled" to if (shuffled) "1" else "0")
+        toldShuffled = shuffled
+    }
 
     /** The songs it's to have: the one playing and what follows. */
     private fun ahead(items: List<QueueItem>, index: Int, repeat: Repeat): List<QueueItem> =
@@ -186,8 +207,10 @@ internal class PlexPlayer(private val plex: PlexClient, override val target: Cas
             "/player/playback/playMedia", "key" to "/library/metadata/$first", "offset" to "$positionMs", "machineIdentifier" to plex.machineId(),
             "protocol" to server.scheme, "address" to server.host, "port" to "${if (server.port > 0) server.port else if (server.scheme == "https") 443 else 80}",
             "token" to plex.settings.plex.accessToken, "containerKey" to "/playQueues/$made?own=1&window=200",
-            "providerIdentifier" to "com.plexapp.plugins.library", "shuffle" to "0", "repeat" to number(repeat), "type" to "music", seconds = 15,
+            "providerIdentifier" to "com.plexapp.plugins.library", "shuffle" to "0", "shuffled" to if (shuffled) "1" else "0",
+            "repeat" to number(repeat), "type" to "music", seconds = 15,
         )
+        toldShuffled = shuffled
     }
 
     @Synchronized
@@ -204,7 +227,10 @@ internal class PlexPlayer(private val plex: PlexClient, override val target: Cas
         var next = entries.drop(now + 1) + if (repeat == Repeat.ALL) entries.take(now) else emptyList()
         val same = next.size <= want.size && next.indices.all { next[it].id == want[it].id }
         // (more are sent once it's getting through what it has)
-        if (same && (next.size == want.size || next.size >= AHEAD / 2)) return
+        if (same && (next.size == want.size || next.size >= AHEAD / 2)) {
+            if (shuffled != toldShuffled) refresh()
+            return
+        }
 
         val stay = next.filter { it.id in place }
         val much = outOfOrder(stay.map { place.getValue(it.id!!) }).size > MOVES
@@ -224,7 +250,7 @@ internal class PlexPlayer(private val plex: PlexClient, override val target: Cas
             before = e.item
         }
         if (moving.isNotEmpty()) read(queue)
-        tell("refreshPlayQueue", "playQueueID" to queue)
+        refresh()
     }
 
     @Synchronized
@@ -265,6 +291,7 @@ internal class PlexPlayer(private val plex: PlexClient, override val target: Cas
             PlayState.entries.find { it.id == t("state") } ?: PlayState.STOPPED, e?.id,
             t("time").toDoubleOrNull()?.toLong()?.coerceAtLeast(0) ?: 0,
             t("volume").toDoubleOrNull()?.toInt()?.coerceIn(0, 100), changed,
+            if (target.product == PRODUCT) t("shuffle").ifEmpty { null }?.let { it == "1" } else null, repeatOf(t("repeat")),
         )
     }
 

@@ -19,8 +19,9 @@ const ENGINE_AUDIO = P.audio;
 // player: that player; session: the engine's for it; queueId/version: the Plex play queue it plays;
 // items: the songs of that queue (P.queue holds them); want: a song just skipped to, until the
 // player reports it; players: the cast list (listedAt: when it was read); busy: a player being
-// connected to; panel: the cast panel when open.
-const CAST = { on: false, player: null, session: 0, queueId: '', version: 0, items: new WeakSet(), want: null, audio: new CastAudio(), players: null, listedAt: 0, finding: false, findError: '', busy: '', panel: null, refreshing: false };
+// connected to; panel: the cast panel when open; modes: shuffle and repeat as the player last said
+// (castModes), not listened to until modesUntil.
+const CAST = { on: false, player: null, session: 0, queueId: '', version: 0, items: new WeakSet(), want: null, audio: new CastAudio(), players: null, listedAt: 0, finding: false, findError: '', busy: '', panel: null, refreshing: false, modes: null, modesUntil: 0 };
 // The sleep timer (see "sleep timer" further down). until: when it pauses the music (ms, 0: off);
 // end: it stops at the end of the song instead; id: the app's number for its timer; tick: the
 // countdown's interval.
@@ -232,9 +233,12 @@ function togglePlay() {
   if (P.audio.error) { loadTrack(true); return; }
   if (P.audio.paused) P.audio.play().catch(() => {}); else P.audio.pause();
 }
+// Shuffled here, or by the one that sent the queue (which then is in the order to play).
+const shuffleOn = () => !!(P.shuffle || P.remote?.shuffled);
 // Shared by the dock and the full-screen view; renderDock() redraws both.
 function toggleShuffle() {
-  P.shuffle = !P.shuffle;
+  P.shuffle = !shuffleOn();
+  if (P.remote) P.remote.shuffled = false; // (its order stays; a Plexora that sent it puts it back)
   reshuffle();
   renderDock(); saveQueue();
   castCmd('setParameters', { shuffle: P.shuffle ? '1' : '0' });
@@ -943,7 +947,7 @@ function syncRemote() {
     queue_id: P.remote?.id || '',
     queue_version: P.remote?.version || 0,
     item_id: (P.remote && t?.queue_item_id) || '',
-    shuffle: !!(P.shuffle || P.remote?.shuffled),
+    shuffle: shuffleOn(),
     repeat: { off: 0, one: 1, all: 2 }[P.repeat] || 0,
   };
   const k = JSON.stringify(ctx);
@@ -981,6 +985,8 @@ listen('remote', (e) => {
       P.queue = list;
       P.idx = Math.max(0, i);
       P.remote.version = num(m.queue.version);
+      // A Plexora shuffles the queue itself: it's in the order to play, also when shuffle was turned on here.
+      if (typeof m.shuffled === 'boolean') { P.shuffle = false; P.order = []; P.remote.shuffled = m.shuffled; }
       renderDock();
       markPlaying();
       saveQueue();
@@ -1009,8 +1015,7 @@ listen('remote', (e) => {
       if (m.volume !== undefined) setVolume(Math.max(0, Math.min(1, num(m.volume) / 100)));
       if (m.shuffle !== undefined) {
         const on = String(m.shuffle) === '1';
-        if (P.remote) P.remote.shuffled = on;
-        if (on !== P.shuffle) toggleShuffle();
+        if (on !== shuffleOn()) toggleShuffle();
       }
       if (m.repeat !== undefined) {
         P.repeat = REPEAT_OF[num(m.repeat)] || 'off';
@@ -1058,6 +1063,7 @@ const castRepeat = () => ({ off: 0, one: 1, all: 2 }[P.repeat] || 0);
 const plexKey = (t) => (/^\d+$/.test(t?.key || '') ? t.key : '');
 function castCmd(cmd, params = null) {
   if (!CAST.on) return Promise.resolve();
+  if (cmd === 'setParameters') CAST.modesUntil = performance.now() + 4000;
   return invoke('cast_command', { cmd, params }).catch((e) => toast(`${CAST.player?.name || 'The player'} didn't take that. ${e}`, 'error', 6000));
 }
 const castVolume = debounce((v) => castCmd('setParameters', { volume: String(Math.round(v * 100)) }), 250);
@@ -1076,6 +1082,8 @@ async function castSend(p, offset) {
 // The play queue the player plays becomes the queue here.
 function castAdopt(r) {
   CAST.session = r.session;
+  CAST.modes = null;
+  CAST.modesUntil = performance.now() + 4000;
   castSetQueue(r.queue, true);
   P.fwd = []; P.next = null; P.remote = null; P.idle = false; P.scrobbled = true;
   P.curId = ++P.seq;
@@ -1195,8 +1203,20 @@ listen('cast', (e) => {
     renderDock(); markPlaying(); saveQueue(); histNote(); trackDetails(curTrack());
   }
   CAST.audio.status(st);
+  castModes(st);
   sleepCastEnd();
 });
+// Shuffle or repeat was changed on the player itself: shown here too. Only a change counts, and not
+// just after one from here, when it may still say what was before.
+function castModes(st) {
+  if (performance.now() < CAST.modesUntil) return;
+  const said = CAST.modes;
+  CAST.modes = { shuffle: !!st.shuffle, repeat: REPEAT_OF[st.repeat] || 'off' };
+  if (!said) return;
+  let changed = false;
+  for (const k of ['shuffle', 'repeat']) if (CAST.modes[k] !== said[k] && CAST.modes[k] !== P[k]) { P[k] = CAST.modes[k]; changed = true; }
+  if (changed) { renderDock(); savePos(); }
+}
 // Stops casting. stopPlayer: the player stops too (else it carries on by itself); resume: the music
 // carries on here, from where it was (else it waits here, paused); at: from there instead.
 function castEnd(stopPlayer, resume, at = null) {

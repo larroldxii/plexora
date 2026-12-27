@@ -57,6 +57,10 @@ class RemoteControlTest {
             assertEquals(listOf("900" to "10", "901" to "11", "902" to "12"), it.queue.songs.map { (i, t) -> i to t.key })
             assertTrue(it.queue.shuffled)
         }
+        ask("/player/playback/refreshPlayQueue?playQueueID=4&shuffled=0")
+        assertEquals(false, (next() as Order.QueueChanged).shuffled)
+        ask("/player/playback/refreshPlayQueue?playQueueID=4")
+        assertNull((next() as Order.QueueChanged).shuffled)
         ask("/player/playback/pause")
         ask("/player/playback/seekTo?offset=61000")
         ask("/player/playback/setParameters?volume=30&shuffle=1")

@@ -438,7 +438,7 @@ function renderDock() {
         <div class="dk-sub"><span class="fmt ${isHires(t) ? 'hr' : ''}">${esc(fmt)}</span>${stars ? starsHtml(t.key, ratingOf(t), true) : ''}${t.dj ? `<em class="djtag" title="Picked by the Guest DJ (${esc(djName(t.dj))})">DJ</em>` : ''}</div></div></div>
       <div class="mid">
         <div class="btns">
-          <button class="ctl ${P.shuffle ? 'on' : ''}" id="pShuf" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button>
+          <button class="ctl ${shuffleOn() ? 'on' : ''}" id="pShuf" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button>
           <button class="ctl" id="pPrev" title="Previous" aria-label="Previous">${ic('prev')}</button>
           <button class="round" id="pPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button>
           <button class="ctl" id="pNext" title="Next" aria-label="Next">${ic('next')}</button>

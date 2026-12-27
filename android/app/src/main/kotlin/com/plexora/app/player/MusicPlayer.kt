@@ -273,7 +273,13 @@ class MusicPlayer(
     fun back() = goTo(queue.previous())
     fun move(from: Int, to: Int) = edit(queue.move(from, to))
     fun clearUpNext() = edit(queue.clearUpNext())
-    fun toggleShuffle() = edit(if (queue.shuffled) queue.unshuffle() else queue.shuffle())
+    fun toggleShuffle() {
+        edit(if (queue.shuffled) queue.unshuffle() else queue.shuffle())
+        (out as? CastPlayer)?.modeChanged()
+    }
+
+    /** Something else has shuffled the queue, or put it back. */
+    fun shuffled(on: Boolean) = show(queue.marked(on))
     fun rated(key: String, rating: Int) = show(queue.rated(key, rating))
 
     fun cycleRepeat() = repeat(Repeat.entries[(queue.repeat.ordinal + 1) % Repeat.entries.size])
@@ -341,7 +347,7 @@ class MusicPlayer(
             main.post {
                 _state.value = _state.value.copy(connecting = null)
                 lateinit var player: CastPlayer
-                player = CastPlayer(app, link, { id -> queue.items.find { it.id == id } }, { adopt(player, it) }, { onMessage(it) }) { taken ->
+                player = CastPlayer(app, link, { id -> queue.items.find { it.id == id } }, { adopt(player, it) }, { queue.shuffled }, { if (out === player) toggleShuffle() }, { if (out === player) repeat(it) }, { onMessage(it) }) { taken ->
                     if (out !== player) return@CastPlayer
                     switchTo(exo, play = false)
                     onMessage(if (taken) "${t.name} is playing something else now, so the music is back on this phone, paused." else "Lost touch with ${t.name}, so the music is back on this phone, paused.")

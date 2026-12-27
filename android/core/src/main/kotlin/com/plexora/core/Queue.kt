@@ -56,6 +56,9 @@ data class Queue(
         return copy(items = back, index = back.indexOfFirst { it.id == current?.id }, unshuffled = null)
     }
 
+    /** Shuffled or not, as something else put it in the order it's in. */
+    fun marked(shuffled: Boolean): Queue = if (shuffled == this.shuffled) this else copy(unshuffled = if (shuffled) items.map { it.id } else null)
+
     fun addNext(tracks: List<Track>): Queue = insert(tracks, index + 1)
 
     fun addLast(tracks: List<Track>): Queue = insert(tracks, items.size)

@@ -41,6 +41,9 @@ class SamplePlex : AutoCloseable {
         @Volatile var on = 0
         @Volatile var state = "stopped"
         @Volatile var volume = 40
+        /** A Plexora only says that it's shuffled: whoever casts to it puts the songs in order. */
+        @Volatile var shuffled = false
+        @Volatile var repeat = "0"
         private var since = 0L
         val told = CopyOnWriteArrayList<String>()
 
@@ -51,6 +54,8 @@ class SamplePlex : AutoCloseable {
 
         internal fun does(what: String, of: (String) -> String?) {
             told += what
+            of("shuffled")?.let { shuffled = it == "1" }
+            of("repeat")?.let { repeat = it }
             when (what) {
                 "playMedia" -> { on = 0; state = "playing"; since = System.currentTimeMillis() - of("offset")!!.toLong() }
                 "skipTo" -> { on = queue.indexOfFirst { "${it.first}" == of("playQueueItemID") }; state = "playing"; since = System.currentTimeMillis() }
@@ -63,7 +68,7 @@ class SamplePlex : AutoCloseable {
 
         internal fun says() = queue.getOrNull(on)?.takeIf { state != "stopped" }.let { q ->
             if (q == null) """<MediaContainer><Timeline type="music" state="stopped"/></MediaContainer>"""
-            else """<MediaContainer><Timeline type="music" state="$state" time="${System.currentTimeMillis() - since}" ratingKey="${q.second}" playQueueItemID="${q.first}" playQueueID="7" playQueueVersion="$version" volume="$volume"/></MediaContainer>"""
+            else """<MediaContainer><Timeline type="music" state="$state" time="${System.currentTimeMillis() - since}" ratingKey="${q.second}" playQueueItemID="${q.first}" playQueueID="7" playQueueVersion="$version" volume="$volume" shuffle="${if (shuffled) 1 else 0}" repeat="$repeat"/></MediaContainer>"""
         }
     }
 
@@ -137,7 +142,7 @@ class SamplePlex : AutoCloseable {
             u.encodedPath == "/api.spotify.com/v1/me/playlists" -> MockResponse().setBody("""{"id":"new","external_urls":{"spotify":"https://open.spotify.com/playlist/new"}}""")
             u.encodedPath == "/api.spotify.com/v1/playlists/new/items" -> MockResponse().setBody("{}")
             u.encodedPath == "/api/v2/resources" -> MockResponse().setBody(
-                """[{"clientIdentifier":"desk","name":"Desk","product":"Plexamp","provides":"player","presence":true,"connections":[{"uri":"$url","local":true}]},
+                """[{"clientIdentifier":"desk","name":"Desk","product":"Plexora","provides":"player","presence":true,"connections":[{"uri":"$url","local":true}]},
                 {"clientIdentifier":"tv","name":"Living room TV","product":"Plex for Android (TV)","provides":"player","presence":false,"connections":[{"uri":"http://127.0.0.1:1","local":true}]}]""",
             )
             u.encodedPath == "/resources" -> MockResponse()
@@ -149,6 +154,15 @@ class SamplePlex : AutoCloseable {
             p[0] == "player" -> MockResponse().also { desk.does(p.last(), u::queryParameter) }
             p[0] == "playQueues" && r.method == "GET" -> list(desk.queue.map { (i, k) -> song(k).replaceFirst("{", """{"playQueueItemID":$i,""") }).let {
                 it.setBody(it.getBody()!!.readUtf8().replaceFirst("{\"totalSize\"", "{\"playQueueID\":7,\"playQueueVersion\":${desk.version},\"totalSize\""))
+            }
+            p[0] == "playQueues" && (r.method == "DELETE" || p.last() == "move") -> {
+                val playing = desk.queue.getOrNull(desk.on)
+                val e = desk.queue.first { "${it.first}" == p[3] }
+                val left = desk.queue - e
+                desk.queue = if (r.method == "DELETE") left else (left.indexOfFirst { "${it.first}" == u.queryParameter("after") } + 1).let { left.take(it) + e + left.drop(it) }
+                desk.on = desk.queue.indexOf(playing)
+                desk.version++
+                MockResponse()
             }
             p[0] == "playQueues" -> {
                 val songs = u.queryParameter("uri")!!.substringAfterLast('/').split(',').mapIndexed { i, k -> desk.version * 100 + i to k.toInt() }

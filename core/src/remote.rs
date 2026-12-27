@@ -385,9 +385,11 @@ impl Remote {
             }
             "/player/playback/refreshPlayQueue" => {
                 let id = req.q("playQueueID").unwrap_or("").to_string();
+                // (whether it's shuffled now, when the controller, a Plexora, says)
+                let shuffled = req.q("shuffled").map(|v| v == "1");
                 match self.core.plex_play_queue(&id) {
                     Ok(pq) => {
-                        (self.emit)("remote", json!({ "cmd": "queue", "queue": { "id": pq.id, "version": pq.version }, "tracks": pq.tracks }));
+                        (self.emit)("remote", json!({ "cmd": "queue", "queue": { "id": pq.id, "version": pq.version }, "tracks": pq.tracks, "shuffled": shuffled }));
                         ok()
                     }
                     Err(_) => ("404 Not Found", String::new()),
@@ -416,7 +418,8 @@ impl Remote {
         let key = req.q("key").unwrap_or("").to_string();
         let container = req.q("containerKey").unwrap_or("");
         let offset = req.q("offset").and_then(|o| o.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0;
-        let shuffle = req.q("shuffle") == Some("1");
+        // ("shuffled": a Plexora has put the songs in that order itself)
+        let shuffle = req.q("shuffle") == Some("1") || req.q("shuffled") == Some("1");
         let repeat = req.q("repeat").and_then(|r| r.parse::<u8>().ok());
         if let Some(rest) = container.split("/playQueues/").nth(1) {
             let id: String = rest.chars().take_while(char::is_ascii_digit).collect();
