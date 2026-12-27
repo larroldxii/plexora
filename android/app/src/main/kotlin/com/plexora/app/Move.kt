@@ -215,6 +215,11 @@ class Move(private val app: PlexoraApp, private val from: Uri = Uri.parse("conte
                 to.parentFile!!.mkdirs()
                 f.renameTo(to)
             }
+            // What Android allowed the old app, this one has to ask for itself.
+            app.getSharedPreferences("plexora", Context.MODE_PRIVATE).edit(commit = true) {
+                remove("home_network_intro")
+                remove("home_network_asked")
+            }
             prefs(app).edit(commit = true) {
                 putBoolean(DONE, true)
                 putBoolean(TELL, true)

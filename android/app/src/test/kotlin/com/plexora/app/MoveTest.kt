@@ -50,7 +50,7 @@ class MoveTest {
         File(files, "downloads/s1/1 one.original.flac").writeText("sound")
         File(files, "downloads/s1/2.original.flac.part").writeText("so")
         File(files, "downloads/s1/downloads.json").writeText("list")
-        app.getSharedPreferences("plexora", Context.MODE_PRIVATE).edit().putBoolean("choice", true).commit()
+        app.getSharedPreferences("plexora", Context.MODE_PRIVATE).edit().putBoolean("choice", true).putBoolean("home_network_intro", true).putBoolean("home_network_asked", true).commit()
     }
 
     private fun clear() {
@@ -77,6 +77,7 @@ class MoveTest {
         assertEquals("sound", File(files, "downloads/s1/1 one.original.flac").readText())
         assertFalse(File(files, "downloads/s1/2.original.flac.part").exists())
         assertTrue(File(app.dataDir, "shared_prefs/plexora.xml").readText().contains("choice"))
+        assertFalse("the home network is asked for again", app.getSharedPreferences("plexora", Context.MODE_PRIVATE).all.keys.any { "home_network" in it })
         assertTrue(Move.moved(app))
         assertFalse(staged.exists())
     }
