@@ -1,36 +1,34 @@
 package com.plexora.app
 
-import androidx.compose.runtime.mutableLongStateOf
-import java.util.concurrent.ConcurrentHashMap
-import com.plexora.core.isDraft
-import com.plexora.core.Draft
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.plexora.app.player.Conversion
 import com.plexora.app.ui.Visual
-import com.plexora.core.Account
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import com.plexora.app.ui.playlistDownload
+import com.plexora.core.Account
 import com.plexora.core.Album
-import com.plexora.core.AutoDownload
-import com.plexora.core.Browsed
-import com.plexora.core.Favourites
-import com.plexora.core.Backup
-import com.plexora.core.Pinned
-import com.plexora.core.Searched
-import com.plexora.core.with
 import com.plexora.core.ArtKind
+import com.plexora.core.AutoDownload
+import com.plexora.core.Backup
+import com.plexora.core.Browsed
 import com.plexora.core.Copied
 import com.plexora.core.Download
 import com.plexora.core.DownloadKind
+import com.plexora.core.Draft
+import com.plexora.core.Favourites
 import com.plexora.core.Friend
 import com.plexora.core.Invite
 import com.plexora.core.Listening
@@ -38,27 +36,37 @@ import com.plexora.core.Look
 import com.plexora.core.Mix
 import com.plexora.core.Music
 import com.plexora.core.NoServerException
+import com.plexora.core.Pinned
 import com.plexora.core.Playlist
 import com.plexora.core.Release
 import com.plexora.core.SavedLook
+import com.plexora.core.Searched
 import com.plexora.core.Service
 import com.plexora.core.SmartRules
 import com.plexora.core.Track
+import com.plexora.core.isDraft
 import com.plexora.core.music
 import com.plexora.core.wishId
+import com.plexora.core.with
+import java.io.IOException
+import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.time.LocalDate
 
 /** Something that gets another cover or photo. */
 data class ArtOf(val kind: ArtKind, val key: String, val title: String, val artist: String = "")
@@ -377,11 +385,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val rest = pins.filterNot { it.t == p.t && it.id == p.id }
         if (rest.size < pins.size) {
             keepPins(rest)
-            say("${p.name} is off Home") { keepPins(before) }
+            say("${p.name} is unpinned.") { keepPins(before) }
         } else {
             keepPins(listOf(p) + rest)
             if (look.home.none { it.id == "pinned" && it.on }) customize { l -> l.copy(home = l.home.map { if (it.id == "pinned") it.copy(on = true) else it }) }
-            say("${p.name} is pinned to Home", "See") { openMain(Page.Home) }
+            say("${p.name} is pinned to Home.", "See Home") { openMain(Page.Home) }
         }
     }
 
@@ -396,19 +404,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Makes it a favourite, or takes that away. Its section on Home comes on when it was off. */
     /** Makes it a favourite, or not one any more, without a word. */
     fun keepFavourite(p: Pinned) = keepFavourites(favourites.toggle(p))
 
+    /** Makes it a favourite, or takes that away. Its section on Home comes on when it was off. */
     fun favour(p: Pinned) {
         val before = favourites
         keepFavourites(before.toggle(p))
-        if (p in before) return say("${p.name} isn't a favourite any more") { keepFavourites(before) }
+        if (p in before) return say("${p.name} is out of your ${if (p.t == "album") "favourite albums" else "favourites"}.") { keepFavourites(before) }
         val section = when (p.t) { "playlist" -> "favorites"; "artist" -> "favArtists"; else -> null }
         if (section != null && look.home.none { it.id == section && it.on }) {
             customize { l -> l.copy(home = l.home.map { if (it.id == section) it.copy(on = true) else it }) }
         }
-        say("${p.name} is a favourite")
+        if (p.t != "album") return say("${p.name} is in your favourites on Home.", "See Home") { openMain(Page.Home) }
+        // Favourite albums show in Cover Flow on Home, when it's set to them.
+        val flow = look.home.first { it.id == "flow" }
+        val shown = flow.on && flow.src == "al" && (flow.pick ?: "fav") == "fav"
+        say("${p.name} is in your favourite albums.", if (shown) "See Home" else "Show in Cover Flow") {
+            if (!shown) customize { l -> l.copy(home = l.home.map { if (it.id == "flow") it.copy(on = true, src = "al", pick = "fav") else it }) }
+            openMain(Page.Home)
+        }
     }
 
     /** Whether favourite playlists are downloaded by themselves. */
@@ -538,7 +553,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         b.lyricsOnline?.let { on -> io { parts.settings.setLyricsOnline(on) } }
         if (b.wishes.isNotEmpty()) wish(b.wishes, quiet = true)
         openMain(Page.Home)
-        say("The backup is restored")
+        say("The backup is restored.")
     }
 
     // ---------- when something's wrong ----------
@@ -573,13 +588,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             parts.settings.update { it.copy(connect = if (on) "remote" else "") }
             parts.plex.preferBest()
         }
+        reached = parts.settings.plex.base
         val via = parts.settings.plex.serverVia
         say(
             when {
                 on && via != "outside" -> "The server doesn't answer at its remote address now, so Plexora stays on this one. Is Remote Access on in Plex's settings?"
-                on -> "Now on the remote address"
-                via == "home" -> "Now on your home network"
-                else -> "Plexora uses your home network when the server answers there"
+                on -> "Using your Plex server's remote address."
+                via == "home" -> "Using your Plex server's home address."
+                else -> "Plexora uses the home address once the server answers there."
             },
         )
     }
@@ -613,11 +629,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (done) {
                         parts.controlled.start()
-                        say("Done. \"${parts.plex.deviceName}\" now shows up in Plexamp on your other devices.")
+                        say("Done. \"${parts.plex.deviceName}\" now shows up in Plexamp's cast list on your other devices.")
                         return@act
                     }
                 }
-                say("It wasn't approved in time. Try again.")
+                say("\"${parts.plex.deviceName}\" wasn't approved in time. Try Set up again.")
             } finally {
                 addingPlayer = false
             }
@@ -740,6 +756,66 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         parts.downloader.go()
     }
 
+    /** The server's address when it was last told, or picked. */
+    private var reached = parts.settings.plex.base
+
+    /** Says so when the server is reached another way than before. */
+    private fun tellAddress() {
+        val plex = parts.settings.plex
+        val before = reached
+        reached = plex.base
+        if (before.isEmpty() || plex.base.isEmpty() || plex.base == before) return
+        when {
+            plex.serverVia == "home" -> say("Back on your Plex server's home address: songs play the original files.")
+            plex.serverVia == "relay" -> say("Away from home: reaching your Plex server through Plex's relay, so songs play as Plex's MP3 conversion.", "Details") { openMain(Page.Plex) }
+            remoteOnly -> say("Using your Plex server's remote address.")
+            else -> say("Away from home: reaching your Plex server from outside.")
+        }
+    }
+
+    /** While the app is on the screen: looks for a better address of the server when it comes back to the front, and as the phone changes networks. */
+    suspend fun watchNetwork() {
+        val network = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+        callbackFlow {
+            val on = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(n: Network) {
+                    trySend(Unit)
+                }
+
+                override fun onLost(n: Network) {
+                    trySend(Unit)
+                }
+            }
+            network.registerDefaultNetworkCallback(on)
+            awaitClose { network.unregisterNetworkCallback(on) }
+        }.collectLatest {
+            delay(2500)
+            if (setup != Setup.DONE) return@collectLatest
+            try {
+                io { if (!parts.plex.preferBest()) parts.plex.version() }
+            } catch (e: IOException) {
+                // (offline: the next network is looked at again)
+            }
+            tellAddress()
+        }
+    }
+
+    private val explained = HashSet<String>()
+
+    /** Why Plex's MP3 plays and not the song's own file; [always], or once for each reason. */
+    fun sayWhy(c: Conversion, always: Boolean = true) {
+        if (!c.needed) {
+            if (always) say("Streaming as MP3 ${c.kbps} to use less data, as set in Settings.", "Change") { playerOpen = false; openMain(Page.Settings()); open(Page.Settings("playback")) }
+            return
+        }
+        val relay = parts.settings.plex.serverVia == "relay"
+        if (!explained.add(if (relay) "relay" else c.why) && !always) return
+        if (relay) {
+            val more = if (remoteOnly) " Your server's remote address isn't answering: check Remote Access in Plex." else " At home it switches to the home address once that answers."
+            say("Playing Plex's MP3 conversion: Plexora is reaching your server through Plex's relay, which won't send the original files.$more", "Details") { playerOpen = false; openMain(Page.Plex) }
+        } else say("Playing Plex's MP3 conversion: the original file couldn't be played.${if (c.why.isEmpty()) "" else " ${c.why.trimEnd('.')}."}")
+    }
+
     /** The albums kept from last time at once, then Plex's as they are now. */
     fun refreshLibrary() {
         if (refreshing) return
@@ -750,6 +826,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     io { parts.library.savedAlbums() }?.let { _albums.value = Load.Ready(it) } ?: run { _albums.value = Load.Loading }
                 }
                 io { parts.plex.preferBest() }
+                tellAddress()
                 _albums.value = Load.Ready(io { parts.library.refreshAlbums() })
                 offline = false
                 if (mixes.value is Load.Failed) reload("mixes/${LocalDate.now()}", ::readMixes)
@@ -778,6 +855,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun download(d: Download) = act {
         io { parts.downloads.want(d) }
+        say("Downloading \"${d.title}\". It goes on with the screen off, or in another app.")
         parts.downloader.go()
     }
 
@@ -785,7 +863,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun removeDownload(d: Download) = act {
         io { parts.downloads.remove(d.id) }
-        say("Removed the download of ${d.title}")
+        say("Removed the download of \"${d.title}\": it streams again.")
     }
 
     /** What's downloaded of it, to show at once and without the server. */
@@ -820,6 +898,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Something in the setup was chosen: on to the next step. */
     fun setupChanged() {
+        reached = parts.settings.plex.base
         val before = setup
         setup = whereSetupIs()
         parts.downloader.go()
@@ -863,12 +942,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun queueNext(tracks: List<Track>) {
         player.addNext(tracks)
-        say(if (tracks.size == 1) "Playing next" else "${tracks.size} songs play next")
+        say("Playing next: ${if (tracks.size == 1) tracks[0].title else "${"%,d".format(tracks.size)} tracks"}")
     }
 
     fun queueLast(tracks: List<Track>) {
         player.addLast(tracks)
-        say(if (tracks.size == 1) "Added to the queue" else "${tracks.size} songs added to the queue")
+        say("Added ${if (tracks.size == 1) "\"${tracks[0].title}\"" else "${"%,d".format(tracks.size)} tracks"} to the queue.")
     }
 
     /** Ratings given here, shown at once wherever the song is. */
@@ -949,7 +1028,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun createPlaylist(title: String, tracks: List<Track>) = act {
         io { parts.playlists.create(title, tracks.map { it.key }) }
-        say("Made ${title.trim()}")
+        say("Made the playlist \"${title.trim()}\" with ${if (tracks.size == 1) "\"${tracks[0].title}\"" else "${"%,d".format(tracks.size)} songs"} in it.")
         reloadPlaylists()
     }
 
@@ -972,8 +1051,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         } finally {
             playlistChanged(p.key)
         }
-        val what = if (gone.size == 1) gone[0].title else if (gone.size < songs.size) "only ${gone.size} of ${songs.size} songs" else "${gone.size} songs"
-        say("Removed $what") {
+        val what = if (gone.size == 1) "\"${gone[0].title}\"" else "${gone.size} songs"
+        say(if (gone.size < songs.size) "Plex removed only ${gone.size} of the ${songs.size} songs. Try the rest again." else "Removed $what from ${p.title}.") {
             act {
                 try {
                     io { parts.playlists.putBack(p.key, list, gone) }
@@ -1078,12 +1157,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val mixes: StateFlow<Load<List<Mix>>> get() = load("mixes/${LocalDate.now()}", read = ::readMixes)
     private fun readMixes() = parts.mixes.of(LocalDate.now().toEpochDay())
 
-    fun newMixes() = reload("mixes/${LocalDate.now()}") { parts.mixes.of(LocalDate.now().toEpochDay(), anew = true) }
+    fun newMixes() = act {
+        reload("mixes/${LocalDate.now()}") { parts.mixes.of(LocalDate.now().toEpochDay(), anew = true) }?.join()
+        if (mixes.value is Load.Ready) say("New mixes are ready.")
+    }
 
     fun clearHeard() {
         val was = player.heard.value
         player.replaceHeard(emptyList())
-        say("Cleared the history") { player.replaceHeard(was) }
+        say("History cleared.") { player.replaceHeard(was) }
     }
 
     // ---------- links and the Wishlist ----------
@@ -1195,7 +1277,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val from = "From ${parts.friends.me()}"
             (if (g.one) from else "$from: ${g.title}").also { parts.friends.give(to.id, it, songs, append = g.one) }
         }
-        say("Shared with ${to.name}. It's in their Plex as \"$title\".")
+        say("Shared with ${to.name}: it's in their Plex as \"$title\".")
     }
 
     /** The listening sessions the user is invited to. */
@@ -1329,7 +1411,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun lookForUpdateNow() = act {
         update = io { parts.updates.look() }
-        if (update == null) say("This is the newest version")
+        if (update == null) say("This is the newest version.")
     }
 
     fun showNews() = act { news = io { parts.updates.notes() }.ifEmpty { "This version has no notes." } }
@@ -1347,7 +1429,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             parts.downloads.remove("${DownloadKind.PLAYLIST}/${p.key}")
         }
         changePages { if (it is Page.PlaylistPage && it.playlist.key == p.key) null else it }
-        say("Deleted ${p.title}")
+        say("Deleted \"${p.title}\".")
         reloadPlaylists()
     }
 
@@ -1356,6 +1438,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (setup == Setup.DONE) refreshLibrary()
         parts.controlled.start()
         player.onMessage = ::say
+        viewModelScope.launch { player.state.map { it.conversion }.distinctUntilChanged().collect { if (it?.needed == true) sayWhy(it, always = false) } }
+        viewModelScope.launch {
+            var going = downloads.value.items.filter { it.pending }.map { it.id }
+            downloads.collect { s ->
+                for (d in s.items) if (!d.pending && d.id in going) {
+                    say(if (d.error.isEmpty()) "\"${d.title}\" is downloaded: it plays without streaming, even with no connection." else "\"${d.title}\": some of it couldn't be downloaded (the rest plays offline). ${d.error}")
+                }
+                going = s.items.filter { it.pending }.map { it.id }
+            }
+        }
         together.onMessage = ::say
         if (setup == Setup.DONE) together.tidy()
         parts.downloader.go()

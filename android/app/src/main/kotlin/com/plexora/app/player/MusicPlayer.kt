@@ -74,9 +74,14 @@ data class PlayerState(
     val cast: CastTarget? = null,
     /** What it's connecting to, by its id. */
     val connecting: String? = null,
+    /** How the song is sent, when that isn't its own file. */
+    val conversion: Conversion? = null,
 ) {
     val track: Track? get() = queue.current?.track
 }
+
+/** A song that comes as Plex's MP3 at [kbps]: to use less data, or ([needed]) as its file can't be had or played. */
+data class Conversion(val kbps: Int, val needed: Boolean, val why: String = "")
 
 /**
  * Plays the queue. [Queue] says what plays and in which order; ExoPlayer is given the same list, so
@@ -111,6 +116,7 @@ class MusicPlayer(
 
     /** Songs whose original can't be played here: Plex converts them. */
     private val converted = ConcurrentHashMap.newKeySet<String>()
+    private val faults = ConcurrentHashMap<String, String>()
 
     /** What each song was opened as: [FROM_HERE], [ORIGINAL], or the kbit/s Plex converts it to. */
     private val opened = ConcurrentHashMap<String, Int>()
@@ -316,7 +322,7 @@ class MusicPlayer(
                 player = CastPlayer(app, link, { id -> queue.items.find { it.id == id } }, { adopt(player, it) }, { onMessage(it) }) { taken ->
                     if (out !== player) return@CastPlayer
                     switchTo(exo, play = false)
-                    onMessage(if (taken) "${t.name} plays something else now, so the music is back on this phone, paused." else "Lost touch with ${t.name}, so the music is back on this phone, paused.")
+                    onMessage(if (taken) "${t.name} is playing something else now, so the music is back on this phone, paused." else "Lost touch with ${t.name}, so the music is back on this phone, paused.")
                 }
                 switchTo(player, play = true)
             }
@@ -566,6 +572,12 @@ class MusicPlayer(
 
     private fun isConverted(t: Track?) = t != null && ((opened[t.key] ?: 0) > 0 || t.key in converted)
 
+    private fun conversion(): Conversion? {
+        val t = queue.current?.track?.takeIf { out === exo } ?: return null
+        val kbps = opened[t.key]?.takeIf { it > 0 } ?: return null
+        return Conversion(kbps, t.key in converted || !t.playable || plex.overRelay, faults[t.key].orEmpty())
+    }
+
     /** Songs are given to ExoPlayer by key; their links are made as each one is opened. */
     private fun source(): DataSource.Factory {
         val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
@@ -599,6 +611,7 @@ class MusicPlayer(
             // The original can't be played: once more, converted by Plex.
             !network && t.key !in converted -> {
                 converted += t.key
+                faults[t.key] = e.cause?.message.orEmpty()
                 load(queue, positionMs)
             }
             network -> {
@@ -613,7 +626,7 @@ class MusicPlayer(
                 }
             }
             else -> {
-                onMessage("\"${t.title}\" can't be played.")
+                onMessage("Couldn't play \"${t.title}\".${e.cause?.message?.let { " ${it.trimEnd('.')}." }.orEmpty()}")
                 val q = queue.next()
                 if (q != null && q.current?.id != item.id && q.index > queue.index) goTo(q)
             }
@@ -625,6 +638,7 @@ class MusicPlayer(
             _state.value = _state.value.copy(
                 playing = out.playWhenReady && out.playbackState != Player.STATE_ENDED && out.playbackState != Player.STATE_IDLE,
                 loading = out.playWhenReady && out.playbackState == Player.STATE_BUFFERING,
+                conversion = conversion(),
             )
         }
 

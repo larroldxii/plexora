@@ -829,7 +829,7 @@ private fun TrackLine(model: AppModel, t: Track, modifier: Modifier, onClick: ()
         Words(time(t.durationMs), size = 12.5f, color = Colors.text2, lines = 1)
         IconBtn(Icons.MoreV, "More about ${t.title}", size = 32.dp) { menu = true }
     }
-    if (menu) SongMenu(model, t) { menu = false }
+    if (menu) SongMenu(model, t, ofAlbum = true) { menu = false }
 }
 
 /** A to Z down the right edge: a touch on a letter, or sliding along them, jumps to its songs. */

@@ -165,11 +165,12 @@ class SamplePlex : AutoCloseable {
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
             u.encodedPath.endsWith(".wav") -> MockResponse().setBody(wav(20))
-            "/library/parts/" in u.encodedPath -> MockResponse().setBody(song.clone())
+            "/library/parts/" in u.encodedPath || u.encodedPath.startsWith("/music/:/transcode/") -> MockResponse().setBody(song.clone())
             u.encodedPath == "/lyrics" -> MockResponse().setBody(
                 listOf("Static on the morning line", "I can hear the kettle sing", "All the boats are made of paper", "", "Fold the map and throw it in", "Half a mile and we'll be home", "Leave the light on, leave the light on")
                     .mapIndexed { i, l -> "[00:%02d.00]%s".format(i * 5, l) }.joinToString("\n"),
             )
+            u.encodedPath == "/library/sections" -> MockResponse().setBody("""{"MediaContainer":{"Directory":[{"key":"1","title":"Music","type":"artist"},{"key":"2","title":"Audiobooks","type":"artist"}]}}""")
             u.encodedPath == "/library/sections/1/albums" -> list(albums.indices.map(::album))
             u.encodedPath == "/status/sessions/history/all" -> list(history())
             u.encodedPath == "/library/sections/1/genre" -> MockResponse().setBody("""{"MediaContainer":{"Directory":[{"key":"7","title":"Indie pop"},{"key":"8","title":"Folk"}]}}""")

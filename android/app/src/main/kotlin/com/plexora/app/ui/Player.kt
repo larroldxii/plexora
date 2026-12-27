@@ -562,7 +562,7 @@ private fun SpotButton(id: String, model: AppModel, state: PlayerState, t: Track
                 Words(if (liked) "Liked" else "Like", size = fit.pillText, weight = 600, color = Color.White, lines = 1)
             }
         }
-        "format" -> FormatPill(model, t, fit, tone)
+        "format" -> FormatPill(model, state, t, fit, tone)
         "cast" -> state.cast?.let { c ->
             Pod(fit, tone, true, "Playing on ${c.name}", Modifier.padding(start = 14.dp, end = 18.dp), onClick) {
                 Icon(Icons.Cast, null, Modifier.size(iconSize), Color.White)
@@ -574,10 +574,11 @@ private fun SpotButton(id: String, model: AppModel, state: PlayerState, t: Track
 }
 
 @Composable
-private fun FormatPill(model: AppModel, t: Track, fit: Fit, tone: PlayerTone) {
-    val text = format(t)
-    if (text.isNotEmpty()) Pod(fit, tone, false, "", Modifier.padding(horizontal = 14.dp), null) {
-        Words(text, size = if (fit.tall) (1.6f * fit.vw).coerceIn(12f, 16f) else (0.85f * fit.vw).coerceIn(12f, 14f), weight = 600, color = if (t.bitDepth > 16 || t.sampleRate > 48000) Color(0xFFCFE0FF) else Color.White.copy(alpha = 0.85f), lines = 1)
+private fun FormatPill(model: AppModel, state: PlayerState, t: Track, fit: Fit, tone: PlayerTone) {
+    val text = format(t, state)
+    val why = state.conversion
+    if (text.isNotEmpty()) Pod(fit, tone, false, "Why it's converted", Modifier.padding(horizontal = 14.dp), if (why == null) null else ({ model.sayWhy(why) })) {
+        Words(text, size = if (fit.tall) (1.6f * fit.vw).coerceIn(12f, 16f) else (0.85f * fit.vw).coerceIn(12f, 14f), weight = 600, color = if (why == null && (t.bitDepth > 16 || t.sampleRate > 48000)) Color(0xFFCFE0FF) else Color.White.copy(alpha = 0.85f), lines = 1)
     }
 }
 
@@ -591,7 +592,7 @@ private fun lit(id: String, model: AppModel, state: PlayerState) = when (id) {
 /** A button in the top right corner: lit like shuffle and repeat while it's on. */
 @Composable
 private fun Corner(id: String, model: AppModel, state: PlayerState, t: Track, fit: Fit, onClick: () -> Unit) = when (id) {
-    "format" -> FormatPill(model, t, fit, PlayerTone(Hue(0f, 0f), 1f))
+    "format" -> FormatPill(model, state, t, fit, PlayerTone(Hue(0f, 0f), 1f))
     "like" -> if (model.stars) SpotButton(id, model, state, t, fit, PlayerTone(Hue(0f, 0f), 1f), onClick) else LikeButton(model, t, 44.dp, 22.dp, faint, Color.White)
     else -> Lit(spotIcon(id), spotTitle(id), lit(id, model, state), 44.dp, 22.dp, onClick)
 }
@@ -613,7 +614,7 @@ private fun Progress(model: AppModel, state: PlayerState, t: Track, fit: Fit, to
     val figures = TextStyle(fontFeatureSettings = "tnum")
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Words(time(dragged ?: at), Modifier.weight(1f), size, color = Color.White.copy(alpha = 0.7f), lines = 1, style = figures)
-        if ("format" in model.look.spots("bar") && format(t).isNotEmpty()) Words(format(t), Modifier.clip(CircleShape).background(back(tone, false)).padding(horizontal = 10.dp, vertical = 2.dp), size, 600, Color.White.copy(alpha = 0.85f), 1)
+        if ("format" in model.look.spots("bar") && format(t).isNotEmpty()) Words(format(t, state), Modifier.clip(CircleShape).background(back(tone, false)).padding(horizontal = 10.dp, vertical = 2.dp), size, 600, Color.White.copy(alpha = 0.85f), 1)
         Words(time(model.player.durationMs.takeIf { it > 0 } ?: t.durationMs), Modifier.weight(1f), size, color = Color.White.copy(alpha = 0.7f), lines = 1, align = androidx.compose.ui.text.style.TextAlign.End, style = figures)
     }
 }
@@ -725,7 +726,7 @@ private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () 
     val items = buildList {
         for (id in placed) when (id) {
             "like" -> if (!model.stars) add(MenuItem(if (rating >= 9) Icons.HeartFull else Icons.Heart, if (rating >= 9) "Unlike" else "Like") { model.rate(t, if (rating >= 9) 0 else 10) })
-            "format" -> add(MenuItem(Icons.Tracks, "Format", about = format(t)) {})
+            "format" -> add(MenuItem(Icons.Tracks, "Format", about = format(t, state)) { state.conversion?.let(model::sayWhy) })
             else -> add(
                 MenuItem(
                     spotIcon(id), spotTitle(id), stays = id == "dj", about = when (id) { "dj" -> state.dj.mode?.title ?: "Off"; "lyrics" -> if (model.lyricsOn) "On" else "Off"; "cast" -> state.cast?.let { "Playing on ${it.name}" }.orEmpty(); else -> "" },

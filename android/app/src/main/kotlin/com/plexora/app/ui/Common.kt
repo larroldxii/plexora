@@ -1,5 +1,6 @@
 package com.plexora.app.ui
 
+import com.plexora.app.player.PlayerState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,6 +57,9 @@ fun length(seconds: Long): String {
 fun count(n: Int, one: String, many: String = "${one}s") = if (n == 1) "1 $one" else "%,d %s".format(n, many)
 
 /** "FLAC 96/24", "MP3 320". */
+/** The format of the song playing, or what Plex makes of it. */
+fun format(t: Track, state: PlayerState): String = state.conversion?.takeIf { state.track?.key == t.key }?.let { if (it.needed) "MP3 ${it.kbps} (converted by Plex)" else "MP3 ${it.kbps}" } ?: format(t)
+
 fun format(t: Track): String = when {
     t.codec.isEmpty() -> ""
     t.bitDepth > 0 && t.sampleRate > 0 -> {
@@ -104,7 +108,9 @@ class MenuItem(
 
 /** The song's menu: playing it [onPlay], the queue, playlists, sharing it, its album and artist, and what its page adds. */
 @Composable
-fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onPlay: (() -> Unit)? = null, onClose: () -> Unit) {
+fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onPlay: (() -> Unit)? = null, ofAlbum: Boolean = false, onClose: () -> Unit) {
+    var naming by remember { mutableStateOf(false) }
+    if (naming) return NewFromAlbum(model, t.albumKey, onClose)
     val ratings by model.ratings.collectAsState()
     val download = downloadItem(model, songDownload(t))
     val items = buildList {
@@ -112,6 +118,7 @@ fun SongMenu(model: AppModel, t: Track, extra: List<MenuItem> = emptyList(), onP
         add(MenuItem(Icons.Next, "Play next") { model.queueNext(listOf(t)) })
         add(MenuItem(Icons.Queue, "Add to queue") { model.queueLast(listOf(t)) })
         add(MenuItem(Icons.PlaylistAdd, "Add to playlist…") { model.adding = listOf(t) })
+        if (ofAlbum && t.albumKey.isNotEmpty()) add(MenuItem(Icons.Playlist, "New Plex playlist from album…", stays = true) { naming = true })
         add(MenuItem(Icons.Share, "Share") { model.share(t) })
         add(download)
         val on = model.page
@@ -187,10 +194,14 @@ fun Modifier.pressable(onClick: () -> Unit, onHold: (() -> Unit)? = null): Modif
     combinedClickable(onLongClickLabel = if (onHold != null) "More" else null, onLongClick = onHold, onClick = onClick)
 
 @Composable
+private fun NewFromAlbum(model: AppModel, key: String, onClose: () -> Unit) =
+    NameDialog("New Plex playlist", "", "Create playlist", onClose, "Playlist name", about = "A Plex playlist with this album's songs, in their order.") { n -> model.act { model.createPlaylist(n, model.io { model.parts.library.albumTracks(key) }) } }
+
+@Composable
 fun AlbumMenu(model: AppModel, a: Album, onClose: () -> Unit) {
     val songs = { model.parts.library.albumTracks(a.key) }
     var naming by remember { mutableStateOf(false) }
-    if (naming) return NameDialog("New Plex playlist", "", "Create playlist", onClose, "Playlist name", about = "A Plex playlist with this album's songs, in their order.") { n -> model.act { model.createPlaylist(n, model.io(songs)) } }
+    if (naming) return NewFromAlbum(model, a.key, onClose)
     val here = (model.page as? Page.AlbumPage)?.album?.key == a.key
     val download = downloadItem(model, albumDownload(a))
     Menu(

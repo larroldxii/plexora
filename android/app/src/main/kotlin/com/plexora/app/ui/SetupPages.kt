@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +45,7 @@ import com.plexora.core.Album
 import com.plexora.core.Download
 import com.plexora.core.Library
 import com.plexora.core.Release
+import com.plexora.core.Server
 import com.plexora.core.with
 import java.io.IOException
 import kotlinx.coroutines.delay
@@ -86,7 +88,8 @@ private fun SignIn(model: AppModel) {
             }
         }
     }
-    val id = pin ?: return
+    val id = pin
+    if (id == null) return Manual(model)
     Row(Modifier.padding(top = 20.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Turning()
         Words("Waiting for you to approve it in the browser", color = Colors.text2)
@@ -106,6 +109,36 @@ private fun SignIn(model: AppModel) {
             }
         }
         pin = null
+    }
+}
+
+/** By the server's address and a token, without Plex's sign-in page. */
+@Composable
+private fun Manual(model: AppModel) {
+    var url by rememberSaveable { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    Column(Modifier.padding(top = 40.dp).fillMaxWidth()) {
+        SettingGroup("Connect manually") {
+            Setting("Server address") { Field(url, { url = it }, Modifier.fillMaxWidth(), "http://192.168.1.20:32400", "Server address") }
+            Setting("Token", last = true) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Field(token, { token = it }, Modifier.weight(1f), "X-Plex-Token", "Token", secret = true)
+                    Btn("Connect", enabled = !busy && url.isNotBlank() && token.isNotBlank()) {
+                        busy = true
+                        model.act {
+                            try {
+                                model.io { model.parts.plex.useAddress(url, token) }
+                                model.say("Connected to Plex.")
+                                model.setupChanged()
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

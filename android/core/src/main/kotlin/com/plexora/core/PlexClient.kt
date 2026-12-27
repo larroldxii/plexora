@@ -306,10 +306,16 @@ class PlexClient(
         switchTo(url, if (at.relay) Via.RELAY else if (at.local) Via.HOME else Via.OUTSIDE, server)
     }
 
-    /** Uses a server by an address typed in. */
-    fun useAddress(address: String) {
+    /** Uses a server by an address typed in, with its own [token] when there's no sign-in. */
+    fun useAddress(address: String, token: String = "") {
         val url = cleanUrl(address).let { if ("://" in it) it else "http://$it" }
         if (url.toHttpUrlOrNull() == null) throw PlexException("Enter the server's address, such as http://192.168.1.20:32400")
+        if (token.isNotBlank()) {
+            val id = identity(url, token.trim(), 10) ?: throw PlexException("Can't reach a Plex server at $url")
+            check(url, token.trim(), "the token")
+            settings.update { if (it.token.isEmpty()) it.copy(token = token.trim()) else it }
+            return switchTo(url, viaOf(url), Server(id, "", false, token.trim(), emptyList()))
+        }
         val listed = try {
             servers()
         } catch (e: PlexException) {
@@ -322,11 +328,11 @@ class PlexClient(
     }
 
     /** /identity answers anyone, so a server typed in is also asked something that needs the sign-in. */
-    private fun check(url: String, token: String) {
+    private fun check(url: String, token: String, what: String = "your sign-in") {
         val request = headers(Request.Builder().url("$url/library/sections"), token, settings.plex.clientId).build()
         try {
             http.newCall(request).execute().use {
-                if (it.code == 401) throw PlexException("The server at $url didn't accept your sign-in.")
+                if (it.code == 401) throw PlexException("The server at $url didn't accept $what.")
                 if (!it.isSuccessful) throw PlexException("$url answered ${it.code}")
             }
         } catch (e: PlexException) {

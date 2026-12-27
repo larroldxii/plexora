@@ -126,7 +126,8 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         compose.waitUntil(8_000) {
             compose.waitForIdle()
             try {
-                compose.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Cover Flow") or hasText("Edit Home") or hasText(text))).performScrollToNode(hasText(text) or hasAnyDescendant(hasText(text)))
+                // (the page itself comes before the rows in it)
+                compose.onAllNodes(hasScrollToNodeAction() and hasAnyDescendant(hasText("Cover Flow") or hasText("Edit Home") or hasText(text))).onFirst().performScrollToNode(hasText(text) or hasAnyDescendant(hasText(text)))
                 true
             } catch (e: AssertionError) {
                 false // (it isn't there yet: the search ends at the bottom of the page)
@@ -605,6 +606,7 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
         waitFor("Mixes for you")
         picture("21-home-mixes")
         val model = compose.activity.model()
+        compose.waitUntil(8_000) { compose.waitForIdle(); model.mixes.value is Load.Ready }
         val mix = compose.runOnIdle { (model.mixes.value as Load.Ready).value[0] }
         onHome(mix.title)
         tap(mix.title)
@@ -979,11 +981,50 @@ abstract class ScreenTest(private val name: String, private val before: (TestApp
 
     protected fun signOut() {
         atHome()
+        val parts = ApplicationProvider.getApplicationContext<TestApp>().parts
+        val server = parts.settings.plex.base
         compose.runOnIdle { compose.activity.model().signOut() }
         waitFor("Sign in with Plex")
         picture("0-sign-in")
-        assertEquals("", ApplicationProvider.getApplicationContext<TestApp>().parts.settings.plex.token)
+        assertEquals("", parts.settings.plex.token)
+        // By the server's address and a token.
+        compose.onNodeWithContentDescription("Server address").performTextInput(server)
+        compose.onNodeWithContentDescription("Token").performTextInput("typed")
+        compose.waitForIdle()
+        press("Connect")
+        try {
+            compose.waitUntil(8_000) { compose.waitForIdle(); parts.settings.plex.serverUrl.isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("$server ${onScreen()}", e)
+        }
+        assertEquals("typed", parts.settings.plex.token)
+        waitFor("Music", "Cover Flow")
+        picture("0-connected")
     }
+
+    /** A song sent smaller says so in the player, and why. */
+    protected fun smaller() {
+        atHome()
+        val model = compose.activity.model()
+        val songs = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { model.parts.library.albumTracks("100") } }
+        compose.runOnIdle {
+            model.player.sound = model.player.sound.copy(wifiKbps = 128, mobileKbps = 128)
+            model.player.play(songs)
+            model.playerOpen = true
+        }
+        waitFor("MP3 128")
+        picture("52-smaller")
+        press("MP3 128")
+        waitFor("Streaming as MP3 128 to use less data, as set in Settings.")
+        press("Change")
+        compose.waitUntil(5_000) { compose.waitForIdle(); model.page == Page.Settings("playback") }
+    }
+}
+
+@Config(qualifiers = CLOSED)
+class SmallerTest : ScreenTest("closed") {
+    @Test
+    fun aSongSentSmallerSaysWhy() = smaller()
 }
 
 internal const val CLOSED = "w384dp-h900dp-420dpi"

@@ -308,8 +308,8 @@ private fun WideDock(model: AppModel, state: PlayerState, t: Track?, modifier: M
             }
             PlayedOn(state, t, 13.5f)
             Row(Modifier.padding(top = 5.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                val f = format(t)
-                if (f.isNotEmpty()) FormatMark(f, t.hires, Modifier.weight(1f, false))
+                val f = format(t, state)
+                if (f.isNotEmpty()) FormatMark(f, t.hires && state.conversion == null, Modifier.weight(1f, false))
                 if (model.stars) StarMarks(ratings[t.key] ?: t.rating)
                 if (state.queue.current?.dj == true) DjTag()
             }

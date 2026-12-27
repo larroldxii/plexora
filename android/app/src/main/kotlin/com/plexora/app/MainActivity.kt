@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
             setShortcuts(this)
         }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.watchFriends() } }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.watchNetwork() } }
     }
 
     override fun onNewIntent(intent: Intent) {
