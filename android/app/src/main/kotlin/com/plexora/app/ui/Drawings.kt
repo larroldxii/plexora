@@ -403,18 +403,20 @@ class Drawing(val visual: Visual) {
                 // 0 in the middle, 1 where the lines start to move: they're flat from there to the edges
                 val d = min(1f, abs(j / (m - 1f) - 0.5f) * 2 / 0.78f)
                 val v = lv[min(31, (d * 32).toInt())]
-                (1 - d * d).pow(1.3f) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
+                val near = 1 - d * d
+                // (the middle rises a little higher than the rest)
+                near.pow(1.3f) * (1 + 0.28f * near * near) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
             }
             if (ridges.size > rows) ridges.removeFirst()
         }
         val tall = b.ry * 1.8f
-        val gap = tall / rows
-        val high = gap * 5.5f
+        val high = tall / rows * 5.5f
+        val gap = (tall - high * 0.25f) / rows // (leaves room at the top for the highest)
         val x0 = b.cx - b.rx
         val under = Path()
         width = 1.4f * px
         ridges.forEachIndexed { r, line ->
-            val y0 = b.cy - tall / 2 + high * 0.5f + (r + rows - ridges.size) * gap
+            val y0 = b.cy - tall / 2 + high * 0.75f + (r + rows - ridges.size) * gap
             begin()
             line.forEachIndexed { j, v -> to(x0 + j / (m - 1f) * b.rx * 2, y0 - v * high, j == 0) }
             under.set(path)
