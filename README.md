@@ -2,9 +2,9 @@
 
 A music player for your own **Plex** library, on **Android and Windows**. Gapless playback, synced lyrics, visualizers, offline downloads and casting, with a look you can change to suit you. On Windows it also takes care of the music files: tags, covers, imports, and syncing to iPods, Walkmans and other players.
 
-<p>
-  <img src="docs/screenshots/desktop-album.png" alt="An album's page in Plexora on Windows" width="64%">
-  <img src="docs/screenshots/phone-player.png" alt="The full-screen player on a phone" width="22%">
+<p align="center">
+  <img src="docs/previews/windows-home.webp" alt="Home on Windows, with Cover Flow, your playlists and lyrics beside the page" width="71%">
+  <img src="docs/previews/player.webp" alt="The full-screen player on a phone: swiping from song to song" width="19.5%">
 </p>
 
 ## Download
@@ -28,16 +28,54 @@ On Android 17, allow home network access when Plexora asks. Without it, Plexora 
 
 The [guide](docs/guide.md) explains everything else.
 
+## See it move
+
+**The full-screen player** (at the top of this page) grows out of the mini player. Swipe the cover for the next song, and the whole screen fades to that cover's colours. Swipe down to shrink it back.
+
+| Synced lyrics | Visualizers |
+|:---:|:---:|
+| <img src="docs/previews/lyrics.webp" alt="Lyrics lighting up line by line" width="280"> | <img src="docs/previews/visualizers.webp" alt="Five of the visualizers, one after another" width="280"> |
+| The cover dims, the buttons tuck away and each line lights up as it's sung. Tap a line to play from there. | Hold the cover to swap it for one of 25 that move with the music, in the cover's colours or one you pick. |
+
+| Cover Flow | Artists and albums |
+|:---:|:---:|
+| <img src="docs/previews/coverflow.webp" alt="Flicking through Cover Flow and turning a cover over" width="280"> | <img src="docs/previews/artist.webp" alt="Opening an artist, then one of their albums" width="280"> |
+| Flick through playlists, artists or albums on Home. The middle cover can turn over to show its songs, with Play and Shuffle. | Each page takes its colours from the photo or cover, which fades away under the top bar as you scroll. |
+
+**Make it yours, live.** On Windows, move the menu, the panel and the player where you want them, and give each part a colour of its own.
+
+<img src="docs/previews/layout.webp" alt="Moving the parts of the Windows app and changing its colours in Edit layout" width="100%">
+
 ## What it does
 
-- **Playback:** gapless, crossfade or sweet fades, volume levelling, an equalizer, a Guest DJ that picks songs, and a sleep timer.
-- **Full-screen player:** colours from the cover, lyrics lit line by line, and 25 visualizers.
-- **Home your way:** Cover Flow, daily mixes, pins, and a banner with your own picture, GIF or video. Colours, menu and player buttons can all be changed.
-- **Playlists:** make, reorder and search them, find duplicates, set up smart playlists, and copy them to Spotify.
-- **Downloads:** keep playlists on the device to play with no connection. Favourites can download by themselves.
-- **Casting:** play on Plexamp, Plex apps on TVs, Plexora on a computer, and speakers such as a WiiM.
-- **Sharing:** send a song so friends can open it on their streaming service, or listen together with friends on your Plex server.
-- **Wishlist and stats:** save music you don't have yet, and see your top artists, songs and albums.
+**Listening**
+- Gapless playback, crossfade, or sweet fades that blend one song into the next
+- Volume levelling, so a quiet old album doesn't follow a loud new one at half the volume
+- A 10-band equalizer with presets, and room for your own
+- A Guest DJ that slips in songs: sound-alikes, the same era, the same artist, or favourites you haven't heard in months
+- A sleep timer that fades the music out, or stops at the end of the song
+
+**Your Home and your look**
+- Sections you choose and order: Cover Flow, quick picks, mixes, pins, favourites, recently added, most played, albums to rediscover
+- Up to three new mixes a day, made around the artists you play most
+- A banner with your own picture, GIF or video
+- Your own accent and background, a pure black look for OLED screens, glass bars, and a choice of buttons in the player and the menu
+
+**Playlists and library**
+- Make, reorder, search and sort playlists, find songs that are in one twice, and undo what you remove
+- Smart playlists that Plex keeps filled, such as 4 stars and up, not played in 3 months
+- Copy a playlist to Spotify
+- Browse by genre, mood, style and year, and change covers and artist photos
+
+**Offline and around the house**
+- Download playlists to play with no connection. Your favourite ones can download and update by themselves.
+- Cast to Plexamp, Plex apps on TVs, Plexora on a computer, and speakers such as a WiiM
+
+**With friends**
+- Share a song so a friend can open it on Apple Music, Deezer, Spotify, YouTube Music, Tidal or Amazon Music
+- Listen together with the people your Plex server is shared with
+- Save music you don't have yet to a Wishlist, which tells you when it turns up in your library
+- See your top artists, songs and albums, and a recap of your year to share as a picture
 
 | Only on Android | Only on Windows |
 |---|---|
@@ -48,12 +86,16 @@ The [guide](docs/guide.md) explains everything else.
 | | Wide layout with movable panels, and a choice of audio output |
 
 <details>
-<summary>More screenshots</summary>
+<summary><b>More pictures</b></summary>
 
-<img src="docs/screenshots/desktop-home.png" alt="Home on Windows" width="64%"> <img src="docs/screenshots/phone-home.png" alt="Home on a phone" width="22%">
+<img src="docs/previews/windows-album.webp" alt="An album on Windows" width="49%"> <img src="docs/previews/windows-player.webp" alt="The full-screen player on Windows" width="49%">
 
-The covers in these screenshots are placeholders.
+<img src="docs/previews/phone-home.webp" alt="Home on a phone" width="32%"> <img src="docs/previews/phone-album.webp" alt="An album on a phone" width="32%"> <img src="docs/previews/phone-playlist.webp" alt="A playlist on a phone" width="32%">
+
+<img src="docs/previews/phone-library.webp" alt="The Library page on a phone" width="32%"> <img src="docs/previews/phone-stats.webp" alt="Your stats on a phone" width="32%"> <img src="docs/previews/phone-equalizer.webp" alt="The equalizer on a phone" width="32%">
 </details>
+
+The artists, albums and covers in these previews are made up.
 
 ## More
 
