@@ -19,11 +19,11 @@ On Android, opening the APK may first ask you to allow installing apps from your
 The covers in these screenshots are placeholders.
 </details>
 
-Plexora is written in Rust with [Tauri](https://tauri.app), one codebase for both apps. It's free and open source under the [MIT License](LICENSE).
+The Windows app is written in Rust with [Tauri](https://tauri.app), the Android app in Kotlin with Jetpack Compose. Plexora is free and open source under the [MIT License](LICENSE).
 
 ## Windows and Android
 
-Both apps share the same engine, pages and player. A phone can't open the NAS share, so the Android app works through Plex alone.
+Two apps with the same pages and features. A phone can't open the NAS share, so the Android app works through Plex alone.
 
 | | Windows | Android |
 |---|---|---|
@@ -91,7 +91,7 @@ The Windows app keeps the same app ID as before (`com.musichub.desktop`), so the
 
 ## Build it for Android
 
-1. **Install the Android toolchain once.** This needs no admin rights and downloads about 2 GB: a JDK, the Android SDK and NDK into `%LOCALAPPDATA%`, and Rust's Android targets. Running it accepts the Android SDK licence.
+1. **Install the Android toolchain once.** This needs no admin rights and downloads a JDK and the Android SDK into `%LOCALAPPDATA%`. Running it accepts the Android SDK licence.
    ```
    powershell -ExecutionPolicy Bypass -File scripts\setup-android.ps1
    ```
@@ -99,14 +99,19 @@ The Windows app keeps the same app ID as before (`com.musichub.desktop`), so the
    ```
    powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1
    ```
-   The app appears in `dist\Plexora-<version>-android.apk`, one file for 64-bit and 32-bit ARM devices. Add `-Emulator` to include the x86_64 code the Android emulator needs.
+   The app appears in `dist\Plexora-<version>-android.apk`.
 
 The first build makes a signing key in `signing\`. **Back up that folder and keep it private.** Android only installs an update over the app when it's signed with the same key. Without the key you'd have to uninstall, and lose the app's settings, before installing a new version.
 
-The Android project is `app\gen\android`. Plexora's own Android code is in `app\gen\android\app\src\main\java\com\musichub\app\`:
-- `MainActivity.kt`: the page drawing under the status and navigation bars (it's told their heights), and the back button.
-- `PlaybackService.kt`: the media notification, lock screen and keeping the music playing.
-- `PlaybackBridge.kt`: where the Rust side (`app\src\android.rs`) talks to Android.
+The Android app is in `android/`: `android/core` talks to Plex and keeps the library, playlists, lyrics and queue, and `android/app` is the player and the screens. Its version is the one in `app/tauri.conf.json`.
+
+```
+cd android
+./gradlew :core:test :app:testDebugUnitTest   # its tests (add -Pscreenshots=DIR to save pictures of the screens)
+./gradlew :app:assembleRelease                # "Plexora Kotlin", to try changes beside the real one (com.musichub.app.kotlin)
+```
+
+It installs over the Android app that was made with Tauri (up to 0.4.60, `app/gen/android`), and takes over its settings, sign-ins and downloads at the first start (`OldApp.kt`).
 
 ## Install it on your phone
 
@@ -114,7 +119,7 @@ The Android project is `app\gen\android`. Plexora's own Android code is in `app\
 2. Open it on the phone. Android asks to allow installing apps from that source (Files, Drive, Gmail…). Allow it, then choose **Install**.
 3. To update later, install the new APK over the old one. Settings are kept.
 
-It runs on Android 8 and later, on ARM phones and tablets, both 64-bit and older 32-bit ones such as many Rockchip tablets and car units.
+It runs on Android 8 and later, on phones and tablets, both 64-bit and older 32-bit ones such as many Rockchip tablets and car units.
 
 ## First run on Android
 
@@ -178,10 +183,10 @@ It runs on Android 8 and later, on ARM phones and tablets, both 64-bit and older
 core/        Rust engine: library scan (lofty), tags, art, organize, import, MusicBrainz,
              Plex API, the library browsed in Plex (plexlib.rs), lyrics (lyrics.rs),
              device detection, sync + ffmpeg conversion, the audio player
-app/         Tauri shell shared by both apps: commands/events for the UI (src/lib.rs),
-             Android glue (src/android.rs), window config, icons
-app/gen/android/  The Android project (Gradle), with Plexora's Kotlin code
-ui/          The interface (HTML/CSS/JS, no build step), the same on both. Its code is in
+app/         The Windows app's Tauri shell: commands/events for the UI (src/lib.rs), window config, icons
+app/gen/android/  The Android app before 0.5, with src/android.rs (no longer built)
+android/     The Android app, in Kotlin
+ui/          The Windows app's interface (HTML/CSS/JS, no build step). Its code is in
              ui/js, in parts by area that index.html loads in order (01-base … 16-friends)
 scripts/     setup-android.ps1 (toolchain), build-android.ps1 (the .apk)
 ```
