@@ -6,7 +6,7 @@
 #   5. commits and pushes the version change
 #   6. publishes both as a release of larroldxii/plexora, where the apps look for updates
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.3.75 -Notes "What's new"
+#   powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 1.0.1 -Notes "What's new"
 #
 # -NoPublish stops after step 4 (try the builds first, then run scripts\publish-release.ps1).
 param(
@@ -23,7 +23,7 @@ $git = "C:\Program Files\Git\cmd\git.exe"
 function Step($text) { Write-Host "`n== $text" -ForegroundColor Cyan }
 function Check($what, $code = $LASTEXITCODE) { if ($code -ne 0) { throw "$what failed (exit $code). Nothing was published." } }
 
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version should look like 0.3.75" }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version should look like 1.0.1" }
 
 Step "Checking everything is committed"
 $dirty = & $git status --porcelain
