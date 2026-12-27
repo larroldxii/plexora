@@ -1184,6 +1184,56 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNodeWithText("Not now").performClick()
     }
 
+    /** The artists in each look, then in columns and rows, and sized. */
+    protected fun artistLooks() {
+        atHome()
+        val model = compose.activity.model()
+        compose.runOnIdle { model.openMain(Page.Library(LibraryTab.ARTISTS)) }
+        waitFor("Juno Field")
+        picture("80-artists")
+        val narrow = name == "closed"
+        compose.onNodeWithContentDescription("Look and size").performClick()
+        for ((id, title) in listOf("records" to "Records", "glass" to "Glass", "posters" to "Posters", "shelf" to "Shelf")) {
+            waitFor(title)
+            compose.onAllNodesWithText(title).onLast().performClick()
+            compose.waitForIdle()
+            assertEquals(id, model.look.arView)
+        }
+        picture("81-artists-panel")
+        compose.onNodeWithText("Done").performClick()
+        compose.waitForIdle()
+        for (id in listOf("records", "glass", "posters", "shelf")) {
+            compose.runOnIdle { model.customize { it.copy(arView = id) } }
+            picture("82-artists-$id")
+            compose.runOnIdle { model.customize { it.copy(arSize = 60) } }
+            picture("83-artists-$id-small")
+            compose.runOnIdle { model.customize { it.copy(arSize = 100) } }
+        }
+        // On the shelf, a spine comes out first, and then opens.
+        val spines = SemanticsMatcher("a spine") { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.any { d -> d in artistNames(model) } == true }
+        val first = artistNames(model).first()
+        compose.onAllNodes(spines and hasContentDescription(first)).onFirst().performClick()
+        compose.waitForIdle()
+        assertEquals(Page.Library(LibraryTab.ARTISTS), model.page)
+        compose.onAllNodes(spines and hasContentDescription(first)).onFirst().performClick()
+        compose.waitForIdle()
+        assertTrue(model.page is Page.ArtistPage)
+        compose.runOnIdle {
+            model.openMain(Page.Library(LibraryTab.ARTISTS))
+            model.customize { it.copy(arView = "grid").withArtistGrid(narrow, 4, 4) }
+        }
+        picture("84-artists-4-by-4")
+        compose.runOnIdle { model.customize { it.withArtistGrid(narrow, 0, 5) } }
+        picture("85-artists-5-rows")
+        compose.onNodeWithContentDescription("Look and size").performClick()
+        compose.onNodeWithContentDescription("Bigger").performClick()
+        compose.waitForIdle()
+        assertEquals(110, model.look.arSize)
+        assertEquals(0 to 0, model.look.artistGrid(narrow))
+    }
+
+    private fun artistNames(model: AppModel) = (model.albums.value as Load.Ready).value.map { it.artist }.distinct().sorted()
+
     /** A song sent smaller says so in the player, and why. */
     protected fun smaller() {
         atHome()
@@ -1207,6 +1257,18 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
 class SmallerTest : ScreenTest("closed") {
     @Test
     fun aSongSentSmallerSaysWhy() = smaller()
+}
+
+@Config(qualifiers = CLOSED)
+class ArtistLooksClosedTest : ScreenTest("closed") {
+    @Test
+    fun theArtistsPageChangesItsLook() = artistLooks()
+}
+
+@Config(qualifiers = OPEN)
+class ArtistLooksOpenTest : ScreenTest("open") {
+    @Test
+    fun theArtistsPageChangesItsLook() = artistLooks()
 }
 
 @Config(qualifiers = CLOSED)

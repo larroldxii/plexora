@@ -85,6 +85,13 @@ const CUSTOM_DEFAULTS = {
   barShape: 'round',
   // The library pages (Library, Albums, Artists, genres...): 'covers' (a grid) or 'list' (rows).
   libView: 'covers',
+  // The Artists page as covers: 'grid' (round photos), 'records', 'shelf', 'glass' or 'posters' (AR_VIEWS), and
+  // how big (%). The round ones can have so many columns, and rows on the screen at once (0: as they
+  // fit), kept apart for a phone-sized window and a wider one (a Fold closed and open).
+  arView: 'grid',
+  arSize: 100,
+  arCols: 0, arRows: 0,
+  arColsWide: 0, arRowsWide: 0,
   // The Library page: its banner (how many songs) and its tiles, shown or not, in order (LIB_CATS).
   libHero: true,
   lib: ['artists', 'albums', 'tracks', 'recent', 'genres', 'playlists', 'compilations', 'years', 'moods', 'styles', 'downloaded', 'wishlist'].map((id) => ({ id, on: true })),
@@ -141,7 +148,9 @@ const CUSTOM_DEFAULTS = {
 const DESK_W = { side: [200, 420], panel: [280, 560] }; // how narrow and wide the menu and panel go
 const DESK_PARTS = ['bg', 'side', 'panel', 'dock', 'bar', 'card', 'text']; // (bar: the bottom bar)
 const CUSTOM_CHOICES = { popLook: ['dark', 'clear', 'black', 'color'], popLayout: ['list', 'quick', 'two', 'song', 'bubble', 'strip'], popDj: ['same', 'list', 'quick', 'two', 'song', 'bubble', 'strip'], popPl: ['same', 'list', 'quick', 'two', 'song', 'bubble', 'strip'], popCast: ['same', 'list', 'quick', 'two', 'song', 'bubble', 'strip'],
-  popSize: ['s', 'm', 'l'], popRound: ['soft', 'round', 'extra'], popIcons: ['plain', 'color', 'none'], popBehind: ['clear', 'dim', 'blur'], popOpen: ['auto', 'slide', 'pop', 'fade', 'unfold'], popDup: ['plain', 'card', 'sheet', 'note'], popDupLook: ['clear', 'black', 'color'], popShare: ['grid', 'glass', 'tiles', 'plain'], base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
+  popSize: ['s', 'm', 'l'], popRound: ['soft', 'round', 'extra'], popIcons: ['plain', 'color', 'none'], popBehind: ['clear', 'dim', 'blur'], popOpen: ['auto', 'slide', 'pop', 'fade', 'unfold'], popDup: ['plain', 'card', 'sheet', 'note'], popDupLook: ['clear', 'black', 'color'], popShare: ['grid', 'glass', 'tiles', 'plain'], base: ['dark', 'black', 'dim', 'tint'], npColor: ['cover', 'accent', 'plain', 'black'], glass: ['off', 'black', 'clear'], navStyle: ['side', 'bar'], miniBtns: ['next', 'both', 'play', 'none'], miniTap: ['open', 'play'], barSize: ['s', 'm', 'l'], barShape: ['round', 'soft'], libView: ['covers', 'list'], arView: ['grid', 'records', 'shelf', 'glass', 'posters'], playBtn: ['round', 'plain'], covers: ['s', 'm', 'l'], start: ['home', 'library', 'albums', 'artists', 'tracks', 'plex'], glassTint: ['off', 'player', 'all'], plBg: ['blur', 'wash', 'fade', 'plain'] };
+const AR_SIZE = { min: 50, max: 200 }; // the Artists page's size slider (%)
+const AR_MAX = { arCols: 8, arRows: 6, arColsWide: 12, arRowsWide: 6 };
 const BANNER_H = { min: 5, max: 90 }; // the banner's height slider, in % of the screen's height
 function savedCustom() {
   try { return JSON.parse(localStorage.getItem('mh-custom') || '{}') || {}; } catch { return {}; }
@@ -183,6 +192,8 @@ function loadCustom(saved = savedCustom()) {
   for (const id of ['downloads', 'friends']) if (Array.isArray(saved.bar) && !saved.bar.some((x) => x?.id === id)) c.bar.find((x) => x.id === id).on = true;
   c.lib = merge(saved.lib, d.lib, (x) => typeof x.on === 'boolean');
   if (typeof saved.libHero === 'boolean') c.libHero = saved.libHero;
+  if (Number.isFinite(saved.arSize)) c.arSize = Math.round(Math.min(AR_SIZE.max, Math.max(AR_SIZE.min, saved.arSize)));
+  for (const [k, max] of Object.entries(AR_MAX)) if (Number.isInteger(saved[k])) c[k] = Math.min(max, Math.max(0, saved[k]));
   if (typeof saved.songsGlass === 'boolean') c.songsGlass = saved.songsGlass;
   if (['art', 'clear', 'dark'].includes(saved.plGlass) || /^#[0-9a-f]{6}$/i.test(saved.plGlass || '')) c.plGlass = saved.plGlass.toLowerCase();
   c.nav = Array.isArray(saved.nav) ? saved.nav.filter((x) => typeof x === 'string') : [];

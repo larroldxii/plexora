@@ -104,6 +104,53 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { closeDrawer(); S.source = 'none'; S.albums = []; S.albumById = new Map(); });
     for (const e of errs.splice(before)) problems.push(`${name}, a folder album: ${e}`);
   }
+  // The Artists page in each of its looks, with a size, and columns and rows, of your own.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const was = structuredClone(CUSTOM), out = [];
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      const across = () => getComputedStyle($('#artistGrid')).gridTemplateColumns.split(' ').length;
+      const set = async (o) => { setCustom((x) => Object.assign(x, o)); await wait(); };
+      S.source = 'local';
+      S.albums = Array.from({ length: 40 }, (_, i) => ({ id: `a${i}`, artist: `Artist ${i >> 1}`, album: `Album ${i}`, year: 2001, genre: 'Rock', tracks: 1, has_art: false }));
+      go('artists');
+      await wait();
+      for (const arView of ['grid', 'records', 'shelf', 'glass', 'posters']) {
+        await set({ libView: 'covers', arView, arSize: 100 });
+        if ($$('#artistGrid [data-artist]').length !== 20) out.push(`${arView}: not every artist is shown`);
+        if (arView === 'shelf') continue;
+        const n = across();
+        await set({ arSize: 50 });
+        if (across() <= n) out.push(`${arView}: a smaller size doesn't fit more across`);
+      }
+      await set({ arView: 'shelf', arSize: 100 });
+      const spine = $('.ar-spine:not(.out)');
+      spine.click();
+      if (!spine.classList.contains('out') || S.route !== 'artists') out.push('shelf: a tap does not pull the artist out');
+      spine.click();
+      if (S.route !== `artist:${spine.dataset.artist}`) out.push('shelf: a second tap does not open the artist');
+      go('artists');
+      const [cols, rows] = arKeys();
+      await set({ arView: 'grid', [cols]: 5, [rows]: 3 });
+      if (across() !== 5) out.push(`5 columns drew ${across()}`);
+      $('#tbArLook').click();
+      await wait();
+      const slider = $('[data-ar-size]');
+      if (!slider) out.push('the look and size panel does not open');
+      else {
+        slider.value = 80;
+        for (const t of ['input', 'change']) slider.dispatchEvent(new Event(t, { bubbles: true }));
+        if (CUSTOM.arSize !== 80 || CUSTOM[cols] || CUSTOM[rows]) out.push('the size does not take over from the columns and rows');
+      }
+      $('[data-close]')?.click();
+      setCustom((x) => Object.assign(x, was));
+      S.source = 'none'; S.albums = [];
+      return out;
+    }).catch((e) => [e.message]);
+    errs.push(...got);
+    for (const e of errs.splice(before)) problems.push(`${name}, the artists' looks: ${e}`);
+  }
   // Play songs like this: a queue from the song, and from the one playing without starting it again.
   {
     const before = errs.length;

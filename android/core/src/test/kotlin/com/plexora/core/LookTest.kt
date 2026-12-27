@@ -38,6 +38,17 @@ class LookTest {
     }
 
     @Test
+    fun theArtistsPagesLookIsRead() {
+        val l = Look.of(json.parseToJsonElement("""{"arView":"posters","arSize":900,"arCols":4,"arRowsWide":99,"arColsWide":-3}"""))
+        assertEquals("posters", l.arView)
+        assertEquals(200, l.arSize)
+        assertEquals(4 to 0, l.artistGrid(true))
+        assertEquals(0 to 6, l.artistGrid(false))
+        assertEquals(4 to 0, l.withArtistGrid(false, 5, 2).artistGrid(true))
+        assertEquals("grid", Look.of(json.parseToJsonElement("""{"arView":"pyramid"}""")).arView)
+    }
+
+    @Test
     fun aLookAndSavedOnesAreKept() {
         val f = File(dir.root, "look.json")
         val s = LookStore(f)

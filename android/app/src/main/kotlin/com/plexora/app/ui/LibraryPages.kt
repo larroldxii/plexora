@@ -496,36 +496,40 @@ private fun AlbumsPage(model: AppModel) = Paged(model, "Albums", "Library", Icon
 }
 
 @Composable
-private fun ArtistsPage(model: AppModel) = Paged(model, "Artists", "Library", Icons.Artist, actions = {
-    TopSearch(model)
-    ViewBtn(model)
-}) {
-    val albums by model.albums.collectAsState()
-    val q = model.finding.trim().lowercase()
-    Refreshable(model) {
-        LoadedAlbums(model, albums) { all ->
-            val shown = remember(all, q) { artistsOf(all).filter { q.isEmpty() || q in it.name.lowercase() } }
-            CardGrid(model, shown, { it.key.ifEmpty { it.name } }, "No artists match.", null) { a, list -> ArtistCard(model, a, list = list) }
+private fun ArtistsPage(model: AppModel) {
+    var looking by remember { mutableStateOf(false) }
+    Paged(model, "Artists", "Library", Icons.Artist, actions = {
+        TopSearch(model)
+        IconBtn(Icons.Grid, "Look and size", size = if (LocalNarrow.current) 38.dp else 34.dp, tint = Colors.text) { looking = true }
+    }) {
+        val albums by model.albums.collectAsState()
+        val q = model.finding.trim().lowercase()
+        Refreshable(model) {
+            LoadedAlbums(model, albums) { all ->
+                val shown = remember(all, q) { artistsOf(all).filter { q.isEmpty() || q in it.name.lowercase() } }
+                ArtistsGrid(model, shown) { CardGrid(model, shown, { it.key.ifEmpty { it.name } }, "No artists match.", null) { a, list -> ArtistCard(model, a, list = list) } }
+            }
         }
     }
+    if (looking) ArtistsLook(model) { looking = false }
 }
 
-/** An artist: their picture round, and how many albums. */
+/** An artist: their picture round ([picture] wide, or as wide as there's room), and how many albums. */
 @Composable
-internal fun ArtistCard(model: AppModel, a: ArtistEntry, modifier: Modifier = Modifier, list: Boolean = false) {
+internal fun ArtistCard(model: AppModel, a: ArtistEntry, modifier: Modifier = Modifier, list: Boolean = false, picture: Dp? = null) {
     var menu by remember { mutableStateOf(false) }
-    val open = { if (a.key.isNotEmpty()) model.open(Page.ArtistPage(a.key, a.name)) else model.open(Page.AlbumPage(a.albums[0])) }
+    val open = { model.openArtist(a) }
     val thumb = (a.albums.firstOrNull { it.thumb.isNotEmpty() } ?: a.albums[0]).thumb
     if (list) LineCard(a.name, count(a.albums.size, "album"), thumb, 100.dp, Icons.Artist, { menu = true }, open)
     else Column(modifier.pressable(open) { menu = true }, horizontalAlignment = Alignment.CenterHorizontally) {
-        CoverImage(thumb, 400, Modifier.fillMaxWidth().aspectRatio(1f), 200.dp, Icons.Artist)
+        CoverImage(thumb, 400, if (picture != null) Modifier.size(picture) else Modifier.fillMaxWidth().aspectRatio(1f), 400.dp, Icons.Artist)
         CardWords(a.name, count(a.albums.size, "album"), TextAlign.Center)
     }
     if (menu) ArtistMenu(model, a) { menu = false }
 }
 
 @Composable
-private fun ArtistMenu(model: AppModel, a: ArtistEntry, onClose: () -> Unit) {
+internal fun ArtistMenu(model: AppModel, a: ArtistEntry, onClose: () -> Unit) {
     val songs = { if (a.key.isEmpty()) a.albums.flatMap { model.parts.library.albumTracks(it.key) } else model.parts.library.artistTracks(a.key) }
     val pin = Pinned.artist(a.name)
     Menu(
