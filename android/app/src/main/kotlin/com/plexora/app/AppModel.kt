@@ -1055,6 +1055,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (list.isEmpty()) say("There are no songs to play.") else player.play(list, if (shuffle) null else 0, shuffle)
     }
 
+    private var likeJob: Job? = null
+
+    /** A whole queue of songs that sound like this one, after it. */
+    fun playLike(t: Track) {
+        likeJob?.cancel()
+        say("Finding songs like “${t.title}”…")
+        likeJob = act {
+            val found = io { parts.songsLike.of(t.key) }
+            val n = found.songs.size - 1
+            if (n == 0) return@act say("Plex found no songs like “${t.title}”.")
+            player.playOnFrom(found.songs)
+            val songs = if (n == 1) "1 song" else "$n songs"
+            say(if (found.alike) "Playing “${t.title}”, then $songs like it." else "Plex hasn't analysed how “${t.title}” sounds, so the $songs after it share its artist or genre.")
+        }
+    }
+
     fun queueNext(tracks: List<Track>) {
         player.addNext(tracks)
         say("Playing next: ${if (tracks.size == 1) tracks[0].title else "${"%,d".format(tracks.size)} tracks"}")

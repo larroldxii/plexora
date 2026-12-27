@@ -266,6 +266,7 @@ function trMenu(i, anchor, x, y, row) {
     { icon: 'play', label: 'Play', run: () => trPlayAt(i) },
     { icon: 'next', label: 'Play next', run: () => playAlbum(t.album_id, 'next', { onlyPath: t.path }) },
     { icon: 'queue', label: 'Add to queue', run: () => playAlbum(t.album_id, 'queue', { onlyPath: t.path }) },
+    ...likeItem(t),
     ...dlSongItem({ ...t, key: t.key || libRating(t)?.key || '' }),
     ...shareItem(t),
     '-',
