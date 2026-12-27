@@ -390,7 +390,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
         }
         when (fit.lay) {
             Lay.TALL -> {
-                val pad = PaddingValues(start = fit.w * 0.07f, end = fit.w * 0.07f, bottom = (if (tabs.isEmpty()) fit.by(48f, 6 * fit.vh, 80f) else fit.by(96f, 9 * fit.vh, 150f)) + fit.foot)
+                val pad = PaddingValues(start = fit.w * 0.07f, end = fit.w * 0.07f, bottom = (if (tabs.isEmpty()) fit.by(62f, 7 * fit.vh, 88f) else fit.by(96f, 9 * fit.vh, 150f)) + fit.foot)
                 Layout({
                     art(Modifier)
                     info(Modifier.padding(pad).fillMaxWidth())
@@ -414,7 +414,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
                 Box(
                     Modifier.fillMaxSize().padding(
                         start = fit.art - fit.w * 0.02f, end = fit.by(24f, 5 * fit.vw, 120f), top = if (fit.low) 52.dp + fit.top else 0.dp,
-                        bottom = fit.foot + if (fit.low) if (tabs.isEmpty()) 34.dp else 50.dp else if (tabs.isEmpty()) fit.by(44f, 6 * fit.vh, 64f) else fit.by(76f, 10 * fit.vh, 120f),
+                        bottom = fit.foot + if (fit.low) if (tabs.isEmpty()) 42.dp else 50.dp else if (tabs.isEmpty()) fit.by(58f, 7 * fit.vh, 76f) else fit.by(76f, 10 * fit.vh, 120f),
                     ),
                     Alignment.CenterStart,
                 ) { info(Modifier.widthIn(max = 760.dp).fillMaxWidth()) }
@@ -706,7 +706,8 @@ private fun Buttons(model: AppModel, state: PlayerState, fit: Fit, tone: PlayerT
 private fun Tabs(ids: List<String>, fit: Fit, lyrics: Boolean, state: PlayerState, modifier: Modifier, press: (String) -> Unit, onPull: () -> Unit) {
     val nudge by rememberInfiniteTransition(label = "arrow").animateFloat(0f, -3f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "arrow")
     val narrow = fit.w <= 760.dp
-    val foot = fit.foot + if (fit.low) 2.dp else if (narrow) 8.dp else fit.by(10f, 2 * fit.vh, 26f)
+    // (by itself it's a button with room round it already, low enough to be clear of the play button)
+    val foot = fit.foot + if (ids.isEmpty()) 0.dp else if (fit.low) 2.dp else if (narrow) 8.dp else fit.by(10f, 2 * fit.vh, 26f)
     Box(modifier.padding(bottom = foot), Alignment.BottomCenter) {
         if (ids.isEmpty()) IconBtn(Icons.Up, "Up next, lyrics, history and related songs", Modifier.graphicsLayer { translationY = nudge.dp.toPx() }, 44.dp, 18.dp, Color.White, onClick = onPull)
         else Column(horizontalAlignment = Alignment.CenterHorizontally) {

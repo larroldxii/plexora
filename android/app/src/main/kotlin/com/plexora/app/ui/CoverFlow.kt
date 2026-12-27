@@ -56,12 +56,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -79,7 +81,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -89,13 +90,13 @@ import com.plexora.app.Page
 import com.plexora.core.Album
 import com.plexora.core.Playlist
 import com.plexora.core.Track
-import kotlinx.coroutines.launch
 import java.text.Collator
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
+import kotlinx.coroutines.launch
 
 /** A cover of Cover Flow: what a tap does, and the first lines of what's in it, for its back. */
 internal class FlowItem(
@@ -181,16 +182,7 @@ internal fun CoverFlow(model: AppModel, items: List<FlowItem>, l: HomeLook, onNa
     val bg = Colors.bg
     Column {
         Box(
-            Modifier.padding(top = 6.dp).fillMaxWidth().height(high).drawWithContent {
-                clipRectX { this@drawWithContent.drawContent() }
-                // (it fades into the page at both sides)
-                val f = minOf(size.width * 0.12f, 110.dp.toPx())
-                val stops = arrayOf(0f to bg, 0.5f to bg.copy(alpha = 0.58f), 1f to bg.copy(alpha = 0f))
-                if (turn == 0f) {
-                    drawRect(Brush.horizontalGradient(*stops, startX = 0f, endX = f), size = size.copy(width = f))
-                    drawRect(Brush.horizontalGradient(*stops, startX = size.width, endX = size.width - f), Offset(size.width - f, 0f), size.copy(width = f))
-                }
-            }.pointerInput(items, l.size) {
+            Modifier.padding(top = 6.dp).fillMaxWidth().height(high).drawWithContent { clipRectX { this@drawWithContent.drawContent() } }.pointerInput(items, l.size) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val w = cf.toPx()
@@ -268,6 +260,13 @@ internal fun CoverFlow(model: AppModel, items: List<FlowItem>, l: HomeLook, onNa
                     ) { CoverImage(x.thumb, 600, Modifier.requiredSize(cf).offset(y = cf * 0.31f).graphicsLayer { scaleY = -1f }, corner, x.icon) }
                 }
             }
+            // It fades into the page at both sides, behind a turned card.
+            Spacer(Modifier.zIndex(1500f).matchParentSize().drawBehind {
+                val f = minOf(size.width * 0.12f, 110.dp.toPx())
+                val stops = arrayOf(0f to bg, 0.5f to bg.copy(alpha = 0.58f), 1f to bg.copy(alpha = 0f))
+                drawRect(Brush.horizontalGradient(*stops, startX = 0f, endX = f), size = size.copy(width = f))
+                drawRect(Brush.horizontalGradient(*stops, startX = size.width, endX = size.width - f), Offset(size.width - f, 0f), size.copy(width = f))
+            })
             if (turn > 90f && back <= items.lastIndex) FlowBack(items[back], l.glass, Modifier.zIndex(2000f).align(Alignment.TopCenter).padding(top = cf * 0.07f).graphicsLayer {
                 rotationY = turn - 180
                 cameraDistance = cf.toPx() * 3.4f / 72

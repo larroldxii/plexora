@@ -257,7 +257,7 @@ fun MyPicture(model: AppModel, size: Dp, ring: Dp = 1.5.dp) {
         Alignment.Center,
     ) {
         Words(name.take(1).uppercase(), Modifier.clearAndSetSemantics { }, if (size > 50.dp) 28f else 14f, 700, Colors.onAccent, line = 1f)
-        val picture: Any? = model.banner.face?.file ?: me?.thumb?.ifEmpty { null }
+        val picture: Any? = model.banner.face?.file ?: me?.thumb?.ifEmpty { null }?.let { Cover(it, 400) }
         if (picture != null) AsyncImage(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
     if (menu) Menu(

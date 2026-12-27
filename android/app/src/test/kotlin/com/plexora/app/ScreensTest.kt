@@ -714,6 +714,8 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         atHome()
         compose.runOnIdle { model.playFrom { model.parts.library.albumTracks("103") } }
         compose.waitUntil(10_000) { compose.waitForIdle(); state().track != null }
+        // (the picture of the user's Plex account)
+        compose.waitUntil(8_000) { compose.waitForIdle(); plex.asked.any { "/avatar.png" in it } }
         picture("47-home")
 
         // Words stay readable on a light page.

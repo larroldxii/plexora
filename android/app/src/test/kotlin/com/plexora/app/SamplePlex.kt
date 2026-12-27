@@ -156,7 +156,7 @@ class SamplePlex : AutoCloseable {
                 desk.version++
                 MockResponse().setBody("""{"MediaContainer":{"playQueueID":7}}""")
             }
-            u.encodedPath == "/api/v2/user" -> MockResponse().setBody("""{"title":"Robin","username":"robin"}""")
+            u.encodedPath == "/api/v2/user" -> MockResponse().setBody("""{"title":"Robin","username":"robin","thumb":"$url/avatar.png"}""")
             u.encodedPath.startsWith("/api/servers/") -> MockResponse().setBody("""<MediaContainer><SharedServer userID="501" username="sam" accessToken="friend1"/><SharedServer userID="502" username="noor" accessToken="friend2"/></MediaContainer>""")
             u.encodedPath == "/api/users" -> MockResponse().setBody("""<MediaContainer><User id="501" title="Sam" username="sam" home="1"/><User id="502" title="Noor" username="noor.k"/></MediaContainer>""")
             u.encodedPath == "/status/sessions" -> list(
@@ -164,6 +164,7 @@ class SamplePlex : AutoCloseable {
             )
             u.encodedPath == "/playlists/950" -> session?.let { list(listOf(sessionList(it))) }.let { if (r.method == "PUT") MockResponse() else it ?: none }
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
+            u.encodedPath == "/avatar.png" -> cover("7", 200)
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
             u.encodedPath.endsWith(".wav") -> MockResponse().setBody(wav(20))
             "/library/parts/" in u.encodedPath || u.encodedPath.startsWith("/music/:/transcode/") -> MockResponse().setBody(song.clone())
