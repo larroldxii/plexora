@@ -600,7 +600,7 @@ const VIZ_DRAW = {
       const line = new Float32Array(m);
       for (let j = 0; j < m; j++) {
         const d = Math.abs(j / (m - 1) - 0.5) * 2; // 0 in the middle, 1 at the edges
-        const win = 1.6 * Math.exp(-(d * d) / (2 * 0.34 * 0.34));
+        const win = 1.6 * Math.exp(-(d * d) / (2 * 0.39 * 0.39));
         const v = lv[Math.min(31, Math.floor(d * 32))];
         line[j] = win * (v * 0.9 + 0.05 + Math.random() * 0.06 * (0.3 + v));
       }

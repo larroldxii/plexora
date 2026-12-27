@@ -402,7 +402,7 @@ class Drawing(val visual: Visual) {
             ridges += FloatArray(m) { j ->
                 val d = abs(j / (m - 1f) - 0.5f) * 2 // 0 in the middle, 1 at the edges
                 val v = lv[min(31, (d * 32).toInt())]
-                1.6f * exp(-(d * d) / (2 * 0.34f * 0.34f)) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
+                1.6f * exp(-(d * d) / (2 * 0.39f * 0.39f)) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
             }
             if (ridges.size > rows) ridges.removeFirst()
         }
