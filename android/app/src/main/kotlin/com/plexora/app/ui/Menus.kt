@@ -151,7 +151,7 @@ fun Menu(title: String, subtitle: String, items: List<MenuItem>, onClose: () -> 
         val shades = LocalShades.current
         CompositionLocalProvider(LocalNarrow provides !wide, LocalTight provides true) {
             Shaded(if (rich) remember(look) { com.plexora.core.Shades.player(look) } else shades) {
-                BoxWithConstraints(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = onClose).safeDrawingPadding().padding(8.dp)) {
+                Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = onClose).safeDrawingPadding().padding(8.dp)) {
                     val place = when {
                         bubble -> Modifier.align(Alignment.Center).widthIn(max = 300.dp).fillMaxWidth().height(284.dp)
                         !wide -> Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.72f).dp)
