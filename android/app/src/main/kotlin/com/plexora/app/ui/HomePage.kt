@@ -159,6 +159,7 @@ fun HomePage(model: AppModel) {
     var sizing by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf<HomeEdit?>(null) }
     val scroll = rememberLazyListState()
+    val card = LocalTurnedCard.current
     val scope = rememberCoroutineScope()
     // (a list keeps its place when something comes in above it)
     LaunchedEffect(look.banner) { if (look.banner && scroll.firstVisibleItemIndex == 1) scroll.scrollToItem(0) }
@@ -179,7 +180,7 @@ fun HomePage(model: AppModel) {
                     val i = shown.indexOfFirst { it.id == id }
                     if (i >= 0) scope.launch { scroll.animateScrollToItem(first + i) }
                 }
-                LazyColumn(Modifier.fillMaxSize(), scroll, contentPadding = PaddingValues(top = if (look.banner) 0.dp else edges.calculateTopPadding(), bottom = edges.calculateBottomPadding())) {
+                LazyColumn(Modifier.fillMaxSize().turnsBack(card), scroll, contentPadding = PaddingValues(top = if (look.banner) 0.dp else edges.calculateTopPadding(), bottom = edges.calculateBottomPadding())) {
                     if (look.banner) item(key = "banner") { HomeBanner(model, all, lists, downloads.items.count { it.kind == DownloadKind.PLAYLIST }, under, scroll) }
                     model.update?.let { item(key = "update") { Box(Modifier.padding(horizontal = side)) { UpdateRow(model, it) } } }
                     if (shown.isEmpty() && !look.banner) item { Nothing(Icons.Home, "Home is empty", "Every section of Home is turned off.") { Btn("Choose what Home shows", kind = Kind.PRIMARY) { edit = HomeEdit.All } } }

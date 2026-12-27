@@ -1,13 +1,24 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("plugin.compose")
     kotlin("plugin.serialization")
 }
 
-// While it's being built this app installs beside Plexora, as "Plexora Kotlin", with an id and a
-// signing key of its own. The key comes from the machine building it (PLEXORA_TEST_KEYSTORE), or is
-// Android's debug key.
+// Two apps come out of this. Built with -Pplexora.real (scripts/build-android.ps1 does) it's Plexora:
+// it installs over the one that was made with Tauri, so its id, signing key and version numbers go on
+// from there. Otherwise it's "Plexora Kotlin", to try things out beside it, signed with the key of the
+// machine building it (PLEXORA_TEST_KEYSTORE) or Android's debug key.
+val real = providers.gradleProperty("plexora.real").isPresent
 val testKey: String? = providers.environmentVariable("PLEXORA_TEST_KEYSTORE").orNull
+
+// Made by scripts/build-android.ps1 the first time. Updates have to be signed with the same key.
+val signing = rootProject.file("../signing")
+val realKey = Properties().apply { File(signing, "keystore.properties").takeIf { it.isFile }?.inputStream()?.use(::load) }
+
+/** The version both Plexoras have, and its number as Tauri makes it. */
+val realVersion = Regex(""""version"\s*:\s*"(\d+)\.(\d+)\.(\d+)"""").find(rootProject.file("../app/tauri.conf.json").readText())!!.groupValues.drop(1).map(String::toInt)
 
 android {
     namespace = "com.plexora.app"
@@ -16,14 +27,23 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.musichub.app.kotlin"
+        applicationId = if (real) "com.musichub.app" else "com.musichub.app.kotlin"
         minSdk = 26
         targetSdk = 37
-        versionCode = 14
-        versionName = "0.12.1"
+        versionCode = if (real) realVersion.let { (major, minor, patch) -> major * 1_000_000 + minor * 1000 + patch } else 15
+        versionName = if (real) realVersion.joinToString(".") else "0.13.0"
+        resValue("string", "app_name", if (real) "Plexora" else "Plexora Kotlin")
     }
 
     signingConfigs {
+        if (real && realKey.containsKey("storeFile")) {
+            create("real") {
+                storeFile = File(signing, realKey.getProperty("storeFile"))
+                storePassword = realKey.getProperty("password")
+                keyAlias = realKey.getProperty("keyAlias")
+                keyPassword = realKey.getProperty("password")
+            }
+        }
         if (testKey != null) {
             create("test") {
                 storeFile = file(testKey)
@@ -38,8 +58,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.findByName("test") ?: signingConfigs.getByName("debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("real") ?: signingConfigs.findByName("test") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -51,6 +71,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     testOptions {

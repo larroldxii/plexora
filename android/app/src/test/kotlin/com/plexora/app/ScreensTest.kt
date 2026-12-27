@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -46,12 +47,14 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.musichub.app.NowPlayingWidget
 import com.plexora.app.player.PlaybackService
 import com.plexora.app.ui.Visual
 import com.plexora.app.ui.top
 import com.plexora.core.Music
 import com.plexora.core.Track
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -825,6 +828,26 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNodeWithContentDescription(side).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(5000) { (model.page as? Page.AlbumPage)?.album?.title == side }
 
+        // Turned over: a tap beside it turns it back and does nothing else, one on its picture opens it.
+        go("Home")
+        compose.runOnIdle { model.customize { l -> l.copy(home = l.home.map { if (it.id == "flow") it.copy(tap = "menu") else it }) } }
+        fun turn() {
+            // (the first may only bring it to the middle)
+            repeat(2) {
+                if (compose.onAllNodesWithText("Shuffle").fetchSemanticsNodes().isEmpty()) compose.onNodeWithContentDescription(side).performSemanticsAction(SemanticsActions.OnClick)
+                compose.waitForIdle()
+            }
+            waitFor("Shuffle")
+        }
+        turn()
+        picture("71-flow-turned")
+        compose.onNodeWithText("Cover Flow").performTouchInput { click() }
+        compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription("Open $side")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(Page.Home, model.page)
+        turn()
+        compose.onNodeWithContentDescription("Open $side").performTouchInput { click() }
+        compose.waitUntil(5000) { (model.page as? Page.AlbumPage)?.album?.title == side }
+
         // By mood, and pinned to Home.
         go("Browse")
         waitFor("Moods")
@@ -1248,6 +1271,65 @@ class ReopenTest : ScreenTest("closed", left = { files ->
         compose.runOnIdle { compose.activity.model().playerOpen = true }
         compose.waitForIdle()
         picture("0-reopened-player")
+    }
+}
+
+/** The first start in the Tauri app's place, over the files that one leaves. */
+@Config(qualifiers = CLOSED)
+class MoveInTest : ScreenTest("closed", left = { files ->
+    val old = files.parentFile!!
+    fun song(n: Int) = """{"key":"$n","title":"Song $n","artist":"Someone","album_key":"100","duration":200,"codec":"flac","stream_url":"http://10.0.0.2:32400/library/parts/$n/1/file.flac?X-Plex-Token={plex-token}"}"""
+    File(old, "settings.json").writeText("""{"plex":{"server_id":"sample","server_url":"http://10.0.0.2:32400","device_name":"Kitchen","client_id":"the-old-id"},"lyrics_online":false,"organize":{"kept":1}}""")
+    File(old, "offline").mkdirs()
+    File(old, "offline/1001.flac").writeText("sound")
+    File(old, "offline.json").writeText("""{"playlists":[{"key":"900","title":"Focus","quality":"original","tracks":[${song(1001)}],"listed":1}],"files":{"1001":{"file":"1001.flac","quality":"original"}}}""")
+}, before = { app ->
+    app.parts.old.storage = { _, dir ->
+        dir.mkdirs()
+        val face = File(dir, "0")
+        face.outputStream().use { Bitmap.createBitmap(60, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF33AA66.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        fun song(n: Int) = """{"key":"$n","title":"Song $n","artist":"Someone","duration":200,"codec":"flac","stream_url":"http://10.0.0.2:32400/library/parts/$n/1/file.flac?X-Plex-Token=t","art_url":""}"""
+        val server = app.parts.settings.plex.serverUrl
+        OldStorage(
+            mapOf(
+                "mh-custom" to """{"accent":"#ff5533","covers":"l"}""",
+                "mh-pins" to """[{"t":"album","id":"plex:103","name":"Harbour Lights","sub":"Juno Field"}]""",
+                "mh-wish" to """[{"kind":"song","title":"Tide","artist":"Vela Park","at":4}]""", "mh-wish-tell" to "1",
+                "mh-queue" to """{"server":"$server","queue":[${song(1001)},${song(1002)}],"order":[]}""", "mh-pos" to """{"idx":1,"time":42}""",
+            ),
+            listOf(OldPicture("avatar", "image/png", face)),
+        )
+    }
+}) {
+    @Test
+    fun everythingComesAlong() {
+        atHome()
+        val app = ApplicationProvider.getApplicationContext<TestApp>()
+        val model = compose.activity.model()
+        compose.waitUntil(8_000) { compose.waitForIdle(); !model.movingIn }
+        val p = app.parts.settings.plex
+        assertEquals("Kitchen the-old-id sample false", "${p.deviceName} ${p.clientId} ${p.serverId} ${app.parts.settings.lyricsOnline}")
+        assertEquals("#ff5533 l", "${model.look.accent} ${model.look.covers}")
+        assertEquals("Harbour Lights", model.pins.single().name)
+        assertEquals("Tide", model.wishes.value.list.single().title)
+        assertTrue(model.banner.face != null)
+        assertEquals("1002", state().track?.key)
+        assertEquals(42_000L, app.parts.player.positionMs)
+        compose.waitUntil(8_000) { compose.waitForIdle(); app.parts.downloads.file("1001")?.readText() == "sound" }
+        assertFalse("only once", app.parts.old.waiting || OldApp(app).waiting)
+        waitFor("Song 2", "Song 1002")
+        picture("0-moved-in")
+    }
+}
+
+/** The old page can't be read: the app opens all the same, and tries again next time. */
+@Config(qualifiers = CLOSED)
+class MoveInFailsTest : ScreenTest("closed", left = { File(it.parentFile!!, "settings.json").writeText("""{"plex":{"server_id":"sample"}}""") }, before = { it.parts.old.storage = { _, _ -> null } }) {
+    @Test
+    fun itOpensAnyway() {
+        atHome()
+        assertTrue(ApplicationProvider.getApplicationContext<TestApp>().parts.old.waiting)
+        assertFalse(compose.activity.model().movingIn)
     }
 }
 

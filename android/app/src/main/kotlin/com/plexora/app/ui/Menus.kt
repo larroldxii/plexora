@@ -219,6 +219,9 @@ private class Uses(context: Context) {
     }
 }
 
+/** Goes on counting from what the old app had. */
+internal fun keepUses(context: Context, uses: Map<String, Int>) = context.getSharedPreferences("menus", Context.MODE_PRIVATE).edit { for ((name, n) in uses) putInt(name, n) }
+
 /** The glass of the menus: "clear", "black", "color" (from a [cover]) or the usual dark one. */
 internal fun popGlass(kind: String, cover: Color): Modifier {
     fun sheen(from: Float, to: Float) = Brush.verticalGradient(listOf(Color.White.copy(alpha = from), Color.White.copy(alpha = to)))

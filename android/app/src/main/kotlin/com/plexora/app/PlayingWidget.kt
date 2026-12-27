@@ -20,6 +20,7 @@ import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import com.musichub.app.NowPlayingWidget
 import com.plexora.app.player.MusicPlayer
 import com.plexora.app.player.PlaybackService
 
@@ -28,7 +29,7 @@ import com.plexora.app.player.PlaybackService
  * the cover, where the song is and how long it is (a Chronometer, so it counts on its own while the
  * song plays), the song and artist, and previous, play / pause and next.
  */
-class NowPlayingWidget : AppWidgetProvider() {
+open class PlayingWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = draw(context.applicationContext)
 
     override fun onReceive(context: Context, intent: Intent) {

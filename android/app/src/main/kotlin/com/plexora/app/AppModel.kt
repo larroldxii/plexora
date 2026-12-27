@@ -1,5 +1,7 @@
 package com.plexora.app
 
+import com.plexora.core.OldPage
+import com.plexora.app.ui.keepUses
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
@@ -539,6 +541,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Puts back what's in [b]. The Wishlist's are added to the ones here. */
     fun restore(b: Backup) = act {
+        use(b)
+        openMain(Page.Home)
+        say("The backup is restored.")
+    }
+
+    private suspend fun use(b: Backup) {
         for (p in b.pictures) {
             val what = if (p.key == "banner") Banner.BANNER else Banner.FACE
             banner.use(io { banner.keep(p.bytes.inputStream(), p.type, what) }, what)
@@ -560,8 +568,59 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         b.dj?.let { player.setDj(it.mode, it.every) }
         b.lyricsOnline?.let { on -> io { parts.settings.setLyricsOnline(on) } }
         if (b.wishes.isNotEmpty()) wish(b.wishes, quiet = true)
-        openMain(Page.Home)
-        say("The backup is restored.")
+    }
+
+    // ---------- taking the old app's place ----------
+
+    /** What the old app's page kept is being read, at the first start in its place. */
+    var movingIn by mutableStateOf(parts.old.waiting)
+        private set
+
+    private fun moveIn() = viewModelScope.launch {
+        try {
+            val (page, pictures) = parts.old.read(parts.settings.plex) ?: return@launch
+            bring(page, pictures)
+            io { parts.old.done() }
+            say("Welcome to the new Plexora. Your sign-in, looks, downloads and Wishlist came along.")
+        } catch (e: IOException) {
+            io { parts.log.add("moving in", "$e") }
+        } finally {
+            movingIn = false
+        }
+    }
+
+    private suspend fun bring(old: OldPage, pictures: List<OldPicture>) {
+        for (p in pictures) {
+            val what = when (p.key) {
+                "banner" -> Banner.BANNER
+                "avatar" -> Banner.FACE
+                else -> Banner.TILE + p.key.removePrefix("lib:")
+            }
+            try {
+                banner.use(io { p.file.inputStream().use { banner.keep(it, p.type, what) } }, what)
+            } catch (e: IOException) {
+                io { parts.log.add("moving in", "a picture: $e") }
+            }
+        }
+        lyricsOn = old.lyrics
+        if (old.tab.isNotEmpty()) playerTab = old.tab
+        use(old.backup)
+        old.shareFirst?.let(::shareFirst)
+        if (old.searches.isNotEmpty()) keepSearches(old.searches)
+        if (old.drafts.isNotEmpty()) {
+            keepDrafts(old.drafts)
+            reloadPlaylists()
+        }
+        old.queue?.let { (q, at) -> player.takeUp(q, at) }
+        io {
+            if (old.played.isNotEmpty()) parts.playedLately.replace(old.played)
+            old.wishes?.let(parts.wishlist::takeOver)
+            keepUses(getApplication(), old.uses)
+        }
+        if (old.homeNetworkAsked) prefs.edit { putBoolean("home_network_intro", true) }
+        WishJob.set(getApplication(), wishes.value.tell)
+        shareWishes(join = true)
+        mainPage(look.start)?.let(::openMain)
     }
 
     // ---------- when something's wrong ----------
@@ -575,7 +634,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return io {
             parts.log.diagnostics(
                 listOf(
-                    "Plexora Kotlin ${BuildConfig.VERSION_NAME} on Android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL})",
+                    "${getApplication<Application>().getString(R.string.app_name)} ${BuildConfig.VERSION_NAME} on Android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL})",
                     "Plex: signed in ${yes(p.token.isNotEmpty())}, server picked ${yes(p.base.isNotEmpty())}, reached via ${p.serverVia.ifEmpty { "unknown" }}, connection ${if (p.connect == "remote") "remote address" else "automatic"}, music library picked ${yes(p.sectionKey.isNotEmpty())}",
                     "Remote control set up: ${yes(p.playerToken.isNotEmpty())}",
                     "Spotify connected: ${yes(parts.settings.spotify.connected)}",
@@ -978,7 +1037,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         player.castHome(play = false)
         player.play(emptyList())
         act {
-            io { parts.settings.signOut() }
+            io {
+                parts.settings.signOut()
+                parts.old.forget()
+            }
             forget()
             _albums.value = Load.Loading
             setupChanged()
@@ -1506,6 +1568,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         parts.downloader.go()
         shareWishes(join = true)
         if (updating) lookForUpdate()
+        if (movingIn) moveIn()
         parts.downloader.onNetwork = { if (offline && setup == Setup.DONE) refreshLibrary(asked = false) }
     }
 }

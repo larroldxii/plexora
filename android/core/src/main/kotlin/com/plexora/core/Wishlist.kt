@@ -121,6 +121,11 @@ class Wishlist(private val plex: PlexClient, private val links: Links, private v
         }
     }
 
+    /** Puts the Tauri app's list ([OldPage]) under this one's. */
+    fun takeOver(old: WishState) {
+        change { s -> s.copy(list = s.list + old.list.filter { o -> s.list.none { it.id == o.id } }, shared = s.shared ?: old.shared, tell = s.tell || old.tell, gone = old.gone + s.gone) }
+    }
+
     fun tell(on: Boolean) {
         change { it.copy(tell = on) }
     }

@@ -26,10 +26,6 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- A link from a music service, shared to Plexora: looked for in the library. -->
             <intent-filter android:label="@string/find_shared">
                 <action android:name="android.intent.action.SEND" />
@@ -38,8 +34,20 @@
             </intent-filter>
         </activity>
 
+        <!-- What the launcher opens. It and the widget have the names they had in the Tauri app, so
+             that an icon or a widget on the home screen stays there. -->
+        <activity-alias
+            android:name="com.musichub.app.MainActivity"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <receiver
-            android:name=".NowPlayingWidget"
+            android:name="com.musichub.app.NowPlayingWidget"
             android:exported="false"
             android:label="Now playing">
             <intent-filter>

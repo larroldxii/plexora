@@ -13,8 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.Executors
 
-/** Has [Downloads] fetch what's pending whenever it can. */
-class Downloader(private val app: Application, private val downloads: Downloads) {
+/** Has [Downloads] fetch what's pending whenever it can. [first] is done before it looks. */
+class Downloader(private val app: Application, private val downloads: Downloads, private val first: () -> Unit) {
     private val network = app.getSystemService(ConnectivityManager::class.java)
     private val saved = app.getSharedPreferences("downloads", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
@@ -60,6 +60,7 @@ class Downloader(private val app: Application, private val downloads: Downloads)
     private fun start() {
         main.removeCallbacks(again)
         worker.execute {
+            first()
             downloads.refresh()
             if (state.value.items.none { it.pending }) return@execute
             if (downloads.holdOff().isEmpty()) DownloadService.start(app)

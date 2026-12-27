@@ -588,6 +588,13 @@ class MusicPlayer(
 
     private var saving: Runnable? = null
 
+    /** Has this queue ready to play on, as at the start, unless there is one already. */
+    fun takeUp(q: Queue, position: Long) {
+        if (queue.items.isNotEmpty()) return
+        load(q, position)
+        show(q)
+    }
+
     // ---------- where a song's sound comes from ----------
 
     /** Whether the song plays, or last played, from the file on this device. */

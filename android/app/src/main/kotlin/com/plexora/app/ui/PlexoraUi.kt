@@ -168,6 +168,10 @@ fun PlexoraUi(model: AppModel) = Shaded(remember(model.look) { Shades.page(model
 private fun Whole(model: AppModel) {
     StatusIcons(!model.playerOpen && LocalShades.current.light)
     Surface(Modifier.fillMaxSize(), color = Colors.bg) {
+        if (model.movingIn) return@Surface Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+            Waiting()
+            Words("Bringing over your looks, Wishlist and the rest…", color = Colors.text2)
+        }
         if (model.setup != Setup.DONE) Box {
             SetupScreen(model)
             Toasts(model, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(10.dp))

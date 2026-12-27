@@ -134,6 +134,42 @@ class Downloads(
         refresh()
     }
 
+    /**
+     * Takes over what the Tauri app downloaded (its offline.json and offline/ in [old]), once. The
+     * songs are moved, so nothing is fetched twice. The playlists are pending, to get their covers and
+     * what's new in them. A song that only the Tauri app's player could play is fetched again.
+     */
+    @Synchronized
+    fun takeOver(old: File) {
+        val list = File(old, "offline.json")
+        val s = shelf()
+        if (!list.isFile || s == null) return
+        val root = try {
+            json.parseToJsonElement(list.readText())
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+        val files = root["files"]
+        val items = root["playlists"].items.filter { it["key"].text.isNotEmpty() }.map { p ->
+            Download(
+                DownloadKind.PLAYLIST, p["key"].text, p["title"].text, thumb = thumbOf(p["art_url"].text), mp3 = p["quality"].text == "mp3",
+                tracks = p["tracks"].items.mapNotNull(::oldTrack), listed = p["listed"].long.toInt(),
+            )
+        }.filter { it.id !in s.items.map(Download::id) }
+        s.dir.mkdirs()
+        for (t in items.flatMap { it.tracks }.distinctBy { it.key }) {
+            val f = files[t.key]
+            val from = File(old, "offline/${f["file"].text.substringAfterLast('/')}")
+            if (!from.isFile || t.key in s.files || from.extension != "mp3" && !t.playable) continue
+            from.renameTo(File(s.dir, "${t.key.filter { it.isLetterOrDigit() }}.${if (f["quality"].text == "mp3") SMALL else ORIGINAL}.${from.extension}"))
+        }
+        writeAtomic(File(s.dir, LIST), json.encodeToString(Saved.serializer(), Saved(s.items + items)))
+        shelf = null
+        // Only now: stopped halfway, it goes on at the next start.
+        list.delete()
+        File(old, "offline").deleteRecursively()
+    }
+
     // ---------- choosing ----------
 
     /** Asks for something to be kept; [work] then fetches it. Asked again, it's brought up to date. */

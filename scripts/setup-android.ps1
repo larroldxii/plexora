@@ -1,5 +1,5 @@
-# One-time setup of what building the Android app needs: a JDK, the Android SDK + NDK, and the
-# Rust Android targets. Nothing needs admin rights; everything goes under %LOCALAPPDATA%.
+# One-time setup of what building the Android app needs: a JDK and the Android SDK. Nothing needs
+# admin rights; everything goes under %LOCALAPPDATA%.
 #   powershell -ExecutionPolicy Bypass -File scripts\setup-android.ps1
 # Running it again skips whatever is already installed.
 
@@ -8,7 +8,6 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with
 
 $jdkRoot = Join-Path $env:LOCALAPPDATA 'Programs\PlexHub-JDK'
 $sdk     = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
-$ndkVer  = '27.2.12479018'
 $tmp     = Join-Path $env:TEMP 'plexhub-android-setup'
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
@@ -52,15 +51,12 @@ $env:ANDROID_HOME = $sdk
 $yes = Join-Path $tmp 'yes.txt'
 Set-Content -Path $yes -Value (@('y') * 40) -Encoding ascii
 cmd /c "`"$sdkmanager`" --sdk_root=`"$sdk`" --licenses < `"$yes`"" | Out-Null
-cmd /c "`"$sdkmanager`" --sdk_root=`"$sdk`" --install platform-tools platforms;android-36 build-tools;35.0.0 ndk;$ndkVer < `"$yes`"" | Select-String -NotMatch '^\s*\[=*\s*\]' | Select-Object -Last 5
-if (-not (Test-Path (Join-Path $sdk "ndk\$ndkVer\source.properties"))) { throw 'The NDK did not install (see the sdkmanager output above).' }
+cmd /c "`"$sdkmanager`" --sdk_root=`"$sdk`" --install platform-tools platforms;android-37.2 build-tools;36.0.0 < `"$yes`"" | Select-String -NotMatch '^\s*\[=*\s*\]' | Select-Object -Last 5
+if (-not (Test-Path (Join-Path $sdk 'platforms\android-37.2'))) { throw 'The Android SDK did not install (see the sdkmanager output above).' }
 if (-not (Test-Path (Join-Path $sdk 'platform-tools\adb.exe'))) { throw 'platform-tools did not install.' }
-
-# 4. Rust targets for phones (64- and 32-bit ARM) and the emulator (x86_64).
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
 Write-Host ''
 Write-Host 'Android toolchain ready:'
 Write-Host "  JAVA_HOME    = $env:JAVA_HOME"
 Write-Host "  ANDROID_HOME = $sdk"
-Write-Host "  NDK_HOME     = $(Join-Path $sdk "ndk\$ndkVer")"
+

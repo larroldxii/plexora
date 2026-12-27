@@ -55,7 +55,8 @@ class Parts(
     /** Where other sites are, for tests. */
     sites: (String) -> String = { it },
 ) {
-    val settings = SettingsStore(File(app.filesDir, "settings.json"), box)
+    val old = OldApp(app)
+    val settings = SettingsStore(old.settings(), box).also { if (it.plex.serverId.isEmpty()) old.leaveDownloads() }
     val plex = PlexClient(settings, BuildConfig.VERSION_NAME, plexTv = plexTv)
     val library = Library(plex, File(app.filesDir, "albums.json"))
     val playlists = Playlists(plex)
@@ -69,8 +70,8 @@ class Parts(
             DownloadKind.SONG -> d.tracks
         }
     }
-    val downloader = Downloader(app, downloads)
-    private val playedLately = PlayedLately(File(app.filesDir, "played.json")) { settings.plex.serverId }
+    val downloader = Downloader(app, downloads) { downloads.takeOver(old.dir) }
+    val playedLately = PlayedLately(File(app.filesDir, "played.json")) { settings.plex.serverId }
     val history = PlayHistory(plex)
     val mixes = Mixes(plex, library, File(app.filesDir, "mixes.json")) { playedLately.songs }
     val online = Online(plex, BuildConfig.VERSION_NAME, sites)
@@ -99,7 +100,7 @@ class Parts(
                         null // (asked again another time)
                     }
                 }
-                NowPlayingWidget.follow(app, it)
+                PlayingWidget.follow(app, it)
             }
     }
     val controlled by lazy { Controlled(app, plex, player, plexTv.replace("plex.tv", "pubsub.plex.tv")) }

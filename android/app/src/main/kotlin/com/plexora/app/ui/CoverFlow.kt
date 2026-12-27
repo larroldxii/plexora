@@ -1,5 +1,11 @@
 package com.plexora.app.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.PointerEventPass
 import android.graphics.Matrix
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -157,6 +163,12 @@ internal fun CoverFlow(model: AppModel, items: List<FlowItem>, l: HomeLook, onNa
     val turn by animateFloatAsState(if (turned >= 0) 180f else 0f, tween(620, easing = CubicBezierEasing(0.3f, 0.75f, 0.25f, 1f)), label = "turn")
     var back by remember { mutableIntStateOf(0) }
     if (turned >= 0) back = turned
+    val card = LocalTurnedCard.current
+    DisposableEffect(card, turned >= 0) {
+        if (turned >= 0) card.close = { turned = -1 }
+        onDispose { card.close = null }
+    }
+    BackHandler(turned >= 0) { turned = -1 }
     var bump by remember { mutableIntStateOf(0) }
     val push = remember { Animatable(1f) }
     LaunchedEffect(bump) {
@@ -189,13 +201,15 @@ internal fun CoverFlow(model: AppModel, items: List<FlowItem>, l: HomeLook, onNa
                     val from = pos.value
                     val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                     var moved = false
+                    var taken = false
                     var last = down.position
                     try {
                         withTimeout(520) {
                             while (true) {
                                 val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@withTimeout
                                 last = c.position
-                                if (c.isConsumed || !c.pressed) return@withTimeout
+                                taken = c.isConsumed
+                                if (taken || !c.pressed) return@withTimeout
                                 val d = c.position - down.position
                                 if (maxOf(abs(d.x), abs(d.y)) > viewConfiguration.touchSlop) {
                                     moved = true
@@ -209,6 +223,7 @@ internal fun CoverFlow(model: AppModel, items: List<FlowItem>, l: HomeLook, onNa
                         while (true) { val e = awaitPointerEvent(); e.changes.forEach { it.consume() }; if (e.changes.none { it.pressed }) break }
                         return@awaitEachGesture
                     }
+                    if (taken) return@awaitEachGesture
                     if (!moved) {
                         if (last == down.position || (last - down.position).getDistance() < viewConfiguration.touchSlop) tapped(hit(last, pos.value, w, size.width.toFloat(), size.height.toFloat(), items.size))
                         return@awaitEachGesture
@@ -272,7 +287,7 @@ internal fun CoverFlow(model: AppModel, items: List<FlowItem>, l: HomeLook, onNa
                 cameraDistance = cf.toPx() * 3.4f / 72
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
                 scaleX = minOf(1.14f, (maxOf(size.width, 1f) + 8) / size.width.coerceAtLeast(1f)); scaleY = scaleX
-            }) { turned = -1 }
+            }.onGloballyPositioned { card.at = it }) { turned = -1 }
         }
         if (named) {
             val x = items[at.coerceIn(0, items.lastIndex)]
@@ -345,7 +360,38 @@ private fun PlayingMark(modifier: Modifier, b: Dp) {
     }
 }
 
-/** The back of a cover that's turned over: its first songs (an artist's: albums), with Play, Shuffle and Open. */
+/** The card that's turned over on Home, if one is: where it is, and what turns it back. */
+internal class TurnedCard {
+    var at: LayoutCoordinates? = null
+    var close: (() -> Unit)? = null
+}
+
+internal val LocalTurnedCard = staticCompositionLocalOf { TurnedCard() }
+
+/** A tap anywhere in here but on the turned card turns it back, and does nothing else. */
+internal fun Modifier.turnsBack(card: TurnedCard): Modifier {
+    var here: LayoutCoordinates? = null
+    return onGloballyPositioned { here = it }.pointerInput(card) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val close = card.close ?: return@awaitEachGesture
+            val at = card.at?.takeIf { it.isAttached } ?: return@awaitEachGesture
+            val p = at.localPositionOf(here ?: return@awaitEachGesture, down.position)
+            if (p.x in 0f..at.size.width.toFloat() && p.y in 0f..at.size.height.toFloat()) return@awaitEachGesture
+            while (true) {
+                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) break // (scrolling)
+                if (!c.pressed) {
+                    c.consume()
+                    close()
+                    break
+                }
+            }
+        }
+    }
+}
+
+/** The back of a cover that's turned over: its first songs (an artist's: albums), with Play and Shuffle. A tap on its picture opens it. */
 @Composable
 private fun FlowBack(x: FlowItem, glass: String, modifier: Modifier, onTurn: () -> Unit) {
     val vw = LocalConfiguration.current.screenWidthDp.dp
@@ -358,13 +404,11 @@ private fun FlowBack(x: FlowItem, glass: String, modifier: Modifier, onTurn: () 
             .border(1.dp, Color.White.copy(alpha = if (glass == "black") 0.12f else 0.17f), shape).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Turn it back", onClick = onTurn).padding(9.dp),
         Arrangement.spacedBy(11.dp), Alignment.CenterVertically,
     ) {
-        CoverImage(x.thumb, 300, Modifier.size(minOf(385.dp, (vw - 36.dp) / 1.14f) * 0.31f), if (x.round) 200.dp else 6.dp, x.icon)
+        CoverImage(x.thumb, 300, Modifier.size(minOf(385.dp, (vw - 36.dp) / 1.14f) * 0.31f).clickable(onClickLabel = if (x.round) "Go to artist" else "Open") { onTurn(); x.open() }.semantics { contentDescription = "Open ${x.name}" }, if (x.round) 200.dp else 6.dp, x.icon)
         Column(Modifier.weight(1f).fillMaxHeight(), Arrangement.spacedBy(3.6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Words(x.name, Modifier.weight(1f, false), 13.4f, 700, Color.White, 1)
                 Words(x.about, size = 9.6f, color = Color.White.copy(alpha = 0.72f), lines = 1)
-                Spacer(Modifier.weight(0.01f))
-                IconBtn(if (x.round) Icons.Artist else Icons.Album, if (x.round) "Go to artist" else "Open", size = 26.dp, of = 13.dp, tint = Color.White, back = Color.White.copy(alpha = 0.12f)) { onTurn(); x.open() }
             }
             Column(Modifier.weight(1f).clipToBounds()) {
                 val shown = lines
