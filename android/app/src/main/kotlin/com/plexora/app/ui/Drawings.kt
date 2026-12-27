@@ -230,7 +230,7 @@ class Drawing(val visual: Visual) {
                 Visual.SPECTRUM -> spectrum(box, px)
                 Visual.DOTS -> dots(box)
                 Visual.STRINGS -> strings(box, px)
-                Visual.PULSAR -> pulsar(box, px, ms)
+                Visual.PULSAR -> pulsar(box, px, w, ms)
                 Visual.PRINT -> print(box, px, song)
                 Visual.FREAQY -> freaqy(box, px)
                 Visual.SPIDERWEB -> spiderweb(box, px)
@@ -391,33 +391,49 @@ class Drawing(val visual: Visual) {
 
     private val ridges = ArrayDeque<FloatArray>()
     private var ridgeAt = 0L
+    private var ridgeUsual = FloatArray(0)
+    private val ridgeRough = FloatArray(65)
 
-    /** Lines stacked like a mountain range: each moment adds one at the bottom, hiding what's behind it. */
-    private fun Pen.pulsar(b: Box, px: Float, ms: Long) {
-        val rows = 30
-        val m = 72
-        val lv = levels(32)
-        if (ms - ridgeAt > 65) {
+    /**
+     * Lines stacked like a mountain range: each moment adds one at the bottom, hiding what's behind it. The mountain is
+     * there as long as something is heard, from edge to edge. What makes its peaks is how much louder than usual each part
+     * of the sound is, so quiet treble moves it as much as loud bass does.
+     */
+    private fun Pen.pulsar(b: Box, px: Float, w: Int, ms: Long) {
+        val rows = 31
+        val half = 32
+        val lv = levels(half)
+        if (ms - ridgeAt > 72) {
             ridgeAt = ms
-            ridges += FloatArray(m) { j ->
-                val d = abs(j / (m - 1f) - 0.5f) * 2 // 0 in the middle, 1 at the edges
-                val v = lv[min(31, (d * 32).toInt())]
-                1.6f * exp(-(d * d) / (2 * 0.39f * 0.39f)) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
+            if (ridgeUsual.isEmpty()) ridgeUsual = lv.copyOf()
+            for (i in 0 until half) ridgeUsual[i] += (lv[i] - ridgeUsual[i]) * 0.03f
+            val loud = min(1f, mean(lv, 0, half) / 0.2f)
+            ridges += FloatArray(half * 2 + 1) { j ->
+                val out = abs(j - half) // 0 in the middle, [half] at the edges
+                // (the two sides have the sound in another order, so they aren't mirrored)
+                val band = (if (j < half) out + 9 else out) % half
+                val more = lv[band] / max(0.05f, ridgeUsual[band]) - 1
+                // (a little roughness that lasts a few lines, as a sound's finer parts would give)
+                ridgeRough[j] = ridgeRough[j] * 0.6f + (random() - 0.5f) * 0.1f
+                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * loud * (1 + 0.45f * more + ridgeRough[j]).coerceIn(0.5f, 1.4f)
             }
             if (ridges.size > rows) ridges.removeFirst()
         }
         val tall = b.ry * 1.8f
-        val high = tall / rows * 5.5f
-        val gap = (tall - high * 0.6f) / rows // (leaves room at the top for the highest)
-        val x0 = b.cx - b.rx
+        val high = tall * 0.3f
+        val top = b.cy - tall / 2 + high
+        val gap = (tall * 1.06f - high) / (rows - 1)
+        // (over the whole width where there's next to nothing beside it)
+        val wide = if (b.rx * 2 > w * 0.9f) w.toFloat() else b.rx * 2
+        val x0 = b.cx - wide / 2
         val under = Path()
         width = 1.4f * px
         ridges.forEachIndexed { r, line ->
-            val y0 = b.cy - tall / 2 + high * 1.1f + (r + rows - ridges.size) * gap
+            val y0 = top + (r + rows - ridges.size) * gap
             begin()
-            line.forEachIndexed { j, v -> to(x0 + j / (m - 1f) * b.rx * 2, y0 - v * high, j == 0) }
+            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - v * high, j == 0) }
             under.set(path)
-            under.lineTo(x0 + b.rx * 2, y0 + high)
+            under.lineTo(x0 + wide, y0 + high)
             under.lineTo(x0, y0 + high)
             under.close()
             rub { drawPath(under, it) }
@@ -912,7 +928,7 @@ class Drawing(val visual: Visual) {
         puffs = puffs.filter { ms - it.at < it.life }
         while (due >= 1 && puffs.size < 90) {
             due -= 1
-            puffs += Puff(ms, (random() - 0.5f) * 0.25f, (random() - 0.5f) * 0.18f, 0.22f + random() * 0.2f, random(), 2600 + random() * 1600)
+            puffs += Puff(ms, (random() - 0.5f) * 0.25f, (random() - 0.5f) * 0.1f, 0.22f + random() * 0.2f, random(), 2600 + random() * 1600)
         }
         light = true
         for (p in puffs) {

@@ -588,43 +588,54 @@ const VIZ_DRAW = {
     }
     g.globalCompositeOperation = 'source-over';
   },
-  // Ridge lines stacked like a mountain range: every moment the spectrum (bass in the middle) adds
-  // a line at the bottom and the older ones move up behind it, each hiding what's behind it.
+  // Ridge lines stacked like a mountain range: every moment adds a line at the bottom and the older ones
+  // move up behind it, each hiding what's behind it. The mountain is there as long as something is heard,
+  // from edge to edge. What makes its peaks is how much louder than usual each part of the sound is, so
+  // quiet treble moves it as much as loud bass does.
   pulsar(g, w, h, dpr, now, b) {
-    const rows = 30;
-    const m = 72;
-    const lv = vizLevels(32);
-    const st = vizState(() => ({ ridges: [], at: 0 }));
-    if (now - st.at > 65) {
+    const rows = 31;
+    const half = 32;
+    const lv = vizLevels(half);
+    const st = vizState(() => ({ ridges: [], at: 0, usual: null, rough: new Float32Array(half * 2 + 1) }));
+    if (now - st.at > 72) {
       st.at = now;
-      const line = new Float32Array(m);
-      for (let j = 0; j < m; j++) {
-        const d = Math.abs(j / (m - 1) - 0.5) * 2; // 0 in the middle, 1 at the edges
-        const win = 1.6 * Math.exp(-(d * d) / (2 * 0.39 * 0.39));
-        const v = lv[Math.min(31, Math.floor(d * 32))];
-        line[j] = win * (v * 0.9 + 0.05 + Math.random() * 0.06 * (0.3 + v));
+      st.usual ??= Float32Array.from({ length: half }, (_, i) => lv[i]);
+      let sum = 0;
+      for (let i = 0; i < half; i++) {
+        st.usual[i] += (lv[i] - st.usual[i]) * 0.03;
+        sum += lv[i];
+      }
+      const loud = Math.min(1, sum / half / 0.2);
+      const line = new Float32Array(half * 2 + 1);
+      for (let j = 0; j < line.length; j++) {
+        const out = Math.abs(j - half); // 0 in the middle, `half` at the edges
+        const band = (j < half ? out + 9 : out) % half; // (the two sides have the sound in another order, so they aren't mirrored)
+        const more = lv[band] / Math.max(0.05, st.usual[band]) - 1;
+        // (a little roughness that lasts a few lines, as a sound's finer parts would give)
+        st.rough[j] = st.rough[j] * 0.6 + (Math.random() - 0.5) * 0.1;
+        line[j] = (1 - Math.max(0, out - 1) / (half - 1)) ** 1.7 * loud * Math.min(1.4, Math.max(0.5, 1 + 0.45 * more + st.rough[j]));
       }
       st.ridges = [...st.ridges, line].slice(-rows);
     }
     const tall = b.ry * 1.8;
-    const amp = (tall / rows) * 5.5;
-    const gap = (tall - amp * 0.6) / rows; // (leaves room at the top for the highest)
-    const wid = b.span * 2;
+    const high = tall * 0.3;
+    const top = b.cy - tall / 2 + high;
+    const gap = (tall * 1.06 - high) / (rows - 1);
+    const wid = b.span * 2 > w * 0.9 ? w : b.span * 2; // (the whole width where there's next to nothing beside it)
     const x0 = b.cx - wid / 2;
-    const top = b.cy - tall / 2 + amp * 1.1;
     g.lineWidth = 1.4 * dpr;
     g.lineJoin = 'round';
     st.ridges.forEach((line, r) => {
       const y0 = top + (r + rows - st.ridges.length) * gap;
       const path = new Path2D();
       line.forEach((v, j) => {
-        const x = x0 + (j / (m - 1)) * wid;
-        if (j) path.lineTo(x, y0 - v * amp); else path.moveTo(x, y0 - v * amp);
+        const x = x0 + (j / (half * 2)) * wid;
+        if (j) path.lineTo(x, y0 - v * high); else path.moveTo(x, y0 - v * high);
       });
       // Clear what's below this line (the older lines it stands in front of), then draw it.
       const under = new Path2D(path);
-      under.lineTo(x0 + wid, y0 + amp);
-      under.lineTo(x0, y0 + amp);
+      under.lineTo(x0 + wid, y0 + high);
+      under.lineTo(x0, y0 + high);
       under.closePath();
       g.globalCompositeOperation = 'destination-out';
       g.fill(under);
