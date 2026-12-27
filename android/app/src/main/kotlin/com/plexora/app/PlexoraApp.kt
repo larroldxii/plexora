@@ -60,10 +60,10 @@ class Parts(
     val plex = PlexClient(settings, BuildConfig.VERSION_NAME, plexTv = plexTv)
     val library = Library(plex, File(app.filesDir, "albums.json"))
     val playlists = Playlists(plex)
-    val lyrics = LyricsFinder(plex)
+    val lyrics = LyricsFinder(plex, sites("https://lrclib.net/api"))
     val sound = SoundStore(File(app.filesDir, "sound.json"))
     private val loudness = LoudnessFinder(plex, File(app.filesDir, "loudness.json"))
-    val downloads = Downloads(plex, File(app.filesDir, "downloads"), onSaved = { loudness.of(it) }) { d ->
+    val downloads = Downloads(plex, File(app.filesDir, "downloads"), lyrics, onSaved = { loudness.of(it) }) { d ->
         when (d.kind) {
             DownloadKind.PLAYLIST -> playlists.tracks(d.key)
             DownloadKind.ALBUM -> library.albumTracks(d.key)
