@@ -624,13 +624,13 @@ const VIZ_DRAW = {
       });
       const line = Array.from(more, (m, j) => {
         const soft = (more[Math.max(0, j - 1)] + 4 * m + more[Math.min(half * 2, j + 1)]) / 6;
-        return (1 - Math.abs(j - half) / half) ** 1.85 * st.loud * (1 + soft + 0.14 * off[half]);
+        return (1 - Math.abs(j - half) / half) ** 1.85 * st.loud * (1 + 0.3 * Math.tanh((soft + 0.14 * off[half]) / 0.3)); // (at most 1.3, so the top one stays on the screen)
       });
       st.ridges = [...st.ridges, line].slice(-rows);
     }
     const tall = b.ry * 1.8;
     const high = tall * 0.34;
-    const gap = (tall * 1.06 - high) / (rows - 1);
+    const gap = (tall * 1.06 - high * 1.14) / (rows - 1);
     const bottom = b.cy - tall / 2 + tall * 1.06;
     const wid = b.span * 2 > w * 0.9 ? w : b.span * 2; // (the whole width where there's next to nothing beside it)
     const x0 = b.cx - wid / 2;

@@ -438,13 +438,14 @@ class Drawing(val visual: Visual) {
             }
             ridges += FloatArray(half * 2 + 1) { j ->
                 val soft = (more[max(0, j - 1)] + 4 * more[j] + more[min(half * 2, j + 1)]) / 6
-                (1 - abs(j - half) / half.toFloat()).pow(1.85f) * ridgeLoud * (1 + soft + 0.14f * off[half])
+                // (at most 1.3, so the top one stays on the screen)
+                (1 - abs(j - half) / half.toFloat()).pow(1.85f) * ridgeLoud * (1 + 0.3f * tanh((soft + 0.14f * off[half]) / 0.3f))
             }
             if (ridges.size > rows) ridges.removeFirst()
         }
         val tall = b.ry * 1.8f
         val high = tall * 0.34f
-        val gap = (tall * 1.06f - high) / (rows - 1)
+        val gap = (tall * 1.06f - high * 1.14f) / (rows - 1)
         val bottom = b.cy - tall / 2 + tall * 1.06f
         // (over the whole width where there's next to nothing beside it)
         val wide = if (b.rx * 2 > w * 0.9f) w.toFloat() else b.rx * 2
