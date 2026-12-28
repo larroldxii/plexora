@@ -588,9 +588,9 @@ const VIZ_DRAW = {
     }
     g.globalCompositeOperation = 'source-over';
   },
-  // Ridge lines stacked like a mountain range, as in Plexamp: every step a new line appears whole at the bottom
-  // and the older ones hop up a row behind it, each hiding what's behind it. The mountain is there as long as
-  // something is heard, from edge to edge. What bends a line is how far each part of the sound is from its usual
+  // Ridge lines stacked like a mountain range, as in Plexamp: every step adds a line at the bottom and the older
+  // ones glide up a row behind it, each hiding what's behind it. The mountain is there as long as something is
+  // heard, from edge to edge. What bends a line is how far each part of the sound is from its usual
   // loudness, measured against how much it usually moves, so every song and every part of it moves the lines alike.
   pulsar(g, w, h, dpr, now, b) {
     const rows = 31;
@@ -626,7 +626,7 @@ const VIZ_DRAW = {
         const soft = (more[Math.max(0, j - 1)] + 4 * m + more[Math.min(half * 2, j + 1)]) / 6;
         return (1 - Math.abs(j - half) / half) ** 1.85 * st.loud * (1 + 0.3 * Math.tanh((soft + 0.14 * off[half]) / 0.3)); // (at most 1.3, so the top one stays on the screen)
       });
-      st.ridges = [...st.ridges, line].slice(-rows);
+      st.ridges = [...st.ridges, line].slice(-rows - 1);
     }
     const tall = b.ry * 1.8;
     const high = tall * 0.34;
@@ -636,13 +636,19 @@ const VIZ_DRAW = {
     const x0 = b.cx - wid / 2;
     g.lineWidth = 1.4 * dpr;
     g.lineJoin = 'round';
+    // How far it is towards the next line. The newest stays at the bottom and turns from the one before into its own.
+    const on = Math.min(1, Math.max(0, (now - st.at) / step));
+    const turned = on * (2 - on);
     st.ridges.forEach((line, r) => {
-      const up = st.ridges.length - 1 - r;
+      const age = st.ridges.length - 1 - r;
+      const up = age ? age - 1 + on : 0;
+      const before = !age && r ? st.ridges[r - 1] : line;
       const y0 = bottom - up * gap;
       const path = new Path2D();
       line.forEach((v, j) => {
         const x = x0 + (j / (half * 2)) * wid;
-        if (j) path.lineTo(x, y0 - v * high); else path.moveTo(x, y0 - v * high);
+        const y = y0 - (before[j] + (v - before[j]) * turned) * high;
+        if (j) path.lineTo(x, y); else path.moveTo(x, y);
       });
       // Clear what's below this line (the older lines it stands in front of), then draw it.
       const under = new Path2D(path);
@@ -652,8 +658,8 @@ const VIZ_DRAW = {
       g.globalCompositeOperation = 'destination-out';
       g.fill(under);
       g.globalCompositeOperation = 'source-over';
-      const at = 1 - up / rows;
-      g.strokeStyle = vizMix(at, 0.25 + 0.7 * at); // (dimmer towards the top)
+      const at = Math.max(0, 1 - up / rows);
+      g.strokeStyle = vizMix(at, (0.25 + 0.7 * at) * Math.min(1, rows - up)); // (dimmer towards the top, where the oldest fades away)
       g.stroke(path);
     });
   },

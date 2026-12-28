@@ -401,8 +401,8 @@ class Drawing(val visual: Visual) {
     private val ridgeRough = FloatArray(65)
 
     /**
-     * Lines stacked like a mountain range, as in Plexamp: every step a new line appears whole at the bottom and the older
-     * ones hop up a row behind it, each hiding what's behind it. The mountain is there as long as something is heard, from
+     * Lines stacked like a mountain range, as in Plexamp: every step adds a line at the bottom and the older
+     * ones glide up a row behind it, each hiding what's behind it. The mountain is there as long as something is heard, from
      * edge to edge. What bends a line is how far each part of the sound is from its usual loudness, measured against how
      * much it usually moves, so every song and every part of it moves the lines alike.
      */
@@ -441,7 +441,7 @@ class Drawing(val visual: Visual) {
                 // (at most 1.3, so the top one stays on the screen)
                 (1 - abs(j - half) / half.toFloat()).pow(1.85f) * ridgeLoud * (1 + 0.3f * tanh((soft + 0.14f * off[half]) / 0.3f))
             }
-            if (ridges.size > rows) ridges.removeFirst()
+            if (ridges.size > rows + 1) ridges.removeFirst()
         }
         val tall = b.ry * 1.8f
         val high = tall * 0.34f
@@ -452,19 +452,24 @@ class Drawing(val visual: Visual) {
         val x0 = b.cx - wide / 2
         val under = Path()
         width = 1.4f * px
+        // How far it is towards the next line. The newest stays at the bottom and turns from the one before into its own.
+        val on = ((ms - ridgeAt) / step.toFloat()).coerceIn(0f, 1f)
+        val turned = on * (2 - on)
         ridges.forEachIndexed { r, line ->
-            val up = ridges.size - 1 - r
+            val age = ridges.size - 1 - r
+            val up = if (age == 0) 0f else age - 1 + on
+            val before = if (age == 0 && r > 0) ridges[r - 1] else line
             val y0 = bottom - up * gap
             begin()
-            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - v * high, j == 0) }
+            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - (before[j] + (v - before[j]) * turned) * high, j == 0) }
             under.set(path)
             under.lineTo(x0 + wide, y0 + high)
             under.lineTo(x0, y0 + high)
             under.close()
             rub { drawPath(under, it) }
-            // (dimmer towards the top)
-            val at = 1 - up / rows.toFloat()
-            stroke(mix(at, 0.25f + 0.7f * at))
+            // (dimmer towards the top, where the oldest fades away)
+            val at = (1 - up / rows).coerceAtLeast(0f)
+            stroke(mix(at, (0.25f + 0.7f * at) * (rows - up).coerceIn(0f, 1f)))
         }
     }
 
