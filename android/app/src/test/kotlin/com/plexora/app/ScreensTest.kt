@@ -197,6 +197,28 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         picture("8-search")
     }
 
+    /** Lyrics that run early or late are moved, for that song, and stay so. */
+    protected fun moveLyrics() {
+        compose.runOnIdle { compose.activity.model().run { player.play(listOf(Track("1061", "Paper Boats", "Juno Field", "Harbour Lights", durationMs = 200_000))); showLyrics(true); playerOpen = true } }
+        waitFor("All the boats are made of paper")
+        val model = compose.runOnIdle { compose.activity.model().also { it.timing = "1061" } }
+        waitFor("As they came")
+        tap("Later")
+        tap("Later")
+        waitFor("0.5 s later")
+        picture("7b-lyrics-timing")
+        assertEquals(mapOf("1061" to 500), model.lyricShifts)
+        compose.waitUntil(5000) { model.parts.kept.shifts == mapOf("1061" to 500) }
+        // The third line says 10 s; tapped now, that's when it's sung.
+        val now = compose.runOnIdle { model.player.positionMs }
+        tap("All the boats are made of paper")
+        compose.waitUntil(5000) { (model.lyricShifts["1061"] ?: 0) in (now - 10_250 - 50).toInt()..(now - 10_250 + 3000).toInt() }
+        tap("Reset")
+        waitFor("As they came")
+        tap("Done")
+        compose.waitUntil(5000) { model.timing.isEmpty() && model.lyricShifts.isEmpty() }
+    }
+
     protected fun state() = ApplicationProvider.getApplicationContext<TestApp>().parts.player.state.value
 
     protected fun removeAndUndo() {
@@ -1305,6 +1327,18 @@ class FoldClosedTest : ScreenTest("closed") {
 class FoldOpenTest : ScreenTest("open") {
     @Test
     fun aLookAround() = lookAround()
+}
+
+@Config(qualifiers = CLOSED)
+class LyricsTimingClosedTest : ScreenTest("closed") {
+    @Test
+    fun lyricsAreMoved() = moveLyrics()
+}
+
+@Config(qualifiers = OPEN)
+class LyricsTimingOpenTest : ScreenTest("open") {
+    @Test
+    fun lyricsAreMoved() = moveLyrics()
 }
 
 @Config(qualifiers = CLOSED)

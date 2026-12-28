@@ -25,8 +25,8 @@ data class Lyrics(
     /** For the credit under them. */
     val source: String = "",
 ) {
-    /** The line being sung at [ms], or -1 before the first. */
-    fun lineAt(ms: Long): Int = if (synced) lines.indexOfLast { it.ms != null && it.ms <= ms } else -1
+    /** The line being sung at [ms], or -1 before the first. With [shift], every line starts that much later (earlier when it's below 0). */
+    fun lineAt(ms: Long, shift: Int = 0): Int = if (synced) lines.indexOfLast { it.ms != null && it.ms + shift <= ms } else -1
 }
 
 /**
@@ -104,6 +104,12 @@ class LyricsFinder(private val plex: PlexClient, private val lrclib: String = "h
 
     private fun timed(s: JsonElement) =
         s["timed"].flag || s["codec"].text.equals("lrc", true) || s["format"].text.equals("lrc", true)
+}
+
+/** How far a song's lyrics are moved, in words. */
+fun shiftWords(ms: Int): String = when {
+    ms == 0 -> "As they came"
+    else -> "%.2f".format(java.util.Locale.ROOT, abs(ms) / 1000.0).removeSuffix("0") + " s " + if (ms < 0) "earlier" else "later"
 }
 
 /** [found] when it's the first lyrics, or synced where the ones so far aren't. */

@@ -116,6 +116,7 @@ import com.plexora.app.share
 import com.plexora.core.Album
 import com.plexora.core.DjMode
 import com.plexora.core.Lyrics
+import com.plexora.core.shiftWords
 import com.plexora.core.Playlist
 import com.plexora.core.Repeat
 import com.plexora.core.Track
@@ -784,6 +785,7 @@ private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () 
     val rating = ratings[t.key] ?: t.rating
     val placed = model.look.spots("menu")
     val rate = "like" in placed && model.stars
+    val timed = (rememberLyrics(model, t, model.lyricsOn) as? Sung.Words)?.l?.synced == true
     val items = buildList {
         for (id in placed) when (id) {
             "like" -> if (!model.stars) add(MenuItem(if (rating >= 9) Icons.HeartFull else Icons.Heart, if (rating >= 9) "Unlike" else "Like") { model.rate(t, if (rating >= 9) 0 else 10) })
@@ -797,6 +799,7 @@ private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () 
         if (isNotEmpty()) add(MenuLine)
         add(MenuItem(Icons.Related, "Play songs like this") { model.playLike(t) })
         add(MenuItem(Icons.Palette, "Background colour", stays = true) { press("color") })
+        if (timed) add(MenuItem(Icons.Lyrics, "Lyrics timing", about = shiftWords(model.lyricShifts[t.key] ?: 0)) { model.showLyrics(true); model.timing = t.key })
         add(MenuItem(Icons.Moon, "Sleep timer", stays = true, about = if (!state.sleeping) "Off" else if (state.sleepAtEnd) "At the end of this song" else "Pauses in ${sleepWords(state)}") { press("sleep") })
         add(MenuItem(Icons.Equalizer, "Equalizer", about = if (model.player.sound.eq.on) "On" else "Off") { model.open(Page.Equalizer) })
         add(MenuItem(Icons.Share, "Share") { model.share(t) })

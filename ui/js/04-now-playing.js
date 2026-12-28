@@ -1977,6 +1977,7 @@ function npMoreMenu(anchor) {
     ...(placed.length ? [...placed, '-'] : []),
     ...likeItem(t),
     { icon: 'palette', label: 'Background colour', run: npColorPanel },
+    ...((LYR.on || NP.tab === 'lyrics') && LYR.cache.get(lyrKey(t))?.l?.synced ? [{ icon: 'lyrics', label: 'Lyrics timing', hint: lyrShiftWords(lyrShift(t)), run: () => { lyrTiming(t); } }] : []),
     { icon: 'moon', label: 'Sleep timer', hint: sleep, run: () => sleepMenu(anchor) },
     { icon: 'eq', label: 'Equalizer', hint: EQ.on ? eqName() : 'Off', run: () => { closeNowPlaying(); go('eq'); } },
     ...dlSongItem(t),
