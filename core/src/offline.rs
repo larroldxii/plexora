@@ -427,6 +427,11 @@ impl Core {
         Ok(res)
     }
 
+    /// Songs are being downloaded now.
+    pub(crate) fn offline_busy(&self) -> bool {
+        !util::lock(&self.offline.busy).is_empty()
+    }
+
     /// Fetches one song into `dir`: the original when the player decodes it (unless `mp3`), else
     /// Plex's MP3 320. Written to a .part file first, so a broken download never looks finished.
     fn offline_fetch(&self, t: &PlexTrack, mp3: bool, dir: &Path) -> Result<OfflineFile> {

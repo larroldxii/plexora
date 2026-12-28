@@ -407,6 +407,7 @@ async function init() {
   // Just updated: what's new in this version (once).
   setTimeout(whatsNew, 2500);
 
+  listen('update', updShow);
   listen('progress', (e) => {
     const p = e.payload;
     if (p.phase === 'done') {
