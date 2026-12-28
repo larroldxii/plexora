@@ -607,16 +607,21 @@ const VIZ_DRAW = {
         for (let i = 0; i < half; i++) st.usual[i] += (lv[i] - st.usual[i]) * k;
       }
       st.loud += (Math.min(1, sound / 0.2) - st.loud) * 0.3; // (the mountain grows and sinks over a few lines)
+      // The bass pushes all of it up on the beat.
+      const low = (a) => a.subarray(0, 8).reduce((x, v) => x + v, 0) / 8;
+      const beat = 0.2 * Math.tanh(1.6 * (low(lv) / Math.max(0.05, low(st.usual)) - 1));
       const more = st.rough.map((rough, j) => {
         const band = (j < half ? half - j + 9 : j - half) % half; // (the two sides have the sound in another order, so they aren't mirrored)
         // (a little roughness that lasts a few lines, as a sound's finer parts would give)
         st.rough[j] = rough * 0.6 + (Math.random() - 0.5) * 0.1;
-        return Math.tanh(1.1 * (lv[band] / Math.max(0.05, st.usual[band]) - 1) + 2.5 * st.rough[j]);
+        return Math.tanh(1.6 * (lv[band] / Math.max(0.05, st.usual[band]) - 1) + 2.5 * st.rough[j]);
       });
       const line = more.map((m, j) => {
         const out = Math.abs(j - half); // 0 in the middle, `half` at the edges
         const soft = (more[Math.max(0, j - 1)] + 4 * m + more[Math.min(half * 2, j + 1)]) / 6;
-        return (1 - Math.max(0, out - 1) / (half - 1)) ** 1.7 * st.loud * (1 + 0.46 * soft);
+        // (at most half higher or lower: the top ones stay on the screen, and the mountain never goes flat)
+        const react = 0.5 * Math.tanh(2 * (0.65 * soft + beat));
+        return (1 - Math.max(0, out - 1) / (half - 1)) ** 1.7 * st.loud * (1 + react);
       });
       st.ridges = [...st.ridges, line].slice(-rows - 1);
     }

@@ -417,17 +417,21 @@ class Drawing(val visual: Visual) {
             }
             // (the mountain grows and sinks over a few lines)
             ridgeLoud += (min(1f, sound / 0.2f) - ridgeLoud) * 0.3f
+            // The bass pushes all of it up on the beat.
+            val beat = 0.2f * tanh(1.6f * (mean(lv, 0, 8) / max(0.05f, mean(ridgeUsual, 0, 8)) - 1))
             val more = FloatArray(half * 2 + 1) { j ->
                 // (the two sides have the sound in another order, so they aren't mirrored)
                 val band = (if (j < half) half - j + 9 else j - half) % half
                 // (a little roughness that lasts a few lines, as a sound's finer parts would give)
                 ridgeRough[j] = ridgeRough[j] * 0.6f + (random() - 0.5f) * 0.1f
-                tanh(1.1f * (lv[band] / max(0.05f, ridgeUsual[band]) - 1) + 2.5f * ridgeRough[j])
+                tanh(1.6f * (lv[band] / max(0.05f, ridgeUsual[band]) - 1) + 2.5f * ridgeRough[j])
             }
             ridges += FloatArray(half * 2 + 1) { j ->
                 val out = abs(j - half) // 0 in the middle, [half] at the edges
                 val soft = (more[max(0, j - 1)] + 4 * more[j] + more[min(half * 2, j + 1)]) / 6
-                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * ridgeLoud * (1 + 0.46f * soft)
+                // (at most half higher or lower: the top ones stay on the screen, and the mountain never goes flat)
+                val react = 0.5f * tanh(2 * (0.65f * soft + beat))
+                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * ridgeLoud * (1 + react)
             }
             if (ridges.size > rows + 1) ridges.removeFirst()
         }
