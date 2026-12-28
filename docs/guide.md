@@ -144,6 +144,7 @@ Set Plexora up on the phone first: signing in can't be done in the car.
 - **Casting:** hold a cast button to bring the music straight back to this device; a tap opens the list of players. On Android the phone's volume buttons change the volume of the player you're casting to; they do with the screen off too.
 - **Playing here from Plexamp:** with Settings → Remote control on, Plexamp can cast to this device, under a name you give it.
 - **Speakers:** the cast button also lists speakers and streamers on your home network that aren't Plex players, such as a WiiM (over UPnP/DLNA). They play the original files straight from your Plex server where they can (MP3 where they can't), with the next song lined up early. Plexora has to stay running for the queue to go on.
+- **Google speakers and Chromecast:** Google Nest and Home speakers, Chromecasts, speaker groups made in the Google Home app, and TVs and speakers with Google Cast built in are in the same list, and work the same way. On a screen you see the song and its cover. They play FLAC up to 96 kHz as it is; ALAC and higher rates go over as MP3. A speaker that also takes UPnP is listed once.
 
 ## Sharing and the Wishlist
 

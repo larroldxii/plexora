@@ -1,8 +1,8 @@
-//! Speakers and streamers on the home network that aren't Plex players (WiiM, and others that take
-//! music over UPnP/DLNA), for casting (cast.rs).
+//! Speakers and streamers on the home network that aren't Plex players, for casting (cast.rs): WiiM
+//! and others that take music over UPnP/DLNA, and Google Cast devices (googlecast.rs).
 //!
-//! - Finding them: a question to the network (SSDP, and mDNS for those that only answer that), each
-//!   answer's description read from the device itself.
+//! - Finding them: a question to the network (SSDP, and mDNS for Google's and those that only answer
+//!   that), each answer's description read from the device itself (Google's say it all right away).
 //! - They know nothing of Plex, so a song goes over as its address on the Plex server, which they
 //!   fetch by themselves, with the one after it lined up early (so there's no gap where they can).
 //!   This app walks through the queue: it has to keep running, unlike with a Plex player.
@@ -17,18 +17,20 @@ use anyhow::{bail, Context, Result};
 
 use crate::cast::{CastPlayer, Timeline};
 use crate::plex::{PlexPlayQueue, PlexTrack};
-use crate::Core;
+use crate::{googlecast, Core};
 
 /// How a speaker's id starts in the cast list (the rest is its own UDN).
 const PREFIX: &str = "upnp:";
+const GOOGLE: &str = "cast:";
 /// Added to a song's address, naming its entry in the queue: the speaker says the address it's
 /// playing, and that tells which song it is.
 const MARK: &str = "plexoraItem";
+const MP3: &str = "audio/mpeg";
 /// How long a song may take to start before a speaker that says "stopped" is believed.
 const GRACE: Duration = Duration::from_secs(12);
 
 pub(crate) fn is_speaker(p: &CastPlayer) -> bool {
-    p.id.starts_with(PREFIX)
+    p.id.starts_with(PREFIX) || p.id.starts_with(GOOGLE)
 }
 
 // ---------- reading what they send (small, flat XML) ----------
@@ -148,10 +150,12 @@ fn mdns_question(name: &str) -> Vec<u8> {
     q
 }
 
-/// Asks the network behind `me` for about `wait`: the addresses of device descriptions.
-fn ask(me: Ipv4Addr, wait: Duration) -> HashSet<String> {
+/// Asks the network behind `me` for about `wait`: the addresses of device descriptions, and Google
+/// Cast devices.
+fn ask(me: Ipv4Addr, wait: Duration) -> (HashSet<String>, Vec<googlecast::Device>) {
     let mut found = HashSet::new();
-    let Ok(sock) = UdpSocket::bind((me, 0)) else { return found };
+    let mut google: Vec<googlecast::Device> = Vec::new();
+    let Ok(sock) = UdpSocket::bind((me, 0)) else { return (found, google) };
     let _ = sock.set_read_timeout(Some(Duration::from_millis(120)));
     let search = |host: &str| format!("M-SEARCH * HTTP/1.1\r\nHOST: {host}:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n");
     let mut hosts: HashSet<IpAddr> = HashSet::new();
@@ -174,7 +178,12 @@ fn ask(me: Ipv4Addr, wait: Duration) -> HashSet<String> {
             if let Some(at) = at.filter(|a| reqwest::Url::parse(a).is_ok_and(|u| u.scheme() == "http" && u.host_str() == Some(&from.ip().to_string()))) {
                 found.insert(at);
             }
-        } else if n > 12 && *from.ip() != me && from.ip().is_private() && hosts.insert(IpAddr::V4(*from.ip())) {
+            continue;
+        }
+        if n > 12 && said.contains("_googlecast") {
+            google.extend(googlecast::devices(&buf[..n], *from.ip()).into_iter().filter(|d| d.host.is_private()));
+        }
+        if n > 12 && *from.ip() != me && from.ip().is_private() && hosts.insert(IpAddr::V4(*from.ip())) {
             // Some networks don't pass the first question on: ask those heard of this way directly.
             let host = from.ip().to_string();
             let _ = sock.send_to(search(&host).as_bytes(), (host.as_str(), 1900));
@@ -183,7 +192,33 @@ fn ask(me: Ipv4Addr, wait: Duration) -> HashSet<String> {
             }
         }
     }
-    found
+    (found, google)
+}
+
+/// Google Cast devices as the cast list shows them. A speaker that takes UPnP too (its address is in
+/// `both`) is left out: that way it takes more formats.
+pub(crate) fn google_players(all: Vec<googlecast::Device>, both: &HashSet<String>) -> Vec<CastPlayer> {
+    let mut out: Vec<CastPlayer> = Vec::new();
+    for d in all {
+        if !d.screen() && !d.group() && both.contains(&d.host.to_string()) {
+            continue;
+        }
+        let (id, uri) = (format!("{GOOGLE}{}", d.id), format!("cast://{}:{}", d.host, d.port));
+        match out.iter_mut().find(|p| p.id == id) {
+            Some(p) if p.uris.contains(&uri) => {}
+            Some(p) => p.uris.push(uri),
+            None => out.push(CastPlayer {
+                id,
+                product: if d.group() { "Speaker group".into() } else { d.model.clone() },
+                platform: if d.screen() { "chromecast" } else { "speaker" }.into(),
+                name: d.name,
+                online: true,
+                uris: vec![uri],
+                local: true,
+            }),
+        }
+    }
+    out
 }
 
 /// Descriptions that led to a speaker before (while the app runs): asked again too.
@@ -201,10 +236,15 @@ impl Core {
     /// The speakers on the home network now (none away from it), in about two seconds.
     pub(crate) fn speakers(&self) -> Vec<CastPlayer> {
         let mine = own_addresses(&self.settings().plex.server_url);
-        let mut at: HashSet<String> = std::thread::scope(|sc| {
+        let answers: Vec<(HashSet<String>, Vec<googlecast::Device>)> = std::thread::scope(|sc| {
             let all: Vec<_> = mine.iter().map(|ip| sc.spawn(move || ask(*ip, Duration::from_millis(2200)))).collect();
-            all.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+            all.into_iter().map(|t| t.join().unwrap_or_default()).collect()
         });
+        let (mut at, mut google) = (HashSet::new(), Vec::new());
+        for (a, g) in answers {
+            at.extend(a);
+            google.extend(g);
+        }
         if !mine.is_empty() {
             at.extend(crate::util::lock(&KNOWN).iter().cloned());
         }
@@ -213,7 +253,8 @@ impl Core {
             all.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
         });
         *crate::util::lock(&KNOWN) = got.iter().map(|(l, _)| l.clone()).collect();
-        let mut out: Vec<CastPlayer> = Vec::new();
+        let both = got.iter().filter_map(|(l, _)| Some(reqwest::Url::parse(l).ok()?.host_str()?.to_string())).collect();
+        let mut out = google_players(google, &both);
         for (l, d) in got {
             let id = format!("{PREFIX}{}", d.udn);
             match out.iter_mut().find(|p| p.id == id) {
@@ -315,42 +356,66 @@ pub(crate) enum Look {
     Taken,
 }
 
-pub(crate) struct Speaker {
-    core: Arc<Core>,
-    dev: Device,
-    /// Formats it says it takes, in lower case ("" when it didn't say).
-    formats: String,
-    /// The Plex server's address as in the songs' links, and as the speaker is to reach it.
-    from: String,
-    to: String,
-    queue_id: String,
-    play: Mutex<Play>,
-    /// One command at a time.
-    busy: Mutex<()>,
+/// A song as a speaker gets it: its address on the server, what's there, and its cover's.
+pub(crate) struct Handed<'a> {
+    pub track: &'a PlexTrack,
+    pub url: String,
+    pub kind: &'static str,
+    pub cover: String,
 }
 
-impl Speaker {
-    /// Gets hold of the speaker, ready to play `queue`.
-    pub(crate) fn open(core: Arc<Core>, p: &CastPlayer, queue: &PlexPlayQueue, repeat: u8) -> Result<Arc<Speaker>> {
-        let dev = p.uris.iter().find_map(|u| core.speaker_at(u)).with_context(|| format!("{} isn't answering. Is it on and on the same network?", p.name))?;
-        let (from, to) = core.plex_address_for_speakers();
-        let me = Speaker { core, dev, formats: String::new(), from, to, queue_id: queue.id.clone(), play: Mutex::new(Play::default()), busy: Mutex::new(()) };
-        let formats = me.dev.formats.clone().and_then(|u| me.call(&u, "ConnectionManager", "GetProtocolInfo", &[]).ok()).map(|x| text(&x, "Sink").to_lowercase()).unwrap_or_default();
-        {
-            let mut g = me.lock();
-            g.tracks = queue.tracks.clone();
-            g.order = queue.tracks.iter().map(|t| t.queue_item_id.clone()).collect();
-            g.at = queue.selected.min(queue.tracks.len().saturating_sub(1));
-            g.version = queue.version;
-            g.shuffle = queue.shuffled;
-            g.repeat = repeat;
-            g.state = "buffering";
-        }
-        Ok(Arc::new(Speaker { formats, ..me }))
-    }
+/// What a speaker says: its state in UPnP's words, the address it plays, where in it (ms), and how
+/// loud (0 to 100).
+pub(crate) struct Said {
+    pub says: String,
+    pub uri: String,
+    pub rel: Option<u64>,
+    pub volume: Option<u32>,
+}
 
-    fn lock(&self) -> MutexGuard<'_, Play> {
-        crate::util::lock(&self.play)
+/// It got a song that it can't play.
+#[derive(Debug)]
+pub(crate) struct CantPlay(pub String);
+impl std::fmt::Display for CantPlay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for CantPlay {}
+
+/// How one kind of speaker is spoken to.
+pub(crate) trait Line: Send + Sync {
+    /// The formats it says it takes, in lower case ("" when it didn't say), and up to what sample rate.
+    fn formats(&self) -> &str;
+    fn max_rate(&self) -> u64;
+    /// Plays a song. False when it can't start at `from`: it's to be sent there once it plays.
+    fn play(&self, h: &Handed, from: u64) -> Result<bool>;
+    /// Lines up the song after the one playing, in place of one lined up before.
+    fn next(&self, h: &Handed) -> Result<()>;
+    /// False when it has let go of the song, which has to be sent again.
+    fn resume(&self) -> Result<bool>;
+    fn pause(&self) -> Result<()>;
+    fn stop(&self) -> Result<()>;
+    fn seek(&self, ms: u64) -> Result<()>;
+    /// False when its volume can't be set.
+    fn volume(&self, percent: u32) -> Result<bool>;
+    /// What it's doing; with how loud it is when `volume`, if that takes asking.
+    fn look(&self, volume: bool) -> Result<Said>;
+    fn close(&self) {}
+}
+
+/// A speaker that takes music over UPnP/DLNA.
+struct Upnp {
+    http: reqwest::blocking::Client,
+    dev: Device,
+    formats: String,
+}
+
+impl Upnp {
+    fn open(core: &Core, dev: Device) -> Upnp {
+        let mut me = Upnp { http: core.http.clone(), dev, formats: String::new() };
+        me.formats = me.dev.formats.clone().and_then(|u| me.call(&u, "ConnectionManager", "GetProtocolInfo", &[]).ok()).map(|x| text(&x, "Sink").to_lowercase()).unwrap_or_default();
+        me
     }
 
     /// One command to one of its services.
@@ -362,7 +427,6 @@ impl Speaker {
             "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{action} xmlns:u=\"{ns}\">{id}{args}</u:{action}></s:Body></s:Envelope>"
         );
         let r = self
-            .core
             .http
             .post(url)
             .timeout(Duration::from_secs(8))
@@ -385,28 +449,139 @@ impl Speaker {
         self.call(&self.dev.transport, "AVTransport", action, args)
     }
 
+    /// The song as the speaker's own display and app show it.
+    fn describe(h: &Handed) -> String {
+        let t = h.track;
+        format!(
+            "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"{}\" parentID=\"0\" restricted=\"1\"><dc:title>{}</dc:title><dc:creator>{}</dc:creator><upnp:artist>{}</upnp:artist><upnp:album>{}</upnp:album><upnp:albumArtURI>{}</upnp:albumArtURI><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo=\"http-get:*:{}:*\" duration=\"{}\">{}</res></item></DIDL-Lite>",
+            esc(&t.queue_item_id),
+            esc(&t.title),
+            esc(&t.artist),
+            esc(&t.artist),
+            esc(&t.album),
+            esc(&h.cover),
+            h.kind,
+            to_hms(t.duration * 1000),
+            esc(&h.url)
+        )
+    }
+}
+
+impl Line for Upnp {
+    fn formats(&self) -> &str {
+        &self.formats
+    }
+    fn max_rate(&self) -> u64 {
+        192_000
+    }
+    fn play(&self, h: &Handed, _from: u64) -> Result<bool> {
+        self.transport("SetAVTransportURI", &[("CurrentURI", h.url.clone()), ("CurrentURIMetaData", Self::describe(h))])?;
+        self.transport("Play", &[("Speed", "1".into())])?;
+        Ok(false)
+    }
+    fn next(&self, h: &Handed) -> Result<()> {
+        self.transport("SetNextAVTransportURI", &[("NextURI", h.url.clone()), ("NextURIMetaData", Self::describe(h))]).map(|_| ())
+    }
+    fn resume(&self) -> Result<bool> {
+        self.transport("Play", &[("Speed", "1".into())]).map(|_| true)
+    }
+    fn pause(&self) -> Result<()> {
+        self.transport("Pause", &[]).map(|_| ())
+    }
+    fn stop(&self) -> Result<()> {
+        self.transport("Stop", &[]).map(|_| ())
+    }
+    fn seek(&self, ms: u64) -> Result<()> {
+        self.transport("Seek", &[("Unit", "REL_TIME".into()), ("Target", to_hms(ms))]).map(|_| ())
+    }
+    fn volume(&self, percent: u32) -> Result<bool> {
+        let Some(url) = &self.dev.volume else { return Ok(false) };
+        self.call(url, "RenderingControl", "SetVolume", &[("Channel", "Master".into()), ("DesiredVolume", percent.to_string())])?;
+        Ok(true)
+    }
+    fn look(&self, volume: bool) -> Result<Said> {
+        let info = self.transport("GetTransportInfo", &[])?;
+        let place = self.transport("GetPositionInfo", &[])?;
+        let loud = self.dev.volume.as_ref().filter(|_| volume);
+        Ok(Said {
+            says: text(&info, "CurrentTransportState").to_uppercase(),
+            uri: text(&place, "TrackURI"),
+            rel: hms(&text(&place, "RelTime")),
+            volume: loud.and_then(|u| self.call(u, "RenderingControl", "GetVolume", &[("Channel", "Master".into())]).ok()).and_then(|x| text(&x, "CurrentVolume").parse().ok()),
+        })
+    }
+}
+
+pub(crate) struct Speaker {
+    core: Arc<Core>,
+    name: String,
+    line: Box<dyn Line>,
+    /// The Plex server's address as in the songs' links, and as the speaker is to reach it.
+    from: String,
+    to: String,
+    queue_id: String,
+    play: Mutex<Play>,
+    /// One command at a time.
+    busy: Mutex<()>,
+}
+
+impl Speaker {
+    /// Gets hold of the speaker, ready to play `queue`.
+    pub(crate) fn open(core: Arc<Core>, p: &CastPlayer, queue: &PlexPlayQueue, repeat: u8) -> Result<Arc<Speaker>> {
+        let line: Box<dyn Line> = if p.id.starts_with(GOOGLE) {
+            Box::new(googlecast::GoogleCast::open(&p.name, &p.uris)?)
+        } else {
+            let dev = p.uris.iter().find_map(|u| core.speaker_at(u)).with_context(|| format!("{} isn't answering. Is it on and on the same network?", p.name))?;
+            Box::new(Upnp::open(&core, dev))
+        };
+        let (from, to) = core.plex_address_for_speakers();
+        let me = Speaker { core, name: p.name.clone(), line, from, to, queue_id: queue.id.clone(), play: Mutex::new(Play::default()), busy: Mutex::new(()) };
+        {
+            let mut g = me.lock();
+            g.tracks = queue.tracks.clone();
+            g.order = queue.tracks.iter().map(|t| t.queue_item_id.clone()).collect();
+            g.at = queue.selected.min(queue.tracks.len().saturating_sub(1));
+            g.version = queue.version;
+            g.shuffle = queue.shuffled;
+            g.repeat = repeat;
+            g.state = "buffering";
+        }
+        Ok(Arc::new(me))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Play> {
+        crate::util::lock(&self.play)
+    }
+
     fn takes(&self, kinds: &[&str]) -> bool {
-        kinds.iter().any(|k| self.formats.contains(k))
+        kinds.iter().any(|k| self.line.formats().contains(k))
     }
     /// The song's address for the speaker, and its kind: the original file when it can play that,
-    /// else Plex's MP3 conversion.
-    fn address(&self, t: &PlexTrack) -> (String, &'static str) {
+    /// else (or when `mp3`) Plex's MP3 conversion.
+    fn hand<'a>(&self, t: &'a PlexTrack, mp3: bool) -> Handed<'a> {
         let c = t.codec.as_str();
         let (kind, known): (&'static str, bool) = match c {
             "flac" => ("audio/flac", self.takes(&["audio/flac", "audio/x-flac"])),
-            "mp3" => ("audio/mpeg", true),
+            "mp3" => (MP3, true),
             "aac" => ("audio/mp4", self.takes(&["audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac"])),
             "alac" => ("audio/mp4", self.takes(&["audio/alac", "audio/m4a", "audio/x-m4a"])),
             "vorbis" => ("audio/ogg", self.takes(&["audio/ogg", "application/ogg"])),
             c if c.starts_with("pcm") => ("audio/wav", self.takes(&["audio/wav", "audio/x-wav"]) && t.server_path.to_lowercase().ends_with(".wav")),
-            _ => ("audio/mpeg", false),
+            _ => (MP3, false),
         };
-        let fits = t.channels <= 2 && t.sample_rate <= 192_000 && t.bit_depth <= 24;
-        let original = !t.stream_url.is_empty() && fits && (known || (self.formats.is_empty() && matches!(c, "flac" | "aac")));
-        let (link, kind) = if original { (&t.stream_url, kind) } else { (&t.transcode_url, "audio/mpeg") };
+        let fits = t.channels <= 2 && t.bit_depth <= 24 && (mp3 || self.rate(t) <= self.line.max_rate());
+        let original = !mp3 && !t.stream_url.is_empty() && fits && (known || (self.line.formats().is_empty() && matches!(c, "flac" | "aac")));
+        let (link, kind) = if original { (&t.stream_url, kind) } else { (&t.transcode_url, MP3) };
         // (A conversion of its own for each song, so lining one up doesn't end the one playing.)
         let own = if original { String::new() } else { format!("&session=plexora-{}", t.queue_item_id) };
-        (format!("{}{own}&{MARK}={}", self.reach(link), t.queue_item_id), kind)
+        Handed { track: t, url: format!("{}{own}&{MARK}={}", self.reach(link), t.queue_item_id), kind, cover: self.reach(&t.art_url) }
+    }
+    /// Its sample rate. Plex's lists leave it out, so it's asked for where too high a one wouldn't play.
+    fn rate(&self, t: &PlexTrack) -> u64 {
+        if t.sample_rate > 0 || !matches!(t.codec.as_str(), "flac" | "pcm" | "wav") || self.line.max_rate() >= 192_000 {
+            return t.sample_rate;
+        }
+        self.core.plex_track(&format!("/library/metadata/{}", t.key)).map_or(0, |t| t.sample_rate)
     }
     fn reach(&self, link: &str) -> String {
         match link.strip_prefix(self.from.as_str()) {
@@ -414,21 +589,6 @@ impl Speaker {
             _ => link.to_string(),
         }
     }
-    /// The song as the speaker's own display and app show it.
-    fn describe(&self, t: &PlexTrack, url: &str, kind: &str) -> String {
-        format!(
-            "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"{}\" parentID=\"0\" restricted=\"1\"><dc:title>{}</dc:title><dc:creator>{}</dc:creator><upnp:artist>{}</upnp:artist><upnp:album>{}</upnp:album><upnp:albumArtURI>{}</upnp:albumArtURI><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo=\"http-get:*:{kind}:*\" duration=\"{}\">{}</res></item></DIDL-Lite>",
-            esc(&t.queue_item_id),
-            esc(&t.title),
-            esc(&t.artist),
-            esc(&t.artist),
-            esc(&t.album),
-            esc(&self.reach(&t.art_url)),
-            to_hms(t.duration * 1000),
-            esc(url)
-        )
-    }
-
     /// Plays song `i` of the queue, from `offset` ms in.
     pub(crate) fn play_at(&self, i: usize, offset: u64) -> Result<()> {
         let _one = crate::util::lock(&self.busy);
@@ -447,15 +607,23 @@ impl Speaker {
             g.heard = false;
             g.stopped = false;
             g.other = None;
-            g.seek = (offset > 1500).then_some(offset);
+            g.seek = None;
             g.state = "buffering";
             g.move_to(offset);
             t
         };
-        let (url, kind) = self.address(&t);
-        self.transport("SetAVTransportURI", &[("CurrentURI", url.clone()), ("CurrentURIMetaData", self.describe(&t, &url, kind))])?;
-        self.transport("Play", &[("Speed", "1".into())])?;
-        self.lock().turn += 1;
+        let song = self.hand(&t, false);
+        let there = match self.line.play(&song, offset) {
+            Err(e) if e.is::<CantPlay>() && song.kind != MP3 => {
+                crate::log::add("cast", &format!("{} didn't take \"{}\" as {}, so it gets MP3", self.name, t.title, song.kind));
+                self.line.play(&self.hand(&t, true), offset)?
+            }
+            r => r?,
+        };
+        let mut g = self.lock();
+        g.seek = (!there && offset > 1500).then_some(offset);
+        g.sent = Some(Instant::now());
+        g.turn += 1;
         Ok(())
     }
     pub(crate) fn start(&self, offset: u64) -> Result<()> {
@@ -476,8 +644,7 @@ impl Speaker {
             (i, i.and_then(|i| g.tracks.get(i).cloned()), g.turn)
         };
         let Some(t) = t else { return };
-        let (url, kind) = self.address(&t);
-        let ok = self.transport("SetNextAVTransportURI", &[("NextURI", url.clone()), ("NextURIMetaData", self.describe(&t, &url, kind))]).is_ok();
+        let ok = self.line.next(&self.hand(&t, false)).is_ok();
         let mut g = self.lock();
         if ok {
             g.given = Some(t.queue_item_id);
@@ -499,11 +666,18 @@ impl Speaker {
         };
         match cmd {
             "play" => {
-                self.transport("Play", &[("Speed", "1".into())])?;
-                wake("playing");
+                if self.line.resume()? {
+                    wake("playing");
+                } else {
+                    let (at, ms) = {
+                        let g = self.lock();
+                        (g.at, g.now())
+                    };
+                    self.play_now(at, ms)?;
+                }
             }
             "pause" => {
-                self.transport("Pause", &[])?;
+                self.line.pause()?;
                 wake("paused");
             }
             "stop" => self.halt()?,
@@ -530,9 +704,10 @@ impl Speaker {
                 self.play_now(i, 0)?;
             }
             "setParameters" => {
-                if let (Some(v), Some(url)) = (get("volume").and_then(|v| v.parse::<u32>().ok()), &self.dev.volume) {
-                    self.call(url, "RenderingControl", "SetVolume", &[("Channel", "Master".into()), ("DesiredVolume", v.min(100).to_string())])?;
-                    self.lock().volume = Some(v.min(100));
+                if let Some(v) = get("volume").and_then(|v| v.parse::<u32>().ok()) {
+                    if self.line.volume(v.min(100))? {
+                        self.lock().volume = Some(v.min(100));
+                    }
                 }
                 if let Some(r) = get("repeat").and_then(|v| v.parse::<u8>().ok()) {
                     let mut g = self.lock();
@@ -544,7 +719,7 @@ impl Speaker {
                     self.shuffle(on == "1");
                 }
             }
-            _ => bail!("{} can't do that.", self.dev.name),
+            _ => bail!("{} can't do that.", self.name),
         }
         Ok(())
     }
@@ -555,14 +730,14 @@ impl Speaker {
             g.state = "stopped";
             g.turn += 1;
         }
-        self.transport("Stop", &[]).map(|_| ())
+        self.line.stop()
     }
     pub(crate) fn stop(&self) {
         let _one = crate::util::lock(&self.busy);
         let _ = self.halt();
     }
     fn seek(&self, ms: u64) -> Result<()> {
-        self.transport("Seek", &[("Unit", "REL_TIME".into()), ("Target", to_hms(ms))])?;
+        self.line.seek(ms)?;
         let mut g = self.lock();
         g.move_to(ms);
         g.turn += 1;
@@ -636,17 +811,8 @@ impl Speaker {
     /// playing. Called about once a second.
     pub(crate) fn look(&self, volume: bool) -> Result<Look> {
         let turn = self.lock().turn;
-        let info = self.transport("GetTransportInfo", &[])?;
-        let place = self.transport("GetPositionInfo", &[])?;
-        let vol = if volume {
-            self.dev.volume.as_ref().and_then(|u| self.call(u, "RenderingControl", "GetVolume", &[("Channel", "Master".into())]).ok()).and_then(|x| text(&x, "CurrentVolume").parse::<u32>().ok())
-        } else {
-            None
-        };
-        let says = text(&info, "CurrentTransportState").to_uppercase();
-        let uri = text(&place, "TrackURI");
+        let Said { says, uri, rel, volume: vol } = self.line.look(volume)?;
         let item = uri.split_once(&format!("{MARK}=")).map(|(_, r)| r.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>());
-        let rel = hms(&text(&place, "RelTime"));
         let mut go: Option<usize> = None;
         let mut jump = None;
         let mut over = false;
@@ -690,6 +856,7 @@ impl Speaker {
                 None if playing && !uri.is_empty() && !young => {
                     let since = *g.other.get_or_insert_with(Instant::now);
                     if since.elapsed() > Duration::from_secs(4) {
+                        self.line.close();
                         return Ok(Look::Taken);
                     }
                 }
@@ -734,7 +901,7 @@ impl Speaker {
                 }
                 "STOPPED" | "NO_MEDIA_PRESENT" if !young => {
                     let name = g.tracks.get(g.at).map(|t| t.title.clone()).unwrap_or_default();
-                    crate::log::add("cast", &format!("{} didn't start \"{name}\"", self.dev.name));
+                    crate::log::add("cast", &format!("{} didn't start \"{name}\"", self.name));
                     // It couldn't play it: on to the next, but not round and round.
                     match (g.at + 1 < g.tracks.len()).then_some(g.at + 1) {
                         Some(i) => go = Some(i),

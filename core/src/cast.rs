@@ -8,7 +8,7 @@
 //! - Plex's remote-control ("companion") protocol, from the controller's side: commands to
 //!   /player/playback/... and what's playing from /player/timeline/poll, which the UI gets as
 //!   "cast" events.
-//! - Speakers on the home network that aren't Plex players (WiiM...) are listed and played on too,
+//! - Speakers on the home network that aren't Plex players (WiiM, Google Nest, Chromecast...) are listed and played on too,
 //!   in another way: speakers.rs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
