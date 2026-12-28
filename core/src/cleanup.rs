@@ -97,6 +97,8 @@ fn flush(cluster: &mut Vec<&Track>, out: &mut Vec<DupGroup>) {
 impl Core {
     pub fn cleanup_report(&self) -> Result<CleanupReport> {
         let pattern = self.settings().organize_pattern;
+        // Songs whose copies are all to be kept (the Duplicates page) aren't brought up here either.
+        let kept = if self.settings().plex.section_key.is_empty() { Default::default() } else { self.duplicates_kept_files().unwrap_or_default() };
         let lib = self.library.read().unwrap_or_else(|e| e.into_inner());
         let albums = lib.albums();
         let mut r = CleanupReport { tracks: lib.tracks.len(), albums: albums.len(), ..Default::default() };
@@ -162,6 +164,7 @@ impl Core {
                 break;
             }
         }
+        r.duplicates.retain(|g| !g.tracks.iter().all(|t| kept.contains(&util::path_key(&t.path))));
         r.unorganized = organize::plan(&lib, &pattern).len();
         Ok(r)
     }

@@ -577,6 +577,11 @@ async fn duplicates_delete(state: State<'_, AppState>, keep: Vec<CopyId>, delete
 }
 
 #[tauri::command]
+async fn duplicates_keep(state: State<'_, AppState>, keys: Vec<String>, keep: bool) -> Res<()> {
+    work(&state, move |c| c.duplicates_keep(&keys, keep)).await
+}
+
+#[tauri::command]
 async fn duplicates_playlists(state: State<'_, AppState>) -> Res<std::collections::HashMap<String, Vec<String>>> {
     work(&state, |c| c.duplicates_playlists()).await
 }
@@ -1440,6 +1445,7 @@ pub fn run() {
             cleanup_report,
             duplicates,
             duplicates_delete,
+            duplicates_keep,
             duplicates_playlists,
             cover_scan,
             cover_candidate_preview,

@@ -135,6 +135,9 @@ class SamplePlex : AutoCloseable {
     @Volatile var doubles = mapOf<Int, Double>()
     val deleted = CopyOnWriteArrayList<Int>()
 
+    /** The songs whose copies are all to be kept. */
+    val labelled = CopyOnWriteArrayList<Int>()
+
     /** The song with its file, as the server has it. */
     private fun filed(key: Int): String {
         val d = doubles[key]
@@ -227,6 +230,11 @@ class SamplePlex : AutoCloseable {
             u.encodedPath == "/library/sections/1/mood" -> MockResponse().setBody("""{"MediaContainer":{"Directory":[${listOf("Wistful", "Bright", "Late night", "Restless", "Warm").withIndex().joinToString(",") { (i, m) -> """{"key":"${20 + i}","title":"$m"}""" }}]}}""")
             u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("mood") != null -> list(listOf(1, 3, 4).map(::album))
             u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("X-Plex-Container-Size") == "0" -> MockResponse().setBody("""{"MediaContainer":{"size":0,"totalSize":37}}""")
+            u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("label") != null -> list(labelled.map(::filed))
+            u.encodedPath == "/library/sections/1/all" && r.method == "PUT" && u.queryParameterNames.any { it.startsWith("label") } -> MockResponse().also {
+                val ids = u.queryParameter("id")!!.split(',').map(String::toInt)
+                if (u.queryParameter("label[0].tag.tag") != null) labelled += ids else labelled -= ids.toSet()
+            }
             u.encodedPath == "/library/sections/1/all" && r.method == "GET" -> list(((1000 until 1120) + doubles.keys - deleted.toSet()).map { if (doubles.isEmpty()) song(it) else filed(it) })
             u.encodedPath == "/" && doubles.isNotEmpty() -> MockResponse().setBody("""{"MediaContainer":{"allowMediaDeletion":true}}""")
             r.method == "DELETE" && u.encodedPath.startsWith("/library/metadata/") && p.size == 3 -> MockResponse().also { deleted += p[2].toInt(); inPlaylist -= p[2].toInt() }

@@ -306,6 +306,27 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNodeWithContentDescription("Pause this copy, from Night Bus").performClick()
         compose.waitUntil(8_000) { !compose.activity.model().player.state.value.playing }
         compose.runOnIdle { queue() }
+        // A song can be kept as it is: it's not found again, until it's brought up again.
+        fun titles() = compose.runOnIdle { (found.found as Load.Ready).value.let { f -> f.songs.map { it.title } to f.kept.map { it.title } } }
+        list.performScrollToNode(hasText("Blue Hour"))
+        compose.onNodeWithText("Keep both").performClick()
+        waitFor("Kept. \"Blue Hour\" won't come up again.")
+        assertEquals(setOf(1006, 1120), plex.labelled.toSet())
+        compose.onNodeWithText("Search again").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); found.found is Load.Ready }
+        assertEquals(listOf("Signal Fires") to listOf("Blue Hour"), titles())
+        compose.runOnIdle { found.keepBoth((found.found as Load.Ready).value.songs[0], true) }
+        waitFor("No duplicates left to go through")
+        compose.onNodeWithText("Show what you kept").performClick()
+        waitFor("Kept (2)")
+        picture("45-duplicates-kept")
+        repeat(2) { n ->
+            compose.onAllNodesWithText("Bring up again").onFirst().performScrollTo().performClick()
+            compose.waitUntil(8_000) { compose.waitForIdle(); titles().second.size == 1 - n && plex.labelled.size == 2 * (1 - n) + if (n == 0 && 1121 in plex.labelled) 1 else 0 }
+        }
+        waitFor("On the same album (1)")
+        compose.onAllNodesWithText("Kept. \"Signal Fires\"", substring = true).run { if (fetchSemanticsNodes().isNotEmpty()) onFirst().performClick() } // (away: it's over the buttons on a phone)
+        compose.waitForIdle()
         // Of two, marking the one kept keeps the other. (The last two on the page are Blue Hour's.)
         val last = { compose.onAllNodesWithText("Delete").fetchSemanticsNodes().size - 1 }
         list.performScrollToNode(hasText("Blue Hour"))
