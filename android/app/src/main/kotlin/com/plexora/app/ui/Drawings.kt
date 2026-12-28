@@ -28,6 +28,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tanh
 import kotlin.random.Random
 
 /** The visualizers, after Plexamp's, as in the Tauri app (ui/js/05-lyrics-visualizers.js). */
@@ -230,7 +231,7 @@ class Drawing(val visual: Visual) {
                 Visual.SPECTRUM -> spectrum(box, px)
                 Visual.DOTS -> dots(box)
                 Visual.STRINGS -> strings(box, px)
-                Visual.PULSAR -> pulsar(box, px, ms)
+                Visual.PULSAR -> pulsar(box, px, w, ms)
                 Visual.PRINT -> print(box, px, song)
                 Visual.FREAQY -> freaqy(box, px)
                 Visual.SPIDERWEB -> spiderweb(box, px)
@@ -392,39 +393,83 @@ class Drawing(val visual: Visual) {
     private val ridges = ArrayDeque<FloatArray>()
     private var ridgeAt = 0L
 
-    /** Lines stacked like a mountain range: each moment adds one at the bottom, hiding what's behind it. */
-    private fun Pen.pulsar(b: Box, px: Float, ms: Long) {
-        val rows = 30
-        val m = 72
-        val lv = levels(32)
-        if (ms - ridgeAt > 65) {
-            ridgeAt = ms
-            ridges += FloatArray(m) { j ->
-                // 0 in the middle, 1 where the lines start to move: they're flat from there to the edges
-                val d = min(1f, abs(j / (m - 1f) - 0.5f) * 2 / 0.78f)
-                val v = lv[min(31, (d * 32).toInt())]
-                val near = 1 - d * d
-                // (the middle rises a little higher than the rest)
-                near.pow(1.3f) * (1 + 0.28f * near * near) * (v * 0.9f + 0.05f + random() * 0.06f * (0.3f + v))
+    // How loud each part of the sound usually is, and how much it usually moves. The last one is the sound as a whole.
+    private val ridgeUsual = FloatArray(33)
+    private val ridgeSwing = FloatArray(33)
+    private var ridgeHeard = 0
+    private var ridgeLoud = 0f
+    private val ridgeRough = FloatArray(65)
+
+    /**
+     * Lines stacked like a mountain range, as in Plexamp: every step adds a line at the bottom and the older
+     * ones glide up a row behind it, each hiding what's behind it. The mountain is there as long as something is heard, from
+     * edge to edge. What bends a line is how far each part of the sound is from its usual loudness, measured against how
+     * much it usually moves, so every song and every part of it moves the lines alike.
+     */
+    private fun Pen.pulsar(b: Box, px: Float, w: Int, ms: Long) {
+        val rows = 31
+        val half = 32
+        val step = 75L
+        val lv = levels(half) // (every frame: they fall a little with each call)
+        if (ms - ridgeAt >= step) {
+            ridgeAt = if (ms - ridgeAt > step * 3) ms else ridgeAt + step
+            val sound = mean(lv, 0, half)
+            val all = FloatArray(half + 1) { if (it < half) lv[it] else sound }
+            // How far each part is from its usual loudness, -1..1.
+            val off = FloatArray(half + 1) { tanh((all[it] - ridgeUsual[it]) / max(0.03f, ridgeSwing[it] * 1.8f)) }
+            // What's usual is learnt quickly at first, and kept while it's paused: everything is "louder than usual" after silence.
+            if (sound > 0.05f) {
+                val k = max(0.06f, 1f / ++ridgeHeard)
+                for (i in 0..half) {
+                    ridgeSwing[i] += (abs(all[i] - ridgeUsual[i]) - ridgeSwing[i]) * min(k, 0.3f)
+                    ridgeUsual[i] += (all[i] - ridgeUsual[i]) * k
+                }
             }
-            if (ridges.size > rows) ridges.removeFirst()
+            // (the mountain grows and sinks over a few lines)
+            ridgeLoud += (min(1f, sound / 0.2f) - ridgeLoud) * 0.3f
+            // (all parts together move the whole line; what's left of each one makes its peaks and dips)
+            val together = mean(off, 0, half)
+            val more = FloatArray(half * 2 + 1) { j ->
+                // (the two sides have the sound in another order, so they aren't mirrored)
+                val band = (if (j < half) half - j + 9 else j - half) % half
+                // (a little roughness that lasts a few lines, as a sound's finer parts would give)
+                ridgeRough[j] = ridgeRough[j] * 0.6f + (random() - 0.5f) * 0.25f
+                0.2f * (off[band] - together) + ridgeRough[j]
+            }
+            ridges += FloatArray(half * 2 + 1) { j ->
+                val soft = (more[max(0, j - 1)] + 4 * more[j] + more[min(half * 2, j + 1)]) / 6
+                // (at most 1.3, so the top one stays on the screen)
+                (1 - abs(j - half) / half.toFloat()).pow(1.85f) * ridgeLoud * (1 + 0.3f * tanh((soft + 0.14f * off[half]) / 0.3f))
+            }
+            if (ridges.size > rows + 1) ridges.removeFirst()
         }
         val tall = b.ry * 1.8f
-        val high = tall / rows * 5.5f
-        val gap = (tall - high * 0.25f) / rows // (leaves room at the top for the highest)
-        val x0 = b.cx - b.rx
+        val high = tall * 0.34f
+        val gap = (tall * 1.06f - high * 1.14f) / (rows - 1)
+        val bottom = b.cy - tall / 2 + tall * 1.06f
+        // (over the whole width where there's next to nothing beside it)
+        val wide = if (b.rx * 2 > w * 0.9f) w.toFloat() else b.rx * 2
+        val x0 = b.cx - wide / 2
         val under = Path()
         width = 1.4f * px
+        // How far it is towards the next line. The newest stays at the bottom and turns from the one before into its own.
+        val on = ((ms - ridgeAt) / step.toFloat()).coerceIn(0f, 1f)
+        val turned = on * (2 - on)
         ridges.forEachIndexed { r, line ->
-            val y0 = b.cy - tall / 2 + high * 0.75f + (r + rows - ridges.size) * gap
+            val age = ridges.size - 1 - r
+            val up = if (age == 0) 0f else age - 1 + on
+            val before = if (age == 0 && r > 0) ridges[r - 1] else line
+            val y0 = bottom - up * gap
             begin()
-            line.forEachIndexed { j, v -> to(x0 + j / (m - 1f) * b.rx * 2, y0 - v * high, j == 0) }
+            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - (before[j] + (v - before[j]) * turned) * high, j == 0) }
             under.set(path)
-            under.lineTo(x0 + b.rx * 2, y0 + high)
+            under.lineTo(x0 + wide, y0 + high)
             under.lineTo(x0, y0 + high)
             under.close()
             rub { drawPath(under, it) }
-            stroke(mix(r / rows.toFloat(), 0.35f + 0.6f * (r / rows.toFloat())))
+            // (dimmer towards the top, where the oldest fades away)
+            val at = (1 - up / rows).coerceAtLeast(0f)
+            stroke(mix(at, (0.25f + 0.7f * at) * (rows - up).coerceIn(0f, 1f)))
         }
     }
 
@@ -915,7 +960,7 @@ class Drawing(val visual: Visual) {
         puffs = puffs.filter { ms - it.at < it.life }
         while (due >= 1 && puffs.size < 90) {
             due -= 1
-            puffs += Puff(ms, (random() - 0.5f) * 0.25f, (random() - 0.5f) * 0.18f, 0.22f + random() * 0.2f, random(), 2600 + random() * 1600)
+            puffs += Puff(ms, (random() - 0.5f) * 0.25f, (random() - 0.5f) * 0.1f, 0.22f + random() * 0.2f, random(), 2600 + random() * 1600)
         }
         light = true
         for (p in puffs) {

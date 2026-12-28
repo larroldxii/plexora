@@ -588,50 +588,78 @@ const VIZ_DRAW = {
     }
     g.globalCompositeOperation = 'source-over';
   },
-  // Ridge lines stacked like a mountain range: every moment the spectrum (bass in the middle) adds
-  // a line at the bottom and the older ones move up behind it, each hiding what's behind it.
+  // Ridge lines stacked like a mountain range, as in Plexamp: every step adds a line at the bottom and the older
+  // ones glide up a row behind it, each hiding what's behind it. The mountain is there as long as something is
+  // heard, from edge to edge. What bends a line is how far each part of the sound is from its usual
+  // loudness, measured against how much it usually moves, so every song and every part of it moves the lines alike.
   pulsar(g, w, h, dpr, now, b) {
-    const rows = 30;
-    const m = 72;
-    const lv = vizLevels(32);
-    const st = vizState(() => ({ ridges: [], at: 0 }));
-    if (now - st.at > 65) {
-      st.at = now;
-      const line = new Float32Array(m);
-      for (let j = 0; j < m; j++) {
-        // 0 in the middle, 1 where the lines start to move: they're flat from there to the edges
-        const d = Math.min(1, Math.abs(j / (m - 1) - 0.5) * 2 / 0.78);
-        const near = 1 - d * d;
-        const win = near ** 1.3 * (1 + 0.28 * near * near); // (the middle rises a little higher than the rest)
-        const v = lv[Math.min(31, Math.floor(d * 32))];
-        line[j] = win * (v * 0.9 + 0.05 + Math.random() * 0.06 * (0.3 + v));
+    const rows = 31;
+    const half = 32;
+    const step = 75;
+    const lv = vizLevels(half);
+    // Slot `half` of these is the sound as a whole.
+    const st = vizState(() => ({ ridges: [], at: 0, usual: new Float32Array(half + 1), swing: new Float32Array(half + 1), heard: 0, loud: 0, rough: new Float32Array(half * 2 + 1) }));
+    if (now - st.at >= step) {
+      st.at = now - st.at > step * 3 ? now : st.at + step;
+      const sound = lv.subarray(0, half).reduce((a, v) => a + v, 0) / half;
+      const all = [...lv.subarray(0, half), sound];
+      // How far each part is from its usual loudness, -1..1.
+      const off = all.map((v, i) => Math.tanh((v - st.usual[i]) / Math.max(0.03, st.swing[i] * 1.8)));
+      // What's usual is learnt quickly at first, and kept while it's paused: everything is "louder than usual" after silence.
+      if (sound > 0.05) {
+        const k = Math.max(0.06, 1 / ++st.heard);
+        all.forEach((v, i) => {
+          st.swing[i] += (Math.abs(v - st.usual[i]) - st.swing[i]) * Math.min(k, 0.3);
+          st.usual[i] += (v - st.usual[i]) * k;
+        });
       }
-      st.ridges = [...st.ridges, line].slice(-rows);
+      st.loud += (Math.min(1, sound / 0.2) - st.loud) * 0.3; // (the mountain grows and sinks over a few lines)
+      // (all parts together move the whole line; what's left of each one makes its peaks and dips)
+      const together = off.slice(0, half).reduce((a, v) => a + v, 0) / half;
+      const more = st.rough.map((rough, j) => {
+        const band = (j < half ? half - j + 9 : j - half) % half; // (the two sides have the sound in another order, so they aren't mirrored)
+        // (a little roughness that lasts a few lines, as a sound's finer parts would give)
+        st.rough[j] = rough * 0.6 + (Math.random() - 0.5) * 0.25;
+        return 0.2 * (off[band] - together) + st.rough[j];
+      });
+      const line = Array.from(more, (m, j) => {
+        const soft = (more[Math.max(0, j - 1)] + 4 * m + more[Math.min(half * 2, j + 1)]) / 6;
+        return (1 - Math.abs(j - half) / half) ** 1.85 * st.loud * (1 + 0.3 * Math.tanh((soft + 0.14 * off[half]) / 0.3)); // (at most 1.3, so the top one stays on the screen)
+      });
+      st.ridges = [...st.ridges, line].slice(-rows - 1);
     }
     const tall = b.ry * 1.8;
-    const amp = (tall / rows) * 5.5;
-    const gap = (tall - amp * 0.25) / rows; // (leaves room at the top for the highest)
-    const wid = b.span * 2;
+    const high = tall * 0.34;
+    const gap = (tall * 1.06 - high * 1.14) / (rows - 1);
+    const bottom = b.cy - tall / 2 + tall * 1.06;
+    const wid = b.span * 2 > w * 0.9 ? w : b.span * 2; // (the whole width where there's next to nothing beside it)
     const x0 = b.cx - wid / 2;
-    const top = b.cy - tall / 2 + amp * 0.75;
     g.lineWidth = 1.4 * dpr;
     g.lineJoin = 'round';
+    // How far it is towards the next line. The newest stays at the bottom and turns from the one before into its own.
+    const on = Math.min(1, Math.max(0, (now - st.at) / step));
+    const turned = on * (2 - on);
     st.ridges.forEach((line, r) => {
-      const y0 = top + (r + rows - st.ridges.length) * gap;
+      const age = st.ridges.length - 1 - r;
+      const up = age ? age - 1 + on : 0;
+      const before = !age && r ? st.ridges[r - 1] : line;
+      const y0 = bottom - up * gap;
       const path = new Path2D();
       line.forEach((v, j) => {
-        const x = x0 + (j / (m - 1)) * wid;
-        if (j) path.lineTo(x, y0 - v * amp); else path.moveTo(x, y0 - v * amp);
+        const x = x0 + (j / (half * 2)) * wid;
+        const y = y0 - (before[j] + (v - before[j]) * turned) * high;
+        if (j) path.lineTo(x, y); else path.moveTo(x, y);
       });
       // Clear what's below this line (the older lines it stands in front of), then draw it.
       const under = new Path2D(path);
-      under.lineTo(x0 + wid, y0 + amp);
-      under.lineTo(x0, y0 + amp);
+      under.lineTo(x0 + wid, y0 + high);
+      under.lineTo(x0, y0 + high);
       under.closePath();
       g.globalCompositeOperation = 'destination-out';
       g.fill(under);
       g.globalCompositeOperation = 'source-over';
-      g.strokeStyle = vizMix(r / rows, 0.35 + 0.6 * (r / rows));
+      const at = Math.max(0, 1 - up / rows);
+      g.strokeStyle = vizMix(at, (0.25 + 0.7 * at) * Math.min(1, rows - up)); // (dimmer towards the top, where the oldest fades away)
       g.stroke(path);
     });
   },
