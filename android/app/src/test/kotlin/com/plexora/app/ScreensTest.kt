@@ -198,8 +198,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
     }
 
     /** Lyrics that run early or late are moved, for that song, and stay so. */
-    @Test
-    fun lyricsAreMoved() {
+    protected fun moveLyrics() {
         compose.runOnIdle { compose.activity.model().run { player.play(listOf(Track("1061", "Paper Boats", "Juno Field", "Harbour Lights", durationMs = 200_000))); showLyrics(true); playerOpen = true } }
         waitFor("All the boats are made of paper")
         val model = compose.runOnIdle { compose.activity.model().also { it.timing = "1061" } }
@@ -1328,6 +1327,18 @@ class FoldClosedTest : ScreenTest("closed") {
 class FoldOpenTest : ScreenTest("open") {
     @Test
     fun aLookAround() = lookAround()
+}
+
+@Config(qualifiers = CLOSED)
+class LyricsTimingClosedTest : ScreenTest("closed") {
+    @Test
+    fun lyricsAreMoved() = moveLyrics()
+}
+
+@Config(qualifiers = OPEN)
+class LyricsTimingOpenTest : ScreenTest("open") {
+    @Test
+    fun lyricsAreMoved() = moveLyrics()
 }
 
 @Config(qualifiers = CLOSED)
