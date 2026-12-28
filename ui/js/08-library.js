@@ -460,9 +460,7 @@ function albumIdOf(t) {
 }
 function filteredAlbums() {
   if (!chips().some(([k]) => k === S.chip)) S.chip = 'all';
-  const q = S.q.trim().toLowerCase();
-  return S.albums.filter((a) => {
-    if (q && !`${a.artist} ${a.album} ${a.genre} ${a.year}`.toLowerCase().includes(q)) return false;
+  return matching(S.albums, S.q, (a) => `${a.artist} ${a.album} ${a.genre} ${a.year}`).filter((a) => {
     switch (S.chip) {
       case 'lossless': return a.lossless;
       case 'hires': return a.hires;
@@ -620,13 +618,12 @@ function viewArtists() {
   AR.ro.observe($('#main'));
 }
 function arDraw() {
-  const q = S.q.trim().toLowerCase();
   const by = new Map();
   for (const a of S.albums) {
     if (!by.has(a.artist)) by.set(a.artist, []);
     by.get(a.artist).push(a);
   }
-  AR.list = [...by.entries()].filter(([n]) => !q || n.toLowerCase().includes(q)).sort((a, b) => a[0].localeCompare(b[0]));
+  AR.list = matching([...by.entries()], S.q, (e) => e[0]).sort((a, b) => a[0].localeCompare(b[0]));
   const look = arView();
   view().innerHTML = `<div class="${['grid', 'list'].includes(look) ? 'albums' : `ar-look ar-${look}`}" id="artistGrid"></div>`;
   const grid = $('#artistGrid');

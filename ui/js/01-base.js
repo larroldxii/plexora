@@ -542,6 +542,82 @@ function relToLib(p) {
   if (root && p.toLowerCase().startsWith(root.toLowerCase())) return p.slice(root.length).replace(/^[\\/]/, '');
   return p;
 }
+/* ---------- what's typed in a search box ----------
+   Each of its words is looked for, in any order. Accents, capitals and punctuation don't matter
+   ("beyonce", "acdc"). As on Android (android/core/…/Search.kt). */
+const LETTERS = { ø: 'o', æ: 'ae', œ: 'oe', ß: 'ss', ł: 'l', đ: 'd', ð: 'd', þ: 'th', ı: 'i' }; // (not another letter with an accent on it)
+// A name's words, small, without accents and signs: "Don't" is "dont" and "A$AP" is "asap".
+function plainWords(s) {
+  s = String(s || '');
+  if (/[^\x00-\x7f]/.test(s)) s = s.normalize('NFD').replace(/\p{Mn}+/gu, '').toLowerCase().replace(/[øæœßłđðþı]/g, (c) => LETTERS[c]);
+  return s.toLowerCase().replace(/['’‘`]/g, '')
+    .replace(/(?<=[\p{L}\p{N}])[$!](?=[\p{L}\p{N}])/gu, (c) => (c === '$' ? 's' : 'i'))
+    .replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+// Whether `w` is two or more whole words of `text` written as one: "acdc" for "ac dc".
+function joinedIn(w, text) {
+  if (w.length < 3) return false;
+  for (let from = 0; from >= 0 && from < text.length; from = text.indexOf(' ', from) + 1 || -1) {
+    let at = from, n = 0;
+    for (; at < text.length && n < w.length; at++) { if (text[at] === w[n]) n++; else if (text[at] !== ' ') break; }
+    if (n === w.length && (at === text.length || text[at] === ' ')) return true;
+  }
+  return false;
+}
+// How many letters are wrong, missing, too many or swapped in `w`, as the start of `t`.
+function offBy(w, t) {
+  let older = [], old = Array.from({ length: t.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= w.length; i++) {
+    const now = [i];
+    for (let j = 1; j <= t.length; j++) {
+      now[j] = Math.min(old[j] + 1, now[j - 1] + 1, old[j - 1] + (w[i - 1] === t[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && w[i - 1] === t[j - 2] && w[i - 2] === t[j - 1]) now[j] = Math.min(now[j], older[j - 2] + 1);
+    }
+    older = old;
+    old = now;
+  }
+  return Math.min(...old);
+}
+// Looks for what's typed in names. With `typos`, a word may be a letter or two off.
+//   finds(name)  whether all of it is in there (several names in one: a song's title, artist and album)
+//   rank(name)   best first: 0 the very name, 1 starts with it, 2 has words that do, 3 has it all, 4 any other
+function finder(typed, typos = false) {
+  const raw = String(typed || '').trim().toLowerCase();
+  const plain = plainWords(typed);
+  const words = [...new Set(plain.split(' ').filter(Boolean))];
+  const seen = words.map(() => new Map()); // (names share most of their words)
+  const near = (w, i, t) => {
+    let ok = seen[i].get(t);
+    if (ok === undefined) seen[i].set(t, ok = t.length >= 3 && offBy(w, t) <= (w.length >= 8 ? 2 : 1));
+    return ok;
+  };
+  const finds = (name) => {
+    if (!words.length) return String(name || '').toLowerCase().includes(raw); // (nothing typed, or only signs: "!!!")
+    const text = plainWords(name);
+    return words.every((w, i) => text.includes(w) || joinedIn(w, text) || (typos && w.length >= 4 && text.split(' ').some((t) => near(w, i, t))));
+  };
+  const rank = (name) => {
+    const text = plainWords(name) || String(name || '').trim().toLowerCase();
+    const want = plain || raw;
+    return text === want ? 0 : text.startsWith(want) ? 1 : !finds(name) ? 4 : words.every((w) => ` ${text}`.includes(` ${w}`)) ? 2 : 3;
+  };
+  return { typos, finds, rank };
+}
+// Finds as typed when that finds anything (as `any` tells), or else with typos.
+const bestFinder = (typed, any) => { const f = finder(typed); return any(f) ? f : finder(typed, true); };
+// Those with it in their name, in the order they're in: nearly so, when none has it as it's typed.
+function matching(list, typed, name) {
+  if (!String(typed || '').trim()) return list;
+  const f = finder(typed);
+  const exact = list.filter((x) => f.finds(name(x)));
+  if (exact.length) return exact;
+  const g = finder(typed, true);
+  return list.filter((x) => g.finds(name(x)));
+}
+const songNames = (t) => `${t.title} ${t.artist} ${t.album}`;
+// The one for the Search page and the list beside it: typos only when nothing at all has it as it's typed (once the songs are there to tell).
+const searchFinder = () => bestFinder(S.q, (f) => !S.tracks || S.tracks.some((t) => f.finds(songNames(t)))
+  || S.albums.some((a) => f.finds(`${a.album} ${a.artist}`)) || (S.plexPlaylists || []).some((p) => f.finds(p.title)));
 function debounce(fn, ms) {
   let t;
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };

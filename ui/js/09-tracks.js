@@ -96,17 +96,14 @@ async function viewTracks(arg = '', set = '') {
 
 // The songs shown: searched, filtered and sorted.
 function trList() {
-  const q = (TR.set ? TR.q : S.q).trim().toLowerCase();
-  const has = (t) => !q || `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q);
   if (TR.set) {
     const all = TR_SETS[TR.set].list();
     TR.all = all.length;
-    return all.filter(has);
+    return matching(all, TR.q, songNames);
   }
   TR.all = S.tracks.length;
   const f = S.tfilter;
-  const list = S.tracks.filter((t) => has(t)
-    && (!f.has('lossless') || TR_LOSSLESS.includes((t.codec || '').toLowerCase()))
+  const list = matching(S.tracks, S.q, songNames).filter((t) => (!f.has('lossless') || TR_LOSSLESS.includes((t.codec || '').toLowerCase()))
     && (!f.has('rated') || trRated(t).r > 0)
     && (!f.has('unplayed') || !t.plays));
   const { key, dir } = S.tsort;

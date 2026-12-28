@@ -209,17 +209,20 @@ class MusicMenu(
 
     // ---------- searching ----------
 
-    /** Everything with these words in its name, what starts with them first. */
+    /** Everything with these words in its name (nearly so, when there's nothing), what starts with them first. */
     fun search(words: String): List<MenuItem> {
-        val q = words.trim().lowercase()
-        if (q.isEmpty()) return emptyList()
-        fun has(s: String) = q in s.lowercase()
-        fun <T> best(all: List<T>, n: Int, name: (T) -> String) = all.filter { has(name(it)) }.sortedWith(compareByDescending<T> { name(it).lowercase().startsWith(q) }.then(byName(name))).take(n)
+        if (words.isBlank()) return emptyList()
+        return found(Search(words)).ifEmpty { found(Search(words, typos = true)) }
+    }
+
+    private fun found(s: Search): List<MenuItem> {
+        fun <T> best(all: List<T>, n: Int, artist: (T) -> String = { "" }, name: (T) -> String) =
+            all.filter { s.finds(name(it)) || s.finds("${name(it)} ${artist(it)}") && !s.finds(artist(it)) }.sortedWith(compareBy<T> { s.rank(name(it)) }.then(byName(name))).take(n)
         val albums = albums()
         return best(artists(albums), 8) { it.name }.map { line(it).copy(group = "Artists") } +
-            best(albums, 16) { it.title }.map { line(it).copy(group = "Albums") } +
+            best(albums, 16, { it.artist }) { it.title }.map { line(it).copy(group = "Albums") } +
             best(playlistMenu(), 8) { it.title }.map { it.copy(group = "Playlists") } +
-            best(everySong(), 30) { it.title }.map { MenuItem(id("song", it.key), it.title, it.artist, it.thumb, folder = false, group = "Songs") }
+            best(everySong(), 30, { it.artist }) { it.title }.map { MenuItem(id("song", it.key), it.title, it.artist, it.thumb, folder = false, group = "Songs") }
     }
 
     /** What was asked for out loud, or null when nothing is like it. With no words, the whole library. */

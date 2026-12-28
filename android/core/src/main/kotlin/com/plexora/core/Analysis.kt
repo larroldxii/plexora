@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -64,15 +65,16 @@ class Spectrum {
     private val re = FloatArray(SIZE)
     private val im = FloatArray(SIZE)
 
-    /** [samples]: the last [SIZE] of them. */
-    fun read(samples: FloatArray) {
+    /** [samples]: the last [SIZE] of them. [frames]: how many 60ths of a second it is since the ones before. */
+    fun read(samples: FloatArray, frames: Float = 1f) {
+        val kept = 0.7f.pow(frames)
         for (i in 0 until SIZE) {
             re[i] = samples[i] * window[i]
             im[i] = 0f
         }
         transform()
         for (k in 0 until BINS) {
-            smooth[k] = 0.7f * smooth[k] + 0.3f * sqrt(re[k] * re[k] + im[k] * im[k]) / SIZE
+            smooth[k] = kept * smooth[k] + (1 - kept) * sqrt(re[k] * re[k] + im[k] * im[k]) / SIZE
             levels[k] = ((20 * log10(max(smooth[k], 1e-12f)) + 100) / 70).coerceIn(0f, 1f)
         }
     }

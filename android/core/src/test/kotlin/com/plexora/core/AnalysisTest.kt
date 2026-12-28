@@ -24,6 +24,14 @@ class AnalysisTest {
     }
 
     @Test
+    fun itFollowsTheSoundAsFastHoweverOftenItsRead() {
+        val sound = tone(1000.0, 48_000, Spectrum.SIZE)
+        val often = Spectrum().apply { repeat(12) { read(sound, 0.5f) } }
+        val seldom = Spectrum().apply { repeat(6) { read(sound) } }
+        for (i in often.levels.indices) assertEquals(seldom.levels[i], often.levels[i], 0.001f)
+    }
+
+    @Test
     fun theTapeGivesWhatIsHeardNotWhatWasWrittenLast() {
         val tape = SoundTape(10_000)
         // Ten pieces of 100 ms, each full of its own number.

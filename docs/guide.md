@@ -45,6 +45,8 @@ It runs on Android 8 and later, on phones and tablets, both 64-bit and older 32-
 
 On a narrow window or a phone the layout adapts. The sidebar slides in from ☰, the player bar becomes a mini player (tap it for the full-screen player, and swipe that down to shrink it back), and menus open from the bottom. Long-press an album, song or playlist entry for its menu. On Android the back button closes what's open, then goes back a page.
 
+**Search** looks through your artists, albums, songs and playlists. Type words in any order, such as an artist and a song together (*drake one dance*). Accents and punctuation don't matter (*beyonce*, *acdc*), and when nothing is called what you typed, it shows what comes close, for a letter or two wrong. The search boxes on the Albums, Artists and Tracks pages work the same way.
+
 ## The Windows pages
 
 With no library folder set (say, on a laptop away from home), the Albums, Artists and Tracks pages show your Plex library instead.

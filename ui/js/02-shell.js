@@ -139,7 +139,6 @@ function railHtml(kind) {
   const albumItem = (a) => `<div class="rail-card" data-rail="album:${esc(a.id)}" tabindex="0">${cover(a.id, 'album')}<b class="ellipsis">${esc(a.album)}</b><span class="ellipsis">${esc(a.artist)}</span></div>`;
   const artistItem = ([name, als]) => { const a = als.find((x) => x.has_art) || als[0]; return `<div class="rail-card round" data-rail="artist:${esc(name)}" tabindex="0">${cover(a.id, 'artist')}<b class="ellipsis">${esc(name)}</b><span>${plural(als.length, 'album')}</span></div>`; };
   const plItem = (p) => `<div class="rail-row" data-rail="playlist:${esc(p.key)}" tabindex="0"><div class="tile"${bgArt(p.art_url)}>${p.art_url ? '' : ic('playlist')}</div><div><b class="ellipsis">${esc(p.title)}</b><span>${plural(p.count || 0, 'song')}</span></div></div>`;
-  const q = S.q.trim().toLowerCase();
   const byArtist = (keep) => {
     const by = new Map();
     for (const a of S.albums) if (keep(a.artist)) { if (!by.has(a.artist)) by.set(a.artist, []); by.get(a.artist).push(a); }
@@ -152,7 +151,7 @@ function railHtml(kind) {
     return `${head('Albums', plural(list.length, 'album'))}<div class="rail-grid">${list.map(albumItem).join('')}</div>`;
   }
   if (kind === 'artists') {
-    const list = byArtist((n) => !q || n.toLowerCase().includes(q));
+    const list = matching(byArtist(() => true), S.q, (e) => e[0]);
     return `${head('Artists', plural(list.length, 'artist'))}<div class="rail-grid">${list.map(artistItem).join('')}</div>`;
   }
   if (kind === 'library') {
@@ -177,9 +176,9 @@ function railHtml(kind) {
   }
   if (kind === 'playlists') return `${head('Playlists', plural(pls.length, 'playlist'))}<div class="rail-rows">${pls.map(plItem).join('')}</div>`;
   // Search: what the Search page found (songs play from there, so they're left out here).
-  const has = (s) => !!q && (s || '').toLowerCase().includes(q);
+  const has = S.q.trim() ? searchFinder().finds : () => false;
   const artists = byArtist(has).slice(0, 12);
-  const albums = S.albums.filter((a) => has(a.album) || has(a.artist)).slice(0, 24);
+  const albums = S.albums.filter((a) => has(`${a.album} ${a.artist}`)).slice(0, 24);
   const found = (S.plexPlaylists || []).filter((p) => has(p.title)).slice(0, 8);
   return `${head('Search', S.q.trim() ? `“${S.q.trim()}”` : '')}
     ${artists.length ? `<h3 class="rail-sec">Artists</h3><div class="rail-grid">${artists.map(artistItem).join('')}</div>` : ''}

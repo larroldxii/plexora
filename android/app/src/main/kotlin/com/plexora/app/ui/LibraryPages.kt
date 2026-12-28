@@ -120,6 +120,8 @@ import com.plexora.core.Playlists
 import com.plexora.core.Stats
 import com.plexora.core.Track
 import com.plexora.core.Wishlist
+import com.plexora.core.matching
+import com.plexora.core.names
 import com.plexora.core.various
 import com.plexora.core.with
 import java.text.Collator
@@ -472,7 +474,7 @@ private fun AlbumsPage(model: AppModel) = Paged(model, "Albums", "Library", Icon
 }) {
     val albums by model.albums.collectAsState()
     val bare = model.bareAlbums
-    val q = model.finding.trim().lowercase()
+    val q = model.finding.trim()
     val chosen = model.chosen
     BackHandler(chosen != null) { model.chosen = null }
     val narrow = LocalNarrow.current
@@ -481,7 +483,7 @@ private fun AlbumsPage(model: AppModel) = Paged(model, "Albums", "Library", Icon
     DisposableEffect(Unit) { onDispose { model.chosen = null } }
     Refreshable(model) {
         LoadedAlbums(model, albums) { all ->
-            val shown = remember(all, q, bare) { all.filter { (!bare || it.thumb.isEmpty()) && (q.isEmpty() || q in "${it.artist} ${it.title} ${it.genre} ${it.year}".lowercase()) } }
+            val shown = remember(all, q, bare) { all.filter { !bare || it.thumb.isEmpty() }.matching(q) { "${it.artist} ${it.title} ${it.genre} ${it.year}" } }
             Box {
                 AlbumGrid(model, shown) {
                     Row(Modifier.padding(top = if (chosen != null) 60.dp else 4.dp, bottom = 2.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -503,10 +505,10 @@ private fun ArtistsPage(model: AppModel) {
         IconBtn(Icons.Grid, "Look and size", size = if (LocalNarrow.current) 38.dp else 34.dp, tint = Colors.text) { looking = true }
     }) {
         val albums by model.albums.collectAsState()
-        val q = model.finding.trim().lowercase()
+        val q = model.finding.trim()
         Refreshable(model) {
             LoadedAlbums(model, albums) { all ->
-                val shown = remember(all, q) { artistsOf(all).filter { q.isEmpty() || q in it.name.lowercase() } }
+                val shown = remember(all, q) { artistsOf(all).matching(q) { it.name } }
                 ArtistsGrid(model, shown) { CardGrid(model, shown, { it.key.ifEmpty { it.name } }, "No artists match.", null) { a, list -> ArtistCard(model, a, list = list) } }
             }
         }
@@ -728,13 +730,13 @@ fun TracksPage(model: AppModel, set: String) {
         var only by rememberSaveable { mutableStateOf(emptyList<String>()) }
         var own by rememberSaveable { mutableStateOf("") }
         val finding = if (def == null) model.finding else own
-        val q = finding.trim().lowercase()
+        val q = finding.trim()
         Loaded(songs, { model.reload("songs", read) }, Modifier.padding(LocalBars.current)) { all ->
             val rated = { t: Track -> ratings[t.key] ?: t.rating }
             val from = remember(all, set) { if (def == null) all else top(all, set) }
             val list = remember(from, q, sort, up, only) {
-                val found = from.filter { t ->
-                    (q.isEmpty() || q in "${t.title} ${t.artist} ${t.album}".lowercase()) && ("lossless" !in only || t.codec.lowercase() in lossless) && ("rated" !in only || rated(t) > 0) && ("unplayed" !in only || t.plays == 0)
+                val found = from.matching(q) { it.names }.filter { t ->
+                    ("lossless" !in only || t.codec.lowercase() in lossless) && ("rated" !in only || rated(t) > 0) && ("unplayed" !in only || t.plays == 0)
                 }
                 if (def != null) found else sorted(found, sort, up, rated)
             }
