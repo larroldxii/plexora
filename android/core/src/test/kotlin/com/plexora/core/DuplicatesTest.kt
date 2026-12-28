@@ -87,6 +87,53 @@ class DuplicatesTest {
     }
 
     @Test
+    fun theCopyKeptTakesThePlaceOfTheOthersInPlaylists() {
+        // (entry, song) of each playlist; 8 has the kept one already, 9 is smart.
+        val lists = java.util.TreeMap(mapOf("7" to listOf("70" to "5", "71" to "2", "72" to "3", "73" to "6"), "8" to listOf("80" to "2", "81" to "1"), "9" to listOf("90" to "2")))
+        var refuse = true
+        var broken = false
+        fun list(items: List<String>) = """{"MediaContainer":{"totalSize":${items.size},"Metadata":[${items.joinToString(",")}]}}"""
+        FakePlex { r ->
+            val p = r.requestUrl!!.pathSegments
+            val l = lists[p.getOrElse(1) { "" }].orEmpty()
+            when {
+                p[0] == "identity" -> """{"MediaContainer":{"machineIdentifier":"abc"}}"""
+                p == listOf("playlists") -> list(lists.keys.map { """{"ratingKey":"$it","smart":${it == "9"}}""" })
+                p[0] == "playlists" && r.method == "GET" -> list(l.map { (i, t) -> """{"playlistItemID":$i,"ratingKey":"$t"}""" })
+                p.last() == "move" -> if (broken) null else {
+                    val e = l.first { it.first == p[3] }
+                    val left = l - e
+                    val at = left.indexOfFirst { it.first == r.param("after") } + 1
+                    lists[p[1]] = left.take(at) + e + left.drop(at)
+                    ""
+                }
+                p[0] == "playlists" && r.method == "PUT" -> "".also { lists[p[1]] = l + ("99" to r.param("uri")!!.substringAfterLast('/')) }
+                p[0] == "playlists" && r.method == "DELETE" -> "".also { lists[p[1]] = l.filter { it.first != p[3] } }
+                r.method == "DELETE" -> if (refuse) null else "".also { lists.replaceAll { _, v -> v.filter { it.second != p[2] } } }
+                else -> list(p[2].split(',').map { """{"ratingKey":"$it","Media":[{"id":${it}0,"Part":[{"file":"/$it","exists":true}]}]}""" })
+            }
+        }.use { plex ->
+            val d = plex.duplicates()
+            fun c(k: String) = CopyId(k, "${k}0", "/$k")
+            val of = d.playlists()
+            assertEquals(listOf("7", "8"), of["2"])
+            val was = lists.toMap()
+            // It can't be deleted, or not be put into a playlist: they're as they were.
+            val r = d.delete(listOf(c("1")), listOf(c("2"), c("3")), of)
+            assertTrue(r.gone.isEmpty() && r.error.isNotEmpty() && r.playlists == 0)
+            assertEquals(was, lists.toMap())
+            refuse = false
+            broken = true
+            assertTrue("left alone" in assertThrows(PlexException::class.java) { d.delete(listOf(c("1")), listOf(c("2"), c("3")), of) }.message!!)
+            assertEquals(was, lists.toMap())
+            broken = false
+            assertEquals(Deleted(listOf(c("2"), c("3")), playlists = 1), d.delete(listOf(c("1")), listOf(c("2"), c("3")), of))
+            assertEquals(listOf("70" to "5", "99" to "1", "73" to "6"), lists["7"])
+            assertEquals(listOf("81" to "1"), lists["8"])
+        }
+    }
+
+    @Test
     fun keepsEverythingWhenTheCopyToKeepIsMissing() = server(mapOf("1" to listOf(Triple("11", "/a.flac", false)), "2" to listOf(Triple("21", "/b.mp3", true)))).use { plex ->
         for (keep in listOf(a, CopyId("7", "71", "/gone.flac"))) {
             assertTrue("nothing was deleted" in assertThrows(PlexException::class.java) { plex.duplicates().delete(listOf(keep), listOf(b)) }.message!!)
@@ -105,10 +152,13 @@ class DuplicatesTest {
         val d = Duplicates(plex, Library(plex, File(tempDir(), "a")))
         val found = d.find()
         assertTrue(found.allowed && found.songs.isNotEmpty())
+        val lists = d.playlists()
         for (s in found.songs) {
             println("${s.artist} / ${s.title} same album ${s.sameAlbum}: ${s.copies.map { it.id.file to it.size }}")
             val ids = s.copies.map { it.id }
-            assertEquals(Deleted(ids.drop(1)), d.delete(ids.take(1), ids.drop(1)))
+            val r = d.delete(ids.take(1), ids.drop(1), lists)
+            println("playlists: ${r.playlists}")
+            assertEquals(Deleted(ids.drop(1), playlists = r.playlists), r)
         }
         assertEquals(emptyList<Duplicate>(), d.find().songs)
     }

@@ -100,19 +100,23 @@ class DuplicatesModel(private val model: AppModel) {
             var error = ""
             var stopped = false
             var refused = false
+            var lists = 0
             try {
                 var failed = 0
+                // (first, so that nothing goes when the playlists can't be read)
+                val inLists = model.io { model.parts.duplicates.playlists() }
                 for ((keep, delete) in todo) {
                     if (busy?.stopping == true) {
                         stopped = true
                         break
                     }
                     val r = try {
-                        model.io { model.parts.duplicates.delete(keep.map { it.id }, delete.map { it.id }) }
+                        model.io { model.parts.duplicates.delete(keep.map { it.id }, delete.map { it.id }, inLists) }
                     } catch (e: IOException) {
                         Deleted(emptyList(), e.message.orEmpty().ifEmpty { "That didn't work." })
                     }
                     gone += r.gone
+                    lists += r.playlists
                     busy = busy?.let { it.copy(done = it.done + delete.size) }
                     if (r.error.isEmpty()) continue
                     if (error.isEmpty()) error = r.error
@@ -127,7 +131,7 @@ class DuplicatesModel(private val model: AppModel) {
                 found = Load.Ready(f.copy(songs = f.songs.map { d -> Duplicate(d.copies.filter { it.id !in gone }) }.filter { it.copies.size > 1 }, allowed = f.allowed && !refused))
             }
             out = out - gone
-            val did = if (gone.isEmpty()) "Nothing was deleted." else "Deleted ${count(gone.size, "file")} (${size(freed)})."
+            val did = if (gone.isEmpty()) "Nothing was deleted." else "Deleted ${count(gone.size, "file")} (${size(freed)})." + if (lists > 0) " Your playlists have the copies you kept." else ""
             model.say(if (error.isNotEmpty()) "$did $error" else if (stopped) "$did Stopped." else did)
             if (gone.isEmpty()) return@act
             // (a song with another version left still plays)

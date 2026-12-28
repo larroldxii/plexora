@@ -118,6 +118,7 @@ for (const name of ['desktop', 'wide', 'phone']) {
       const was = core.invoke;
       core.invoke = (cmd, args) => {
         if (cmd === 'duplicates') return Promise.resolve({ songs: structuredClone(songs), allowed: true, checked: 9 });
+        if (cmd === 'duplicates_playlists') return Promise.resolve({ 2: ['77'], 9: ['78'] });
         if (cmd === 'duplicates_delete') { asked.push(args); return args.keep[0].key === '3' ? Promise.reject('Not that one.') : Promise.resolve({ gone: args.delete, error: '' }); }
         return was(cmd, args);
       };
@@ -129,6 +130,12 @@ for (const name of ['desktop', 'wide', 'phone']) {
       const marked = () => [...DUPS.out].sort().join();
       is('its songs are not shown', document.querySelectorAll('.du-song').length === 2 && document.querySelectorAll('.du-copy').length === 5);
       is('something is marked from the start', marked() === '' && !document.querySelector('#duGo'));
+      const play = window.playTracks;
+      const played = [];
+      window.playTracks = (l) => played.push(l[0].key);
+      document.querySelector('[data-du="0"] [data-copy="1"] [data-du-play]').click();
+      window.playTracks = play;
+      is('Play does not play that copy', played.join() === DUPS.found.songs[0].copies[1].song.key && marked() === '');
       set(0, 1, 'out');
       set(0, 0, 'out');
       is('of two, the other one does not stay', marked() === '1/10');
@@ -141,6 +148,7 @@ for (const name of ['desktop', 'wide', 'phone']) {
       document.querySelector('#duSure').click();
       await wait();
       is('it asks for the wrong ones', JSON.stringify(asked.map((a) => [a.keep.map((x) => x.key), a.delete.map((x) => x.key)])) === '[[["1"],["2"]],[["3"],["4","5"]]]');
+      is('the playlists of what goes are not sent along', JSON.stringify(asked.map((a) => a.playlists)) === '[["77"],[]]');
       is('what is gone is still shown, or what is not is not', document.querySelectorAll('.du-song').length === 1 && document.querySelectorAll('.du-copy').length === 3 && marked() === '4/40,5/50');
       core.invoke = was;
       S.settings.plex.section_key = section;

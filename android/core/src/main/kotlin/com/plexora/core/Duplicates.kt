@@ -34,8 +34,8 @@ data class Duplicate(val copies: List<SongCopy>) {
 /** [allowed]: the server lets apps delete files (Plex's "Allow media deletion"). [checked]: how many songs were looked through. */
 data class FoundDuplicates(val songs: List<Duplicate>, val allowed: Boolean, val checked: Int)
 
-/** What came of deleting copies of a song. [error]: why the others are still there, or "". [refused]: the server doesn't let apps delete. */
-data class Deleted(val gone: List<CopyId>, val error: String = "", val refused: Boolean = false)
+/** What came of deleting copies of a song. [error]: why the others are still there, or "". [refused]: the server doesn't let apps delete. [playlists]: how many have the copy that's kept in place of a deleted one. */
+data class Deleted(val gone: List<CopyId>, val error: String = "", val refused: Boolean = false, val playlists: Int = 0)
 
 /** Copies of one recording differ this much in length at most (milliseconds). */
 private const val APART = 3000
@@ -116,7 +116,7 @@ internal fun duplicatesIn(copies: List<SongCopy>): List<Duplicate> {
 
 private val BEST = compareByDescending<SongCopy> { it.lossless }.thenByDescending { it.song.bitrate }.thenByDescending { it.song.rating }.thenByDescending { it.song.plays }.thenBy { it.id.file }
 
-class Duplicates(private val plex: PlexClient, private val library: Library) {
+class Duplicates(private val plex: PlexClient, private val library: Library, private val lists: Playlists = Playlists(plex)) {
     /** Reads every song from Plex and finds the ones that are there more than once. */
     fun find(): FoundDuplicates {
         val songs = plex.paged("/library/sections/${plex.section}/all", "type" to "10")
@@ -154,12 +154,31 @@ class Duplicates(private val plex: PlexClient, private val library: Library) {
         return out
     }
 
-    /** Deletes copies of a song from Plex and from the server's disk, once it's sure that one of [keep] is there to stay. */
-    fun delete(keep: List<CopyId>, delete: List<CopyId>): Deleted {
+    /** The playlists each song is in, for [delete]. */
+    fun playlists(): Map<String, List<String>> = lists.ofSongs()
+
+    /**
+     * Deletes copies of a song from Plex and from the server's disk, once it's sure that one of [keep] is
+     * there to stay. Before that, the first of those that's there takes their place in the playlists they're
+     * in ([inLists]: each song's, by its key), as Plex takes a deleted song out of them.
+     */
+    fun delete(keep: List<CopyId>, delete: List<CopyId>, inLists: Map<String, List<String>> = emptyMap()): Deleted {
         if (keep.isEmpty() || delete.any { d -> keep.any { it == d || it.file == d.file } }) throw PlexException("One copy of the song has to stay.")
         val now = now(keep + delete)
         fun at(c: CopyId) = now[c.key to c.media]
-        if (keep.none { k -> at(k)?.let { it.there && it.file == k.file } == true }) throw PlexException("The copy to keep isn't on the server any more, so nothing was deleted. Search again.")
+        val kept = keep.find { k -> at(k)?.let { it.there && it.file == k.file } == true }
+            ?: throw PlexException("The copy to keep isn't on the server any more, so nothing was deleted. Search again.")
+        // A song goes as a whole when all its versions do; otherwise only that version of it.
+        fun whole(key: String) = delete.filter { x -> x.key == key && at(x)?.file == x.file }.distinct().let { l -> l.isNotEmpty() && l.size == at(l[0])!!.versions }
+        val going = delete.map { it.key }.filterTo(HashSet(), ::whole)
+        val stays = keep.mapTo(HashSet()) { it.key }
+        val standIns = ArrayList<Playlists.StandIn>()
+        try {
+            for (p in going.flatMap { inLists[it].orEmpty() }.distinct()) lists.standIn(p, going, stays, kept.key)?.let { standIns += it }
+        } catch (e: IOException) {
+            standIns.forEach(lists::takeOut)
+            throw PlexException("The copy you keep couldn't be put into a playlist, so this song's copies were left alone. (${e.message})", e)
+        }
         val gone = ArrayList<CopyId>()
         val done = HashSet<String>()
         var error = ""
@@ -174,9 +193,7 @@ class Duplicates(private val plex: PlexClient, private val library: Library) {
                 error = "Some copies have changed since the search, so they were left alone. Search again."
                 continue
             }
-            // A song goes as a whole when all its versions do; otherwise only this version of it.
-            val whole = delete.filter { x -> x.key == d.key && at(x)?.file == x.file }.distinct().size == it.versions
-            val path = "/library/metadata/${d.key}" + if (whole) "" else "/media/${d.media}"
+            val path = "/library/metadata/${d.key}" + if (whole(d.key)) "" else "/media/${d.media}"
             if (done.add(path)) try {
                 plex.call("DELETE", path)
             } catch (e: IOException) {
@@ -198,7 +215,9 @@ class Duplicates(private val plex: PlexClient, private val library: Library) {
             }
             gone += d
         }
+        val (used, left) = standIns.partition { s -> gone.any { it.key == s.of } }
+        left.forEach(lists::takeOut) // (the songs they're there for stayed)
         if (gone.isNotEmpty()) library.forgetSongs()
-        return Deleted(gone, error, refused)
+        return Deleted(gone, error, refused, used.size)
     }
 }

@@ -279,8 +279,10 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
     /** The songs that are there twice are found, some are marked, and only those are deleted once that's confirmed. */
     protected fun duplicates() {
         atHome()
+        plex.inPlaylist[3] = 1121
         plex.doubles = mapOf(1120 to SamplePlex.Double(1006, "", 320), 1121 to SamplePlex.Double(1015, "Small Rooms, Loud Songs", 256), 1122 to SamplePlex.Double(1015, "The Best of Odd Weather", 128))
-        compose.runOnIdle { compose.activity.model().run { player.play(listOf(1120 to "Blue Hour", 1121 to "Signal Fires", 1120 to "Blue Hour", 1001 to "Paper Boats").map { (k, t) -> Track(key = "$k", title = t, artist = "Odd Weather", part = "/library/parts/$k/1/file.flac", container = "flac", codec = "flac", thumb = "/cover/1") }, 1, paused = true); open(Page.Library(LibraryTab.BROWSE)) } }
+        fun queue() = compose.activity.model().player.play(listOf(1120 to "Blue Hour", 1121 to "Signal Fires", 1120 to "Blue Hour", 1001 to "Paper Boats").map { (k, t) -> Track(key = "$k", title = t, artist = "Odd Weather", part = "/library/parts/$k/1/file.flac", container = "flac", codec = "flac", thumb = "/cover/1") }, 1, paused = true)
+        compose.runOnIdle { compose.activity.model().run { queue(); open(Page.Library(LibraryTab.BROWSE)) } }
         waitFor("Artists")
         compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Duplicates"))
         picture("40-library-tile")
@@ -296,6 +298,14 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
             list.performScrollToNode(hasText("Blue Hour"))
             compose.onAllNodesWithText(what)[n].performScrollTo().performClick()
         }
+        // Any copy can be listened to, and stopped again.
+        compose.onNodeWithContentDescription("Play this copy, from Night Bus").performScrollTo().performClick()
+        compose.waitUntil(8_000) { compose.onAllNodes(hasContentDescription("Pause this copy, from Night Bus")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("1015", compose.activity.model().player.state.value.track?.key)
+        picture("44-duplicates-playing")
+        compose.onNodeWithContentDescription("Pause this copy, from Night Bus").performClick()
+        compose.waitUntil(8_000) { !compose.activity.model().player.state.value.playing }
+        compose.runOnIdle { queue() }
         // Of two, marking the one kept keeps the other. (The last two on the page are Blue Hour's.)
         val last = { compose.onAllNodesWithText("Delete").fetchSemanticsNodes().size - 1 }
         list.performScrollToNode(hasText("Blue Hour"))
@@ -327,7 +337,10 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertEquals(setOf(1120, 1121, 1122), plex.deleted.toSet())
         // They leave the queue, except the one playing.
         compose.waitUntil(8_000) { compose.waitForIdle(); compose.activity.model().player.state.value.queue.items.map { it.track.key } == listOf("1121", "1001") }
-        waitFor("Deleted 3 files (16.8 MB).")
+        waitFor("Deleted 3 files (16.8 MB). Your playlists have the copies you kept.")
+        // The one kept is where the deleted one was.
+        assertEquals(1015, plex.inPlaylist[3])
+        assertTrue(plex.inPlaylist.none { it > 1119 })
     }
 
     /** A friend's playlist is opened from its link; what's missing goes on the Wishlist, with something looked up. */

@@ -541,6 +541,15 @@ async function dupSearch() {
   DUPS.loading = false;
   drawDups();
 }
+// (a song's versions have the same key: the address tells them apart)
+const dupOn = (t) => { const now = curTrack(); return !!now && now.key === t.key && now.stream_url === t.stream_url; };
+const dupPlayBtn = (t) => (dupOn(t) && !P.audio.paused ? `${ic('pause')}<span>Pause</span>` : `${ic('play')}<span>Play</span>`);
+/** The Play buttons say what's playing now. */
+function dupMark() {
+  if (!dupHere() || !DUPS.found) return;
+  const list = dupList();
+  $$('[data-du] [data-du-play]').forEach((b) => { const d = list[+b.closest('[data-du]').dataset.du]; if (d) b.innerHTML = dupPlayBtn(d.copies[+b.closest('[data-copy]').dataset.copy].song); });
+}
 function dupCard(d, i) {
   const best = d.copies[0], next = d.copies[1];
   const better = best.lossless !== next.lossless || best.song.bitrate > next.song.bitrate;
@@ -550,9 +559,10 @@ function dupCard(d, i) {
     const t = c.song, out = DUPS.out.has(dupId(c));
     const about = [fmtFormat(t), fmtBytes(c.size), fmtDur(t.duration), c.plays && plural(c.plays, 'play'), t.rating && `★ ${t.rating / 2}`].filter(Boolean).join(' • ');
     return `<div class="du-copy${out ? ' out' : ''}" data-copy="${j}">
-      <button class="du-art" data-du-play title="Play this copy" aria-label="Play this copy, from ${esc(t.album)}">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy">` : ''}${ic('play')}</button>
+      <span class="du-art">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy">` : ic('tracks')}</span>
       <div class="du-t"><b>${esc(t.album || 'No album')}${c.year ? ` <span>${c.year}</span>` : ''}${j === 0 && better ? ' <em class="pill ok">Best quality</em>' : ''}</b>
         ${t.title !== d.title ? `<small>${esc(t.title)}</small>` : ''}<small>${esc(about)}</small><small class="du-file" title="${esc(c.id.file)}">${esc(c.id.file)}</small></div>
+      <button class="btn du-play" data-du-play>${dupPlayBtn(t)}</button>
       <div class="seg du-seg" role="group" aria-label="This copy"><button data-du-set="keep" class="${out ? '' : 'on'}" aria-pressed="${!out}">Keep</button><button data-du-set="out" class="${out ? 'on' : ''}" aria-pressed="${out}">Delete</button></div>
     </div>`;
   }).join('')}</section>`;
@@ -601,7 +611,7 @@ function drawDups() {
     if (!card) return;
     const d = list[+card.dataset.du];
     const c = d.copies[+e.target.closest('[data-copy]')?.dataset.copy];
-    if (e.target.closest('[data-du-play]')) { playTracks([{ ...c.song }], 0, false); return; }
+    if (e.target.closest('[data-du-play]')) { if (dupOn(c.song)) togglePlay(); else playTracks([{ ...c.song }], 0, false); dupMark(); return; }
     if (DUPS.busy) return;
     const set = e.target.closest('[data-du-set]')?.dataset.duSet;
     if (e.target.closest('[data-du-top]')) topOnly(d);
@@ -624,7 +634,7 @@ function drawDups() {
 function dupSure() {
   const marked = dupMarked();
   const m = modal(`Delete ${plural(marked.length, 'file')}?`, `<p style="margin-top:0">${marked.length === 1 ? 'It goes' : 'They go'} from your Plex library and from the server's disk (${fmtBytes(dupBytes(marked))}), for every app and device. <b>This can't be undone.</b></p>
-    <p class="muted">A playlist that has a deleted copy loses it, and that copy's rating and plays go with it. One copy of each song stays.</p>
+    <p class="muted">One copy of each song stays, and takes the deleted ones' place in your playlists. A deleted copy's rating and plays go with it.</p>
     <div class="list">${marked.slice(0, 500).map((c) => `<div class="li du-li"><span class="ellipsis"><b>${esc(c.song.title)}</b> <span class="muted">${esc([c.song.artist, c.song.album].filter(Boolean).join(' • '))}</span></span><span class="dim small">${esc(fmtFormat(c.song))}</span></div>`).join('')}${marked.length > 500 ? `<div class="li du-li dim">And ${(marked.length - 500).toLocaleString()} more.</div>` : ''}</div>`,
   `<button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="duSure">Delete ${plural(marked.length, 'file')}</button>`);
   $('#duSure', m).onclick = () => { closeModal(); dupDelete(); };
@@ -636,12 +646,16 @@ async function dupDelete() {
   const gone = new Set();
   let bytes = 0, error = '', left = 0;
   dupBar();
+  // (first, so that nothing goes when the playlists can't be read)
+  let inLists = {}, lists = 0;
+  try { inLists = await invoke('duplicates_playlists'); } catch (e) { error = String(e); }
   for (const { d, out } of todo) {
-    if (b.stop) break;
+    if (b.stop || error && !b.done) break;
     let r;
-    try { r = await invoke('duplicates_delete', { keep: d.copies.filter((c) => !out.includes(c)).map((c) => c.id), delete: out.map((c) => c.id) }); } catch (e) { r = { gone: [], error: String(e) }; }
+    try { r = await invoke('duplicates_delete', { keep: d.copies.filter((c) => !out.includes(c)).map((c) => c.id), delete: out.map((c) => c.id), playlists: [...new Set(out.flatMap((c) => inLists[c.id.key] || []))] }); } catch (e) { r = { gone: [], error: String(e) }; }
     const ids = new Set(r.gone.map((x) => `${x.key}/${x.media}`));
     for (const c of out) if (ids.has(dupId(c))) { bytes += c.size; gone.add(dupId(c)); DUPS.out.delete(dupId(c)); }
+    lists += r.playlists || 0;
     if (r.error) { error = error || r.error; left++; }
     b.done += out.length;
     dupBar();
@@ -653,7 +667,7 @@ async function dupDelete() {
   DUPS.found.songs = songs;
   if (/Allow media deletion/.test(error)) DUPS.found.allowed = false; // (the page says why from then on)
   drawDups();
-  const did = gone.size ? `Deleted ${plural(gone.size, 'file')} (${fmtBytes(bytes)}).` : 'Nothing was deleted.';
+  const did = gone.size ? `Deleted ${plural(gone.size, 'file')} (${fmtBytes(bytes)}).${lists ? ' Your playlists have the copies you kept.' : ''}` : 'Nothing was deleted.';
   toast(error ? `${did} ${error}` : b.stop ? `${did} Stopped.` : did, error ? 'warn' : 'ok', error ? 12000 : 6000);
   if (!gone.size) return;
   // What else has them: the queue, the Tracks page, the albums, the playlists and Cleanup's report.

@@ -19,9 +19,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -157,18 +157,19 @@ private fun Copy(model: AppModel, d: Duplicate, c: SongCopy, best: Boolean, room
     val dups = model.duplicates
     val out = c.id in dups.out
     val faint = Modifier.alpha(if (out) 0.5f else 1f)
-    val keepOrNot: @Composable () -> Unit = { KeepOrDelete(out, dups.busy == null) { dups.mark(d, c, it) } }
+    val playing by model.player.state.collectAsState()
+    val here = playing.track?.let { it.key == c.song.key && it.part == c.song.part } == true
+    val on = here && playing.playing
+    val play = { if (here) model.player.toggle() else model.player.play(listOf(c.song)) }
+    val keepOrNot: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Btn(if (on) "Pause" else "Play", Modifier.widthIn(min = 100.dp).semantics { contentDescription = "${if (on) "Pause" else "Play"} this copy, from ${c.song.album}" }, icon = if (on) Icons.Pause else Icons.Play, onClick = play)
+            KeepOrDelete(out, dups.busy == null) { dups.mark(d, c, it) }
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Box(
-                faint.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Play this copy", role = Role.Button) { model.player.play(listOf(c.song)) }
-                    .semantics { contentDescription = "Play this copy, from ${c.song.album}" },
-                Alignment.Center,
-            ) {
-                CoverImage(c.song.thumb, 150, Modifier.size(48.dp), 6.dp)
-                Box(Modifier.size(48.dp).background(Color.Black.copy(alpha = 0.25f)))
-                Icon(Icons.Play, null, Modifier.size(20.dp), Color.White)
-            }
+            CoverImage(c.song.thumb, 150, faint.size(48.dp), 6.dp)
             Column(faint.weight(1f), Arrangement.spacedBy(2.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Words(c.song.album.ifEmpty { "No album" }, size = 14.5f, weight = 600, style = TextStyle(textDecoration = if (out) TextDecoration.LineThrough else null))
@@ -214,7 +215,7 @@ private fun SureDelete(marked: List<SongCopy>, onClose: () -> Unit, onYes: () ->
     }) {
         Words("${if (marked.size == 1) "It goes" else "They go"} from your Plex library and from the server's disk (${size(marked.sumOf { it.size })}), for every app and device.")
         Words("This can't be undone.", weight = 700)
-        Words("A playlist that has a deleted copy loses it, and that copy's rating and plays go with it. One copy of each song stays.", Modifier.padding(vertical = 10.dp), color = Colors.text2)
+        Words("One copy of each song stays, and takes the deleted ones' place in your playlists. A deleted copy's rating and plays go with it.", Modifier.padding(vertical = 10.dp), color = Colors.text2)
         LazyColumn(Modifier.weight(1f, false).fillMaxWidth().heightIn(max = 340.dp).clip(RoundedCornerShape(10.dp)).background(Colors.surface)) {
             items(marked, key = { "${it.id.key}/${it.id.media}" }) { c ->
                 Row(Modifier.fillMaxWidth().ruled(false).padding(horizontal = 12.dp, vertical = 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {

@@ -63,8 +63,8 @@ class Parts(
     val settings = SettingsStore(old.settings(), box).also { if (it.plex.serverId.isEmpty()) old.leaveDownloads() }
     val plex = PlexClient(settings, BuildConfig.VERSION_NAME, plexTv = plexTv)
     val library = Library(plex, File(app.filesDir, "albums.json"))
-    val duplicates = Duplicates(plex, library)
     val playlists = Playlists(plex)
+    val duplicates = Duplicates(plex, library, playlists)
     val lyrics = LyricsFinder(plex, sites("https://lrclib.net/api"))
     val sound = SoundStore(File(app.filesDir, "sound.json"))
     private val loudness = LoudnessFinder(plex, File(app.filesDir, "loudness.json"))

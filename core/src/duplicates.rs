@@ -62,6 +62,8 @@ pub struct Deleted {
     pub gone: Vec<CopyId>,
     /// Why the others are still there, or "".
     pub error: String,
+    /// How many playlists have the copy that's kept in place of a deleted one.
+    pub playlists: usize,
 }
 
 /// Whether a note in a title ("Remastered 2011", "feat. X", "Explicit") says nothing about which
@@ -217,18 +219,86 @@ impl Core {
         Ok((files, versions))
     }
 
+    /// The playlists each song is in, by their keys. (Not the smart ones: Plex fills those itself.)
+    pub fn duplicates_playlists(&self) -> Result<HashMap<String, Vec<String>>> {
+        let v = self.plex_get("/playlists", &[("playlistType", "audio".into())])?;
+        if v["MediaContainer"].is_null() {
+            bail!("Something other than your Plex server answered.");
+        }
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        for p in list(&v["MediaContainer"]["Metadata"]).iter().filter(|p| !p["smart"].as_bool().unwrap_or(false)) {
+            let key = s(&p["ratingKey"]);
+            for t in self.list_items(&key)? {
+                let of = out.entry(s(&t["ratingKey"])).or_default();
+                if of.last() != Some(&key) {
+                    of.push(key.clone());
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The songs of a playlist; none when it's gone.
+    fn list_items(&self, playlist: &str) -> Result<Vec<Value>> {
+        match self.plex_paged(&format!("/playlists/{playlist}/items"), &[]) {
+            Err(e) if e.to_string().contains(" 404 ") => Ok(Vec::new()),
+            r => r,
+        }
+    }
+
+    /// Puts the song `kept` into a playlist right after the first of the songs `going`, unless one of
+    /// `keep` is in it already. Gives the new entry's number and the song it's there for.
+    fn stand_in(&self, playlist: &str, going: &HashSet<&str>, keep: &HashSet<&str>, kept: &str) -> Result<Option<(String, String)>> {
+        let items = self.list_items(playlist)?;
+        let Some(old) = items.iter().find(|t| going.contains(s(&t["ratingKey"]).as_str())) else { return Ok(None) };
+        if items.iter().any(|t| keep.contains(s(&t["ratingKey"]).as_str())) {
+            return Ok(None);
+        }
+        let uri = format!("server://{}/com.plexapp.plugins.library/library/metadata/{kept}", self.plex_machine_id()?);
+        self.plex_call(Method::PUT, &format!("/playlists/{playlist}/items"), &[("uri", uri)])?;
+        let new = self.list_items(playlist)?.iter().find(|t| s(&t["ratingKey"]) == kept).map(|t| s(&t["playlistItemID"])).unwrap_or_default();
+        if new.is_empty() {
+            bail!("Plex didn't add the song.");
+        }
+        if let Err(e) = self.plex_playlist_move(playlist, &new, Some(&s(&old["playlistItemID"]))) {
+            let _ = self.plex_playlist_remove(playlist, &new);
+            return Err(e);
+        }
+        Ok(Some((new, s(&old["ratingKey"]))))
+    }
+
     /// Deletes copies of a song from Plex and from the server's disk, once it's sure that one of
-    /// `keep` is there to stay.
-    pub fn duplicates_delete(&self, keep: &[CopyId], delete: &[CopyId]) -> Result<Deleted> {
+    /// `keep` is there to stay. Before that, the first of those that's there takes their place in
+    /// `playlists` (the ones they're in): Plex takes a deleted song out of them.
+    pub fn duplicates_delete(&self, keep: &[CopyId], delete: &[CopyId], playlists: &[String]) -> Result<Deleted> {
         if keep.is_empty() || delete.iter().any(|d| keep.iter().any(|k| k == d || k.file == d.file)) {
             bail!("One copy of the song has to stay.");
         }
         let (now, versions) = self.copies_now(&keep.iter().chain(delete).collect::<Vec<_>>())?;
         let at = |c: &CopyId| now.get(&(c.key.clone(), c.media.clone()));
-        if !keep.iter().any(|k| at(k).is_some_and(|(file, there)| *there && *file == k.file)) {
+        let Some(kept) = keep.iter().find(|k| at(k).is_some_and(|(file, there)| *there && *file == k.file)) else {
             bail!("The copy to keep isn't on the server any more, so nothing was deleted. Search again.");
-        }
+        };
+        // A song goes as a whole when all its versions do; otherwise only that version of it.
+        let whole = |key: &str| {
+            let going: HashSet<&CopyId> = delete.iter().filter(|x| x.key == key && at(x).is_some_and(|(f, _)| *f == x.file)).collect();
+            versions.get(key).is_some_and(|n| *n == going.len())
+        };
         let mut out = Deleted::default();
+        let going: HashSet<&str> = delete.iter().map(|d| d.key.as_str()).filter(|k| whole(k)).collect();
+        let stays: HashSet<&str> = keep.iter().map(|k| k.key.as_str()).collect();
+        let mut stand_ins = Vec::new(); // (playlist, entry, the song it's there for)
+        for p in playlists.iter().filter(|_| !going.is_empty()) {
+            match self.stand_in(p, &going, &stays, &kept.key) {
+                Ok(new) => stand_ins.extend(new.map(|(entry, of)| (p, entry, of))),
+                Err(e) => {
+                    for (p, entry, _) in &stand_ins {
+                        let _ = self.plex_playlist_remove(p, entry);
+                    }
+                    bail!("The copy you keep couldn't be put into a playlist, so this song's copies were left alone. ({e:#})");
+                }
+            }
+        }
         let mut done = HashSet::new();
         for d in delete {
             let Some((file, _)) = at(d) else {
@@ -239,10 +309,7 @@ impl Core {
                 out.error = "Some copies have changed since the search, so they were left alone. Search again.".into();
                 continue;
             }
-            // A song goes as a whole when all its versions do; otherwise only this version of it.
-            let going: HashSet<&CopyId> = delete.iter().filter(|x| x.key == d.key && at(x).is_some_and(|(f, _)| *f == x.file)).collect();
-            let whole = going.len() == versions[&d.key];
-            let path = if whole { format!("/library/metadata/{}", d.key) } else { format!("/library/metadata/{}/media/{}", d.key, d.media) };
+            let path = if whole(&d.key) { format!("/library/metadata/{}", d.key) } else { format!("/library/metadata/{}/media/{}", d.key, d.media) };
             if done.insert(path.clone()) {
                 if let Err(e) = self.plex_call(Method::DELETE, &path, &[]) {
                     if e.to_string().contains(" 403 ") {
@@ -260,6 +327,13 @@ impl Core {
                 }
             }
             out.gone.push(d.clone());
+        }
+        for (p, entry, of) in stand_ins {
+            if out.gone.iter().any(|g| g.key == of) {
+                out.playlists += 1;
+            } else {
+                let _ = self.plex_playlist_remove(p, &entry); // (the song it's there for stayed)
+            }
         }
         self.forget_songs(&out.gone);
         Ok(out)
@@ -402,22 +476,78 @@ mod tests {
         with(songs, true, |core, deleted| {
             let (a, b, c1, c2) = (id("1", "11", "/a.flac"), id("2", "21", "/b.mp3"), id("3", "31", "/c.flac"), id("3", "32", "/c.mp3"));
             // A song goes whole; one of the versions of a song goes by itself.
-            let r = core.duplicates_delete(&[a.clone(), c1.clone()], &[b.clone(), c2.clone(), c2.clone()]).unwrap();
+            let r = core.duplicates_delete(&[a.clone(), c1.clone()], &[b.clone(), c2.clone(), c2.clone()], &[]).unwrap();
             assert_eq!((r.gone, r.error.as_str()), (vec![b.clone(), c2.clone(), c2.clone()], ""));
             assert_eq!(deleted(), ["/library/metadata/2", "/library/metadata/3/media/32"]);
             // All the versions of a song: the song, once.
-            core.duplicates_delete(&[a.clone()], &[c1.clone(), c2.clone()]).unwrap();
+            core.duplicates_delete(&[a.clone()], &[c1.clone(), c2.clone()], &[]).unwrap();
             assert_eq!(deleted(), ["/library/metadata/3"]);
             // One that's gone already is done; one that's another file now stays.
-            let r = core.duplicates_delete(&[a.clone()], &[id("9", "91", "/x"), id("2", "21", "/old name.mp3")]).unwrap();
+            let r = core.duplicates_delete(&[a.clone()], &[id("9", "91", "/x"), id("2", "21", "/old name.mp3")], &[]).unwrap();
             assert_eq!(r.gone, [id("9", "91", "/x")]);
             assert!(r.error.contains("changed"));
             assert!(deleted().is_empty());
             // One has to stay.
-            assert!(core.duplicates_delete(&[], &[b.clone()]).is_err());
-            assert!(core.duplicates_delete(&[id("8", "81", "/b.mp3")], &[b]).is_err());
+            assert!(core.duplicates_delete(&[], &[b.clone()], &[]).is_err());
+            assert!(core.duplicates_delete(&[id("8", "81", "/b.mp3")], &[b], &[]).is_err());
             assert!(deleted().is_empty());
         });
+    }
+
+    #[test]
+    fn the_copy_kept_takes_the_place_of_the_others_in_playlists() {
+        use crate::testkit::{plex, Asked};
+        // (entry, song) of each playlist; 8 has the kept one already, 9 is smart.
+        let lists = Arc::new(Mutex::new(std::collections::BTreeMap::from([("7".to_string(), vec![(70, 5), (71, 2), (72, 3), (73, 6)]), ("8".to_string(), vec![(80, 2), (81, 1)]), ("9".to_string(), vec![(90, 2)])])));
+        let refuse = Arc::new(Mutex::new(false));
+        let (l, no) = (lists.clone(), refuse.clone());
+        let (bx, _) = plex("dups", move |a: &Asked| {
+            let mut l = l.lock().unwrap();
+            let parts: Vec<&str> = a.path.trim_matches('/').split('/').collect();
+            let all = |v: Vec<Value>| Some(json!({ "MediaContainer": { "totalSize": v.len(), "Metadata": v } }).to_string());
+            match (a.method.as_str(), parts.as_slice()) {
+                ("GET", ["identity"]) => Some(r#"{"MediaContainer":{"machineIdentifier":"abc"}}"#.into()),
+                ("GET", ["playlists"]) => all(l.keys().map(|k| json!({ "ratingKey": k, "smart": k == "9" })).collect()),
+                ("GET", ["playlists", k, "items"]) => all(l.get(*k)?.iter().map(|(i, t)| json!({ "playlistItemID": i, "ratingKey": t.to_string() })).collect()),
+                ("PUT", ["playlists", k, "items"]) => {
+                    let song = a.get("uri")?.rsplit('/').next()?.parse().ok()?;
+                    l.get_mut(*k)?.push((99, song));
+                    Some(String::new())
+                }
+                ("PUT", ["playlists", k, "items", i, "move"]) => {
+                    let list = l.get_mut(*k)?;
+                    let e = list.remove(list.iter().position(|x| x.0.to_string() == *i)?);
+                    let after = a.get("after")?;
+                    let at = list.iter().position(|x| x.0.to_string() == after)?;
+                    list.insert(at + 1, e);
+                    Some(String::new())
+                }
+                ("DELETE", ["playlists", k, "items", i]) => {
+                    l.get_mut(*k)?.retain(|x| x.0.to_string() != *i);
+                    Some(String::new())
+                }
+                ("GET", ["library", "metadata", keys]) => all(keys.split(',').map(|k| json!({ "ratingKey": k, "Media": [{ "id": k.parse::<u64>().unwrap() * 10, "Part": [{ "file": format!("/{k}"), "exists": true }] }] })).collect()),
+                ("DELETE", ["library", "metadata", k]) if !*no.lock().unwrap() => {
+                    l.values_mut().for_each(|v| v.retain(|x| x.1.to_string() != *k));
+                    Some(String::new())
+                }
+                _ => None,
+            }
+        });
+        let c = |k: &str| id(k, &format!("{k}0"), &format!("/{k}"));
+        let of = bx.core().duplicates_playlists().unwrap();
+        assert_eq!((of["2"].clone(), of["5"].clone()), (vec!["7".to_string(), "8".to_string()], vec!["7".to_string()]));
+        // It can't be deleted: the playlists are as they were.
+        *refuse.lock().unwrap() = true;
+        let was = lists.lock().unwrap().clone();
+        let r = bx.core().duplicates_delete(&[c("1")], &[c("2"), c("3")], &of["2"]).unwrap();
+        assert!(r.gone.is_empty() && !r.error.is_empty() && r.playlists == 0);
+        assert_eq!(*lists.lock().unwrap(), was);
+        *refuse.lock().unwrap() = false;
+        let r = bx.core().duplicates_delete(&[c("1")], &[c("2"), c("3")], &of["2"]).unwrap();
+        assert_eq!((r.gone.len(), r.error.as_str(), r.playlists), (2, "", 1));
+        let l = lists.lock().unwrap();
+        assert_eq!((l["7"].clone(), l["8"].clone()), (vec![(70, 5), (99, 1), (73, 6)], vec![(81, 1)]));
     }
 
     #[test]
@@ -425,7 +555,7 @@ mod tests {
         with(vec![("1", vec![("11", "/a.flac", false)]), ("2", vec![("21", "/b.mp3", true)])], true, |core, deleted| {
             let b = id("2", "21", "/b.mp3");
             for keep in [id("1", "11", "/a.flac"), id("7", "71", "/gone.flac")] {
-                assert!(core.duplicates_delete(&[keep], &[b.clone()]).unwrap_err().to_string().contains("nothing was deleted"));
+                assert!(core.duplicates_delete(&[keep], &[b.clone()], &[]).unwrap_err().to_string().contains("nothing was deleted"));
             }
             assert!(deleted().is_empty());
         });
@@ -434,7 +564,7 @@ mod tests {
     #[test]
     fn says_so_when_the_server_does_not_allow_it() {
         with(vec![("1", vec![("11", "/a.flac", true)]), ("2", vec![("21", "/b.mp3", true)])], false, |core, _| {
-            let r = core.duplicates_delete(&[id("1", "11", "/a.flac")], &[id("2", "21", "/b.mp3")]).unwrap();
+            let r = core.duplicates_delete(&[id("1", "11", "/a.flac")], &[id("2", "21", "/b.mp3")], &[]).unwrap();
             assert!(r.gone.is_empty() && r.error.contains("Allow media deletion"), "{r:?}");
         });
     }
@@ -455,10 +585,12 @@ mod tests {
         .unwrap();
         let found = core.duplicates().unwrap();
         assert!(found.allowed && !found.songs.is_empty());
+        let lists = core.duplicates_playlists().unwrap();
         for d in &found.songs {
             println!("{} / {} same album {}: {:?}", d.artist, d.title, d.same_album, d.copies.iter().map(|c| (&c.id.file, c.size)).collect::<Vec<_>>());
             let ids: Vec<CopyId> = d.copies.iter().map(|c| c.id.clone()).collect();
-            let r = core.duplicates_delete(&ids[..1], &ids[1..]).unwrap();
+            let r = core.duplicates_delete(&ids[..1], &ids[1..], &ids[1..].iter().flat_map(|c| lists.get(&c.key).cloned().unwrap_or_default()).collect::<Vec<_>>()).unwrap();
+            println!("playlists: {}", r.playlists);
             assert_eq!((r.gone.len(), r.error.as_str()), (ids.len() - 1, ""));
         }
         assert!(core.duplicates().unwrap().songs.is_empty());

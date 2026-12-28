@@ -1,6 +1,7 @@
 package com.plexora.core
 
 import kotlinx.serialization.json.JsonElement
+import java.io.IOException
 
 /**
  * The music playlists on the server. Smart ones are filled by Plex, so their songs can't be edited.
@@ -67,6 +68,45 @@ class Playlists internal constructor(private val plex: PlexClient, private val t
     fun move(key: String, itemId: String, after: String?) {
         val q = if (after.isNullOrEmpty()) emptyArray() else arrayOf("after" to after)
         call("PUT", "/playlists/${id(key)}/items/${id(itemId)}/move", *q)
+    }
+
+    /** The playlists each song is in, by their keys. (Not the smart ones: Plex fills those itself.) */
+    internal fun ofSongs(): Map<String, List<String>> {
+        val out = HashMap<String, MutableList<String>>()
+        for (p in raw()) if (!p.smart) for (t in itemsIfThere(p.key).map { it["ratingKey"].text }.distinct()) out.getOrPut(t) { ArrayList() } += p.key
+        return out
+    }
+
+    private fun itemsIfThere(key: String) = try {
+        items(key)
+    } catch (e: NotThereException) {
+        emptyList()
+    }
+
+    /** An entry of a playlist that was put in for [of], another song. */
+    internal class StandIn(val playlist: String, val item: String, val of: String)
+
+    /** Puts [kept] into a playlist right after the first of the songs [going], unless one of [keep] is in it already. */
+    internal fun standIn(key: String, going: Set<String>, keep: Set<String>, kept: String): StandIn? {
+        val items = itemsIfThere(key)
+        val old = items.find { it["ratingKey"].text in going } ?: return null
+        if (items.any { it["ratingKey"].text in keep }) return null
+        append(key, listOf(kept))
+        val new = items(key).find { it["ratingKey"].text == kept }?.get("playlistItemID").text.ifEmpty { throw PlexException("Plex didn't add the song.") }
+        val s = StandIn(key, new, old["ratingKey"].text)
+        try {
+            move(key, new, old["playlistItemID"].text)
+        } catch (e: IOException) {
+            takeOut(s)
+            throw e
+        }
+        return s
+    }
+
+    internal fun takeOut(s: StandIn) = try {
+        remove(s.playlist, s.item)
+    } catch (e: IOException) {
+        // (it stays: the song is in the playlist twice then)
     }
 
     /** Removes songs one by one, as Plex does. Gives the ones it removed: it may stop part way. */
