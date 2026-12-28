@@ -405,7 +405,7 @@ class Drawing(val visual: Visual) {
     private fun Pen.pulsar(b: Box, px: Float, w: Int, ms: Long) {
         val rows = 31
         val half = 32
-        val step = 78f
+        val step = 60f
         val lv = levels(half)
         if (ms - ridgeAt >= step) {
             ridgeAt = if (ms - ridgeAt > step * 3) ms else ridgeAt + step.toLong()

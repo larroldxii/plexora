@@ -595,7 +595,7 @@ const VIZ_DRAW = {
   pulsar(g, w, h, dpr, now, b) {
     const rows = 31;
     const half = 32;
-    const step = 78;
+    const step = 60;
     const lv = vizLevels(half);
     const st = vizState(() => ({ ridges: [], at: 0, usual: new Float32Array(half), heard: 0, loud: 0, rough: new Float32Array(half * 2 + 1) }));
     if (now - st.at >= step) {
