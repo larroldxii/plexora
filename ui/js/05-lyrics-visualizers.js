@@ -11,6 +11,55 @@
 const LYR = { on: false, cache: new Map(), errors: new Map(), loading: new Set(), cur: -2, touched: 0, boxes: [], shown: '' };
 try { LYR.on = localStorage.getItem('mh-lyrics') === '1'; } catch { /* ignore */ }
 const lyrKey = (t) => t.key || `${t.artist}|${t.album}|${t.title}`;
+/* Synced lyrics that run early or late can be moved: how many milliseconds later a song's show than
+   they say (earlier below 0), by song. The bar for it (lyrTiming) floats over the lyrics. */
+const LYR_SHIFT = new Map();
+try { for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem('mh-lyr-shift') || '{}') || {})) if (Number.isFinite(v) && v) LYR_SHIFT.set(k, v); } catch { /* none */ }
+const lyrShift = (t) => LYR_SHIFT.get(lyrKey(t)) || 0;
+const lyrShiftWords = (ms) => (ms ? `${(Math.abs(ms) / 1000).toFixed(2).replace(/0$/, '')} s ${ms < 0 ? 'earlier' : 'later'}` : 'As they came');
+function lyrMove(t, ms) {
+  if (ms) LYR_SHIFT.set(lyrKey(t), ms); else LYR_SHIFT.delete(lyrKey(t));
+  try { localStorage.setItem('mh-lyr-shift', JSON.stringify(Object.fromEntries(LYR_SHIFT))); } catch { /* kept for this session */ }
+  LYR.cur = -2;
+  lyrTick();
+  lyrTimeDraw();
+}
+function lyrTiming(t) {
+  LYR.timing = t ? lyrKey(t) : '';
+  clearInterval(LYR.timer);
+  if (t) LYR.timer = setInterval(lyrTimeDraw, 250); // (the lyrics come, move and go)
+  lyrTimeDraw();
+}
+// Over the bottom of the lyrics in view; gone with them, and with the song.
+function lyrTimeDraw() {
+  let el = $('#lyrTime');
+  const t = curTrack();
+  if (!LYR.timing || !t || lyrKey(t) !== LYR.timing) { el?.remove(); LYR.timing = ''; clearInterval(LYR.timer); return; }
+  const at = $$(NP.open ? '#npLyr, #npLyrPage' : '#nwLyr').map((b) => b.getBoundingClientRect()).find((r) => r.width && r.top < innerHeight - 80);
+  if (!at) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'lyrTime';
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', 'Lyrics timing');
+    el.innerHTML = `<p>Click the line being sung now, or move the words:</p>
+      <div><button class="btn sm" data-lt="-250">Earlier</button><b aria-live="polite"></b><button class="btn sm" data-lt="250">Later</button></div>
+      <div><button class="btn sm ghost" data-lt="0">Reset</button><button class="btn sm primary" data-lt="done">Done</button></div>`;
+    el.onclick = (e) => {
+      const v = e.target.closest('[data-lt]')?.dataset.lt;
+      const now = curTrack();
+      if (!v || !now) return;
+      if (v === 'done') lyrTiming(null); else lyrMove(now, v === '0' ? 0 : lyrShift(now) + +v);
+    };
+    document.body.append(el);
+  }
+  const words = lyrShiftWords(lyrShift(t));
+  if ($('b', el).textContent !== words) $('b', el).textContent = words;
+  const w = Math.min(400, at.width - 24);
+  el.style.width = `${w}px`;
+  el.style.left = `${at.left + (at.width - w) / 2}px`;
+  el.style.top = `${Math.min(at.bottom, innerHeight) - el.offsetHeight - 20}px`;
+}
 function setLyrics(on) {
   LYR.on = on;
   try { localStorage.setItem('mh-lyrics', on ? '1' : '0'); } catch { /* ignore */ }
@@ -57,7 +106,7 @@ function lyrHtml(t) {
   if (l.instrumental) return '<p class="lyr-note">Instrumental</p>';
   const src = l.source ? `<p class="lyr-src">Lyrics from ${esc(l.source)}</p>` : '';
   if (!l.synced) return `<div class="lyr-plain">${l.lines.map((x) => (x.text ? `<p>${esc(x.text)}</p>` : '<p class="gap"></p>')).join('')}</div>${src}`;
-  return `<div class="lyr-sync">${l.lines.map((x, i) => `<p class="lyr-l${x.text ? '' : ' brk'}" data-li="${i}">${x.text ? esc(x.text) : '♪'}</p>`).join('')}</div>${src}`;
+  return `<div class="lyr-sync">${l.lines.map((x, i) => `<p class="lyr-l${x.text ? '' : ' brk'}" data-li="${i}">${x.text ? esc(x.text) : '♪'}</p>`).join('')}</div>${src}<button class="lyr-fix" data-lyr-fix>Fix the timing</button>`;
 }
 // Fill the lyrics boxes for the current song (after the view is drawn, and when lyrics arrive): over
 // the cover (#npLyr, Lyrics on) and the Lyrics page below the player (#npLyrPage), when shown, and in
@@ -85,11 +134,15 @@ function lyrPaint() {
     box.onwheel = box.ontouchmove = () => { LYR.touched = Date.now(); };
     box.onclick = (e) => {
       if (e.target.closest('[data-lyr-retry]')) { LYR.errors.delete(lyrKey(t)); lyrPaint(); return; }
+      if (e.target.closest('[data-lyr-fix]')) { lyrTiming(t); return; }
       const row = e.target.closest('[data-li]');
       const l = LYR.cache.get(lyrKey(t))?.l;
       if (!row || !l?.synced) return;
       LYR.touched = 0;
-      P.audio.currentTime = l.lines[+row.dataset.li].ms / 1000;
+      const ms = l.lines[+row.dataset.li].ms;
+      // (it's clicked a moment after it's heard)
+      if (LYR.timing === lyrKey(t)) { lyrMove(t, Math.round(((P.audio.currentTime || 0) * 1000 - 250 - ms) / 50) * 50); return; }
+      P.audio.currentTime = Math.max(0, ms + lyrShift(t)) / 1000;
       if (P.audio.paused) togglePlay();
     };
   }
@@ -148,7 +201,7 @@ function lyrTick(jump = false) {
   if (!sets.length || !t) return;
   const l = LYR.cache.get(lyrKey(t))?.l;
   if (!l?.synced) return;
-  const ms = (P.audio.currentTime || 0) * 1000 + 120; // a touch early, as the line starts
+  const ms = (P.audio.currentTime || 0) * 1000 + 120 - lyrShift(t); // a touch early, as the line starts
   let lo = 0, hi = l.lines.length - 1, i = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;

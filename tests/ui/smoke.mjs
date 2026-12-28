@@ -104,6 +104,41 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { closeDrawer(); S.source = 'none'; S.albums = []; S.albumById = new Map(); });
     for (const e of errs.splice(before)) problems.push(`${name}, a folder album: ${e}`);
   }
+  // Lyrics that run early or late are moved, for that song.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      const was = [P.queue, P.idx, LYR.on];
+      const t = { key: '77', title: 'Song', artist: 'Artist', album: 'Album', stream_url: 'http://x/77', codec: 'flac', duration: 200 };
+      LYR.cache.set('77', { l: { synced: true, source: 'LRCLIB', lines: [0, 5, 10, 15].map((s) => ({ ms: s * 1000, text: `Line ${s}` })) }, done: true });
+      P.queue = [t]; P.idx = 0;
+      LYR.on = true;
+      openNowPlaying();
+      await wait();
+      is('its lines are not shown', document.querySelectorAll('#npLyr .lyr-l').length === 4);
+      document.querySelector('#npLyr [data-lyr-fix]')?.click();
+      const bar = () => document.querySelector('#lyrTime');
+      const tap = (v) => bar()?.querySelector(`[data-lt="${v}"]`).click();
+      is('no bar', !!bar());
+      tap(250); tap(250);
+      is('Later does not move them', lyrShift(t) === 500 && bar().querySelector('b').textContent === '0.5 s later' && JSON.parse(localStorage.getItem('mh-lyr-shift'))['77'] === 500);
+      document.querySelector('#npLyr [data-li="1"]').click();
+      is('a line does not become the one sung now', lyrShift(t) === -5250);
+      is('the line being sung is not lit', document.querySelector('#npLyr .lyr-l.on')?.dataset.li === '1');
+      tap(0);
+      is('Reset leaves them moved', lyrShift(t) === 0);
+      tap('done');
+      is('Done leaves the bar', !bar());
+      closeNowPlaying();
+      [P.queue, P.idx, LYR.on] = was;
+      await wait();
+      return out;
+    });
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, moving lyrics: ${e}`);
+  }
   // Searching: accents and signs don't matter, words can be of several names, and typos count only when nothing else does.
   {
     const before = errs.length;

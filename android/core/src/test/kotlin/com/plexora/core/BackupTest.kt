@@ -18,7 +18,7 @@ class BackupTest {
         val sound = SoundSettings(Transition.CROSSFADE, 5, Levelling.ALBUM, 320, 128, EqSettings(true, List(10) { it / 2f }, -3f, false, listOf(EqPreset("Car", List(10) { 1f }))))
         val pins = listOf(Pinned("album", "plex:103", "Harbour Lights", "Juno Field"), Pinned("artist", "Vela Park", "Vela Park"))
         val text = Backup(
-            look, listOf(SavedLook("Beach", Look(base = "dim"))), "aurora", "aurora", "#ff0000", sound, DjSettings(DjMode.ERA, 2), pins, Favourites(listOf("900"), listOf("Vela Park")), mapOf("k:103" to "black"), AutoDownload(true, "mp3"),
+            look, listOf(SavedLook("Beach", Look(base = "dim"))), "aurora", "aurora", "#ff0000", sound, DjSettings(DjMode.ERA, 2), pins, Favourites(listOf("900"), listOf("Vela Park")), mapOf("k:103" to "black"), mapOf("1061" to -750), AutoDownload(true, "mp3"),
             listOf(Music(true, "Undertow", "Vela Park", songs = 9, cover = "https://x.example/a.jpg?t=secret-token")), false,
             listOf(OwnPicture("banner", "image/png", byteArrayOf(1, 2, 3))), "0.8.0", "Android", Instant.parse("2026-12-26T12:00:00Z"),
         ).write(listOf("secret-token"))
@@ -34,6 +34,7 @@ class BackupTest {
         assertEquals("favourites", Favourites(listOf("900"), listOf("Vela Park")), b.favourites)
         assertEquals("favourites kept downloaded", AutoDownload(true, "mp3"), b.auto)
         assertEquals("albums' colours", mapOf("k:103" to "black"), b.colors)
+        assertEquals("moved lyrics", mapOf("1061" to -750), b.shifts)
         assertEquals("wishes", listOf(Music(true, "Undertow", "Vela Park", songs = 9, cover = "https://x.example/a.jpg?t=")), b.wishes)
         assertEquals("lyrics", false, b.lyricsOnline)
         assertArrayEquals(byteArrayOf(1, 2, 3), b.pictures.single().bytes)

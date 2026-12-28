@@ -70,7 +70,7 @@ val Playlist.isDraft: Boolean get() = key.startsWith("new-")
 /** What's pinned to Home and the last searches, on this device. */
 class KeptStore(private val file: File) {
     @Serializable
-    private data class All(val pins: List<Pinned> = emptyList(), val searches: List<Searched> = emptyList(), val favourites: Favourites = Favourites(), val colors: Map<String, String> = emptyMap(), val auto: AutoDownload = AutoDownload(), val drafts: List<Draft> = emptyList())
+    private data class All(val pins: List<Pinned> = emptyList(), val searches: List<Searched> = emptyList(), val favourites: Favourites = Favourites(), val colors: Map<String, String> = emptyMap(), val auto: AutoDownload = AutoDownload(), val drafts: List<Draft> = emptyList(), val shifts: Map<String, Int> = emptyMap())
 
     @Volatile
     private var all = try {
@@ -92,9 +92,12 @@ class KeptStore(private val file: File) {
     val auto: AutoDownload get() = all.auto
     val drafts: List<Draft> get() = all.drafts
 
+    /** How many milliseconds later a song's synced lyrics show than they say (earlier below 0), by its number on the server. */
+    val shifts: Map<String, Int> get() = all.shifts
+
     @Synchronized
-    fun keep(pins: List<Pinned> = this.pins, searches: List<Searched> = this.searches, favourites: Favourites = this.favourites, colors: Map<String, String> = this.colors, auto: AutoDownload = this.auto, drafts: List<Draft> = this.drafts) {
-        all = All(pins, searches, favourites, colors, auto, drafts)
+    fun keep(pins: List<Pinned> = this.pins, searches: List<Searched> = this.searches, favourites: Favourites = this.favourites, colors: Map<String, String> = this.colors, auto: AutoDownload = this.auto, drafts: List<Draft> = this.drafts, shifts: Map<String, Int> = this.shifts) {
+        all = All(pins, searches, favourites, colors, auto, drafts, shifts)
         writeAtomic(file, json.encodeToString(All.serializer(), all))
     }
 }

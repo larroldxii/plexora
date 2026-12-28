@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -63,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -71,6 +73,7 @@ import com.plexora.app.AppModel
 import com.plexora.app.Load
 import com.plexora.app.player.PlayerState
 import com.plexora.core.Lyrics
+import com.plexora.core.shiftWords
 import com.plexora.core.QueueItem
 import com.plexora.core.Repeat
 import com.plexora.core.Spectrum
@@ -206,7 +209,9 @@ internal fun Lower(model: AppModel, state: PlayerState, t: Track, tone: PlayerTo
                     drawRect(Brush.verticalGradient(listOf(ground, clear), endY = 40.dp.toPx()), size = size.copy(height = 40.dp.toPx()))
                     drawRect(Brush.verticalGradient(listOf(clear, ground), size.height - 56.dp.toPx(), size.height), Offset(0f, size.height - 56.dp.toPx()), size.copy(height = 56.dp.toPx()))
                 }) {
-                    LyricsLines(model, state, rememberLyrics(model, t, true), if (fit.tall) (5 * fit.vw).coerceIn(22f, 46f) else (2.1f * fit.vw).coerceIn(22f, 40f), 0.4f, PaddingValues(start = 8.dp, end = 8.dp, top = fit.h * 0.06f, bottom = fit.h * 0.38f))
+                    val words = rememberLyrics(model, t, true)
+                    LyricsLines(model, state, words, if (fit.tall) (5 * fit.vw).coerceIn(22f, 46f) else (2.1f * fit.vw).coerceIn(22f, 40f), 0.4f, PaddingValues(start = 8.dp, end = 8.dp, top = fit.h * 0.06f, bottom = fit.h * 0.38f))
+                    TimingBar(model, state, words, Modifier.align(Alignment.BottomCenter).padding(bottom = 60.dp))
                 }
             }
         }
@@ -333,6 +338,7 @@ internal fun LyricsOver(model: AppModel, state: PlayerState, s: Sung, tone: Play
     Box(Modifier.fillMaxSize().fades(top = if (fit.tall) 64.dp else 86.dp, bottom = if (fit.tall) 72.dp else 0.dp, from = fadeFrom)) {
         LyricsLines(model, state, s, if (fit.low) 22f else if (fit.tall) (5 * fit.vw).coerceIn(22f, 46f) else (2.1f * fit.vw).coerceIn(22f, 40f), if (fit.tall) 0.5f else 0.42f, pad)
     }
+    TimingBar(model, state, s, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = if (fit.tall) 12.dp else fit.art * 0.12f, bottom = if (fit.tall) 4.dp else 16.dp + fit.foot))
 }
 
 /** The words: the line being sung is lit and kept at [at] of the height, unless they've just been scrolled by hand; a tap on a line plays from there. */
@@ -345,7 +351,10 @@ private fun LyricsLines(model: AppModel, state: PlayerState, s: Sung, size: Floa
     val l = (s as? Sung.Words)?.l ?: return
     val shown = remember(l) { Animatable(0f) }
     LaunchedEffect(l) { shown.animateTo(1f, tween(800)) }
-    val on = if (l.synced) l.lineAt(position(model, state) + 200) else -1
+    val t = state.queue.current?.track
+    val shift = model.lyricShifts[t?.key] ?: 0
+    val timing = l.synced && t != null && model.timing == t.key
+    val on = if (l.synced) l.lineAt(position(model, state) + 200, shift) else -1
     val list = remember(l) { LazyListState() }
     val held by list.interactionSource.collectIsDraggedAsState()
     var touched by remember { mutableLongStateOf(-10_000L) }
@@ -366,7 +375,9 @@ private fun LyricsLines(model: AppModel, state: PlayerState, s: Sung, size: Floa
                     Modifier.fillMaxWidth().then(
                         if (ms == null) Modifier else Modifier.clickable(remember { MutableInteractionSource() }, null) {
                             touched = -10_000L
-                            model.player.seek(ms)
+                            // (it's tapped a moment after it's heard)
+                            if (timing) return@clickable model.shiftLyrics(t.key, ((model.player.positionMs - 250 - ms) / 50f).roundToInt() * 50)
+                            model.player.seek((ms + shift).coerceAtLeast(0))
                             if (!state.playing) model.player.toggle()
                         },
                     ).padding(bottom = (size * 0.55f).dp),
@@ -374,9 +385,39 @@ private fun LyricsLines(model: AppModel, state: PlayerState, s: Sung, size: Floa
                 ) else if (line.text.isEmpty()) Box(Modifier.height((size * 0.6f).dp)) else Words(line.text, Modifier.fillMaxWidth().padding(bottom = 5.dp), size * 0.77f, 600, Color.White.copy(alpha = 0.9f))
             }
             if (l.source.isNotEmpty()) item { Words("Lyrics from ${l.source}", Modifier.padding(top = 28.dp), 12.5f, color = Color.White.copy(alpha = 0.5f)) }
+            if (l.synced && t != null) item { Words("Fix the timing", Modifier.padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { model.timing = t.key }.padding(vertical = 8.dp), 13.5f, 600, Color.White.copy(alpha = 0.75f)) }
         }
     }
 }
+
+/** Moves a song's lyrics until they fit, over them: a quarter of a second at a time, or by tapping the line being sung. */
+@Composable
+private fun TimingBar(model: AppModel, state: PlayerState, s: Sung, modifier: Modifier) {
+    val song = state.queue.current?.track?.key ?: return
+    if (model.timing != song || (s as? Sung.Words)?.l?.synced != true) return
+    val shift = model.lyricShifts[song] ?: 0
+    Column(
+        // (a tap on it isn't one on the lyrics behind it)
+        modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xF5232328)).clickable(remember { MutableInteractionSource() }, null) {}.padding(14.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
+    ) {
+        Words("Tap the line being sung now, or move the words:", size = 13.5f, color = Color.White.copy(alpha = 0.75f), align = TextAlign.Center)
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Nudge("Earlier") { model.shiftLyrics(song, shift - 250) }
+            Words(shiftWords(shift), Modifier.weight(1f), 14.5f, 600, Color.White, lines = 1, align = TextAlign.Center)
+            Nudge("Later") { model.shiftLyrics(song, shift + 250) }
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Btn("Reset", kind = Kind.GHOST) { model.shiftLyrics(song, 0) }
+            Btn("Done", kind = Kind.PRIMARY) { model.timing = "" }
+        }
+    }
+}
+
+@Composable
+private fun Nudge(text: String, onClick: () -> Unit) = Box(
+    Modifier.width(92.dp).height(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).clickable(role = Role.Button, onClick = onClick), Alignment.Center,
+) { Words(text, size = 14.5f, weight = 600, color = Color.White, lines = 1) }
 
 // ---------- the progress bar ----------
 

@@ -479,6 +479,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         act { withContext(keeper) { parts.kept.keep(colors = map) } }
     }
 
+    /** Songs whose lyrics were moved, and by how much (see [com.plexora.core.KeptStore.shifts]). */
+    var lyricShifts by mutableStateOf(parts.kept.shifts)
+        private set
+
+    /** The song whose lyrics are being timed, by its number: the bar for it shows over them. */
+    var timing by mutableStateOf("")
+
+    fun shiftLyrics(song: String, ms: Int) = keepShifts(if (ms == 0) lyricShifts - song else lyricShifts + (song to ms))
+
+    private fun keepShifts(map: Map<String, Int>) {
+        lyricShifts = map
+        act { withContext(keeper) { parts.kept.keep(shifts = map) } }
+    }
+
     fun keepSearches(list: List<Searched>) {
         searches = list
         act { withContext(keeper) { parts.kept.keep(searches = list) } }
@@ -532,7 +546,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     suspend fun backUp(): Pair<String, List<String>> {
         val left = ArrayList<String>()
         val b = Backup(
-            look, savedLooks, visual?.id.orEmpty(), lastVisual.id, visualColor.orEmpty(), player.sound, player.state.value.dj, pins, favourites, albumColors, autoDownload,
+            look, savedLooks, visual?.id.orEmpty(), lastVisual.id, visualColor.orEmpty(), player.sound, player.state.value.dj, pins, favourites, albumColors, lyricShifts, autoDownload,
             parts.wishlist.state.value.list.map { it.music }, parts.settings.lyricsOnline,
             io { banner.pictures(left) }, BuildConfig.VERSION_NAME, "Android",
         )
@@ -560,6 +574,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         b.pins?.let(::keepPins)
         b.favourites?.let(::keepFavourites)
         b.colors?.let(::keepAlbumColors)
+        b.shifts?.let(::keepShifts)
         b.auto?.let(::keepFavouritesDownloaded)
         b.sound?.let {
             player.sound = it

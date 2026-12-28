@@ -18,6 +18,10 @@ class LyricsTest {
         assertEquals(listOf<Long?>(12_300, 14_923, 20_300, 61_800), l.lines.map { it.ms })
         assertEquals(-1, l.lineAt(0))
         assertEquals(1, l.lineAt(15_000))
+        // Moved later and earlier.
+        assertEquals(0, l.lineAt(15_000, 250))
+        assertEquals(1, l.lineAt(14_700, -250))
+        assertEquals(listOf("As they came", "0.25 s later", "1.5 s earlier"), listOf(0, 250, -1500).map(::shiftWords))
     }
 
     @Test
