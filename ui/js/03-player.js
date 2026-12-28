@@ -682,6 +682,7 @@ function bindSeek(el) {
 function markPlaying() {
   const t = curTrack();
   if (typeof flowMark === 'function') flowMark();
+  dupMark();
   $$('.trow[data-key], .ar-song[data-key], .tr-row[data-key], .hs-song[data-key], .hs-sc[data-key]').forEach((r) => r.classList.toggle('playing', !!t && r.dataset.key === t.key));
   $$('.trow[data-path], .tr-row[data-path]:not([data-key])').forEach((r) => r.classList.toggle('playing', !!t && r.dataset.path === pathKey(t.local_path)));
 }
@@ -833,8 +834,8 @@ function onAudio(type, fn) {
   for (const a of [ENGINE_AUDIO, CAST.audio]) a.addEventListener(type, (e) => { if (P.audio === a) fn(e); });
 }
 onAudio('timeupdate', updateProgress);
-onAudio('play', () => { P.idle = false; planNext(); $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('pause'); }); histNote(); if (NP.open) npTuck(); });
-onAudio('pause', () => { $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('play'); }); savePos(); if (NP.open) npTuck(); });
+onAudio('play', () => { P.idle = false; planNext(); dupMark(); $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('pause'); }); histNote(); if (NP.open) npTuck(); });
+onAudio('pause', () => { dupMark(); $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('play'); }); savePos(); if (NP.open) npTuck(); });
 onAudio('ended', () => { if (SLEEP.end && !CAST.on) sleepSongEnded(); else nextTrack(true); });
 onAudio('advance', advanced);
 // Listening together: the host's changes go to the listeners at once; a listener pausing here stops

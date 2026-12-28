@@ -9,6 +9,7 @@ pub mod cleanup;
 pub mod codec;
 pub mod covers;
 pub mod devices;
+pub mod duplicates;
 pub mod export;
 pub mod ffmpeg;
 mod googlecast;

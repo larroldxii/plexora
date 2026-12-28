@@ -54,7 +54,7 @@ const stub = `
 // Pages that open without an album, artist, playlist or device to show.
 const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings',
   ...['playback', 'songs', 'remote', 'spotify', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
-  ...['layout', 'colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'wishlist', 'stats', 'recap', 'eq', ...['recent', 'most', 'rated'].map((x) => `browse:${x}`)];
+  ...['layout', 'colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'wishlist', 'duplicates', 'stats', 'recap', 'eq', ...['recent', 'most', 'rated'].map((x) => `browse:${x}`)];
 const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -103,6 +103,61 @@ for (const name of ['desktop', 'wide', 'phone']) {
     if (!(await page.evaluate(() => !!document.querySelector('.drawer #edSave')))) errs.push('Edit does not open the tag editor');
     await page.evaluate(() => { closeDrawer(); S.source = 'none'; S.albums = []; S.albumById = new Map(); });
     for (const e of errs.splice(before)) problems.push(`${name}, a folder album: ${e}`);
+  }
+  // Duplicates: copies are set to Delete, one always stays, and only those are deleted once it's confirmed.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      const copy = (n, album, bitrate) => ({ id: { key: `${n}`, media: `${n}0`, file: `/m/${n}` }, year: 2001, size: 1e6 * n, plays: 0, lossless: false, song: { key: `${n}`, title: 'Song', artist: 'Artist', album, album_key: album, codec: 'mp3', bitrate, duration: 200, rating: 0, stream_url: `http://x/${n}` } });
+      const songs = [{ title: 'Two', artist: 'A', same_album: true, copies: [copy(1, 'X', 320), copy(2, 'X', 128)] }, { title: 'Three', artist: 'B', same_album: false, copies: [copy(3, 'X', 320), copy(4, 'Y', 320), copy(5, 'Z', 128)] }];
+      const asked = [];
+      const { core } = window.__TAURI__;
+      const was = core.invoke;
+      core.invoke = (cmd, args) => {
+        if (cmd === 'duplicates') return Promise.resolve({ songs: structuredClone(songs), allowed: true, checked: 9 });
+        if (cmd === 'duplicates_playlists') return Promise.resolve({ 2: ['77'], 9: ['78'] });
+        if (cmd === 'duplicates_delete') { asked.push(args); return args.keep[0].key === '3' ? Promise.reject('Not that one.') : Promise.resolve({ gone: args.delete, error: '' }); }
+        return was(cmd, args);
+      };
+      const section = S.settings.plex.section_key;
+      S.settings.plex.section_key = '1';
+      go('duplicates');
+      await wait();
+      const set = (d, c, v) => document.querySelector(`[data-du="${d}"] [data-copy="${c}"] [data-du-set="${v}"]`).click();
+      const marked = () => [...DUPS.out].sort().join();
+      is('its songs are not shown', document.querySelectorAll('.du-song').length === 2 && document.querySelectorAll('.du-copy').length === 5);
+      is('something is marked from the start', marked() === '' && !document.querySelector('#duGo'));
+      const play = window.playTracks;
+      const played = [];
+      window.playTracks = (l) => played.push(l[0].key);
+      document.querySelector('[data-du="0"] [data-copy="1"] [data-du-play]').click();
+      window.playTracks = play;
+      is('Play does not play that copy', played.join() === DUPS.found.songs[0].copies[1].song.key && marked() === '');
+      set(0, 1, 'out');
+      set(0, 0, 'out');
+      is('of two, the other one does not stay', marked() === '1/10');
+      set(1, 0, 'out'); set(1, 1, 'out'); set(1, 2, 'out');
+      is('the last copy can be marked', marked() === '1/10,3/30,4/40');
+      document.querySelector('#duTop').click();
+      is('the top ones do not stay', marked() === '2/20,4/40,5/50');
+      document.querySelector('#duGo').click();
+      is('it deletes without asking', asked.length === 0 && !!document.querySelector('#duSure'));
+      document.querySelector('#duSure').click();
+      await wait();
+      is('it asks for the wrong ones', JSON.stringify(asked.map((a) => [a.keep.map((x) => x.key), a.delete.map((x) => x.key)])) === '[[["1"],["2"]],[["3"],["4","5"]]]');
+      is('the playlists of what goes are not sent along', JSON.stringify(asked.map((a) => a.playlists)) === '[["77"],[]]');
+      is('what is gone is still shown, or what is not is not', document.querySelectorAll('.du-song').length === 1 && document.querySelectorAll('.du-copy').length === 3 && marked() === '4/40,5/50');
+      core.invoke = was;
+      S.settings.plex.section_key = section;
+      Object.assign(DUPS, { found: null });
+      DUPS.out.clear();
+      document.querySelectorAll('.toast').forEach((t) => t.remove());
+      return out;
+    });
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, duplicates: ${e}`);
   }
   // Lyrics that run early or late are moved, for that song.
   {

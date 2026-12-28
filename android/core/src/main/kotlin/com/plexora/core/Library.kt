@@ -124,6 +124,12 @@ class Library(private val plex: PlexClient, private val cache: File) {
         return list
     }
 
+    /** The songs are read again next time: some were deleted. */
+    @Synchronized
+    internal fun forgetSongs() {
+        songs = null
+    }
+
     /** Changes when songs are added: how many there are, and the newest one. */
     fun mark(): String {
         val v = plex.get("/library/sections/${plex.section}/all", "type" to "10", "sort" to "addedAt:desc", "X-Plex-Container-Start" to "0", "X-Plex-Container-Size" to "1")

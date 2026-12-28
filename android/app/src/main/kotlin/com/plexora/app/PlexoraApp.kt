@@ -20,6 +20,7 @@ import com.plexora.core.Artwork
 import com.plexora.core.Casting
 import com.plexora.core.DownloadKind
 import com.plexora.core.Downloads
+import com.plexora.core.Duplicates
 import com.plexora.core.Friends
 import com.plexora.core.GuestDj
 import com.plexora.core.Library
@@ -63,6 +64,7 @@ class Parts(
     val plex = PlexClient(settings, BuildConfig.VERSION_NAME, plexTv = plexTv)
     val library = Library(plex, File(app.filesDir, "albums.json"))
     val playlists = Playlists(plex)
+    val duplicates = Duplicates(plex, library, playlists)
     val lyrics = LyricsFinder(plex, sites("https://lrclib.net/api"))
     val sound = SoundStore(File(app.filesDir, "sound.json"))
     private val loudness = LoudnessFinder(plex, File(app.filesDir, "loudness.json"))
