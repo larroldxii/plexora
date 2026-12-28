@@ -395,6 +395,7 @@ class Drawing(val visual: Visual) {
     private val ridgeUsual = FloatArray(32)
     private var ridgeHeard = 0
     private var ridgeLoud = 0f
+    private var ridgeBeat = 0f
     private val ridgeRough = FloatArray(65)
 
     /**
@@ -407,34 +408,37 @@ class Drawing(val visual: Visual) {
         val half = 32
         val step = 60f
         val lv = levels(half)
+        // How much more bass there is than usual, -1..1.
+        fun bass() = tanh(1.8f * (mean(lv, 0, 8) / max(0.05f, mean(ridgeUsual, 0, 8)) - 1))
         if (ms - ridgeAt >= step) {
             ridgeAt = if (ms - ridgeAt > step * 3) ms else ridgeAt + step.toLong()
             val sound = mean(lv, 0, half)
             // What's usual is learnt quickly at first, and kept while it's paused: everything is "louder than usual" after silence.
             if (sound > 0.05f) {
-                val k = max(0.03f, 1f / ++ridgeHeard)
+                val k = max(0.02f, 1f / ++ridgeHeard)
                 for (i in 0 until half) ridgeUsual[i] += (lv[i] - ridgeUsual[i]) * k
             }
             // (the mountain grows and sinks over a few lines)
             ridgeLoud += (min(1f, sound / 0.2f) - ridgeLoud) * 0.3f
-            // The bass pushes all of it up on the beat.
-            val beat = 0.2f * tanh(1.6f * (mean(lv, 0, 8) / max(0.05f, mean(ridgeUsual, 0, 8)) - 1))
             val more = FloatArray(half * 2 + 1) { j ->
                 // (the two sides have the sound in another order, so they aren't mirrored)
                 val band = (if (j < half) half - j + 9 else j - half) % half
                 // (a little roughness that lasts a few lines, as a sound's finer parts would give)
                 ridgeRough[j] = ridgeRough[j] * 0.6f + (random() - 0.5f) * 0.1f
-                tanh(1.6f * (lv[band] / max(0.05f, ridgeUsual[band]) - 1) + 2.5f * ridgeRough[j])
+                tanh(2f * (lv[band] / max(0.05f, ridgeUsual[band]) - 1) + 2.5f * ridgeRough[j])
             }
             ridges += FloatArray(half * 2 + 1) { j ->
                 val out = abs(j - half) // 0 in the middle, [half] at the edges
                 val soft = (more[max(0, j - 1)] + 4 * more[j] + more[min(half * 2, j + 1)]) / 6
-                // (at most half higher or lower: the top ones stay on the screen, and the mountain never goes flat)
-                val react = 0.5f * tanh(2 * (0.65f * soft + beat))
-                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * ridgeLoud * (1 + react)
+                // (up to half higher, so the top ones stay on the screen, and never flat)
+                val react = 0.85f * soft + 0.2f * bass()
+                val most = if (react > 0) 0.5f else 0.62f
+                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * ridgeLoud * (1 + most * tanh(react / most))
             }
             if (ridges.size > rows + 1) ridges.removeFirst()
         }
+        // The whole mountain jumps with the bass at every moment, the newest lines the most.
+        ridgeBeat += (bass() - ridgeBeat) * 0.55f
         val tall = b.ry * 1.8f
         val high = tall * 0.3f
         val gap = (tall * 1.06f - high) / (rows - 1)
@@ -446,13 +450,15 @@ class Drawing(val visual: Visual) {
         width = 1.4f * px
         // How far it is towards the next line. They glide up meanwhile, and the newest turns from the one before into its own.
         val on = ((ms - ridgeAt) / step).coerceIn(0f, 1f)
+        val turned = min(1f, on * 2)
         ridges.forEachIndexed { r, line ->
             val age = ridges.size - 1 - r
             val up = if (age == 0) 0f else age - 1 + on
             val y0 = bottom - up * gap
             val before = if (age == 0 && r > 0) ridges[r - 1] else line
+            val jump = high * (1 + 0.38f * ridgeBeat * (1 - up / rows))
             begin()
-            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - (before[j] + (v - before[j]) * on) * high, j == 0) }
+            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - (before[j] + (v - before[j]) * turned) * jump, j == 0) }
             under.set(path)
             under.lineTo(x0 + wide, y0 + high)
             under.lineTo(x0, y0 + high)

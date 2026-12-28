@@ -597,34 +597,37 @@ const VIZ_DRAW = {
     const half = 32;
     const step = 60;
     const lv = vizLevels(half);
-    const st = vizState(() => ({ ridges: [], at: 0, usual: new Float32Array(half), heard: 0, loud: 0, rough: new Float32Array(half * 2 + 1) }));
+    const st = vizState(() => ({ ridges: [], at: 0, usual: new Float32Array(half), heard: 0, loud: 0, beat: 0, rough: new Float32Array(half * 2 + 1) }));
+    // How much more bass there is than usual, -1..1.
+    const low = (a) => a.subarray(0, 8).reduce((x, v) => x + v, 0) / 8;
+    const bass = () => Math.tanh(1.8 * (low(lv) / Math.max(0.05, low(st.usual)) - 1));
     if (now - st.at >= step) {
       st.at = now - st.at > step * 3 ? now : st.at + step;
       const sound = lv.subarray(0, half).reduce((a, v) => a + v, 0) / half;
       // What's usual is learnt quickly at first, and kept while it's paused: everything is "louder than usual" after silence.
       if (sound > 0.05) {
-        const k = Math.max(0.03, 1 / ++st.heard);
+        const k = Math.max(0.02, 1 / ++st.heard);
         for (let i = 0; i < half; i++) st.usual[i] += (lv[i] - st.usual[i]) * k;
       }
       st.loud += (Math.min(1, sound / 0.2) - st.loud) * 0.3; // (the mountain grows and sinks over a few lines)
-      // The bass pushes all of it up on the beat.
-      const low = (a) => a.subarray(0, 8).reduce((x, v) => x + v, 0) / 8;
-      const beat = 0.2 * Math.tanh(1.6 * (low(lv) / Math.max(0.05, low(st.usual)) - 1));
       const more = st.rough.map((rough, j) => {
         const band = (j < half ? half - j + 9 : j - half) % half; // (the two sides have the sound in another order, so they aren't mirrored)
         // (a little roughness that lasts a few lines, as a sound's finer parts would give)
         st.rough[j] = rough * 0.6 + (Math.random() - 0.5) * 0.1;
-        return Math.tanh(1.6 * (lv[band] / Math.max(0.05, st.usual[band]) - 1) + 2.5 * st.rough[j]);
+        return Math.tanh(2 * (lv[band] / Math.max(0.05, st.usual[band]) - 1) + 2.5 * st.rough[j]);
       });
       const line = more.map((m, j) => {
         const out = Math.abs(j - half); // 0 in the middle, `half` at the edges
         const soft = (more[Math.max(0, j - 1)] + 4 * m + more[Math.min(half * 2, j + 1)]) / 6;
-        // (at most half higher or lower: the top ones stay on the screen, and the mountain never goes flat)
-        const react = 0.5 * Math.tanh(2 * (0.65 * soft + beat));
-        return (1 - Math.max(0, out - 1) / (half - 1)) ** 1.7 * st.loud * (1 + react);
+        // (up to half higher, so the top ones stay on the screen, and never flat)
+        const react = 0.85 * soft + 0.2 * bass();
+        const most = react > 0 ? 0.5 : 0.62;
+        return (1 - Math.max(0, out - 1) / (half - 1)) ** 1.7 * st.loud * (1 + most * Math.tanh(react / most));
       });
       st.ridges = [...st.ridges, line].slice(-rows - 1);
     }
+    // The whole mountain jumps with the bass at every moment, the newest lines the most.
+    st.beat += (bass() - st.beat) * 0.55;
     const tall = b.ry * 1.8;
     const high = tall * 0.3;
     const gap = (tall * 1.06 - high) / (rows - 1);
@@ -635,15 +638,17 @@ const VIZ_DRAW = {
     g.lineJoin = 'round';
     // How far it is towards the next line. They glide up meanwhile, and the newest turns from the one before into its own.
     const on = Math.min(1, Math.max(0, (now - st.at) / step));
+    const turned = Math.min(1, on * 2);
     st.ridges.forEach((line, r) => {
       const age = st.ridges.length - 1 - r;
       const up = age ? age - 1 + on : 0;
       const y0 = bottom - up * gap;
       const before = !age && r ? st.ridges[r - 1] : line;
+      const jump = high * (1 + 0.38 * st.beat * (1 - up / rows));
       const path = new Path2D();
       line.forEach((v, j) => {
         const x = x0 + (j / (half * 2)) * wid;
-        const y = y0 - (before[j] + (v - before[j]) * on) * high;
+        const y = y0 - (before[j] + (v - before[j]) * turned) * jump;
         if (j) path.lineTo(x, y); else path.moveTo(x, y);
       });
       // Clear what's below this line (the older lines it stands in front of), then draw it.
