@@ -49,13 +49,11 @@ class GoogleCastTest {
         private val open: MutableList<SSLSocket> = Collections.synchronizedList(ArrayList())
         val connections get() = open.size
 
-        init {
-            thread(isDaemon = true) {
-                try {
-                    while (true) (server.accept() as SSLSocket).let { s -> open += s; thread(isDaemon = true) { try { serve(s) } catch (e: IOException) { s.close() } } }
-                } catch (e: IOException) {
-                    // closed
-                }
+        private val accepting = thread(isDaemon = true) {
+            try {
+                while (true) (server.accept() as SSLSocket).let { s -> open += s; thread(isDaemon = true) { try { serve(s) } catch (e: IOException) { s.close() } } }
+            } catch (e: IOException) {
+                // closed
             }
         }
 
@@ -150,6 +148,7 @@ class GoogleCastTest {
         fun link(plex: PlexClient = FakePlex { null }.client()) = Speaker(plex, GoogleCastLine("Kitchen", target.uris), target, "http://192.168.1.2:32400") { time }
         override fun close() {
             server.close()
+            accepting.join(5_000) // (it can take one more connection until it has noticed)
             drop()
         }
     }
