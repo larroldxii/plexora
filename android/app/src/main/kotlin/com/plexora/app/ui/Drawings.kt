@@ -392,55 +392,58 @@ class Drawing(val visual: Visual) {
 
     private val ridges = ArrayDeque<FloatArray>()
     private var ridgeAt = 0L
-    private val ridgeUsual = FloatArray(32)
+
+    // How loud each part of the sound usually is, and how much it usually moves. The last one is the sound as a whole.
+    private val ridgeUsual = FloatArray(33)
+    private val ridgeSwing = FloatArray(33)
     private var ridgeHeard = 0
     private var ridgeLoud = 0f
-    private var ridgeBeat = 0f
     private val ridgeRough = FloatArray(65)
 
     /**
-     * Lines stacked like a mountain range: each moment adds one at the bottom, hiding what's behind it. The mountain is
-     * there as long as something is heard, from edge to edge. What makes its peaks is how much louder than usual each part
-     * of the sound is, so quiet treble moves it as much as loud bass does.
+     * Lines stacked like a mountain range, as in Plexamp: every step a new line appears whole at the bottom and the older
+     * ones hop up a row behind it, each hiding what's behind it. The mountain is there as long as something is heard, from
+     * edge to edge. What bends a line is how far each part of the sound is from its usual loudness, measured against how
+     * much it usually moves, so every song and every part of it moves the lines alike.
      */
     private fun Pen.pulsar(b: Box, px: Float, w: Int, ms: Long) {
         val rows = 31
         val half = 32
-        val step = 60f
-        val lv = levels(half)
-        // How much more bass there is than usual, -1..1.
-        fun bass() = tanh(1.8f * (mean(lv, 0, 8) / max(0.05f, mean(ridgeUsual, 0, 8)) - 1))
+        val step = 75L
+        val lv = levels(half) // (every frame: they fall a little with each call)
         if (ms - ridgeAt >= step) {
-            ridgeAt = if (ms - ridgeAt > step * 3) ms else ridgeAt + step.toLong()
+            ridgeAt = if (ms - ridgeAt > step * 3) ms else ridgeAt + step
             val sound = mean(lv, 0, half)
+            val all = FloatArray(half + 1) { if (it < half) lv[it] else sound }
+            // How far each part is from its usual loudness, -1..1.
+            val off = FloatArray(half + 1) { tanh((all[it] - ridgeUsual[it]) / max(0.03f, ridgeSwing[it] * 1.8f)) }
             // What's usual is learnt quickly at first, and kept while it's paused: everything is "louder than usual" after silence.
             if (sound > 0.05f) {
-                val k = max(0.02f, 1f / ++ridgeHeard)
-                for (i in 0 until half) ridgeUsual[i] += (lv[i] - ridgeUsual[i]) * k
+                val k = max(0.06f, 1f / ++ridgeHeard)
+                for (i in 0..half) {
+                    ridgeSwing[i] += (abs(all[i] - ridgeUsual[i]) - ridgeSwing[i]) * min(k, 0.3f)
+                    ridgeUsual[i] += (all[i] - ridgeUsual[i]) * k
+                }
             }
             // (the mountain grows and sinks over a few lines)
             ridgeLoud += (min(1f, sound / 0.2f) - ridgeLoud) * 0.3f
+            // (all parts together move the whole line; what's left of each one makes its peaks and dips)
+            val together = mean(off, 0, half)
             val more = FloatArray(half * 2 + 1) { j ->
                 // (the two sides have the sound in another order, so they aren't mirrored)
                 val band = (if (j < half) half - j + 9 else j - half) % half
                 // (a little roughness that lasts a few lines, as a sound's finer parts would give)
-                ridgeRough[j] = ridgeRough[j] * 0.6f + (random() - 0.5f) * 0.1f
-                tanh(2f * (lv[band] / max(0.05f, ridgeUsual[band]) - 1) + 2.5f * ridgeRough[j])
+                ridgeRough[j] = ridgeRough[j] * 0.6f + (random() - 0.5f) * 0.25f
+                0.2f * (off[band] - together) + ridgeRough[j]
             }
             ridges += FloatArray(half * 2 + 1) { j ->
-                val out = abs(j - half) // 0 in the middle, [half] at the edges
                 val soft = (more[max(0, j - 1)] + 4 * more[j] + more[min(half * 2, j + 1)]) / 6
-                // (up to half higher, so the top ones stay on the screen, and never flat)
-                val react = 0.85f * soft + 0.2f * bass()
-                val most = if (react > 0) 0.5f else 0.62f
-                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * ridgeLoud * (1 + most * tanh(react / most))
+                (1 - abs(j - half) / half.toFloat()).pow(1.85f) * ridgeLoud * (1 + soft + 0.14f * off[half])
             }
-            if (ridges.size > rows + 1) ridges.removeFirst()
+            if (ridges.size > rows) ridges.removeFirst()
         }
-        // The whole mountain jumps with the bass at every moment, the newest lines the most.
-        ridgeBeat += (bass() - ridgeBeat) * 0.55f
         val tall = b.ry * 1.8f
-        val high = tall * 0.3f
+        val high = tall * 0.34f
         val gap = (tall * 1.06f - high) / (rows - 1)
         val bottom = b.cy - tall / 2 + tall * 1.06f
         // (over the whole width where there's next to nothing beside it)
@@ -448,25 +451,19 @@ class Drawing(val visual: Visual) {
         val x0 = b.cx - wide / 2
         val under = Path()
         width = 1.4f * px
-        // How far it is towards the next line. They glide up meanwhile, and the newest turns from the one before into its own.
-        val on = ((ms - ridgeAt) / step).coerceIn(0f, 1f)
-        val turned = min(1f, on * 2)
         ridges.forEachIndexed { r, line ->
-            val age = ridges.size - 1 - r
-            val up = if (age == 0) 0f else age - 1 + on
+            val up = ridges.size - 1 - r
             val y0 = bottom - up * gap
-            val before = if (age == 0 && r > 0) ridges[r - 1] else line
-            val jump = high * (1 + 0.38f * ridgeBeat * (1 - up / rows))
             begin()
-            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - (before[j] + (v - before[j]) * turned) * jump, j == 0) }
+            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - v * high, j == 0) }
             under.set(path)
             under.lineTo(x0 + wide, y0 + high)
             under.lineTo(x0, y0 + high)
             under.close()
             rub { drawPath(under, it) }
-            // (the oldest fades away at the top)
-            val at = ((rows - 1 - up) / rows).coerceAtLeast(0f)
-            stroke(mix(at, (0.35f + 0.6f * at) * (rows - up).coerceIn(0f, 1f)))
+            // (dimmer towards the top)
+            val at = 1 - up / rows.toFloat()
+            stroke(mix(at, 0.25f + 0.7f * at))
         }
     }
 
