@@ -58,6 +58,28 @@ class DrawingsTest {
         sheet?.let { s -> File(shots, "visualizers.png").outputStream().use { s.compress(Bitmap.CompressFormat.PNG, 100, it) } }
     }
 
+    /** On a 120 Hz screen the bars fall as fast as on a 60 Hz one. */
+    @Test
+    fun theyMoveAsFastOnAFasterScreen() {
+        val w = 380
+        val h = 400
+        fun after(step: Long): IntArray {
+            val drawing = Drawing(Visual.SPECTRUM)
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val loud = FloatArray(Spectrum.SIZE) { i -> listOf(110.0, 440.0, 1760.0, 7040.0).sumOf { sin(2 * PI * it * i / 48_000) }.toFloat() / 5 }
+            for (ms in 0L..1200L step step) {
+                b.eraseColor(Color.TRANSPARENT)
+                drawing.draw(Canvas(b), w, h, Box(w / 2f, h / 2f, w * 0.44f, h * 0.44f), 1f, 5_000 + ms, if (ms < 960) loud else FloatArray(Spectrum.SIZE), 48_000, SongAt("1", 0f, true), Tones.of(Color.WHITE))
+            }
+            return IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
+        }
+        val slow = after(16)
+        val fast = after(8)
+        val lit = slow.count { Color.alpha(it) > 128 }
+        val other = slow.indices.count { (Color.alpha(slow[it]) > 128) != (Color.alpha(fast[it]) > 128) }
+        assertTrue("$other of $lit differ", lit > 1000 && other < lit * 0.1)
+    }
+
     @Test
     fun theColoursComeFromTheCover() {
         val cover = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)

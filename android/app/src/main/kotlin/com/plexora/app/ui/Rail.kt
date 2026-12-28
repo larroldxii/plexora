@@ -40,31 +40,33 @@ import com.plexora.app.LibraryTab
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.core.Album
+import com.plexora.core.matching
 
 /** The list a page was opened from, smaller, beside it on a Fold on its side (railHtml in ui/js/02-shell.js). */
 @Composable
 internal fun Rail(model: AppModel, list: Page) {
     val albums by model.albums.collectAsState()
     val all = (albums as? Load.Ready)?.value.orEmpty()
-    val q = model.finding.trim().lowercase()
+    val q = model.finding.trim()
     val line = Colors.line
     val playlists by model.playlists.collectAsState()
     val lists = (playlists as? Load.Ready)?.value.orEmpty()
     val browsed = (list as? Page.BrowseAlbums)?.let { browsedAlbums(model, it.what, all) }
     val values = (list as? Page.Browse)?.let { browseValues(model, it.field, all) }
     val tiles = if (list == Page.Library(LibraryTab.BROWSE)) libraryTiles(model) else null
+    val searched = searchFor(model, q)
     LazyColumn(
         Modifier.fillMaxSize().background(Colors.bg).drawBehind { drawLine(line, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx()) }.statusBarsPadding().navigationBarsPadding(),
         contentPadding = PaddingValues(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 40.dp),
     ) {
         when {
             list == Page.Library(LibraryTab.ALBUMS) -> {
-                val l = all.filter { q.isEmpty() || q in it.title.lowercase() || q in it.artist.lowercase() }
+                val l = all.matching(q) { "${it.title} ${it.artist}" }
                 head("Albums", count(l.size, "album"))
                 covers(l.map { it.card(model) })
             }
             list == Page.Library(LibraryTab.ARTISTS) -> {
-                val l = artistsOf(all).filter { q.isEmpty() || q in it.name.lowercase() }
+                val l = artistsOf(all).matching(q) { it.name }
                 head("Artists", count(l.size, "artist"))
                 covers(l.map { it.card(model) }, round = true)
             }
@@ -87,9 +89,9 @@ internal fun Rail(model: AppModel, list: Page) {
             else -> {
                 head("Search", if (q.isEmpty()) "" else "“${model.finding.trim()}”")
                 if (q.isEmpty()) return@LazyColumn
-                val artists = artistsOf(all).filter { q in it.name.lowercase() }.take(12)
-                val found = all.filter { q in it.title.lowercase() || q in it.artist.lowercase() }.take(24)
-                val pls = lists.filter { q in it.title.lowercase() }.take(8)
+                val artists = artistsOf(all).filter { searched.finds(it.name) }.take(12)
+                val found = all.filter { searched.finds("${it.title} ${it.artist}") }.take(24)
+                val pls = lists.filter { searched.finds(it.title) }.take(8)
                 if (artists.isNotEmpty()) { section("Artists"); covers(artists.map { it.card(model) }, round = true) }
                 if (found.isNotEmpty()) { section("Albums"); covers(found.map { it.card(model) }) }
                 if (pls.isNotEmpty()) { section("Playlists"); rows(model, pls) }

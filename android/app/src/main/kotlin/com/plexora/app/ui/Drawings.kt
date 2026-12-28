@@ -46,6 +46,9 @@ enum class Visual(val title: String, val kind: String = "") {
 
     val id: String get() = name.lowercase()
 
+    /** These paint on what they drew before, a layer 60 times a second; the others draw each moment afresh, as often as the screen shows one. */
+    val layered: Boolean get() = this == AMNESIAC || this == TRAILS || this == HYPERPAINT
+
     companion object {
         fun of(id: String): Visual? = entries.find { it.id == id }
     }
@@ -201,7 +204,13 @@ class Drawing(val visual: Visual) {
 
     /** Seconds since the moment before. */
     private var dt = 0f
+
+    /** The same in 60ths of a second, which is what the fading below is measured in. */
+    private var frames = 1f
+
+    /** Milliseconds since the first moment (a Float can't tell the ones of a phone that's been on for a day apart). */
     private var now = 0f
+    private var began = 0L
     private var bass = 0f
     private var bassUsual = 0f
     private var beatAt = 0L
@@ -216,16 +225,18 @@ class Drawing(val visual: Visual) {
      */
     fun draw(canvas: Canvas, w: Int, h: Int, box: Box, px: Float, ms: Long, sound: FloatArray, rate: Int, song: SongAt, colors: Tones) {
         dt = if (last == 0L) 0f else ((ms - last) / 1000f).coerceIn(0f, 0.1f)
+        frames = if (last == 0L) 1f else dt * 60
         last = ms
-        now = (ms % 100_000_000).toFloat()
+        if (began == 0L) began = ms
+        now = (ms - began).toFloat()
         this.rate = rate
         this.colors = colors
         wave = sound
-        spectrum.read(sound)
+        spectrum.read(sound, frames)
         val hz = rate / Spectrum.SIZE.toFloat()
         val low = max(1, (30 / hz).toInt())..ceil(150 / hz).toInt()
         val b = (low.sumOf { spectrum.levels[it].toDouble() } / low.count()).toFloat().pow(2)
-        bass = if (b > bass) b else bass * 0.9f + b * 0.1f
+        bass = if (b > bass) b else b + (bass - b) * left(0.9f)
         with(Pen(canvas)) {
             when (visual) {
                 Visual.SPECTRUM -> spectrum(box, px)
@@ -259,6 +270,9 @@ class Drawing(val visual: Visual) {
 
     // ---------- what they share ----------
 
+    /** What's left since the moment before of something that keeps [each] of itself every 60th of a second. */
+    private fun left(each: Float) = each.pow(frames)
+
     private var lv = FloatArray(0)
     private var edges = IntArray(0)
     private var edgesFor = 0
@@ -272,11 +286,12 @@ class Drawing(val visual: Visual) {
             val top = min(16_000f, half)
             edges = IntArray(n + 1) { min(Spectrum.BINS - 1, (35 * (top / 35).pow(it / n.toFloat()) / half * Spectrum.BINS).roundToInt()) }
         }
+        val kept = left(0.86f)
         for (i in 0 until n) {
             var m = 0f
             for (b in edges[i]..max(edges[i], edges[i + 1] - 1)) m = max(m, spectrum.levels[b])
             val v = m.pow(1.6f)
-            lv[i] = if (v > lv[i]) v else lv[i] * 0.86f + v * 0.14f
+            lv[i] = if (v > lv[i]) v else v + (lv[i] - v) * kept
         }
         return lv
     }
@@ -292,7 +307,7 @@ class Drawing(val visual: Visual) {
 
     /** The bass jumping clearly above what it was lately. */
     private fun beat(ms: Long): Boolean {
-        bassUsual = bassUsual * 0.95f + bass * 0.05f
+        bassUsual = bass + (bassUsual - bass) * left(0.95f)
         if (bass <= bassUsual * 1.3f + 0.04f || ms - beatAt <= 180) return false
         beatAt = ms
         return true
@@ -410,7 +425,7 @@ class Drawing(val visual: Visual) {
         val rows = 31
         val half = 32
         val step = 75L
-        val lv = levels(half) // (every frame: they fall a little with each call)
+        val lv = levels(half) // (every frame, as they fall a little each time)
         if (ms - ridgeAt >= step) {
             ridgeAt = if (ms - ridgeAt > step * 3) ms else ridgeAt + step
             val sound = mean(lv, 0, half)
@@ -753,7 +768,7 @@ class Drawing(val visual: Visual) {
     /** A record on a turntable, nudged by the bass like a DJ's hand; its arm moves in as the song goes on. */
     private fun Pen.scratch(b: Box, px: Float, song: SongAt) {
         val (low, _, high) = three()
-        if (song.playing) spin = (spin + dt * (33.3f / 60) * TAU + sin(now * 0.025f) * low * low * 0.12f) % TAU
+        if (song.playing) spin = (spin + dt * (33.3f / 60) * TAU + sin(now * 0.025f) * low * low * 0.12f * frames) % TAU
         val r = b.r * 0.95f
         disc(b.cx, b.cy, r, Color.argb(235, 8, 8, 10))
         width = px

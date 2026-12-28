@@ -1203,6 +1203,7 @@ document.addEventListener('click', (e) => {
   else if (it.dataset.si) { const t = SR.songs[+it.dataset.si]; if (t) recentAdd({ k: 'song', id: t.path || t.key, name: t.title, sub: `Song · ${t.artist}`, art: t.album_id, album: t.album_id, path: t.path || '' }); }
   else { const a = S.albumById.get(it.dataset.id); if (a && !e.target.closest('[data-pick]')) recentAdd({ k: 'album', id: a.id, name: a.album, sub: `Album · ${a.artist}`, art: a.id }); }
 }, true);
+const SR_ORDER = new Intl.Collator();
 async function viewSearch() {
   topbar({ icon: 'search', title: 'Search', search: true, actions: IS_ANDROID ? '' : `<button class="btn" id="srLink" title="Open a link to a song, an album or a playlist">${ic('link')}<span>Open a link</span></button>` });
   if ($('#srLink')) $('#srLink').onclick = linkAsk;
@@ -1210,20 +1211,20 @@ async function viewSearch() {
   const input = $('#tbSearch');
   input.placeholder = 'Artists, albums, songs, playlists';
   const draw = () => {
-    const q = S.q.trim().toLowerCase();
-    if (!q) { searchStart(input, draw); return; }
-    const has = (s) => (s || '').toLowerCase().includes(q);
-    const first = (s) => ((s || '').toLowerCase().startsWith(q) ? 0 : 1);
-    const byName = (f) => (x, y) => first(f(x)) - first(f(y)) || String(f(x)).localeCompare(String(f(y)));
+    if (!S.q.trim()) { searchStart(input, draw); return; }
+    const f = searchFinder();
+    const has = f.finds;
+    const best = (list, n, name) => list.map((x) => [x, f.rank(name(x)), String(name(x))]).sort((x, y) => x[1] - y[1] || SR_ORDER.compare(x[2], y[2])).slice(0, n).map((x) => x[0]);
     const by = new Map();
     for (const a of S.albums) if (has(a.artist)) { if (!by.has(a.artist)) by.set(a.artist, []); by.get(a.artist).push(a); }
-    const artists = [...by.entries()].sort(byName((e) => e[0])).slice(0, 12);
-    const albums = S.albums.filter((a) => has(a.album) || has(a.artist)).sort(byName((a) => (has(a.album) ? a.album : a.artist))).slice(0, 24);
-    const pls = (S.plexPlaylists || []).filter((p) => has(p.title)).sort(byName((p) => p.title)).slice(0, 8);
-    const songs = S.tracks ? S.tracks.filter((t) => has(t.title) || has(t.artist) || has(t.album)).sort(byName((t) => t.title)).slice(0, 60) : null;
+    const artists = best([...by.entries()], 12, (e) => e[0]);
+    const albums = best(S.albums.filter((a) => has(`${a.album} ${a.artist}`)), 24, (a) => (has(a.album) || !has(a.artist) ? a.album : a.artist));
+    const pls = best((S.plexPlaylists || []).filter((p) => has(p.title)), 8, (p) => p.title);
+    const songs = S.tracks ? best(S.tracks.filter((t) => has(songNames(t))), 60, (t) => t.title) : null;
     const artCell = (id, icon, tag = 'span') => { const url = id && S.art.get(id); return `<${tag} class="cover"${id ? ` data-art="${esc(id)}"` : ''}>${url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${ic(icon)}</div>`}</${tag}>`; };
     const none = !artists.length && !albums.length && !pls.length && songs && !songs.length;
     view().innerHTML = none ? `<div class="empty"><div class="art">${ic('search')}</div><h2>Nothing matches</h2><p>No artist, album, song or playlist has “${esc(S.q.trim())}” in its name.</p></div>` : `
+      ${f.typos ? `<p class="muted">Nothing is called exactly “${esc(S.q.trim())}”. These come close.</p>` : ''}
       ${artists.length ? `<h2 class="sec-title">Artists</h2><div class="shelf" id="srArtists">${artists.map(([name, als]) => {
         const a = als.find((x) => x.has_art) || als[0];
         return `<div class="album artist" data-artist="${esc(name)}" tabindex="0">${artCell(a.id, 'artist', 'div')}<div class="t ellipsis">${esc(name)}</div><div class="a">${plural(als.length, 'album')}</div></div>`;

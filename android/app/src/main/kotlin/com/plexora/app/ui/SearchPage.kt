@@ -34,8 +34,10 @@ import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.app.Load
 import com.plexora.app.Page
+import com.plexora.core.Search
 import com.plexora.core.Searched
 import com.plexora.core.Track
+import com.plexora.core.names
 import java.text.Collator
 
 /** The whole library at once, as it's typed: what starts with the words first (viewSearch in ui/js/07-home-extras.js). */
@@ -51,8 +53,23 @@ fun SearchPage(model: AppModel) {
             model.searched()
         }
     }) {
-        val q = model.finding.trim().lowercase()
+        val q = model.finding.trim()
         if (q.isEmpty()) Start(model) else Results(model, q)
+    }
+}
+
+/** What to look for on the Search page and beside it: as it's typed, or with typos when nothing at all has that in its name (once the songs are there to tell). */
+@Composable
+internal fun searchFor(model: AppModel, q: String): Search {
+    val songs by model.load("songs") { model.parts.library.songs() }.collectAsState()
+    val albums by model.albums.collectAsState()
+    val playlists by model.playlists.collectAsState()
+    return remember(q, songs, albums, playlists) {
+        val library = (songs as? Load.Ready)?.value
+        Search.best(q) { s ->
+            library == null || library.any { s.finds(it.names) } || (albums as? Load.Ready)?.value.orEmpty().any { s.finds("${it.title} ${it.artist}") } ||
+                (playlists as? Load.Ready)?.value.orEmpty().any { s.finds(it.title) }
+        }
     }
 }
 
@@ -63,14 +80,15 @@ private fun Results(model: AppModel, q: String) {
     val albums by model.albums.collectAsState()
     val playlists by model.playlists.collectAsState()
     val order = remember { Collator.getInstance() }
-    fun has(s: String) = q in s.lowercase()
-    fun <T> byName(f: (T) -> String) = compareByDescending<T> { f(it).lowercase().startsWith(q) }.then { a, b -> order.compare(f(a), f(b)) }
     val all = (albums as? Load.Ready)?.value.orEmpty()
-    val artists = remember(q, all) { artistsOf(all.filter { has(it.artist) }).sortedWith(byName { it.name }).take(12) }
-    val found = remember(q, all) { all.filter { has(it.title) || has(it.artist) }.sortedWith(byName { if (has(it.title)) it.title else it.artist }).take(24) }
-    val lists = (playlists as? Load.Ready)?.value.orEmpty().filter { has(it.title) }.sortedWith(byName { it.title }).take(8)
+    val named = (playlists as? Load.Ready)?.value.orEmpty()
     val library = (songs as? Load.Ready)?.value
-    val tracks = remember(q, library) { library?.filter { has(it.title) || has(it.artist) || has(it.album) }?.sortedWith(byName { it.title })?.take(60) }
+    val s = searchFor(model, q)
+    fun <T> List<T>.best(n: Int, name: (T) -> String) = map { it to s.rank(name(it)) }.sortedWith { a, b -> a.second.compareTo(b.second).takeIf { it != 0 } ?: order.compare(name(a.first), name(b.first)) }.take(n).map { it.first }
+    val artists = remember(s, all) { artistsOf(all.filter { s.finds(it.artist) }).best(12) { it.name } }
+    val found = remember(s, all) { all.filter { s.finds("${it.title} ${it.artist}") }.best(24) { if (s.finds(it.title) || !s.finds(it.artist)) it.title else it.artist } }
+    val lists = remember(s, named) { named.filter { s.finds(it.title) }.best(8) { it.title } }
+    val tracks = remember(s, library) { library?.filter { s.finds(it.names) }?.best(60) { it.title } }
     if (artists.isEmpty() && found.isEmpty() && lists.isEmpty() && tracks?.isEmpty() == true) {
         Nothing(Icons.Search, "Nothing matches", "No artist, album, song or playlist has “${model.finding.trim()}” in its name.", Modifier.padding(LocalBars.current))
         return
@@ -80,6 +98,7 @@ private fun Results(model: AppModel, q: String) {
     val between = Arrangement.spacedBy(if (LocalNarrow.current) 14.dp else 22.dp)
     val wide = if (LocalNarrow.current) 136.dp else 170.dp
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = edges.calculateTopPadding(), bottom = edges.calculateBottomPadding())) {
+        if (s.typos) item(key = "near") { Words("Nothing is called exactly “${model.finding.trim()}”. These come close.", Modifier.padding(start = side, end = side, bottom = 14.dp), color = Colors.text2) }
         if (artists.isNotEmpty()) item(key = "artists") {
             Title("Artists", Modifier.padding(horizontal = side), first = true)
             LazyRow(horizontalArrangement = between, contentPadding = PaddingValues(horizontal = side)) { items(artists, key = { it.key.ifEmpty { it.name } }) { ArtistCard(model, it, Modifier.width(wide)) } }

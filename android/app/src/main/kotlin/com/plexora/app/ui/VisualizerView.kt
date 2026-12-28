@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.app.Cover
@@ -68,9 +70,9 @@ private fun Drawn(model: AppModel, state: PlayerState, t: Track, visual: Visual,
     var frame by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     LaunchedEffect(drawing) {
         while (true) withInfiniteAnimationFrameNanos {
-            // (60 a second is plenty, and how the drawings are timed)
+            // As often as the screen shows a picture, but the layered ones 60 times a second.
             val ms = it / 1_000_000
-            if (ms - frame !in 0..13) frame = ms
+            if (!visual.layered || ms - frame !in 0..13) frame = ms
         }
     }
     val name = remember { Animatable(0f) }
@@ -79,7 +81,7 @@ private fun Drawn(model: AppModel, state: PlayerState, t: Track, visual: Visual,
         name.animateTo(0f, tween(900, 1100))
     }
     Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+        Canvas(Modifier.fillMaxSize().preferredFrameRate(if (visual.layered) FrameRateCategory.Normal else FrameRateCategory.High).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
             val ms = frame
             val p = place ?: return@Canvas
             listener.hear(sound)

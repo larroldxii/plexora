@@ -104,6 +104,37 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { closeDrawer(); S.source = 'none'; S.albums = []; S.albumById = new Map(); });
     for (const e of errs.splice(before)) problems.push(`${name}, a folder album: ${e}`);
   }
+  // Searching: accents and signs don't matter, words can be of several names, and typos count only when nothing else does.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const f = (q, name, typos) => finder(q, typos).finds(name);
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      for (const [q, name] of [['beyonce', 'Beyoncé'], ['Beyoncé', 'Beyonce'], ['mo', 'MØ'], ['dont stop', 'Don’t Stop'], ['acdc', 'AC/DC'], ['jayz', 'Jay-Z'], ['asap rocky', 'A$AP Rocky'], ['pink', 'P!nk'],
+        ['simon and garfunkel', 'Simon & Garfunkel'], ['!!!', '!!!'], ['宇多田', '宇多田ヒカル'], ['drake one dance', 'One Dance Drake Views'], ['ance', 'One Dance']]) is(`'${q}' misses ${name}`, f(q, name));
+      for (const [q, name] of [['beyonse', 'Beyoncé'], ['drake hotline', 'One Dance Drake'], ['thean', 'The Animals']]) is(`'${q}' finds ${name}`, !f(q, name));
+      for (const [q, name] of [['beyonse', 'Beyoncé'], ['metalica', 'Metallica'], ['drkae one dance', 'One Dance Drake'], ['radiohaed', 'Radiohead'], ['fleetwod mac', 'Fleetwood Mac']]) is(`with typos, '${q}' misses ${name}`, f(q, name, true));
+      for (const [q, name] of [['cat', 'Car'], ['drake', 'Blake']]) is(`with typos, '${q}' finds ${name}`, !f(q, name, true));
+      is('the closest is not first', ['Shalom', 'Hello Halo', 'Halo Again', 'Halo'].sort((a, b) => finder('halo').rank(a) - finder('halo').rank(b)).join() === 'Halo,Halo Again,Hello Halo,Shalom');
+      const was = [S.source, S.albums, S.albumById, S.tracks, S.q];
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      S.source = 'local';
+      S.albums = [{ id: 'v', artist: 'Drake', album: 'Views', year: 2016, genre: '', tracks: 1, has_art: false }, { id: 'b', artist: 'Beyoncé', album: 'Lemonade', year: 2016, genre: '', tracks: 1, has_art: false }];
+      S.albumById = new Map(S.albums.map((a) => [a.id, a]));
+      S.tracks = [{ path: '1', title: 'One Dance', artist: 'Drake', album: 'Views', album_id: 'v', duration: 173 }, { path: '2', title: 'Formation', artist: 'Beyoncé', album: 'Lemonade', album_id: 'b', duration: 206 }];
+      const found = async (q) => { S.q = q; go('home'); await wait(); S.q = q; go('search'); await wait(); return [...document.querySelectorAll('#srSongs .sr-t b')].map((x) => x.textContent).join(); };
+      is('the page: artist and song', await found('drake one dance') === 'One Dance');
+      is('the page: a typo', await found('beyonse') === 'Formation' && document.querySelector('#view').textContent.includes('These come close'));
+      is('the page: no accent', await found('beyonce') === 'Formation' && !document.querySelector('#view').textContent.includes('These come close'));
+      is('the page: nothing', await found('zzzzzz') === '' && document.querySelector('#view').textContent.includes('Nothing matches'));
+      [S.source, S.albums, S.albumById, S.tracks, S.q] = was;
+      go('home');
+      await wait();
+      return out;
+    });
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, searching: ${e}`);
+  }
   // The Artists page in each of its looks, with a size, and columns and rows, of your own.
   {
     const before = errs.length;
