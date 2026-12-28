@@ -48,7 +48,7 @@ import com.plexora.core.Duplicate
 import com.plexora.core.FoundDuplicates
 import com.plexora.core.SongCopy
 
-private enum class Shown(val title: String) { ALL("All"), SAME("On the same album"), OTHER("On different albums") }
+private enum class Shown(val title: String) { ALL("All"), SAME("On the same album"), OTHER("On different albums"), KEPT("Kept") }
 
 private val Duplicate.shown get() = if (sameAlbum) Shown.SAME else Shown.OTHER
 
@@ -58,6 +58,7 @@ fun DuplicatesPage(model: AppModel) {
     val dups = model.duplicates
     LaunchedEffect(Unit) { dups.open() }
     var sure by remember { mutableStateOf(false) }
+    var show by rememberSaveable { mutableStateOf(Shown.ALL) }
     val state = dups.found
     Paged(model, "Duplicates", "Library", Icons.Cleanup, actions = {
         if (state !is Load.Loading && dups.busy == null) Btn("Search again") { dups.search() }
@@ -68,19 +69,21 @@ fun DuplicatesPage(model: AppModel) {
                 Words("Looking through every song in your Plex library…", color = Colors.text2)
             }
             is Load.Failed -> Box(Modifier.padding(pageEdges())) { Nothing(Icons.Cleanup, "Couldn't look for duplicates", state.message) { Btn("Try again", kind = Kind.PRIMARY) { dups.search() } } }
-            is Load.Ready -> if (state.value.songs.isEmpty()) Box(Modifier.padding(pageEdges())) {
+            is Load.Ready -> if (state.value.songs.isEmpty() && state.value.kept.isEmpty()) Box(Modifier.padding(pageEdges())) {
                 Nothing(Icons.Check, "No duplicates", "Plexora looked through ${count(state.value.checked, "song")} and none is in your library more than once.")
-            } else Found(model, state.value) { sure = true }
+            } else if (state.value.songs.isEmpty() && show != Shown.KEPT) Box(Modifier.padding(pageEdges())) {
+                val kept = state.value.kept.size
+                Nothing(Icons.Check, "No duplicates left to go through", "You kept every copy of ${count(kept, "song")}. ${if (kept == 1) "It" else "They"} won't come up again.") { Btn("Show what you kept") { show = Shown.KEPT } }
+            } else Found(model, state.value, if (state.value.kept.isEmpty() && show == Shown.KEPT) Shown.ALL else show, { show = it }) { sure = true }
         }
     }
     if (sure) SureDelete(dups.marked, { sure = false }) { sure = false; dups.delete() }
 }
 
 @Composable
-private fun Found(model: AppModel, found: FoundDuplicates, onDelete: () -> Unit) {
+private fun Found(model: AppModel, found: FoundDuplicates, show: Shown, onShow: (Shown) -> Unit, onDelete: () -> Unit) {
     val dups = model.duplicates
-    var show by rememberSaveable { mutableStateOf(Shown.ALL) }
-    val list = remember(found, show) { found.songs.filter { show == Shown.ALL || it.shown == show } }
+    val list = remember(found, show) { if (show == Shown.KEPT) found.kept else found.songs.filter { show == Shown.ALL || it.shown == show } }
     val busy = dups.busy
     val wide = Modifier.widthIn(max = 980.dp).fillMaxWidth()
     val edges = pageEdges()
@@ -93,7 +96,7 @@ private fun Found(model: AppModel, found: FoundDuplicates, onDelete: () -> Unit)
             item(key = "about") {
                 Column(wide, Arrangement.spacedBy(14.dp)) {
                     Words(
-                        "${if (found.songs.size == 1) "1 song is" else "%,d songs are".format(found.songs.size)} in your library more than once: same artist, same title and about the same length. The best sounding copy is at the top. Nothing is deleted until you confirm it.",
+                        if (show == Shown.KEPT) "You kept every copy of these, so they don't come up any more, on any of your devices." else "${if (found.songs.size == 1) "1 song is" else "%,d songs are".format(found.songs.size)} in your library more than once: same artist, same title and about the same length. The best sounding copy is at the top. Nothing is deleted until you confirm it.",
                         Modifier.widthIn(max = 720.dp), color = Colors.text2,
                     )
                     if (!found.allowed) Words(
@@ -101,13 +104,13 @@ private fun Found(model: AppModel, found: FoundDuplicates, onDelete: () -> Unit)
                         Modifier.clip(RoundedCornerShape(12.dp)).background(Colors.amber.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 11.dp), color = Colors.amber,
                     )
                     val same = found.songs.count { it.sameAlbum }
-                    Pills(Shown.entries.map { it to "${it.title} (${"%,d".format(when (it) { Shown.ALL -> found.songs.size; Shown.SAME -> same; Shown.OTHER -> found.songs.size - same })})" }, show) { show = it }
-                    if (list.size > 1) Btn("Keep only the top one of all ${"%,d".format(list.size)}", small = true, enabled = busy == null) { dups.keepTop(list) }
+                    Pills(Shown.entries.filter { it != Shown.KEPT || found.kept.isNotEmpty() }.map { it to "${it.title} (${"%,d".format(when (it) { Shown.ALL -> found.songs.size; Shown.SAME -> same; Shown.OTHER -> found.songs.size - same; Shown.KEPT -> found.kept.size })})" }, show) { onShow(it) }
+                    if (list.size > 1 && show != Shown.KEPT) Btn("Keep only the top one of all ${"%,d".format(list.size)}", small = true, enabled = busy == null) { dups.keepTop(list) }
                     if (show == Shown.OTHER && list.isNotEmpty()) Words("These are often on a single or a greatest hits as well as on the album. Deleting one leaves a gap on the album it was on.", size = 12.5f, color = Colors.text2)
                 }
             }
             if (list.isEmpty()) item(key = "none") { Words("None of these.", color = Colors.text2) }
-            items(list, key = { d -> d.copies[0].id.let { "${it.key}/${it.media}" } }) { Song(model, it, roomy, wide) }
+            items(list, key = { d -> d.copies[0].id.let { "${it.key}/${it.media}" } }) { Song(model, it, show == Shown.KEPT, roomy, wide) }
         }
         if (bar) Bar(model, found.allowed, onDelete)
     }
@@ -137,23 +140,32 @@ private fun Bar(model: AppModel, allowed: Boolean, onDelete: () -> Unit) {
 }
 
 @Composable
-private fun Song(model: AppModel, d: Duplicate, roomy: Boolean, modifier: Modifier) = Column(modifier.clip(RoundedCornerShape(12.dp)).background(Colors.surface).padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
+private fun Song(model: AppModel, d: Duplicate, kept: Boolean, roomy: Boolean, modifier: Modifier) = Column(modifier.clip(RoundedCornerShape(12.dp)).background(Colors.surface).padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
     val dups = model.duplicates
+    val whole: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (kept) Btn("Bring up again", small = true, enabled = dups.busy == null) { dups.keepBoth(d, false) } else {
+                Btn(if (d.copies.size == 2) "Keep both" else "Keep all ${d.copies.size}", small = true, enabled = dups.busy == null) { dups.keepBoth(d, true) }
+                Btn("Keep only the top one", kind = Kind.GHOST, small = true, enabled = dups.busy == null) { dups.keepTop(listOf(d)) }
+            }
+        }
+    }
     Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Words(d.title, size = 15f, weight = 600)
             Words(d.artist, size = 13f, color = Colors.text2, lines = 1)
         }
-        Btn("Keep only the top one", kind = Kind.GHOST, small = true, enabled = dups.busy == null) { dups.keepTop(listOf(d)) }
+        if (roomy) whole()
     }
+    if (!roomy) Box(Modifier.padding(bottom = 10.dp)) { whole() }
     for ((i, c) in d.copies.withIndex()) {
         Box(Modifier.fillMaxWidth().ruled(false))
-        Copy(model, d, c, i == 0 && d.better, roomy)
+        Copy(model, d, c, i == 0 && d.better, kept, roomy)
     }
 }
 
 @Composable
-private fun Copy(model: AppModel, d: Duplicate, c: SongCopy, best: Boolean, roomy: Boolean) {
+private fun Copy(model: AppModel, d: Duplicate, c: SongCopy, best: Boolean, kept: Boolean, roomy: Boolean) {
     val dups = model.duplicates
     val out = c.id in dups.out
     val faint = Modifier.alpha(if (out) 0.5f else 1f)
@@ -164,7 +176,7 @@ private fun Copy(model: AppModel, d: Duplicate, c: SongCopy, best: Boolean, room
     val keepOrNot: @Composable () -> Unit = {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Btn(if (on) "Pause" else "Play", Modifier.widthIn(min = 100.dp).semantics { contentDescription = "${if (on) "Pause" else "Play"} this copy, from ${c.song.album}" }, icon = if (on) Icons.Pause else Icons.Play, onClick = play)
-            KeepOrDelete(out, dups.busy == null) { dups.mark(d, c, it) }
+            if (!kept) KeepOrDelete(out, dups.busy == null) { dups.mark(d, c, it) }
         }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(8.dp)) {

@@ -134,6 +134,38 @@ class DuplicatesTest {
     }
 
     @Test
+    fun songsWhoseCopiesAreAllKeptAreNotBroughtUpAgain() {
+        val kept = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        // 1 to 3 are one song, 4 and 5 another.
+        FakePlex { r ->
+            val ids = r.param("id").orEmpty().split(',')
+            when {
+                r.method == "PUT" && r.param("label[0].tag.tag") == "Plexora kept" -> "".also { kept += ids }
+                r.method == "PUT" && r.param("label[].tag.tag-") == "Plexora kept" -> "".also { kept -= ids.toSet() }
+                r.method != "GET" -> null
+                r.requestUrl!!.encodedPath != "/library/sections/1/all" -> """{"MediaContainer":{"allowMediaDeletion":true}}"""
+                else -> (1..5).filter { r.param("label") == null || "$it" in kept }.let { l ->
+                    l.joinToString(",", """{"MediaContainer":{"totalSize":${l.size},"Metadata":[""", "]}}") {
+                        """{"ratingKey":"$it","title":"${if (it < 4) "River" else "Alone"}","grandparentTitle":"Nova","duration":200000,"Media":[{"id":$it,"duration":200000,"Part":[{"file":"/m/$it.mp3"}]}]}"""
+                    }
+                }
+            }
+        }.use { plex ->
+            val d = plex.duplicates()
+            fun find() = d.find().let { f -> f.songs.map { it.title } to f.kept.map { it.title } }
+            assertEquals(listOf("Alone", "River") to emptyList<String>(), find())
+            val (alone, river) = d.find().songs
+            d.keep(alone, true)
+            assertEquals(listOf("River") to listOf("Alone"), find())
+            // One that has a copy that's new since then is brought up again.
+            d.keep(Duplicate(river.copies.take(2)), true)
+            assertEquals(listOf("River") to listOf("Alone"), find())
+            d.keep(alone, false)
+            assertEquals(listOf("Alone", "River") to emptyList<String>(), find())
+        }
+    }
+
+    @Test
     fun keepsEverythingWhenTheCopyToKeepIsMissing() = server(mapOf("1" to listOf(Triple("11", "/a.flac", false)), "2" to listOf(Triple("21", "/b.mp3", true)))).use { plex ->
         for (keep in listOf(a, CopyId("7", "71", "/gone.flac"))) {
             assertTrue("nothing was deleted" in assertThrows(PlexException::class.java) { plex.duplicates().delete(listOf(keep), listOf(b)) }.message!!)
@@ -155,6 +187,10 @@ class DuplicatesTest {
         val lists = d.playlists()
         for (s in found.songs) {
             println("${s.artist} / ${s.title} same album ${s.sameAlbum}: ${s.copies.map { it.id.file to it.size }}")
+            d.keep(s, true)
+            assertTrue(d.find().run { kept.any { it.title == s.title } && songs.none { it.title == s.title } })
+            d.keep(s, false)
+            assertTrue(d.find().kept.isEmpty())
             val ids = s.copies.map { it.id }
             val r = d.delete(ids.take(1), ids.drop(1), lists)
             println("playlists: ${r.playlists}")

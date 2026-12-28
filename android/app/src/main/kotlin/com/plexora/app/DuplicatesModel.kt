@@ -86,6 +86,30 @@ class DuplicatesModel(private val model: AppModel) {
         out = out + c.id
     }
 
+    /** Keeps all the copies of a song for good (it's not brought up again), or brings it up again. */
+    fun keepBoth(d: Duplicate, keep: Boolean) {
+        val f = (found as? Load.Ready)?.value ?: return
+        if (busy != null || d !in (if (keep) f.songs else f.kept)) return
+        val from = of
+        out = out - d.copies.map { it.id }.toSet()
+        move(d, keep)
+        model.act {
+            try {
+                model.io { model.parts.duplicates.keep(d, keep) }
+            } catch (e: IOException) {
+                if (of == from) move(d, !keep)
+                return@act model.say("Couldn't save that. ${e.message.orEmpty()}")
+            }
+            if (keep) model.say("Kept. \"${d.title}\" won't come up again.") { keepBoth(d, false) }
+        }
+    }
+
+    private fun move(d: Duplicate, keep: Boolean) {
+        val f = (found as? Load.Ready)?.value ?: return
+        fun List<Duplicate>.with() = (this - d + d).sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+        found = Load.Ready(if (keep) f.copy(songs = f.songs - d, kept = f.kept.with()) else f.copy(songs = f.songs.with(), kept = f.kept - d))
+    }
+
     fun stop() {
         busy = busy?.copy(stopping = true)
     }

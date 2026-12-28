@@ -15,6 +15,10 @@ use std::collections::{HashMap, HashSet};
 /// Copies of one recording differ this much in length at most (milliseconds).
 const APART: u64 = 3000;
 
+/// The label in Plex of the songs whose copies are all wanted ("Keep both"). It's there, and not on
+/// this device, so that none of the user's devices asks about them again.
+const KEPT: &str = "Plexora kept";
+
 const LOSSLESS: &[&str] = &["flac", "alac", "wav", "aiff", "pcm", "ape", "wavpack"];
 
 /// One file of a song.
@@ -50,6 +54,8 @@ pub struct Duplicate {
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Duplicates {
     pub songs: Vec<Duplicate>,
+    /// The ones of which every copy is to be kept. A copy that's new since then brings its song back.
+    pub kept: Vec<Duplicate>,
     /// The server lets apps delete files (Plex's "Allow media deletion").
     pub allowed: bool,
     /// How many songs were looked through.
@@ -190,7 +196,36 @@ impl Core {
                 });
             }
         }
-        Ok(Duplicates { songs: group(copies, |c| lengths[&c.id]), allowed, checked: songs.len() })
+        let keep: HashSet<String> = self.duplicates_labelled()?.iter().map(|t| s(&t["ratingKey"])).collect();
+        let (kept, found) = group(copies, |c| lengths[&c.id]).into_iter().partition(|d| d.copies.iter().all(|c| keep.contains(&c.id.key)));
+        Ok(Duplicates { songs: found, kept, allowed, checked: songs.len() })
+    }
+
+    fn duplicates_labelled(&self) -> Result<Vec<Value>> {
+        let section = self.section_key()?;
+        self.plex_paged(&format!("/library/sections/{section}/all"), &[("type", "10".into()), ("label", KEPT.into())])
+    }
+
+    /// The files here of the songs whose copies are all to be kept (as `util::path_key` has them).
+    pub(crate) fn duplicates_kept_files(&self) -> Result<HashSet<String>> {
+        let songs = self.duplicates_labelled()?;
+        let files = songs.iter().flat_map(|t| list(&t["Media"])).flat_map(|m| list(&m["Part"]));
+        Ok(files.map(|p| util::path_key(&self.plex_to_local(&s(&p["file"])))).collect())
+    }
+
+    /// Keeps all the copies of a song (their Plex keys) and doesn't bring them up again, or does again.
+    pub fn duplicates_keep(&self, keys: &[String], keep: bool) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let section = self.section_key()?;
+        // (this adds to the labels a song has, or takes only this one off)
+        let label = if keep { "label[0].tag.tag" } else { "label[].tag.tag-" };
+        let q = [("type", "10".into()), ("id", keys.join(",")), (label, KEPT.into())];
+        match self.plex_call(Method::PUT, &format!("/library/sections/{section}/all"), &q) {
+            Err(e) if [" 401 ", " 403 "].iter().any(|c| e.to_string().contains(c)) => bail!("Only the Plex server's owner can do that."),
+            r => r.map(|_| ()),
+        }
     }
 
     /// Where each of these files is now, as Plex finds it on the disk: (song, version) -> the file
@@ -495,6 +530,51 @@ mod tests {
     }
 
     #[test]
+    fn songs_whose_copies_are_all_kept_are_not_brought_up_again() {
+        let kept: Arc<Mutex<HashSet<String>>> = Arc::default();
+        let labels = kept.clone();
+        // 1 to 3 are one song, 4 and 5 another.
+        let (bx, asked) = crate::testkit::plex("dupkeep", move |a| {
+            let mut kept = labels.lock().unwrap();
+            if a.method == "PUT" {
+                let ids = a.get("id")?;
+                let mut ids = ids.split(',').map(String::from);
+                if a.get("label[0].tag.tag").as_deref() == Some(KEPT) {
+                    kept.extend(ids);
+                } else if a.get("label[].tag.tag-").as_deref() == Some(KEPT) {
+                    ids.all(|k| kept.remove(&k));
+                }
+                return Some(String::new());
+            }
+            if a.path != "/library/sections/1/all" {
+                return Some(json!({ "MediaContainer": { "allowMediaDeletion": true } }).to_string());
+            }
+            let songs: Vec<Value> = (1..6).filter(|n: &i32| a.get("label").is_none_or(|l| l == KEPT && kept.contains(&n.to_string()))).map(|n| {
+                let title = if n < 4 { "River" } else { "Alone" };
+                json!({ "ratingKey": n.to_string(), "title": title, "grandparentTitle": "Nova", "duration": 200_000, "Media": [{ "id": n, "duration": 200_000, "Part": [{ "file": format!("/m/{n}.mp3") }] }] })
+            }).collect();
+            Some(json!({ "MediaContainer": { "totalSize": songs.len(), "Metadata": songs } }).to_string())
+        });
+        let core = bx.core();
+        let find = || {
+            let f = core.duplicates().unwrap();
+            let titles = |l: &[Duplicate]| l.iter().map(|d| d.title.clone()).collect::<Vec<_>>().join(",");
+            (titles(&f.songs), titles(&f.kept))
+        };
+        let keys = |l: &[&str]| l.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        assert_eq!(find(), ("Alone,River".into(), "".into()));
+        core.duplicates_keep(&keys(&["4", "5"]), true).unwrap();
+        assert_eq!(find(), ("River".into(), "Alone".into()));
+        // One that has a copy that's new since then is brought up again.
+        core.duplicates_keep(&keys(&["1", "2"]), true).unwrap();
+        assert_eq!(find(), ("River".into(), "Alone".into()));
+        assert_eq!(core.duplicates_kept_files().unwrap().len(), 4);
+        core.duplicates_keep(&keys(&["4", "5"]), false).unwrap();
+        assert_eq!(find(), ("Alone,River".into(), "".into()));
+        assert!(asked.lock().unwrap().iter().all(|a| a.method != "DELETE"));
+    }
+
+    #[test]
     fn the_copy_kept_takes_the_place_of_the_others_in_playlists() {
         use crate::testkit::{plex, Asked};
         // (entry, song) of each playlist; 8 has the kept one already, 9 is smart.
@@ -587,6 +667,12 @@ mod tests {
         assert!(found.allowed && !found.songs.is_empty());
         let lists = core.duplicates_playlists().unwrap();
         for d in &found.songs {
+            let keys: Vec<String> = d.copies.iter().map(|c| c.id.key.clone()).collect();
+            core.duplicates_keep(&keys, true).unwrap();
+            let now = core.duplicates().unwrap();
+            assert!(now.kept.iter().any(|x| x.title == d.title) && now.songs.iter().all(|x| x.title != d.title));
+            core.duplicates_keep(&keys, false).unwrap();
+            assert!(core.duplicates().unwrap().kept.is_empty());
             println!("{} / {} same album {}: {:?}", d.artist, d.title, d.same_album, d.copies.iter().map(|c| (&c.id.file, c.size)).collect::<Vec<_>>());
             let ids: Vec<CopyId> = d.copies.iter().map(|c| c.id.clone()).collect();
             let r = core.duplicates_delete(&ids[..1], &ids[1..], &ids[1..].iter().flat_map(|c| lists.get(&c.key).cloned().unwrap_or_default()).collect::<Vec<_>>()).unwrap();

@@ -113,11 +113,12 @@ for (const name of ['desktop', 'wide', 'phone']) {
       const wait = () => new Promise((r) => setTimeout(r, 60));
       const copy = (n, album, bitrate) => ({ id: { key: `${n}`, media: `${n}0`, file: `/m/${n}` }, year: 2001, size: 1e6 * n, plays: 0, lossless: false, song: { key: `${n}`, title: 'Song', artist: 'Artist', album, album_key: album, codec: 'mp3', bitrate, duration: 200, rating: 0, stream_url: `http://x/${n}` } });
       const songs = [{ title: 'Two', artist: 'A', same_album: true, copies: [copy(1, 'X', 320), copy(2, 'X', 128)] }, { title: 'Three', artist: 'B', same_album: false, copies: [copy(3, 'X', 320), copy(4, 'Y', 320), copy(5, 'Z', 128)] }];
-      const asked = [];
+      const asked = [], labels = [];
       const { core } = window.__TAURI__;
       const was = core.invoke;
       core.invoke = (cmd, args) => {
-        if (cmd === 'duplicates') return Promise.resolve({ songs: structuredClone(songs), allowed: true, checked: 9 });
+        if (cmd === 'duplicates') return Promise.resolve({ songs: structuredClone(songs), kept: [], allowed: true, checked: 9 });
+        if (cmd === 'duplicates_keep') { labels.push(args); return labels.length === 3 ? Promise.reject('No.') : Promise.resolve(); }
         if (cmd === 'duplicates_playlists') return Promise.resolve({ 2: ['77'], 9: ['78'] });
         if (cmd === 'duplicates_delete') { asked.push(args); return args.keep[0].key === '3' ? Promise.reject('Not that one.') : Promise.resolve({ gone: args.delete, error: '' }); }
         return was(cmd, args);
@@ -136,6 +137,18 @@ for (const name of ['desktop', 'wide', 'phone']) {
       document.querySelector('[data-du="0"] [data-copy="1"] [data-du-play]').click();
       window.playTracks = play;
       is('Play does not play that copy', played.join() === DUPS.found.songs[0].copies[1].song.key && marked() === '');
+      const tap = async (q) => { document.querySelector(q).click(); await wait(); };
+      const shown = () => `${DUPS.found.songs.map((d) => d.title)}|${DUPS.found.kept.map((d) => d.title)}`;
+      set(0, 1, 'out');
+      await tap('[data-du="0"] [data-du-both]');
+      is('Keep both does not put the song away', shown() === 'Three|Two' && marked() === '' && document.querySelectorAll('.du-song').length === 1);
+      await tap('[data-du-show="kept"]');
+      is('what is kept is not shown', document.querySelectorAll('.du-copy').length === 2 && !document.querySelector('.du-seg'));
+      await tap('[data-du-ask]');
+      is('it does not come up again', shown() === 'Two,Three|' && DUPS.show === 'all');
+      await tap('[data-du="0"] [data-du-both]');
+      is('a song is put away though that was not saved', shown() === 'Two,Three|');
+      is('it keeps the wrong ones', JSON.stringify(labels) === '[{"keys":["1","2"],"keep":true},{"keys":["1","2"],"keep":false},{"keys":["1","2"],"keep":true}]');
       set(0, 1, 'out');
       set(0, 0, 'out');
       is('of two, the other one does not stay', marked() === '1/10');

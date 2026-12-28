@@ -31,14 +31,20 @@ data class Duplicate(val copies: List<SongCopy>) {
     val better: Boolean get() = copies[0].lossless != copies[1].lossless || copies[0].song.bitrate > copies[1].song.bitrate
 }
 
-/** [allowed]: the server lets apps delete files (Plex's "Allow media deletion"). [checked]: how many songs were looked through. */
-data class FoundDuplicates(val songs: List<Duplicate>, val allowed: Boolean, val checked: Int)
+/** [kept]: the ones of which every copy is to be kept (a copy that's new since then brings its song back). [allowed]: the server lets apps delete files (Plex's "Allow media deletion"). [checked]: how many songs were looked through. */
+data class FoundDuplicates(val songs: List<Duplicate>, val allowed: Boolean, val checked: Int, val kept: List<Duplicate> = emptyList())
 
 /** What came of deleting copies of a song. [error]: why the others are still there, or "". [refused]: the server doesn't let apps delete. [playlists]: how many have the copy that's kept in place of a deleted one. */
 data class Deleted(val gone: List<CopyId>, val error: String = "", val refused: Boolean = false, val playlists: Int = 0)
 
 /** Copies of one recording differ this much in length at most (milliseconds). */
 private const val APART = 3000
+
+/**
+ * The label in Plex of the songs whose copies are all wanted ("Keep both"). It's there, and not on
+ * this device, so that none of the user's devices asks about them again.
+ */
+private const val KEPT = "Plexora kept"
 
 private val LOSSLESS = setOf("flac", "alac", "wav", "aiff", "pcm", "ape", "wavpack")
 private val IDLE = setOf("remaster", "remastered", "explicit", "album")
@@ -131,7 +137,21 @@ class Duplicates(private val plex: PlexClient, private val library: Library, pri
                 )
             }
         }
-        return FoundDuplicates(duplicatesIn(copies), allowed, songs.size)
+        val keep = plex.paged("/library/sections/${plex.section}/all", "type" to "10", "label" to KEPT).mapTo(HashSet()) { it["ratingKey"].text }
+        val (kept, found) = duplicatesIn(copies).partition { d -> d.copies.all { it.id.key in keep } }
+        return FoundDuplicates(found, allowed, songs.size, kept)
+    }
+
+    /** Keeps all the copies of a song and doesn't bring them up again, or does again. */
+    fun keep(d: Duplicate, keep: Boolean) {
+        // (this adds to the labels a song has, or takes only this one off)
+        val label = if (keep) "label[0].tag.tag" else "label[].tag.tag-"
+        try {
+            plex.call("PUT", "/library/sections/${plex.section}/all", "type" to "10", "id" to d.copies.map { it.id.key }.distinct().joinToString(","), label to KEPT)
+        } catch (e: IOException) {
+            if (listOf(" 401 ", " 403 ").any { it in e.message.orEmpty() }) throw PlexException("Only the Plex server's owner can do that.", e)
+            throw e
+        }
     }
 
     /** A version of a song as Plex finds it now: its file, whether that's on the disk, and how many versions the song has. */

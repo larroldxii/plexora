@@ -512,12 +512,14 @@ async function loadMissingArt() {
    =====================================================================
    Found by artist, title and length (core/src/duplicates.rs), the best sounding copy of each at the
    top. Every copy starts as Keep; the ones set to Delete go, file and all, once that's confirmed.
+   Keep both keeps all the copies of a song and never brings it up again, on any device: that's a
+   label on its songs in Plex. They're under Kept, to change one's mind.
    One copy of each song always stays: the page won't mark the last one, and the core looks again
    that it's there before deleting the others. */
 const DUPS = { found: null, loading: false, error: '', show: 'all', most: 100, out: new Set(), busy: null, of: '' }; // of: the server and library they're in; out: the copies to delete; busy: { done, total, stop } while they go
-const DUP_SHOWS = [['all', 'All'], ['same', 'On the same album'], ['other', 'On different albums']];
+const DUP_SHOWS = [['all', 'All'], ['same', 'On the same album'], ['other', 'On different albums'], ['kept', 'Kept']];
 const dupId = (c) => `${c.id.key}/${c.id.media}`;
-const dupList = () => (DUPS.found?.songs || []).filter((d) => DUPS.show === 'all' || d.same_album === (DUPS.show === 'same'));
+const dupList = () => (DUPS.show === 'kept' ? DUPS.found?.kept || [] : (DUPS.found?.songs || []).filter((d) => DUPS.show === 'all' || d.same_album === (DUPS.show === 'same')));
 const dupMarked = () => (DUPS.found?.songs || []).flatMap((d) => d.copies.filter((c) => DUPS.out.has(dupId(c))));
 const dupBytes = (l) => l.reduce((n, c) => n + c.size, 0);
 const dupHere = () => S.route === 'duplicates';
@@ -550,11 +552,29 @@ function dupMark() {
   const list = dupList();
   $$('[data-du] [data-du-play]').forEach((b) => { const d = list[+b.closest('[data-du]').dataset.du]; if (d) b.innerHTML = dupPlayBtn(d.copies[+b.closest('[data-copy]').dataset.copy].song); });
 }
+// Keeps all the copies of a song for good (it's not brought up again), or brings it up again.
+async function dupKeep(d, keep) {
+  const f = DUPS.found;
+  const [from, to] = keep ? ['songs', 'kept'] : ['kept', 'songs'];
+  if (DUPS.busy || !f[from].includes(d)) return;
+  const move = (a, b) => {
+    f[a] = f[a].filter((x) => x !== d);
+    f[b] = [...f[b], d].sort((x, y) => x.artist.localeCompare(y.artist) || x.title.localeCompare(y.title));
+    if (!f.kept.length && DUPS.show === 'kept') DUPS.show = 'all';
+    if (DUPS.found === f) drawDups();
+  };
+  d.copies.forEach((c) => DUPS.out.delete(dupId(c)));
+  move(from, to);
+  try { await invoke('duplicates_keep', { keys: [...new Set(d.copies.map((c) => c.id.key))], keep }); } catch (e) { move(to, from); toast(`Couldn't save that. ${e}`, 'warn', 8000); return; }
+  if (keep) toast(`Kept. "${d.title}" won't come up again.`, 'ok', 6000, { label: 'Undo', run: () => dupKeep(d, false) });
+}
 function dupCard(d, i) {
+  const kept = DUPS.show === 'kept';
   const best = d.copies[0], next = d.copies[1];
   const better = best.lossless !== next.lossless || best.song.bitrate > next.song.bitrate;
   return `<section class="du-song" data-du="${i}">
-    <div class="du-h"><span class="tr-t"><b>${esc(d.title)}</b><small><span>${esc(d.artist)}</span></small></span><button class="btn sm ghost" data-du-top>Keep only the top one</button></div>
+    <div class="du-h"><span class="tr-t"><b>${esc(d.title)}</b><small><span>${esc(d.artist)}</span></small></span><span class="du-acts">${kept ? '<button class="btn sm" data-du-ask>Bring up again</button>'
+    : `<button class="btn sm" data-du-both>${d.copies.length === 2 ? 'Keep both' : `Keep all ${d.copies.length}`}</button><button class="btn sm ghost" data-du-top>Keep only the top one</button>`}</span></div>
     ${d.copies.map((c, j) => {
     const t = c.song, out = DUPS.out.has(dupId(c));
     const about = [fmtFormat(t), fmtBytes(c.size), fmtDur(t.duration), c.plays && plural(c.plays, 'play'), t.rating && `★ ${t.rating / 2}`].filter(Boolean).join(' • ');
@@ -563,7 +583,7 @@ function dupCard(d, i) {
       <div class="du-t"><b>${esc(t.album || 'No album')}${c.year ? ` <span>${c.year}</span>` : ''}${j === 0 && better ? ' <em class="pill ok">Best quality</em>' : ''}</b>
         ${t.title !== d.title ? `<small>${esc(t.title)}</small>` : ''}<small>${esc(about)}</small><small class="du-file" title="${esc(c.id.file)}">${esc(c.id.file)}</small></div>
       <button class="btn du-play" data-du-play>${dupPlayBtn(t)}</button>
-      <div class="seg du-seg" role="group" aria-label="This copy"><button data-du-set="keep" class="${out ? '' : 'on'}" aria-pressed="${!out}">Keep</button><button data-du-set="out" class="${out ? 'on' : ''}" aria-pressed="${out}">Delete</button></div>
+      ${kept ? '' : `<div class="seg du-seg" role="group" aria-label="This copy"><button data-du-set="keep" class="${out ? '' : 'on'}" aria-pressed="${!out}">Keep</button><button data-du-set="out" class="${out ? 'on' : ''}" aria-pressed="${out}">Delete</button></div>`}
     </div>`;
   }).join('')}</section>`;
 }
@@ -587,16 +607,20 @@ function drawDups() {
   $('#duAgain').hidden = DUPS.loading || !!DUPS.busy;
   if (DUPS.loading) { view().innerHTML = '<div class="empty"><div class="spinner"></div><p>Looking through every song in your Plex library…</p></div>'; return; }
   if (DUPS.error) { emptyState('cleanup', "Couldn't look for duplicates", esc(DUPS.error), 'Try again', dupSearch); return; }
-  const { songs, allowed, checked } = DUPS.found;
-  if (!songs.length) { emptyState('check', 'No duplicates', `Plexora looked through ${plural(checked, 'song')} and none is in your library more than once.`); return; }
+  const { songs, kept, allowed, checked } = DUPS.found;
+  if (!songs.length && kept.length && DUPS.show !== 'kept') {
+    emptyState('check', 'No duplicates left to go through', `You kept every copy of ${plural(kept.length, 'song')}. ${kept.length === 1 ? "It won't" : "They won't"} come up again.`, 'Show what you kept', () => { DUPS.show = 'kept'; drawDups(); });
+    return;
+  }
+  if (!songs.length && !kept.length) { emptyState('check', 'No duplicates', `Plexora looked through ${plural(checked, 'song')} and none is in your library more than once.`); return; }
   const list = dupList();
-  const count = { all: songs.length, same: songs.filter((d) => d.same_album).length };
+  const count = { all: songs.length, same: songs.filter((d) => d.same_album).length, kept: kept.length };
   count.other = count.all - count.same;
   view().innerHTML = `<div class="du-page" id="duPage">
-    <p class="muted du-about">${songs.length === 1 ? '1 song is' : `${songs.length.toLocaleString()} songs are`} in your library more than once: same artist, same title and about the same length. The best sounding copy is at the top. Nothing is deleted until you confirm it.</p>
+    <p class="muted du-about">${DUPS.show === 'kept' ? 'You kept every copy of these, so they don\'t come up any more, on any of your devices.' : `${songs.length === 1 ? '1 song is' : `${songs.length.toLocaleString()} songs are`} in your library more than once: same artist, same title and about the same length. The best sounding copy is at the top. Nothing is deleted until you confirm it.`}</p>
     ${allowed ? '' : '<div class="note du-about">Your Plex server doesn\'t let apps delete files. Its owner can change that in Plex: Settings, then Library, then "Allow media deletion". Then search again.</div>'}
-    <div class="du-tools"><div class="pills" role="group" aria-label="Which duplicates">${DUP_SHOWS.map(([k, l]) => `<button data-du-show="${k}" class="${DUPS.show === k ? 'on' : ''}">${l} (${count[k].toLocaleString()})</button>`).join('')}</div>
-      ${list.length > 1 ? `<button class="btn sm" id="duTop">Keep only the top one of all ${list.length.toLocaleString()}</button>` : ''}</div>
+    <div class="du-tools"><div class="pills" role="group" aria-label="Which duplicates">${DUP_SHOWS.filter(([k]) => k !== 'kept' || kept.length).map(([k, l]) => `<button data-du-show="${k}" class="${DUPS.show === k ? 'on' : ''}">${l} (${count[k].toLocaleString()})</button>`).join('')}</div>
+      ${list.length > 1 && DUPS.show !== 'kept' ? `<button class="btn sm" id="duTop">Keep only the top one of all ${list.length.toLocaleString()}</button>` : ''}</div>
     ${DUPS.show === 'other' && list.length ? '<p class="muted small du-about">These are often on a single or a greatest hits as well as on the album. Deleting one leaves a gap on the album it was on.</p>' : ''}
     <div id="duBar"></div>
     ${list.slice(0, DUPS.most).map(dupCard).join('') || '<p class="muted">None of these.</p>'}
@@ -613,6 +637,7 @@ function drawDups() {
     const c = d.copies[+e.target.closest('[data-copy]')?.dataset.copy];
     if (e.target.closest('[data-du-play]')) { if (dupOn(c.song)) togglePlay(); else playTracks([{ ...c.song }], 0, false); dupMark(); return; }
     if (DUPS.busy) return;
+    if (e.target.closest('[data-du-both], [data-du-ask]')) { dupKeep(d, !!e.target.closest('[data-du-both]')); return; }
     const set = e.target.closest('[data-du-set]')?.dataset.duSet;
     if (e.target.closest('[data-du-top]')) topOnly(d);
     else if (set === 'keep') DUPS.out.delete(dupId(c));
