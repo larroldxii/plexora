@@ -595,10 +595,11 @@ const VIZ_DRAW = {
   pulsar(g, w, h, dpr, now, b) {
     const rows = 31;
     const half = 32;
+    const step = 78;
     const lv = vizLevels(half);
     const st = vizState(() => ({ ridges: [], at: 0, usual: new Float32Array(half), heard: 0, loud: 0, rough: new Float32Array(half * 2 + 1) }));
-    if (now - st.at > 72) {
-      st.at = now;
+    if (now - st.at >= step) {
+      st.at = now - st.at > step * 3 ? now : st.at + step;
       const sound = lv.subarray(0, half).reduce((a, v) => a + v, 0) / half;
       // What's usual is learnt quickly at first, and kept while it's paused: everything is "louder than usual" after silence.
       if (sound > 0.05) {
@@ -606,31 +607,39 @@ const VIZ_DRAW = {
         for (let i = 0; i < half; i++) st.usual[i] += (lv[i] - st.usual[i]) * k;
       }
       st.loud += (Math.min(1, sound / 0.2) - st.loud) * 0.3; // (the mountain grows and sinks over a few lines)
-      const line = new Float32Array(half * 2 + 1);
-      for (let j = 0; j < line.length; j++) {
-        const out = Math.abs(j - half); // 0 in the middle, `half` at the edges
-        const band = (j < half ? out + 9 : out) % half; // (the two sides have the sound in another order, so they aren't mirrored)
-        const more = lv[band] / Math.max(0.05, st.usual[band]) - 1;
+      const more = st.rough.map((rough, j) => {
+        const band = (j < half ? half - j + 9 : j - half) % half; // (the two sides have the sound in another order, so they aren't mirrored)
         // (a little roughness that lasts a few lines, as a sound's finer parts would give)
-        st.rough[j] = st.rough[j] * 0.6 + (Math.random() - 0.5) * 0.1;
-        line[j] = (1 - Math.max(0, out - 1) / (half - 1)) ** 1.7 * st.loud * (1 + 0.4 * Math.tanh(1.1 * more + 2.5 * st.rough[j]));
-      }
-      st.ridges = [...st.ridges, line].slice(-rows);
+        st.rough[j] = rough * 0.6 + (Math.random() - 0.5) * 0.1;
+        return Math.tanh(1.1 * (lv[band] / Math.max(0.05, st.usual[band]) - 1) + 2.5 * st.rough[j]);
+      });
+      const line = more.map((m, j) => {
+        const out = Math.abs(j - half); // 0 in the middle, `half` at the edges
+        const soft = (more[Math.max(0, j - 1)] + 4 * m + more[Math.min(half * 2, j + 1)]) / 6;
+        return (1 - Math.max(0, out - 1) / (half - 1)) ** 1.7 * st.loud * (1 + 0.46 * soft);
+      });
+      st.ridges = [...st.ridges, line].slice(-rows - 1);
     }
     const tall = b.ry * 1.8;
     const high = tall * 0.3;
-    const top = b.cy - tall / 2 + high;
     const gap = (tall * 1.06 - high) / (rows - 1);
+    const bottom = b.cy - tall / 2 + tall * 1.06;
     const wid = b.span * 2 > w * 0.9 ? w : b.span * 2; // (the whole width where there's next to nothing beside it)
     const x0 = b.cx - wid / 2;
     g.lineWidth = 1.4 * dpr;
     g.lineJoin = 'round';
+    // How far it is towards the next line. They glide up meanwhile, and the newest turns from the one before into its own.
+    const on = Math.min(1, Math.max(0, (now - st.at) / step));
     st.ridges.forEach((line, r) => {
-      const y0 = top + (r + rows - st.ridges.length) * gap;
+      const age = st.ridges.length - 1 - r;
+      const up = age ? age - 1 + on : 0;
+      const y0 = bottom - up * gap;
+      const before = !age && r ? st.ridges[r - 1] : line;
       const path = new Path2D();
       line.forEach((v, j) => {
         const x = x0 + (j / (half * 2)) * wid;
-        if (j) path.lineTo(x, y0 - v * high); else path.moveTo(x, y0 - v * high);
+        const y = y0 - (before[j] + (v - before[j]) * on) * high;
+        if (j) path.lineTo(x, y); else path.moveTo(x, y);
       });
       // Clear what's below this line (the older lines it stands in front of), then draw it.
       const under = new Path2D(path);
@@ -640,7 +649,8 @@ const VIZ_DRAW = {
       g.globalCompositeOperation = 'destination-out';
       g.fill(under);
       g.globalCompositeOperation = 'source-over';
-      g.strokeStyle = vizMix(r / rows, 0.35 + 0.6 * (r / rows));
+      const at = Math.max(0, (rows - 1 - up) / rows);
+      g.strokeStyle = vizMix(at, (0.35 + 0.6 * at) * Math.min(1, Math.max(0, rows - up))); // (the oldest fades away at the top)
       g.stroke(path);
     });
   },

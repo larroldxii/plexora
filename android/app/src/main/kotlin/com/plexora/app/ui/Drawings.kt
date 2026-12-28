@@ -405,9 +405,10 @@ class Drawing(val visual: Visual) {
     private fun Pen.pulsar(b: Box, px: Float, w: Int, ms: Long) {
         val rows = 31
         val half = 32
+        val step = 78f
         val lv = levels(half)
-        if (ms - ridgeAt > 72) {
-            ridgeAt = ms
+        if (ms - ridgeAt >= step) {
+            ridgeAt = if (ms - ridgeAt > step * 3) ms else ridgeAt + step.toLong()
             val sound = mean(lv, 0, half)
             // What's usual is learnt quickly at first, and kept while it's paused: everything is "louder than usual" after silence.
             if (sound > 0.05f) {
@@ -416,36 +417,46 @@ class Drawing(val visual: Visual) {
             }
             // (the mountain grows and sinks over a few lines)
             ridgeLoud += (min(1f, sound / 0.2f) - ridgeLoud) * 0.3f
-            ridges += FloatArray(half * 2 + 1) { j ->
-                val out = abs(j - half) // 0 in the middle, [half] at the edges
+            val more = FloatArray(half * 2 + 1) { j ->
                 // (the two sides have the sound in another order, so they aren't mirrored)
-                val band = (if (j < half) out + 9 else out) % half
-                val more = lv[band] / max(0.05f, ridgeUsual[band]) - 1
+                val band = (if (j < half) half - j + 9 else j - half) % half
                 // (a little roughness that lasts a few lines, as a sound's finer parts would give)
                 ridgeRough[j] = ridgeRough[j] * 0.6f + (random() - 0.5f) * 0.1f
-                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * ridgeLoud * (1 + 0.4f * tanh(1.1f * more + 2.5f * ridgeRough[j]))
+                tanh(1.1f * (lv[band] / max(0.05f, ridgeUsual[band]) - 1) + 2.5f * ridgeRough[j])
             }
-            if (ridges.size > rows) ridges.removeFirst()
+            ridges += FloatArray(half * 2 + 1) { j ->
+                val out = abs(j - half) // 0 in the middle, [half] at the edges
+                val soft = (more[max(0, j - 1)] + 4 * more[j] + more[min(half * 2, j + 1)]) / 6
+                (1 - max(0, out - 1) / (half - 1f)).pow(1.7f) * ridgeLoud * (1 + 0.46f * soft)
+            }
+            if (ridges.size > rows + 1) ridges.removeFirst()
         }
         val tall = b.ry * 1.8f
         val high = tall * 0.3f
-        val top = b.cy - tall / 2 + high
         val gap = (tall * 1.06f - high) / (rows - 1)
+        val bottom = b.cy - tall / 2 + tall * 1.06f
         // (over the whole width where there's next to nothing beside it)
         val wide = if (b.rx * 2 > w * 0.9f) w.toFloat() else b.rx * 2
         val x0 = b.cx - wide / 2
         val under = Path()
         width = 1.4f * px
+        // How far it is towards the next line. They glide up meanwhile, and the newest turns from the one before into its own.
+        val on = ((ms - ridgeAt) / step).coerceIn(0f, 1f)
         ridges.forEachIndexed { r, line ->
-            val y0 = top + (r + rows - ridges.size) * gap
+            val age = ridges.size - 1 - r
+            val up = if (age == 0) 0f else age - 1 + on
+            val y0 = bottom - up * gap
+            val before = if (age == 0 && r > 0) ridges[r - 1] else line
             begin()
-            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - v * high, j == 0) }
+            line.forEachIndexed { j, v -> to(x0 + j / (half * 2f) * wide, y0 - (before[j] + (v - before[j]) * on) * high, j == 0) }
             under.set(path)
             under.lineTo(x0 + wide, y0 + high)
             under.lineTo(x0, y0 + high)
             under.close()
             rub { drawPath(under, it) }
-            stroke(mix(r / rows.toFloat(), 0.35f + 0.6f * (r / rows.toFloat())))
+            // (the oldest fades away at the top)
+            val at = ((rows - 1 - up) / rows).coerceAtLeast(0f)
+            stroke(mix(at, (0.35f + 0.6f * at) * (rows - up).coerceIn(0f, 1f)))
         }
     }
 
