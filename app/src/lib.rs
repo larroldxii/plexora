@@ -3,6 +3,7 @@
 
 use plexora_core as mh;
 use mh::cleanup::CleanupReport;
+use mh::duplicates::{CopyId, Deleted, Duplicates};
 use mh::covers::{CoverApplyResult, CoverPushResult, CoverScan};
 use mh::export::CsvExportResult;
 use mh::spotify::{SpotifyCopyResult, SpotifyStatus};
@@ -563,6 +564,16 @@ async fn organize_apply(app: AppHandle, state: State<'_, AppState>, moves: Vec<M
 #[tauri::command]
 async fn cleanup_report(state: State<'_, AppState>) -> Res<CleanupReport> {
     work(&state, |c| c.cleanup_report()).await
+}
+
+#[tauri::command]
+async fn duplicates(state: State<'_, AppState>) -> Res<Duplicates> {
+    work(&state, |c| c.duplicates()).await
+}
+
+#[tauri::command]
+async fn duplicates_delete(state: State<'_, AppState>, keep: Vec<CopyId>, delete: Vec<CopyId>) -> Res<Deleted> {
+    work(&state, move |c| c.duplicates_delete(&keep, &delete)).await
 }
 
 // ---------- sharper album art ----------
@@ -1422,6 +1433,8 @@ pub fn run() {
             organize_preview,
             organize_apply,
             cleanup_report,
+            duplicates,
+            duplicates_delete,
             cover_scan,
             cover_candidate_preview,
             cover_apply,

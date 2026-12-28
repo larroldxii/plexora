@@ -102,7 +102,7 @@ fn plain(title: &str) -> String {
 }
 
 /// The artists credited in a name ("A, B & C feat. D"), and the whole name, without "The".
-fn credits(s: &str) -> Vec<String> {
+pub(crate) fn credits(s: &str) -> Vec<String> {
     let mut parts = vec![s.to_lowercase()];
     let mut all = parts.clone();
     for sep in [", ", " & ", " and ", " feat. ", " feat ", " ft. ", " featuring ", " with ", " x ", " / ", "; ", " (feat. "] {

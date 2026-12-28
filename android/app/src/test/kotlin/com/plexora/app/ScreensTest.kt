@@ -276,6 +276,60 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         picture("13-offline-lyrics")
     }
 
+    /** The songs that are there twice are found, some are marked, and only those are deleted once that's confirmed. */
+    protected fun duplicates() {
+        atHome()
+        plex.doubles = mapOf(1120 to SamplePlex.Double(1006, "", 320), 1121 to SamplePlex.Double(1015, "Small Rooms, Loud Songs", 256), 1122 to SamplePlex.Double(1015, "The Best of Odd Weather", 128))
+        compose.runOnIdle { compose.activity.model().run { player.play(listOf(1120 to "Blue Hour", 1121 to "Signal Fires", 1120 to "Blue Hour", 1001 to "Paper Boats").map { (k, t) -> Track(key = "$k", title = t, artist = "Odd Weather", part = "/library/parts/$k/1/file.flac", container = "flac", codec = "flac", thumb = "/cover/1") }, 1, paused = true); open(Page.Library(LibraryTab.BROWSE)) } }
+        waitFor("Artists")
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Duplicates"))
+        picture("40-library-tile")
+        compose.onNodeWithText("Duplicates").performClick()
+        waitFor("On the same album (1)")
+        val found = compose.activity.model().duplicates
+        assertEquals(listOf("Signal Fires" to 3, "Blue Hour" to 2), (found.found as Load.Ready).value.songs.map { it.title to it.copies.size })
+        assertTrue(found.marked.isEmpty())
+        picture("41-duplicates")
+        fun marked() = compose.runOnIdle { found.marked.map { it.id.key } }
+        val list = compose.onAllNodes(hasScrollToNodeAction()).onFirst()
+        fun tap(what: String, n: Int) {
+            list.performScrollToNode(hasText("Blue Hour"))
+            compose.onAllNodesWithText(what)[n].performScrollTo().performClick()
+        }
+        // Of two, marking the one kept keeps the other. (The last two on the page are Blue Hour's.)
+        val last = { compose.onAllNodesWithText("Delete").fetchSemanticsNodes().size - 1 }
+        list.performScrollToNode(hasText("Blue Hour"))
+        tap("Delete", last())
+        assertEquals(listOf("1120"), marked())
+        tap("Delete", last() - 1)
+        assertEquals(listOf("1006"), marked())
+        // Of three, one has to be kept first.
+        compose.runOnIdle {
+            val d = (found.found as Load.Ready).value.songs[0]
+            for (c in d.copies) found.mark(d, c, true)
+        }
+        assertEquals(listOf("1015", "1121", "1006"), marked())
+        waitFor("One copy has to stay. Set another one to Keep first.")
+        compose.onNodeWithText("One copy has to stay. Set another one to Keep first.").performClick() // (away: it's over the buttons on a phone)
+        compose.waitForIdle()
+        compose.onNodeWithText("Keep all").performClick()
+        assertEquals(emptyList<String>(), marked())
+        compose.runOnIdle { found.keepTop((found.found as Load.Ready).value.songs) }
+        assertEquals(listOf("1121", "1122", "1120"), marked())
+        list.performScrollToNode(hasText("Signal Fires"))
+        picture("42-duplicates-marked")
+        compose.onNodeWithText("Delete…").performClick()
+        waitFor("Delete 3 files?")
+        picture("43-duplicates-sure")
+        assertTrue(plex.deleted.isEmpty())
+        compose.onNodeWithText("Delete 3 files").performClick()
+        waitFor("No duplicates")
+        assertEquals(setOf(1120, 1121, 1122), plex.deleted.toSet())
+        // They leave the queue, except the one playing.
+        compose.waitUntil(8_000) { compose.waitForIdle(); compose.activity.model().player.state.value.queue.items.map { it.track.key } == listOf("1121", "1001") }
+        waitFor("Deleted 3 files (16.8 MB).")
+    }
+
     /** A friend's playlist is opened from its link; what's missing goes on the Wishlist, with something looked up. */
     protected fun linkAndWishlist() {
         atHome()
@@ -1303,6 +1357,18 @@ class SheetClosedTest : ScreenTest("closed", before = { it.parts.looks.set(it.pa
 class SheetOpenTest : ScreenTest("open") {
     @Test
     fun thePlayerFoldsIntoTheBar() = sheet()
+}
+
+@Config(qualifiers = CLOSED)
+class DuplicatesClosedTest : ScreenTest("closed") {
+    @Test
+    fun copiesAreChosenAndDeleted() = duplicates()
+}
+
+@Config(qualifiers = OPEN)
+class DuplicatesOpenTest : ScreenTest("open") {
+    @Test
+    fun copiesAreChosenAndDeleted() = duplicates()
 }
 
 @Config(qualifiers = OPEN)

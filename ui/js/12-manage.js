@@ -1,5 +1,5 @@
 'use strict';
-/* Plexora's page, part 12 of 16 (index.html loads them in order): import, devices, the Plex page, cleanup and covers. */
+/* Plexora's page, part 12 of 16 (index.html loads them in order): import, devices, the Plex page, duplicates, cleanup and covers. */
 /* =====================================================================
    IMPORT
    ===================================================================== */
@@ -373,7 +373,7 @@ async function viewPlex() {
         <div class="prow"><label for="pxSection">Plex library</label><div class="ctl"><select id="pxSection"><option>Loading…</option></select></div></div>
         <div class="prow desktop-only"><label for="pxSrv">Plex sees the folder as</label><div class="ctl"><input type="text" id="pxSrv" value="${esc(p.server_prefix)}" placeholder="/volume1/music"></div></div>
         <div class="prow desktop-only"><label for="pxLoc">This PC sees it as</label><div class="ctl"><input type="text" id="pxLoc" value="${esc(p.local_prefix)}" placeholder="${esc(S.settings?.library_path || '\\\\DS920\\music')}"><button class="btn" id="pxMapSave">Save</button></div></div>
-        <div class="prow"><span class="k">Maintenance</span><div class="ctl"><button class="btn" id="pxScan">${ic('sync')}Scan library now</button><button class="btn" id="pxTrash">Empty trash</button></div></div>
+        <div class="prow"><span class="k">Maintenance</span><div class="ctl"><button class="btn" id="pxScan">${ic('sync')}Scan library now</button><button class="btn" id="pxTrash">Empty trash</button><button class="btn" id="pxDups">Find duplicate songs</button></div></div>
       </div></div>
       <div class="group"><h3>Albums without artwork</h3><p class="desc">Albums Plex shows without a cover. Ask Plex to refresh them.</p>
         <div class="panel pad"><button class="btn" id="pxArt">${ic('image')}Find albums without artwork</button><div id="pxArtList" style="margin-top:12px"></div></div></div>`;
@@ -435,6 +435,7 @@ async function viewPlex() {
   };
   $('#pxScan').onclick = async () => { await call('plex_scan'); toast('Plex is scanning your music library.', 'ok'); };
   $('#pxTrash').onclick = async () => { await call('plex_empty_trash'); toast('Plex trash emptied.', 'ok'); };
+  $('#pxDups').onclick = () => go('duplicates');
   $('#pxArt').onclick = loadMissingArt;
 }
 
@@ -507,6 +508,166 @@ async function loadMissingArt() {
 }
 
 /* =====================================================================
+   DUPLICATES: songs the Plex library has more than once
+   =====================================================================
+   Found by artist, title and length (core/src/duplicates.rs), the best sounding copy of each at the
+   top. Every copy starts as Keep; the ones set to Delete go, file and all, once that's confirmed.
+   One copy of each song always stays: the page won't mark the last one, and the core looks again
+   that it's there before deleting the others. */
+const DUPS = { found: null, loading: false, error: '', show: 'all', most: 100, out: new Set(), busy: null, of: '' }; // of: the server and library they're in; out: the copies to delete; busy: { done, total, stop } while they go
+const DUP_SHOWS = [['all', 'All'], ['same', 'On the same album'], ['other', 'On different albums']];
+const dupId = (c) => `${c.id.key}/${c.id.media}`;
+const dupList = () => (DUPS.found?.songs || []).filter((d) => DUPS.show === 'all' || d.same_album === (DUPS.show === 'same'));
+const dupMarked = () => (DUPS.found?.songs || []).flatMap((d) => d.copies.filter((c) => DUPS.out.has(dupId(c))));
+const dupBytes = (l) => l.reduce((n, c) => n + c.size, 0);
+const dupHere = () => S.route === 'duplicates';
+
+async function viewDuplicates() {
+  topbar({ icon: 'cleanup', parent: 'Library', title: 'Duplicates', actions: '<button class="btn" id="duAgain" hidden>Search again</button>' });
+  if (!S.settings?.plex?.section_key) {
+    emptyState('plex', 'Connect to Plex', 'Plexora looks for duplicates in your Plex library. Connect Plex and pick your music library first.', 'Connect Plex', () => go('plex'));
+    return;
+  }
+  $('#duAgain').onclick = dupSearch;
+  if ((!DUPS.found || DUPS.of !== dupOf()) && !DUPS.loading && !DUPS.busy) dupSearch(); else drawDups();
+}
+const dupOf = () => `${S.settings.plex.server_id}|${S.settings.plex.section_key}`;
+async function dupSearch() {
+  if (DUPS.loading || DUPS.busy) return;
+  Object.assign(DUPS, { found: null, loading: true, error: '', most: 100, of: dupOf() });
+  DUPS.out.clear();
+  drawDups();
+  try { DUPS.found = await invoke('duplicates'); } catch (e) { DUPS.error = String(e); }
+  DUPS.loading = false;
+  drawDups();
+}
+function dupCard(d, i) {
+  const best = d.copies[0], next = d.copies[1];
+  const better = best.lossless !== next.lossless || best.song.bitrate > next.song.bitrate;
+  return `<section class="du-song" data-du="${i}">
+    <div class="du-h"><span class="tr-t"><b>${esc(d.title)}</b><small><span>${esc(d.artist)}</span></small></span><button class="btn sm ghost" data-du-top>Keep only the top one</button></div>
+    ${d.copies.map((c, j) => {
+    const t = c.song, out = DUPS.out.has(dupId(c));
+    const about = [fmtFormat(t), fmtBytes(c.size), fmtDur(t.duration), c.plays && plural(c.plays, 'play'), t.rating && `★ ${t.rating / 2}`].filter(Boolean).join(' • ');
+    return `<div class="du-copy${out ? ' out' : ''}" data-copy="${j}">
+      <button class="du-art" data-du-play title="Play this copy" aria-label="Play this copy, from ${esc(t.album)}">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy">` : ''}${ic('play')}</button>
+      <div class="du-t"><b>${esc(t.album || 'No album')}${c.year ? ` <span>${c.year}</span>` : ''}${j === 0 && better ? ' <em class="pill ok">Best quality</em>' : ''}</b>
+        ${t.title !== d.title ? `<small>${esc(t.title)}</small>` : ''}<small>${esc(about)}</small><small class="du-file" title="${esc(c.id.file)}">${esc(c.id.file)}</small></div>
+      <div class="seg du-seg" role="group" aria-label="This copy"><button data-du-set="keep" class="${out ? '' : 'on'}" aria-pressed="${!out}">Keep</button><button data-du-set="out" class="${out ? 'on' : ''}" aria-pressed="${out}">Delete</button></div>
+    </div>`;
+  }).join('')}</section>`;
+}
+function dupBar() {
+  const box = $('#duBar');
+  if (!box) return;
+  const marked = dupMarked();
+  const b = DUPS.busy;
+  $('#duAgain').hidden = !!b || DUPS.loading;
+  $('#duPage').classList.toggle('busy', !!b);
+  box.innerHTML = b ? `<div class="selbar"><b>Deleting ${b.done.toLocaleString()} of ${plural(b.total, 'file')}…</b><button class="btn sm" id="duStop"${b.stop ? ' disabled' : ''}>${b.stop ? 'Stopping…' : 'Stop'}</button></div>`
+    : marked.length ? `<div class="selbar"><b>${plural(marked.length, 'file')} to delete • ${fmtBytes(dupBytes(marked))}</b><button class="btn sm ghost" id="duClear">Keep all</button><button class="btn sm danger" id="duGo"${DUPS.found.allowed ? '' : ' disabled'}>Delete…</button></div>` : '';
+  if (b) $('#duStop').onclick = () => { b.stop = true; dupBar(); };
+  else if (marked.length) {
+    $('#duClear').onclick = () => { DUPS.out.clear(); drawDups(); };
+    $('#duGo').onclick = dupSure;
+  }
+}
+function drawDups() {
+  if (!dupHere()) return;
+  $('#duAgain').hidden = DUPS.loading || !!DUPS.busy;
+  if (DUPS.loading) { view().innerHTML = '<div class="empty"><div class="spinner"></div><p>Looking through every song in your Plex library…</p></div>'; return; }
+  if (DUPS.error) { emptyState('cleanup', "Couldn't look for duplicates", esc(DUPS.error), 'Try again', dupSearch); return; }
+  const { songs, allowed, checked } = DUPS.found;
+  if (!songs.length) { emptyState('check', 'No duplicates', `Plexora looked through ${plural(checked, 'song')} and none is in your library more than once.`); return; }
+  const list = dupList();
+  const count = { all: songs.length, same: songs.filter((d) => d.same_album).length };
+  count.other = count.all - count.same;
+  view().innerHTML = `<div class="du-page" id="duPage">
+    <p class="muted du-about">${songs.length === 1 ? '1 song is' : `${songs.length.toLocaleString()} songs are`} in your library more than once: same artist, same title and about the same length. The best sounding copy is at the top. Nothing is deleted until you confirm it.</p>
+    ${allowed ? '' : '<div class="note du-about">Your Plex server doesn\'t let apps delete files. Its owner can change that in Plex: Settings, then Library, then "Allow media deletion". Then search again.</div>'}
+    <div class="du-tools"><div class="pills" role="group" aria-label="Which duplicates">${DUP_SHOWS.map(([k, l]) => `<button data-du-show="${k}" class="${DUPS.show === k ? 'on' : ''}">${l} (${count[k].toLocaleString()})</button>`).join('')}</div>
+      ${list.length > 1 ? `<button class="btn sm" id="duTop">Keep only the top one of all ${list.length.toLocaleString()}</button>` : ''}</div>
+    ${DUPS.show === 'other' && list.length ? '<p class="muted small du-about">These are often on a single or a greatest hits as well as on the album. Deleting one leaves a gap on the album it was on.</p>' : ''}
+    <div id="duBar"></div>
+    ${list.slice(0, DUPS.most).map(dupCard).join('') || '<p class="muted">None of these.</p>'}
+    ${list.length > DUPS.most ? `<button class="btn" id="duMore">Show more (${(list.length - DUPS.most).toLocaleString()} left)</button>` : ''}</div>`;
+  dupBar();
+  $$('[data-du-show]').forEach((b) => (b.onclick = () => { Object.assign(DUPS, { show: b.dataset.duShow, most: 100 }); drawDups(); }));
+  if ($('#duMore')) $('#duMore').onclick = () => { DUPS.most += 100; drawDups(); };
+  const topOnly = (d) => d.copies.forEach((c, j) => { if (j) DUPS.out.add(dupId(c)); else DUPS.out.delete(dupId(c)); });
+  if ($('#duTop')) $('#duTop').onclick = () => { if (DUPS.busy) return; list.forEach(topOnly); drawDups(); };
+  $('#duPage').onclick = (e) => {
+    const card = e.target.closest('[data-du]');
+    if (!card) return;
+    const d = list[+card.dataset.du];
+    const c = d.copies[+e.target.closest('[data-copy]')?.dataset.copy];
+    if (e.target.closest('[data-du-play]')) { playTracks([{ ...c.song }], 0, false); return; }
+    if (DUPS.busy) return;
+    const set = e.target.closest('[data-du-set]')?.dataset.duSet;
+    if (e.target.closest('[data-du-top]')) topOnly(d);
+    else if (set === 'keep') DUPS.out.delete(dupId(c));
+    else if (set === 'out' && !DUPS.out.has(dupId(c))) {
+      const others = d.copies.filter((x) => x !== c);
+      if (others.every((x) => DUPS.out.has(dupId(x)))) {
+        // The last one kept: of two, the other stays instead.
+        if (others.length > 1) { toast('One copy has to stay. Set another one to Keep first.', 'warn'); return; }
+        DUPS.out.delete(dupId(others[0]));
+      }
+      DUPS.out.add(dupId(c));
+    } else return;
+    const at = [set && `[data-copy="${d.copies.indexOf(c)}"] [data-du-set="${set}"]`, '[data-du-top]'].find(Boolean);
+    card.outerHTML = dupCard(d, +card.dataset.du);
+    $(`[data-du="${card.dataset.du}"] ${at}`)?.focus({ preventScroll: true });
+    dupBar();
+  };
+}
+function dupSure() {
+  const marked = dupMarked();
+  const m = modal(`Delete ${plural(marked.length, 'file')}?`, `<p style="margin-top:0">${marked.length === 1 ? 'It goes' : 'They go'} from your Plex library and from the server's disk (${fmtBytes(dupBytes(marked))}), for every app and device. <b>This can't be undone.</b></p>
+    <p class="muted">A playlist that has a deleted copy loses it, and that copy's rating and plays go with it. One copy of each song stays.</p>
+    <div class="list">${marked.slice(0, 500).map((c) => `<div class="li du-li"><span class="ellipsis"><b>${esc(c.song.title)}</b> <span class="muted">${esc([c.song.artist, c.song.album].filter(Boolean).join(' • '))}</span></span><span class="dim small">${esc(fmtFormat(c.song))}</span></div>`).join('')}${marked.length > 500 ? `<div class="li du-li dim">And ${(marked.length - 500).toLocaleString()} more.</div>` : ''}</div>`,
+  `<button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="duSure">Delete ${plural(marked.length, 'file')}</button>`);
+  $('#duSure', m).onclick = () => { closeModal(); dupDelete(); };
+}
+// A song at a time, so that it can be stopped, and what's gone is off the page as it goes.
+async function dupDelete() {
+  const todo = DUPS.found.songs.map((d) => ({ d, out: d.copies.filter((c) => DUPS.out.has(dupId(c))) })).filter((x) => x.out.length && x.out.length < x.d.copies.length);
+  const b = DUPS.busy = { done: 0, total: todo.reduce((n, x) => n + x.out.length, 0), stop: false };
+  const gone = new Set();
+  let bytes = 0, error = '', left = 0;
+  dupBar();
+  for (const { d, out } of todo) {
+    if (b.stop) break;
+    let r;
+    try { r = await invoke('duplicates_delete', { keep: d.copies.filter((c) => !out.includes(c)).map((c) => c.id), delete: out.map((c) => c.id) }); } catch (e) { r = { gone: [], error: String(e) }; }
+    const ids = new Set(r.gone.map((x) => `${x.key}/${x.media}`));
+    for (const c of out) if (ids.has(dupId(c))) { bytes += c.size; gone.add(dupId(c)); DUPS.out.delete(dupId(c)); }
+    if (r.error) { error = error || r.error; left++; }
+    b.done += out.length;
+    dupBar();
+    if (r.error && (left > 2 || /Allow media deletion/.test(r.error))) break; // (it won't go any better for the rest)
+  }
+  DUPS.busy = null;
+  const songs = DUPS.found.songs.map((d) => ({ ...d, copies: d.copies.filter((c) => !gone.has(dupId(c))) })).filter((d) => d.copies.length > 1);
+  for (const d of songs) d.same_album = new Set(d.copies.map((c) => c.song.album_key)).size < d.copies.length;
+  DUPS.found.songs = songs;
+  if (/Allow media deletion/.test(error)) DUPS.found.allowed = false; // (the page says why from then on)
+  drawDups();
+  const did = gone.size ? `Deleted ${plural(gone.size, 'file')} (${fmtBytes(bytes)}).` : 'Nothing was deleted.';
+  toast(error ? `${did} ${error}` : b.stop ? `${did} Stopped.` : did, error ? 'warn' : 'ok', error ? 12000 : 6000);
+  if (!gone.size) return;
+  // What else has them: the queue, the Tracks page, the albums, the playlists and Cleanup's report.
+  // (A song with another version left still plays.)
+  const kept = new Set(DUPS.found.songs.flatMap((d) => d.copies.map((c) => c.id.key)));
+  const keys = new Set([...gone].map((x) => x.split('/')[0]).filter((k) => !kept.has(k)));
+  for (let i = P.queue.length - 1; i >= 0; i--) if (keys.has(P.queue[i].key)) removeFromQueue(i);
+  S.tracks = null;
+  S.report = null;
+  if (S.source === 'plex') invoke('scan_library').catch(() => {}); else loadAlbums();
+  loadPlaylists().then(renderNav);
+}
+
+/* =====================================================================
    CLEANUP
    ===================================================================== */
 function viewCleanup() {
@@ -546,7 +707,7 @@ function drawReport() {
   if (r.missing_tags.length) html += grp('Missing tags', `${r.missing_tags_total > r.missing_tags.length ? `Showing ${r.missing_tags.length} of ${r.missing_tags_total.toLocaleString()}. ` : ''}Click a file to edit its album.`,
     `<div class="list" style="max-height:340px">${r.missing_tags.map((t) => `<div class="li" data-album="${esc(t.album_id)}"><span class="ellipsis" style="flex:1">${esc(relToLib(t.path))}</span>${t.missing.map((m) => `<span class="pill warn">${esc(m)}</span>`).join('')}</div>`).join('')}</div>`);
   if (r.duplicates.length) html += grp('Possible duplicates', 'Same artist and title with a similar length, in different folders.',
-    r.duplicates.slice(0, 150).map((g) => `<div style="margin-bottom:14px"><b>${esc(g.title)}</b> <span class="muted">${esc(g.artist)}</span>
+    (S.settings.plex?.section_key ? '<button class="btn" id="clDups" style="margin-bottom:14px">Choose which to keep</button>' : '') + r.duplicates.slice(0, 150).map((g) => `<div style="margin-bottom:14px"><b>${esc(g.title)}</b> <span class="muted">${esc(g.artist)}</span>
       <div class="list" style="margin-top:6px">${g.tracks.map((t) => `<div class="li" data-album="${esc(t.album_id)}"><span class="ellipsis" style="flex:1">${esc(relToLib(t.path))}</span><span class="fmt">${esc(fmtFormat(t))}</span><span class="dim small">${fmtBytes(t.size)}</span></div>`).join('')}</div></div>`).join(''));
   if (r.unreadable.length) html += grp('Unreadable files', "These couldn't be opened. They may be damaged or in a format without tag support.",
     `<div class="list">${r.unreadable.map((p) => `<div class="li small">${esc(relToLib(p))}</div>`).join('')}</div>`);
@@ -558,6 +719,7 @@ function drawReport() {
     S.report = await call('cleanup_report', {}, { quiet: true }).catch(() => S.report);
     if (S.route === 'cleanup') drawReport();
   };
+  if ($('#clDups')) $('#clDups').onclick = () => go('duplicates');
   $('#clOrg').onclick = organizePreview;
   $('#cvFind').onclick = findBetterCovers;
   const review = $('#cvReview');

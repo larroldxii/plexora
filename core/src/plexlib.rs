@@ -378,6 +378,11 @@ impl Core {
         Ok(rows)
     }
 
+    /// The songs are read again when they're next asked for.
+    pub(crate) fn plex_lib_forget_tracks(&self) {
+        self.with_plex_lib(|l| l.tracks = None);
+    }
+
     /// Cover of a Plex-browsed album: a URL of Plex's photo transcoder.
     pub(crate) fn plex_lib_art(&self, rating_key: &str, size: u32) -> Option<String> {
         let thumb = self.with_plex_lib(|l| l.thumbs.get(rating_key).cloned()).flatten()?;

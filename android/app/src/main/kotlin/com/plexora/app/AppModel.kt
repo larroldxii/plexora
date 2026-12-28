@@ -85,6 +85,8 @@ sealed interface Page {
     /** The server, the music library on it, and who's signed in. */
     data object Plex : Page
     data object Wishlist : Page
+    /** The songs the library has more than once. */
+    data object Duplicates : Page
     data object Friends : Page
     data object Equalizer : Page
     data object Stats : Page
@@ -107,7 +109,7 @@ sealed interface Page {
 fun opensBeside(list: Page, page: Page): Boolean = when (list) {
     Page.Library(LibraryTab.ALBUMS), is Page.BrowseAlbums -> page is Page.AlbumPage
     Page.Library(LibraryTab.ARTISTS) -> page is Page.ArtistPage
-    Page.Library(LibraryTab.BROWSE) -> page is Page.Browse || page == Page.Downloads
+    Page.Library(LibraryTab.BROWSE) -> page is Page.Browse || page == Page.Downloads || page == Page.Duplicates
     Page.Playlists, Page.Downloads -> page is Page.PlaylistPage
     Page.Search -> page is Page.AlbumPage || page is Page.ArtistPage || page is Page.PlaylistPage
     is Page.Browse -> page is Page.BrowseAlbums
@@ -968,6 +970,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         reloadPlaylists()
         reload("songs") { parts.library.songs(refresh = true) }
+    }
+
+    val duplicates = DuplicatesModel(this)
+
+    /** Songs were deleted from the library: they leave the queue, except the one playing, and the lists are read again. */
+    internal fun songsDeleted(keys: Set<String>) {
+        val queue = player.state.value.queue
+        for (item in queue.items) if (item.track.key in keys && item.id != queue.current?.id) player.remove(item.id)
+        forget { it.startsWith("album/") || it.startsWith("artist/") || it.startsWith("playlist/") }
+        refreshLibrary(asked = false)
     }
 
     /** The library couldn't be read the last time. */

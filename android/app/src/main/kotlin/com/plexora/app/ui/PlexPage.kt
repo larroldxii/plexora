@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.app.LOCAL_NETWORK
 import com.plexora.app.Load
+import com.plexora.app.Page
 import com.plexora.app.Setup
 import com.plexora.core.Album
 import com.plexora.core.Library
@@ -139,6 +140,7 @@ fun PlexPage(model: AppModel) = Paged(model, "Plex", icon = Icons.Plex) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn("Scan library now", icon = Icons.Sync) { model.act { model.io { model.parts.plex.scan() }; model.say("Plex is scanning your music library.") } }
                     Btn("Empty trash") { model.act { model.io { model.parts.plex.emptyTrash() }; model.say("Plex trash emptied.") } }
+                    Btn("Find duplicate songs", icon = Icons.Cleanup) { model.open(Page.Duplicates) }
                     Btn("Read it again", kind = Kind.GHOST) { model.refreshLibrary() }
                 }
             }

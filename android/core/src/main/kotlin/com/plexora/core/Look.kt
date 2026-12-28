@@ -238,7 +238,7 @@ data class Look(
         )
 
         /** The Library page's tiles. */
-        val LIB = listOf("artists", "albums", "tracks", "recent", "genres", "playlists", "compilations", "years", "moods", "styles", "downloaded", "wishlist").map { Entry(it, true) }
+        val LIB = listOf("artists", "albums", "tracks", "recent", "genres", "playlists", "compilations", "years", "moods", "styles", "downloaded", "wishlist", "duplicates").map { Entry(it, true) }
         val SPOTS = listOf(
             Spot("like", "row"), Spot("format", "row"), Spot("cast", "row"), Spot("playlist", "row"), Spot("dj", "row"),
             Spot("history", "tab"), Spot("queue", "tab"), Spot("lyrics", "tab"), Spot("related", "tab"),
