@@ -11,6 +11,7 @@ pub mod covers;
 pub mod devices;
 pub mod export;
 pub mod ffmpeg;
+mod googlecast;
 pub mod importer;
 pub mod library;
 pub mod linkpic;

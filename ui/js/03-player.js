@@ -1093,7 +1093,7 @@ async function remoteSetup(onDone) {
    itself, also with this phone asleep. This app then shows what it plays and drives it: P.audio
    is CastAudio, which sends play, pause, seeks and the volume there; Next, Previous, picking a
    song in the queue, adding and removing songs go there too. "This phone" brings the music back.
-   Speakers on the home network that aren't Plex players (WiiM...) are listed as well: this app
+   Speakers on the home network that aren't Plex players (WiiM, Google Nest, Chromecast...) are listed as well: this app
    walks those through the queue itself, so it has to stay running. */
 const HERE = IS_ANDROID ? 'This phone' : 'This computer';
 const castRepeat = () => ({ off: 0, one: 1, all: 2 }[P.repeat] || 0);
@@ -1359,7 +1359,7 @@ function castPanelRedraw() {
     ${players.map((p) => row(p.id, p.product === 'Plexamp' || p.platform === 'speaker' ? 'speaker' : 'cast', p.name || p.product || 'Plex player', hint(p), on(p), CAST.busy === p.id, !p.uris?.length)).join('')}
     ${CAST.finding ? '<p class="muted small cast-note"><span class="spinner sm"></span>Looking for your Plex players…</p>' : ''}
     ${CAST.findError ? `<p class="small cast-note bad">Couldn't ask Plex for your players. ${esc(CAST.findError)}</p>` : ''}
-    ${!CAST.finding && !players.some((p) => p.platform === 'speaker') ? `<p class="muted small cast-note">${IS_ANDROID && lanNeeded() ? 'Android hasn\'t let Plexora reach your home network, so speakers such as a WiiM can\'t be found. <button class="btn sm" id="castLan">Allow it</button>' : `Speakers such as a WiiM show up while ${HERE.toLowerCase()} is on the same home network.`}</p>` : ''}
+    ${!CAST.finding && !players.some((p) => p.platform === 'speaker' || p.platform === 'chromecast') ? `<p class="muted small cast-note">${IS_ANDROID && lanNeeded() ? 'Android hasn\'t let Plexora reach your home network, so Chromecasts and speakers such as a Google Nest or a WiiM can\'t be found. <button class="btn sm" id="castLan">Allow it</button>' : `Chromecasts and speakers such as a Google Nest or a WiiM show up while ${HERE.toLowerCase()} is on the same home network.`}</p>` : ''}
     ${none ? '<p class="muted small cast-note">No other Plex players found. Plexamp, Plexora on a computer (Settings → Remote control) and Plex apps on TVs show up here while they\'re on and signed in to your Plex account.</p>' : ''}
     ${CAST.on ? `<label class="cast-vol">${ic('volume')}<span class="sr">Volume on ${esc(CAST.player.name)}</span><input type="range" id="castVol" min="0" max="1" step="0.01" value="${CAST.audio.volume}"></label>` : ''}`;
   if (m.matches('.popl-strip')) popStrip($$('.cast-row', m));

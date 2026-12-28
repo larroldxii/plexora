@@ -74,7 +74,7 @@ fun CastSheet(model: AppModel, onClose: () -> Unit) {
         t.product, when { t.id == on?.id -> "Playing now"; state.connecting == t.id -> "Connecting…"; t.uris.isEmpty() -> "Can't be reached from here"; !t.online -> "May be off"; else -> "" },
     ).filter { it.isNotEmpty() }.joinToString(" · ")
     fun name(t: CastTarget) = t.name.ifEmpty { t.product.ifEmpty { "Plex player" } }
-    fun icon(t: CastTarget) = if (t.isSpeaker || t.product == "Plexamp") Icons.Speaker else Icons.Cast
+    fun icon(t: CastTarget) = if (t.isSpeaker && !t.screen || t.product == "Plexamp") Icons.Speaker else Icons.Cast
     fun play(t: CastTarget) = if (t.uris.isEmpty()) model.say("Plex doesn't know where ${t.name} is. Is it on, and signed in to your Plex account?") else if (t.isSpeaker && !model.homeNetworkAllowed()) model.homeNetworkFor = t.name.ifEmpty { "your speaker" } else model.player.castTo(t)
     val home = if (on != null) "Bring the music back here (or hold the cast button)" else ""
     val look = model.look
@@ -100,9 +100,9 @@ fun CastSheet(model: AppModel, onClose: () -> Unit) {
         }
         (found as? Load.Failed)?.let { f -> item { Words("Couldn't ask Plex for your players. ${f.message}", note, 12.5f, color = Colors.red) } }
         if (!busy && list.none { it.isSpeaker }) item {
-            if (allowed) Words("Speakers such as a WiiM show up while this phone is on the same home network.", note, 12.5f, color = Colors.text2)
+            if (allowed) Words("Chromecasts and speakers such as a Google Nest or a WiiM show up while this phone is on the same home network.", note, 12.5f, color = Colors.text2)
             else Row(note, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Words("Android hasn't let Plexora reach your home network, so speakers such as a WiiM can't be found.", Modifier.weight(1f), 12.5f, color = Colors.text2)
+                Words("Android hasn't let Plexora reach your home network, so Chromecasts and speakers such as a Google Nest or a WiiM can't be found.", Modifier.weight(1f), 12.5f, color = Colors.text2)
                 Btn("Allow it", small = true) { ask.launch(LOCAL_NETWORK) }
             }
         }

@@ -70,7 +70,7 @@ The [guide](docs/guide.md) explains everything else.
 
 **Offline and around the house**
 - Download playlists to play with no connection. Your favourite ones can download and update by themselves.
-- Cast to Plexamp, Plex apps on TVs, Plexora on a computer, and speakers such as a WiiM
+- Cast to Plexamp, Plex apps on TVs, Plexora on a computer, Google Nest speakers, Chromecasts, and speakers such as a WiiM
 
 **With friends**
 - Share a song so a friend can open it on Apple Music, Deezer, Spotify, YouTube Music, Tidal or Amazon Music
