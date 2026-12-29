@@ -190,7 +190,8 @@ private fun Whole(model: AppModel) {
                 about = "“${t.title}” goes in first. Then songs like it play one at a time. Each one repeats until you add it or skip it.",
             ) { model.building = SongBySong(model, t, it.trim()) }
         }
-        model.building?.let { BuildSheet(model, it) }
+        // (in the full-screen player its buttons are among the player's)
+        if (!model.playerOpen) model.building?.let { BuildSheet(model, it) }
         model.adding?.let { AddToPlaylist(model, it) }
         model.artOf?.let { ArtPicker(model, it) { model.artOf = null } }
         if (model.smartNew) SmartRulesDialog(model) { model.smartNew = false }

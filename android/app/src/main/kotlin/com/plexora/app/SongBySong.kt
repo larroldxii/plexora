@@ -37,6 +37,20 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
     var alike by mutableStateOf(true)
         private set
 
+    /** Whether there's a song to add or skip now. */
+    val can get() = !busy && now != null && !over && problem.isEmpty()
+
+    val count get() = if (songs == 0) "Starts with “${seed.title}”" else "$songs songs in the playlist"
+
+    /** Why there's no song to add or skip, or nothing. */
+    val says
+        get() = when {
+            problem.isNotEmpty() -> problem
+            over -> "Plex has no more songs like ${if (songs > 0) "these" else "“${seed.title}”"}."
+            now == null -> "Finding a song like it…"
+            else -> ""
+        }
+
     private var key = ""
     private var ended = false
     private var adding: Job? = null

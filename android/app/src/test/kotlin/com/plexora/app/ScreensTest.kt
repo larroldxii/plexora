@@ -895,6 +895,25 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("3 songs in the playlist")
         assertEquals(c, "${plex.inPlaylist.last()}")
         picture("73-build-added")
+        // The same in the full-screen player.
+        compose.onAllNodes(hasContentDescription("Full screen")).onLast().performClick() // (the bar behind has one too)
+        compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen && !there(hasText("Songs like Blue Hour")) }
+        compose.mainClock.advanceTimeBy(1500)
+        picture("74-build-full")
+        val e = building()!!.now!!.key
+        compose.onNode(hasText("Not this one") and hasClickAction()).performClick()
+        val f = trying(e)
+        compose.onNode(hasText("Add") and hasClickAction()).performClick()
+        trying(f)
+        waitFor("4 songs in the playlist")
+        assertTrue(compose.runOnIdle { model.playerOpen })
+        compose.runOnIdle { model.showLyrics(true) }
+        compose.mainClock.advanceTimeBy(1500)
+        picture("75-build-lyrics")
+        compose.runOnIdle { model.showLyrics(false); model.playerOpen = false }
+        waitFor("Songs like Blue Hour")
+        compose.runOnIdle { model.playerOpen = true }
+        compose.waitUntil(8_000) { compose.waitForIdle(); !there(hasText("Songs like Blue Hour")) }
         compose.onNodeWithText("Done").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); (model.page as? Page.PlaylistPage)?.playlist?.title == "Songs like Blue Hour" }
         assertEquals(null, building())

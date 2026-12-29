@@ -102,6 +102,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -111,6 +112,7 @@ import coil3.compose.AsyncImage
 import com.plexora.app.AppModel
 import com.plexora.app.Cover
 import com.plexora.app.Page
+import com.plexora.app.SongBySong
 import com.plexora.app.player.PlayerState
 import com.plexora.app.share
 import com.plexora.core.Album
@@ -386,7 +388,8 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
                         Box(Modifier.height(fit.gap))
                     }
                 }
-                Buttons(model, state, fit, tone)
+                val b = model.building
+                if (b == null) Buttons(model, state, fit, tone) else BuildButtons(model, b, state, fit, tone)
             }
         }
         when (fit.lay) {
@@ -422,7 +425,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
             }
             Lay.SIDE -> {
                 val pad = fit.w * 0.045f
-                val side = minOf(fit.w / 2 - pad * 2, fit.h - fit.top - fit.foot - 390.dp).coerceAtLeast(140.dp)
+                val side = minOf(fit.w / 2 - pad * 2, fit.h - fit.top - fit.foot - if (model.building == null) 390.dp else 434.dp).coerceAtLeast(140.dp)
                 art(Modifier.padding(start = pad, top = fit.top + 24.dp).size(side))
                 info(Modifier.padding(start = pad, end = fit.w * 0.03f, top = fit.top + 46.dp + side, bottom = fit.foot + 20.dp).fillMaxWidth())
             }
@@ -700,6 +703,38 @@ private fun Buttons(model: AppModel, state: PlayerState, fit: Fit, tone: PlayerT
         Box(Modifier.flies("next", "play")) { Skip(model, 1, size, enabled = q.next() != null, of = of, tint = Color.White, solid = true) }
     }
     Box(Modifier.flies("repeat", "play")) { Lit(if (q.repeat == Repeat.ONE) Icons.RepeatOne else Icons.Repeat, repeatName(q.repeat), q.repeat != Repeat.OFF, size, of, model.player::cycleRepeat) }
+}
+
+/** The same while a playlist is built song by song: the song is added or skipped here. */
+@Composable
+private fun BuildButtons(model: AppModel, b: SongBySong, state: PlayerState, fit: Fit, tone: PlayerTone) = Column {
+    val round = if (fit.low) 52.dp else if (fit.tall) fit.by(64f, 11 * fit.vw, 110f) else fit.by(62f, 5.6f * fit.vw, 96f)
+    val says = b.says
+    Row(Modifier.fillMaxWidth().padding(bottom = if (fit.low) 4.dp else 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Words(says.ifEmpty { b.count }, Modifier.weight(1f), 14f, color = faint, lines = 2)
+        BuildPill("Done", null, Modifier, small = true, onClick = b::finish)
+    }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        if (b.problem.isEmpty()) BuildPill("Not this one", Icons.Next, Modifier.weight(1f), enabled = b.can, onClick = b::next)
+        else BuildPill("Try again", null, Modifier.weight(1f), enabled = !b.busy, onClick = b::next)
+        Box(Modifier.flies("play").shadow(10.dp, CircleShape)) {
+            PlayRound(state, round, round * 0.36f, back = Color.hsl(tone.hue.h, tone.hue.s * 0.7f, 0.92f), front = tone.hue.at(0.28f), onClick = model.player::toggle)
+        }
+        BuildPill("Add", Icons.Plus, Modifier.weight(1f), light = true, enabled = b.can, onClick = b::add)
+    }
+}
+
+@Composable
+private fun BuildPill(text: String, icon: ImageVector?, modifier: Modifier, small: Boolean = false, light: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val ink = if (light) Color(0xFF111111) else Color.White
+    Row(
+        modifier.sheetFades().alpha(if (enabled) 1f else 0.45f).clip(CircleShape).background(if (light) Color.White else Color.White.copy(alpha = 0.16f)).clickable(enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = if (small) 16.dp else 6.dp, vertical = if (small) 6.dp else 13.dp),
+        Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, null, Modifier.size(17.dp), ink)
+        Words(text, size = if (small) 13.5f else 15f, weight = 650, color = ink, lines = 1)
+    }
 }
 
 /** Along the bottom: Up next, Lyrics and the others, under a small arrow that hints there's more below. */

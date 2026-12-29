@@ -594,13 +594,21 @@ for (const name of ['desktop', 'wide', 'phone']) {
         is('made with both songs', asked.findLast((x) => x[0] === 'plex_playlist_from')[1].keys.join() === `1,${second}`);
         const third = curTrack().key;
         is('the third is another', ![first, second].includes(third));
-        $('#sbYes').click(); await wait();
+        // The same in the full-screen player, which doesn't end it when it's closed, nor does a window over it.
+        $('#sbFull').click(); await wait();
+        is('the window makes room', NP.open && !S.modal && $('.sb-modal').hidden && $('#sbnSay').textContent === '2 songs in the playlist');
+        modal('Another', ''); closeModal();
+        closeNowPlaying(); await wait();
+        is('the window is back', !!BUILD.on && !$('.sb-modal').hidden && S.modal?.[1] === $('.sb-modal'));
+        openNowPlaying(); await wait();
+        $('#sbnYes').click(); await wait();
         is('added', asked.findLast((x) => x[0] === 'plex_playlist_add')[1].trackKey === third && $('#sbCount').textContent === '3 songs in the playlist');
         is('then songs like those added', curTrack().key === '5' && !!$('.sb-how'));
-        $('#sbNo').click(); await wait();
+        $('#sbnNo').click(); await wait();
         is('until there are none', $('#sbSong').textContent.includes('no more songs') && $('#sbYes').disabled);
-        $('.sb-top [data-close]').click(); await wait(200);
-        is('its page opens', S.route === 'playlist:77');
+        is('and it says so', $('#sbnSay').textContent.includes('no more songs') && $('#sbnNo').disabled);
+        $('#sbnDone').click(); await wait(200);
+        is('its page opens', S.route === 'playlist:77' && !NP.open && !$('.sb-modal'));
         is('what was playing is back', P.queue.map((t) => t.key).join() === '20,21' && P.idx === 1 && P.repeat === 'off' && P.idle && !BUILD.on);
         // Something else played meanwhile goes on, and nothing added is no playlist.
         asked.length = 0;

@@ -1,5 +1,6 @@
 package com.plexora.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,13 +27,13 @@ import com.plexora.app.SongBySong
 /** The song to add to the playlist or not, while one is built song by song. */
 @Composable
 internal fun BuildSheet(model: AppModel, b: SongBySong) = Modal(b.title, b::finish, wide = 460.dp, firm = true, foot = {
-    val can = !b.busy && b.now != null && !b.over && b.problem.isEmpty()
-    Btn("Not this one", Modifier.weight(1f), Icons.Next, enabled = can, onClick = b::next)
-    Btn("Add", Modifier.weight(1f), Icons.Plus, Kind.PRIMARY, enabled = can, onClick = b::add)
+    Btn("Not this one", Modifier.weight(1f), Icons.Next, enabled = b.can, onClick = b::next)
+    Btn("Add", Modifier.weight(1f), Icons.Plus, Kind.PRIMARY, enabled = b.can, onClick = b::add)
 }) {
     val state by model.player.state.collectAsState()
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Words(if (b.songs == 0) "Starts with “${b.seed.title}”" else "${b.songs} songs in the playlist", Modifier.weight(1f), 13f, color = Colors.text2, lines = 1)
+        Words(b.count, Modifier.weight(1f), 13f, color = Colors.text2, lines = 1)
+        IconBtn(Icons.Expand, "Full screen", Modifier.padding(end = 6.dp), enabled = b.now != null) { model.playerOpen = true }
         Btn("Done", small = true, onClick = b::finish)
     }
     val t = b.now
@@ -40,13 +41,13 @@ internal fun BuildSheet(model: AppModel, b: SongBySong) = Modal(b.title, b::fini
     if (t == null || b.over || b.problem.isNotEmpty()) return@Modal Column(Modifier.fillMaxWidth().heightIn(min = (tall * 0.4f).dp), Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
         if (!b.over && b.problem.isEmpty()) Waiting()
         Words(
-            b.problem.ifEmpty { if (b.over) "Plex has no more songs like ${if (b.songs > 0) "these" else "“${b.seed.title}”"}." else "Finding a song like it…" },
+            b.says,
             color = Colors.text2, align = TextAlign.Center,
         )
         if (b.problem.isNotEmpty()) Btn("Try again", onClick = b::next)
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.padding(top = 12.dp, bottom = 14.dp).width((tall * 0.34f).coerceAtMost(280f).dp)) { CoverImage(t.thumb, 800, Modifier.fillMaxWidth().aspectRatio(1f), 10.dp) }
+        Box(Modifier.padding(top = 12.dp, bottom = 14.dp).width((tall * 0.34f).coerceAtMost(280f).dp).clickable(onClickLabel = "Full screen") { model.playerOpen = true }) { CoverImage(t.thumb, 800, Modifier.fillMaxWidth().aspectRatio(1f), 10.dp) }
         Words(t.title, size = 20f, weight = 700, lines = 2, align = TextAlign.Center)
         Words(listOf(t.artist, t.album).filter { it.isNotEmpty() }.joinToString(" • "), Modifier.padding(top = 3.dp), 14f, color = Colors.text2, lines = 2, align = TextAlign.Center)
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {

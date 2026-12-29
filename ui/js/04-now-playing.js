@@ -557,6 +557,7 @@ dockDrag($('#dock'));
 function openNowPlaying(opts = {}) {
   if (NP.open || !curTrack()) return null;
   NP.open = true;
+  BUILD.on?.full(true);
   bannerPlay(false);
   closeMenu();
   $$('.np-closing').forEach((x) => { sheetHold(x); x.remove(); }); // one still going back into the bar
@@ -573,7 +574,7 @@ function openNowPlaying(opts = {}) {
   el.onwheel = npWake;
   // A tap brings back the title and buttons tucked away for the lyrics (npTuck); not a tap on a
   // lyric line (it plays from there), nor on what stays in view (play controls, tabs, top bar).
-  el.addEventListener('click', (e) => { if (!e.target.closest('#npLyr [data-li], .np-btns button, .np-tabs, .np-top button')) npTuck(true); }, true);
+  el.addEventListener('click', (e) => { if (!e.target.closest('#npLyr [data-li], .np-btns button, .sb-np button, .np-tabs, .np-top button')) npTuck(true); }, true);
   el.addEventListener('keydown', () => npTuck(true));
   npSwipe(el);
   // The cover. On a phone: hold it for a visualizer in its place, hold that for the list of them
@@ -625,6 +626,7 @@ function openNowPlaying(opts = {}) {
 function closeNowPlaying(from) {
   if (!NP.open) return;
   NP.open = false;
+  BUILD.on?.full(false);
   clearTimeout(NP.idleTimer);
   clearTimeout(NP.tuckTimer);
   cancelAnimationFrame(NP.barRaf);
@@ -2952,7 +2954,7 @@ function renderNowPlaying() {
           <div class="track seek" id="npSeek"><div id="npFill"></div><canvas id="npBar" aria-hidden="true"></canvas></div>
           <div class="np-times ${mid ? 'mid' : ''}"><span id="npCur">${fmtDur(P.audio.currentTime)}</span>${mid ? `<span class="np-mid">${mid}</span>` : ''}<span id="npDur">${fmtDur(trackDuration())}</span></div>
         </div></div></div>
-        <div class="np-btns">
+        ${BUILD.on ? BUILD.on.html() : `<div class="np-btns">
           <button class="ctl dim ${shuffleOn() ? 'on' : ''}" id="npShuf" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button>
           <div class="main">
             <button class="ctl solid" id="npPrev" title="Previous" aria-label="Previous">${ic('prev')}</button>
@@ -2960,7 +2962,7 @@ function renderNowPlaying() {
             <button class="ctl solid" id="npNext" title="Next" aria-label="Next">${ic('next')}</button>
           </div>
           <button class="ctl dim ${P.repeat !== 'off' ? 'on' : ''}" id="npRep" title="Repeat: ${P.repeat}" aria-label="Repeat">${ic(P.repeat === 'one' ? 'repeat1' : 'repeat')}</button>
-        </div>
+        </div>`}
       </div>
     </div>
     ${tabs.length ? `<nav class="np-tabs" aria-label="More">
@@ -2989,10 +2991,13 @@ function renderNowPlaying() {
   };
   npQueueGestures($('#npQ', el));
   $('#npPlay', el).onclick = togglePlay;
-  holdSeek($('#npPrev', el), -1, () => prevTrack());
-  holdSeek($('#npNext', el), 1, () => nextTrack(false));
-  $('#npShuf', el).onclick = toggleShuffle;
-  $('#npRep', el).onclick = cycleRepeat;
+  if (BUILD.on) BUILD.on.paint();
+  else {
+    holdSeek($('#npPrev', el), -1, () => prevTrack());
+    holdSeek($('#npNext', el), 1, () => nextTrack(false));
+    $('#npShuf', el).onclick = toggleShuffle;
+    $('#npRep', el).onclick = cycleRepeat;
+  }
   if ($('#npLike', el)) $('#npLike', el).onclick = toggleLike;
   if ($('#npFmt', el)) $('#npFmt', el).onclick = signalPanel;
   if ($('#npVol', el)) $('#npVol', el).oninput = (e) => setVolume(e.target.value);

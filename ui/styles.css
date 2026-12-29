@@ -1030,6 +1030,18 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .sb-prog .seek { flex: 1; height: 5px; border-radius: 3px; overflow: hidden; background: var(--surface-2); cursor: pointer; }
 .sb-prog .seek div { height: 100%; width: 0; background: var(--text); }
 .sb-how { margin: 10px 0 0; }
+.sb-end { display: flex; align-items: center; gap: 6px; }
+.sb-art { cursor: pointer; }
+.modal[hidden], .modal-scrim[hidden] { display: none; }
+/* (the same in the full-screen player) */
+.sb-np { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; color: #ffffffb8; font-size: 14px; }
+.sb-np span { min-width: 0; }
+.sb-btns { gap: 12px; }
+.sb-btns .main { gap: 0; }
+.sb-btns .main i { width: 1px; height: 1px; }
+.sb-btns .np-pill { flex: 1 1 0; min-width: 0; justify-content: center; white-space: nowrap; font-weight: 650; }
+.sb-btns .np-pill:disabled { opacity: .45; }
+.np .sb-btns .sb-yes { background: #fff; color: #111; }
 .sb-say p { color: var(--text-2); }
 .sb-modal .modal-foot .btn { flex: 1; min-width: 0; padding-inline: 10px; }
 #mxDraw { margin-top: 14px; }
