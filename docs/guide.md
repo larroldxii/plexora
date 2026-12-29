@@ -83,6 +83,7 @@ Players the Windows app can sync music to.
 - **Mixes for you**, on Home, are up to three mixes a day, each around a few of the artists you play most: songs you play often, with others that sound like them.
 - **The full-screen player's colour** (what the cover fades into, and the Up next list below): from each album's cover, your accent colour, plain grey or black, set on the Customize page. When the colour taken from a cover doesn't suit an album, tap ⋮ at the end of the full-screen player's buttons while it plays and choose *Background colour*. You can pick another colour from the cover, black or any colour, and it shows straight away. The album keeps that colour (Auto puts it back to the usual one). Very light colours are darkened so the white text stays readable. The panel also changes the usual colour for every album. Choices are kept on each device. The Customize page says how many albums have their own colour and can put them all back.
 - **Now playing widget** (Android): the cover, the song, its controls and your favourite playlists on the home screen, or on the lock screen with Good Lock's LockStar on a Samsung phone.
+- **Quick Settings tile** (Android): play and pause from the panel you pull down from the top of the screen. With nothing to go on with, a tap shuffles your library. To add it, open the panel, edit its buttons and drag *Plexora* in.
 - **App icon shortcuts** (Android): hold Plexora's icon for Search, Downloads, Wishlist and shuffling your library.
 
 ## Albums and artists

@@ -1,11 +1,21 @@
 package com.plexora.app.player
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
@@ -24,8 +34,13 @@ import com.google.common.util.concurrent.SettableFuture
 import com.plexora.app.Cover
 import com.plexora.app.CoverProvider
 import com.plexora.app.MainActivity
+import com.plexora.app.PlayingTile
 import com.plexora.app.PlexoraApp
 import com.plexora.app.R
+import com.plexora.core.Asked
+import com.plexora.core.Track
+import java.io.IOException
+import kotlin.concurrent.thread
 
 /**
  * Keeps the music playing with the screen off, with its notification, and gives the lock screen,
@@ -55,6 +70,69 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action != SHUFFLE_LIBRARY) return super.onStartCommand(intent, flags, startId)
+        shuffleLibrary()
+        return START_NOT_STICKY
+    }
+
+    /**
+     * Shuffles the whole library, for the Quick Settings tile. Android wants a notification within
+     * seconds of the start, and reading a big library can take longer, so there's one for the wait.
+     * Once music plays, the usual one takes its place.
+     */
+    private fun shuffleLibrary() {
+        val parts = (application as PlexoraApp).parts
+        val player = parts.player
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION, waiting(), if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+        } catch (e: IllegalStateException) {
+            parts.log.add("tile", "$e")
+            return stopSelf()
+        }
+        if (PlayingTile.starting) return
+        session?.let { if (!isSessionAdded(it)) addSession(it) }
+        starting(true)
+        thread(name = "plexora-shuffle") {
+            val (songs, why) = try {
+                parts.menu.find(Asked(""))?.songs.orEmpty() to "There are no songs to play."
+            } catch (e: IOException) {
+                parts.log.add("tile", "$e")
+                emptyList<Track>() to (e.message ?: "Can't reach your Plex server.")
+            }
+            Handler(Looper.getMainLooper()).post {
+                starting(false)
+                // (destroyed meanwhile, or something was picked in the app)
+                if (session == null) return@post
+                if (player.state.value.track == null && songs.isNotEmpty()) {
+                    player.play(songs, null, shuffle = true)
+                    PlayingTile.check(applicationContext)
+                } else if (!player.state.value.playing) {
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    if (songs.isEmpty()) Toast.makeText(applicationContext, why, Toast.LENGTH_LONG).show()
+                    stopSelf()
+                }
+            }
+        }
+    }
+
+    private fun starting(on: Boolean) {
+        PlayingTile.starting = on
+        PlayingTile.refresh(this)
+    }
+
+    private fun waiting(): Notification {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(androidx.media3.session.R.string.default_notification_channel_name), NotificationManager.IMPORTANCE_LOW),
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_plexora)
+            .setContentTitle("Shuffling your library…")
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .setShowWhen(false)
+            .build()
+    }
+
     /** Swiped away from the recent apps: the music plays on, but paused there's nothing to stay for. */
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
@@ -67,6 +145,14 @@ class PlaybackService : MediaLibraryService() {
         session = null
         menus?.close()
         super.onDestroy()
+    }
+
+    companion object {
+        const val SHUFFLE_LIBRARY = "com.plexora.app.SHUFFLE_LIBRARY"
+
+        // The playback notification's own, so that it takes over.
+        private const val NOTIFICATION = DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID
+        private const val CHANNEL = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
     }
 
     /**
