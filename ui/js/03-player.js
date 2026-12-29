@@ -79,14 +79,17 @@ function enqueue(list, playNext = false, quiet = false) {
 /* Play songs like this, in a song's menu: a queue made from that song (plex_songs_like), which comes
    first. When it's the one playing it isn't started again: the rest replaces what was to come. */
 let LIKE_ASK = 0;
+// A song's key in Plex. The library folder's songs have theirs once their ratings have come.
+async function inPlexAs(t) {
+  const its = () => t.key || libRating({ path: t.path || t.local_path })?.key;
+  if (!its()) await loadRatings();
+  return its();
+}
 async function playLike(t) {
   if (needPlex()) return;
   const ask = ++LIKE_ASK;
   toast(`Finding songs like “${t.title}”…`);
-  // The library folder's songs have their Plex keys once their ratings have come.
-  const inPlex = () => libRating({ path: t.path || t.local_path })?.key;
-  if (!t.key && !inPlex()) await loadRatings();
-  const key = t.key || inPlex();
+  const key = await inPlexAs(t);
   if (ask !== LIKE_ASK) return;
   if (!key) { toast(`“${t.title}” isn't in your Plex library.`, 'warn'); return; }
   let r;
@@ -110,8 +113,11 @@ async function playLike(t) {
   toast(r.alike ? `Playing “${t.title}”, then ${plural(n, 'song')} like it.`
     : `Plex hasn't analysed how “${t.title}” sounds, so the ${plural(n, 'song')} after it share its artist or genre.`, 'ok', 6000);
 }
-// For a song's menu.
-const likeItem = (t) => (t?.title && (t.key || t.path || t.local_path) && S.settings?.plex?.section_key ? [{ icon: 'related', label: 'Play songs like this', run: () => playLike(t) }] : []);
+// For a song's menu. `list`: the playlist it's in, for mixFinder (10-playlists.js).
+const likeItem = (t, list) => (t?.title && (t.key || t.path || t.local_path) && S.settings?.plex?.section_key ? [
+  { icon: 'related', label: 'Play songs like this', run: () => playLike(t) },
+  { icon: 'mix', label: 'Find songs that mix well…', run: () => mixFindFor(t, list) },
+] : []);
 // The song is being played as part of its album: not shuffled, with a song from the same album
 // before or after it in the queue. Volume levelling's Auto then keeps the album's own balance
 // between quiet and loud songs.

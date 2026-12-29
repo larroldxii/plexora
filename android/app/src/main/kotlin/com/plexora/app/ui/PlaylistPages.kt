@@ -360,6 +360,7 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
                     add(MenuItem(Icons.Next, "Play next") { model.queueNext(sorted.orEmpty()) })
                     add(MenuItem(Icons.Queue, "Add to queue") { model.queueLast(sorted.orEmpty()) })
                     add(MenuItem(Icons.Check, "Select songs") { picked = emptySet() }.plainIcon())
+                    add(MenuItem(Icons.Mix, "Find songs that mix well…") { model.findMixing(list.orEmpty(), p) })
                     if (mine) add(MenuItem(Icons.Cleanup, "Find duplicates…", onClick = ::duplicates))
                     add(MenuLine)
                 }

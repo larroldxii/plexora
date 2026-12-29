@@ -4,7 +4,7 @@
 //!
 //! The Android app has the same in Kotlin (Mixing.kt): change both together.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -277,6 +277,59 @@ pub fn handover(a: &Facts, b: &Facts, ask: Ask) -> Option<Handover> {
         wanted
     };
     (out_at > a.start + 0.5).then_some(Handover { style, out_at, in_at, secs, rate, beat, most: most / beat, curves: ask.curves.filter(|_| style == Style::Own).map(Curves::sound) })
+}
+
+/// A song that goes well after another one.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Fit {
+    pub key: String,
+    /// The song it goes best after, of those asked about.
+    pub to: String,
+    /// Why, such as "2 BPM faster · keys go together".
+    pub how: String,
+    /// Their keys go together too, not just their beats.
+    pub keys: bool,
+    pub shown: Shown,
+}
+
+/// How well `b` goes after `a`: whether their keys fit, how far apart they are (0: not at all), and
+/// that in words. None when their beats can't fall together.
+fn fit(a: &Facts, b: &Facts) -> Option<(bool, f64, String)> {
+    let (ga, gb) = (a.tail, b.head);
+    if !ga.sure || !gb.sure {
+        return None;
+    }
+    let rate = match_rate(ga.bpm, gb.bpm);
+    let off = (rate - 1.0).abs();
+    if off > MOST_STRETCH {
+        return None;
+    }
+    let times = rate * ga.bpm / gb.bpm;
+    let more = ((rate - 1.0) * ga.bpm).round() as i32;
+    let tempo = match (times > 1.5, times < 0.75, more) {
+        (true, ..) => "half the tempo".to_string(),
+        (_, true, _) => "twice the tempo".to_string(),
+        (.., 0) => "same tempo".to_string(),
+        (.., n) => format!("{} BPM {}", n.abs(), if n > 0 { "faster" } else { "slower" }),
+    };
+    let keys = keys_fit(a.key, b.key);
+    let (far, key) = if keys && a.key == b.key { (0.0, " · same key") } else if keys { (0.3, " · keys go together") } else { (1.0, "") };
+    Some((keys, off / MOST_STRETCH + far, format!("{tempo}{key}")))
+}
+
+/// The songs in `all` that go well after one of `seeds`, the best first, each once. Those that sound
+/// like them (`alike`) come before others that fit as well. (Mixing.kt has the same.)
+pub fn fits(seeds: &[(String, Facts)], all: &[(String, Facts)], alike: &HashSet<String>) -> Vec<Fit> {
+    let mut out: Vec<(f64, Fit)> = Vec::new();
+    for (key, b) in all {
+        let best = seeds.iter().filter_map(|(to, a)| fit(a, b).map(|f| (to, f))).min_by(|(_, x), (_, y)| y.0.cmp(&x.0).then(x.1.total_cmp(&y.1)));
+        let Some((to, (keys, far, how))) = best else { continue };
+        let near = alike.contains(key);
+        let how = if near { format!("{how} · sounds alike") } else { how };
+        out.push((far - if near { 0.5 } else { 0.0 }, Fit { key: key.clone(), to: to.clone(), how, keys, shown: Shown::from(b) }));
+    }
+    out.sort_by(|(x, a), (y, b)| b.keys.cmp(&a.keys).then(x.total_cmp(y)).then_with(|| a.key.cmp(&b.key)));
+    out.into_iter().map(|(_, f)| f).collect()
 }
 
 // ---------- listening to a song ----------
@@ -558,6 +611,12 @@ impl Store {
         self.with(|k| k.songs.get(id).copied())
     }
 
+    /// All that's known of one server's songs, by their keys.
+    pub fn all(&self, server: &str) -> Vec<(String, Facts)> {
+        let own = format!("{server}/");
+        self.with(|k| k.songs.iter().filter_map(|(id, f)| Some((id.strip_prefix(&own)?.to_string(), *f))).collect())
+    }
+
     fn wave_path(&self, id: &str) -> PathBuf {
         let name: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         self.path.with_file_name("waves").join(format!("{name}.json"))
@@ -656,6 +715,15 @@ impl crate::Core {
     /// A song drawn, when it's been listened to.
     pub fn mix_wave(&self, key: &str) -> Option<Wave> {
         self.mixing.wave(&self.mix_id(key))
+    }
+
+    /// The songs listened to so far that go well after one of `seeds`, the best first, without those in `not`.
+    pub fn mix_fits(&self, seeds: &[String], alike: &[String], not: &[String]) -> Vec<Fit> {
+        let known: Vec<(String, Facts)> = seeds.iter().filter_map(|k| Some((k.clone(), self.mixing.get(&self.mix_id(k))?))).collect();
+        let not: HashSet<&String> = seeds.iter().chain(not).collect();
+        let mut all = self.mixing.all(&self.settings().plex.server_id);
+        all.retain(|(k, _)| !not.contains(k));
+        fits(&known, &all, &alike.iter().cloned().collect())
     }
 
     pub fn mix_plan(&self, a: &str, b: &str, ask: Ask) -> Option<Planned> {
@@ -763,6 +831,37 @@ pub(crate) mod tests {
         assert!(handover(&a, &b, Ask { style: Style::Off, ..Ask::default() }).is_none());
         let cut = handover(&a, &b, Ask { style: Style::Cut, ..Ask::default() }).unwrap();
         assert!(cut.secs < 0.1 && off(cut.out_at, 124.0, 0.73, 1.0) < 0.06, "{cut:?}");
+    }
+
+    #[test]
+    fn finds_the_songs_that_go_after_one() {
+        let f = |bpm: f64, key: i32| {
+            let b = Beats { bpm, at: 0.0, sure: bpm > 0.0 };
+            Facts { len: 200.0, start: 0.0, end: 199.0, head: b, tail: b, key }
+        };
+        let song = |k: &str, bpm: f64, key: i32| (k.to_string(), f(bpm, key));
+        // 21: A minor (8A); 0: C major (8B); 16: E minor (9A); 13: C sharp minor (12A).
+        let all = [
+            song("clash", 124.0, 13), song("major", 122.0, 0), song("next", 127.0, 16), song("far", 140.0, 21),
+            song("none", 0.0, 21), song("half", 62.0, 21), song("same", 124.0, 21), song("no-key", 124.0, -1), song("edge", 130.0, 21),
+        ];
+        let got = fits(&[song("a", 124.0, 21)], &all, &HashSet::from(["next".to_string()]));
+        let list: Vec<_> = got.iter().map(|x| (x.key.as_str(), x.how.as_str(), x.keys)).collect();
+        assert_eq!(list, [
+            ("half", "half the tempo · same key", true),
+            ("same", "same tempo · same key", true),
+            ("next", "3 BPM faster · keys go together · sounds alike", true),
+            ("major", "2 BPM slower · keys go together", true),
+            ("edge", "6 BPM faster · same key", true),
+            ("clash", "same tempo", false),
+            ("no-key", "same tempo", false),
+        ]);
+        assert_eq!((got[1].shown.bpm, got[1].shown.key.as_str()), (124, "8A"));
+        // Of several songs, the one it goes best after.
+        let got = fits(&[song("a", 124.0, 21), song("b", 139.0, 21), song("c", 124.0, 13)], &all, &HashSet::new());
+        let to = |k: &str| got.iter().find(|x| x.key == k).map(|x| x.to.as_str());
+        assert_eq!((to("far"), to("clash"), to("same"), to("none")), (Some("b"), Some("c"), Some("a"), None));
+        assert!(fits(&[song("a", 0.0, 21)], &all, &HashSet::new()).is_empty());
     }
 
     #[test]

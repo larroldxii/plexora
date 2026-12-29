@@ -171,6 +171,32 @@ class MixingTest {
     }
 
     @Test
+    fun findsTheSongsThatGoAfterOne() {
+        fun f(bpm: Double, key: Int) = Beats(bpm, 0.0, bpm > 0).let { MixFacts(200.0, 0.0, 199.0, it, it, key) }
+        // 21: A minor (8A); 0: C major (8B); 16: E minor (9A); 13: C sharp minor (12A).
+        val all = mapOf(
+            "clash" to f(124.0, 13), "major" to f(122.0, 0), "next" to f(127.0, 16), "far" to f(140.0, 21),
+            "none" to f(0.0, 21), "half" to f(62.0, 21), "same" to f(124.0, 21), "no-key" to f(124.0, -1), "edge" to f(130.0, 21),
+        )
+        assertEquals(
+            listOf(
+                Triple("half", "half the tempo · same key", true),
+                Triple("same", "same tempo · same key", true),
+                Triple("next", "3 BPM faster · keys go together · sounds alike", true),
+                Triple("major", "2 BPM slower · keys go together", true),
+                Triple("edge", "6 BPM faster · same key", true),
+                Triple("clash", "same tempo", false),
+                Triple("no-key", "same tempo", false),
+            ),
+            mixFits(mapOf("a" to f(124.0, 21)), all, setOf("next")).map { Triple(it.key, it.how, it.keys) },
+        )
+        // Of several songs, the one it goes best after.
+        val to = mixFits(mapOf("a" to f(124.0, 21), "b" to f(139.0, 21), "c" to f(124.0, 13)), all, emptySet()).associate { it.key to it.to }
+        assertEquals(listOf("b", "c", "a", null), listOf("far", "clash", "same", "none").map { to[it] })
+        assertTrue(mixFits(mapOf("a" to f(0.0, 21)), all, emptySet()).isEmpty())
+    }
+
+    @Test
     fun aMixCanBePutSomewhereElse() {
         val a = hear(song(44_100, 150.0, 124.0, 0.73), 44_100)
         val b = hear(song(44_100, 150.0, 121.0, 0.31), 44_100)

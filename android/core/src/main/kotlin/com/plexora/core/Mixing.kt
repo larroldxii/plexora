@@ -196,7 +196,7 @@ data class Handover(
 ) {
     companion object {
         /** Songs aren't sped up or slowed down by more than this to match. */
-        private const val MOST_STRETCH = 0.06
+        internal const val MOST_STRETCH = 0.06
         private const val LONGEST = 20.0
 
         /** How far from the end of the first song, and the start of the next, a mix can be put by hand. */
@@ -206,7 +206,7 @@ data class Handover(
          * How fast a song at [a] beats a minute has to play for its beats to fall on those of one at [b]
          * (every second one, when one is about twice as fast).
          */
-        private fun matchRate(a: Double, b: Double) = listOf(1.0, 2.0, 0.5).map { b * it / a }.minBy { abs(it - 1) }
+        internal fun matchRate(a: Double, b: Double) = listOf(1.0, 2.0, 0.5).map { b * it / a }.minBy { abs(it - 1) }
 
         /** How [a] goes into [b]. Null when they can't be mixed, or aren't to be: they follow each other. */
         fun between(a: MixFacts, b: MixFacts, ask: MixAsk): Handover? {
@@ -314,6 +314,49 @@ private fun far(a: MixFacts, b: MixFacts): Double {
     val d = abs(na - nb)
     return r + min(d, 12 - d) * 0.5 + if (ma == mb) 0.0 else 0.5
 }
+
+/** A song that goes well after another one. */
+data class MixFit(
+    val key: String,
+    /** The song it goes best after, of those asked about. */
+    val to: String,
+    /** Why, such as "2 BPM faster · keys go together". */
+    val how: String,
+    /** Their keys go together too, not just their beats. */
+    val keys: Boolean,
+    val facts: MixFacts,
+)
+
+/** How [b] goes after [a]: whether their keys fit, how far apart they are, and that in words. Null when their beats can't fall together. */
+private fun fit(a: MixFacts, b: MixFacts): Triple<Boolean, Double, String>? {
+    if (!a.tail.sure || !b.head.sure) return null
+    val from = a.tail.bpm
+    val rate = Handover.matchRate(from, b.head.bpm)
+    val off = abs(rate - 1)
+    if (off > Handover.MOST_STRETCH) return null
+    val times = rate * from / b.head.bpm
+    val more = ((rate - 1) * from).roundToInt()
+    val tempo = when {
+        times > 1.5 -> "half the tempo"
+        times < 0.75 -> "twice the tempo"
+        more == 0 -> "same tempo"
+        else -> "${abs(more)} BPM ${if (more > 0) "faster" else "slower"}"
+    }
+    val keys = keysFit(a.key, b.key)
+    val (far, key) = if (!keys) 1.0 to "" else if (a.key == b.key) 0.0 to " · same key" else 0.3 to " · keys go together"
+    return Triple(keys, off / Handover.MOST_STRETCH + far, tempo + key)
+}
+
+/**
+ * The songs in [all] that go well after one of [seeds], the best first, each once. Those that sound
+ * like them ([alike]) come before others that fit as well. (fits in core/src/mix.rs is the same.)
+ */
+fun mixFits(seeds: Map<String, MixFacts>, all: Map<String, MixFacts>, alike: Set<String>): List<MixFit> = all.mapNotNull { (key, b) ->
+    val (to, f) = seeds.entries.mapNotNull { (to, a) -> fit(a, b)?.let { to to it } }.minWithOrNull(compareBy({ !it.second.first }, { it.second.second })) ?: return@mapNotNull null
+    val (keys, far, how) = f
+    val near = key in alike
+    (if (near) far - 0.5 else far) to MixFit(key, to, if (near) "$how · sounds alike" else how, keys, b)
+}.sortedWith(compareBy({ !it.second.keys }, { it.first }, { it.second.key })).map { it.second }
 
 // ---------- listening to a song ----------
 
@@ -683,6 +726,13 @@ class MixFactsStore(private val file: File, private val server: () -> String) {
 
     @Synchronized
     fun of(key: String): MixFacts? = kept()["${server()}/$key"]
+
+    /** All that's known of this server's songs, by their keys. */
+    @Synchronized
+    fun all(): Map<String, MixFacts> {
+        val own = "${server()}/"
+        return kept().filterKeys { it.startsWith(own) }.mapKeys { it.key.removePrefix(own) }
+    }
 
     private fun waveOf(key: String) = File(File(file.absoluteFile.parentFile, "waves"), "${server()}-$key".map { if (it.isLetterOrDigit()) it else '-' }.joinToString("") + ".json")
 

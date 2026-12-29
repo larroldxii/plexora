@@ -458,10 +458,10 @@ class MixEar(
     private var on: Track? = null
     private val sink = EarSink()
 
-    /** Has these listened to, before any others when they're what [plays]. Replaces those asked for before. */
-    fun want(tracks: List<Track>, plays: Boolean) {
+    /** Has these listened to, those of a lower [rank] before others. Replaces those asked for before in that rank. */
+    fun want(tracks: List<Track>, rank: Int) {
         thread.post {
-            wanted[if (plays) 0 else 1] = tracks
+            wanted[rank] = tracks
             // (those that couldn't be are tried again)
             val again = tracks.mapTo(HashSet()) { it.key }.filter { it in _facts.value && _facts.value[it] == null }
             if (again.isNotEmpty()) _facts.value -= again.toSet()
@@ -635,7 +635,11 @@ class MixEar(
         override fun reset() = flush()
     }
 
-    private companion object {
-        const val LATE_MS = 60_000L
+    companion object {
+        /** What plays, what's looked through for songs that mix well, and the playlist on the page. */
+        const val PLAYING = 0
+        const val FINDING = 1
+        const val LISTED = 2
+        private const val LATE_MS = 60_000L
     }
 }

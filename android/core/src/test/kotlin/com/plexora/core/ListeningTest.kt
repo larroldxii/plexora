@@ -179,6 +179,25 @@ class ListeningTest {
         assertEquals("900", plex.asked.first { "nearest" in it.path!! }.param("excludeParentID"))
     }
 
+    private fun near(keys: List<String>, answer: (String) -> String?, test: (MixFinder.Near, FakePlex) -> Unit) = FakePlex { r -> answer(r.requestUrl!!.encodedPath) }.use {
+        val c = it.client()
+        val library = Library(c, File(tempDir(), "albums.json"))
+        test(MixFinder(c, library, SongsLike(c, library, Random(1)), MixFactsStore(File(tempDir(), "mixing.json")) { "s" }, Random(1)).near(keys), it)
+    }
+
+    @Test
+    fun findsSongsToListenToForAMix() = near(listOf("1", "2"), { path ->
+        when (path) {
+            "/library/metadata/1/nearest" -> list(listOf(by(10, 1), by(2, 1), by(11, 1)))
+            "/library/metadata/2/nearest" -> list(listOf(by(20, 1), by(12, 1, ""","userRating":4"""), by(10, 1), by(21, 1)))
+            else -> whole(path)
+        }
+    }) { n, plex ->
+        assertTrue(n.alike)
+        assertEquals(listOf("10", "20", "11", "21"), n.songs.map { it.key })
+        assertEquals("100", plex.asked.first { "nearest" in it.path!! }.param("limit"))
+    }
+
     @Test
     fun songsLikeOneWithoutSonicAnalysisShareItsArtistAndGenre() = like("107", { path ->
         when {

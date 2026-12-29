@@ -57,6 +57,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -180,6 +181,7 @@ private fun Whole(model: AppModel) {
             AlreadyIn(model, x) { model.already = null }
             Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { AlreadyNote(model, x, Modifier.safeDrawingPadding().padding(bottom = if (model.playerOpen) 16.dp else if (model.look.navStyle == "bar") 164.dp else 120.dp)) { model.already = null } }
         }
+        model.mixSearch?.let { f -> key(f) { MixFindSheet(model, f) { model.mixSearch = null } } }
         model.adding?.let { AddToPlaylist(model, it) }
         model.artOf?.let { ArtPicker(model, it) { model.artOf = null } }
         if (model.smartNew) SmartRulesDialog(model) { model.smartNew = false }

@@ -1134,6 +1134,38 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * What songs that mix well are looked for: the songs they're to go after, the playlist they can be
+     * put [into], and the songs that are there already.
+     */
+    class MixSearch(val seeds: List<Track>, val into: Playlist? = null, val not: Set<String> = emptySet())
+
+    var mixSearch by mutableStateOf<MixSearch?>(null)
+
+    /** Looks for songs that mix well with one, or with all of a playlist's. [on]: the playlist it's in. */
+    fun findMixing(seeds: List<Track>, on: Playlist? = null) {
+        val there = on?.let { (playlistTracks(it.key).value as? Load.Ready)?.value }.orEmpty()
+        mixSearch = MixSearch(seeds.distinctBy { it.key }, on?.takeIf { p -> !p.smart && there.all { it.playlistItemId.isNotEmpty() } }, there.mapTo(HashSet()) { it.key })
+    }
+
+    /** Puts [t] in the playlist just after the song [to]. */
+    suspend fun addAfter(p: Playlist, t: Track, to: String): Boolean = try {
+        moves.withLock { io { parts.playlists.addAfter(p.key, t.key, to) } }
+        playlistChanged(p.key)
+        true
+    } catch (e: IOException) {
+        say(e.message.orEmpty())
+        false
+    }
+
+    /** A new playlist whose songs are mixed into each other. */
+    fun createMix(title: String, tracks: List<Track>) = act {
+        val key = io { parts.playlists.create(title, tracks.map { it.key }) }
+        mix(mixed.switched(key, true))
+        say("Saved \"${title.trim()}\" as a playlist.")
+        reloadPlaylists()
+    }
+
     /** The songs waiting for a playlist to be picked, while that's asked. */
     var adding by mutableStateOf<List<Track>?>(null)
 

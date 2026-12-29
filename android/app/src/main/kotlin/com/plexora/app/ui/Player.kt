@@ -798,6 +798,7 @@ private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () 
         }
         if (isNotEmpty()) add(MenuLine)
         add(MenuItem(Icons.Related, "Play songs like this") { model.playLike(t) })
+        add(MenuItem(Icons.Mix, "Find songs that mix well…") { model.findMixing(listOf(t)) })
         add(MenuItem(Icons.Palette, "Background colour", stays = true) { press("color") })
         if (timed) add(MenuItem(Icons.Lyrics, "Lyrics timing", about = shiftWords(model.lyricShifts[t.key] ?: 0)) { model.showLyrics(true); model.timing = t.key })
         add(MenuItem(Icons.Moon, "Sleep timer", stays = true, about = if (!state.sleeping) "Off" else if (state.sleepAtEnd) "At the end of this song" else "Pauses in ${sleepWords(state)}") { press("sleep") })

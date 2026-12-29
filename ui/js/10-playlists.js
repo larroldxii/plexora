@@ -119,6 +119,13 @@ function mixTag(k) {
   const parts = f ? [f.bpm ? `<i title="${f.bpm} beats a minute">${f.bpm}</i>` : '', f.key ? `<i title="${esc(f.name)}">${esc(f.key)}</i>` : ''].filter(Boolean) : [];
   return `<span class="pl-mk" data-mixkey="${esc(k || '')}">${parts.join('')}</span>`;
 }
+// One of the songs of a transition: its tempo, key and length at its end.
+function mixSong(t) {
+  const f = MIX_FACTS.get(t.key);
+  const at = f?.key ? (parseInt(f.key, 10) * 30 + 140) % 360 : 0; // (each place on the wheel has a colour, neighbours nearly the same)
+  return `<div class="mxt-song" data-song="${esc(t.key)}"><span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span><span class="ar-st"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></span>
+      <span class="mxt-f">${f?.bpm ? `<b>${f.bpm} BPM</b>` : ''}<small>${f?.key ? `<i title="${esc(f.name)}" style="background:hsl(${at} 80% 68%)">${esc(f.key)}</i>` : ''}${t.duration ? fmtDur(t.duration) : ''}</small></span></div>`;
+}
 const mixPlain = (style) => style === 'cut' || style === 'off'; // it has no length
 const mixMoved = (s) => s.style !== 'off' && (s.out != null || s.into != null);
 function mixName(own) {
@@ -152,6 +159,138 @@ function mixOrder(tracks) {
   }
   return [...out, ...tracks.filter((t) => !known(t))];
 }
+/* Songs from the whole library that go well after a song, or after one of a playlist's (seeds): the
+   beats fall together, and best of all the keys go together too. It knows that of the songs it has
+   listened to, so while the window is open it listens to more, those that sound most like them first.
+   list: { title, not, add } when it's for a playlist: the keys it has, and what puts a song in it
+   after one of the seeds (not for a smart one). (MixFindSheet.kt has the same.) */
+async function mixFindFor(t, list) {
+  if (needPlex()) return;
+  const key = await inPlexAs(t);
+  if (!key) { toast(`“${t.title}” isn't in your Plex library.`, 'warn'); return; }
+  mixFinder([{ ...t, key }], list);
+}
+const MIX_FIND_SEEDS = 8; // of a playlist, at least so many are listened to before others are looked for
+async function mixFinder(seeds, list = null) {
+  const one = seeds.length === 1 ? seeds[0] : null;
+  const into = list?.add ? list : null;
+  const m = modal('Songs that mix well', `${one ? '<div id="mfSong"></div>' : ''}<p class="hint" id="mfSay" role="status"></p><div id="mfList"></div>`,
+    `${list ? '' : '<button class="btn ghost" id="mfSave" hidden>Save as a playlist…</button>'}<button class="btn primary" data-close>Done</button>`);
+  m.classList.add('mf-modal');
+  const open = () => m.isConnected;
+  const songs = new Map(); // key -> the song, or null when Plex doesn't have it any more
+  const rows = []; // what was found, each staying where it is: { t, fit }
+  const added = new Set();
+  const nameOf = (t) => plPlain(`${t.artist}|${t.title}`);
+  const names = new Set(seeds.map(nameOf));
+  const say = (text) => { if (open()) $('#mfSay', m).textContent = text; };
+  const head = () => { if (one) $('#mfSong', m).innerHTML = mixSong(one); };
+  const fetchSongs = async (keys) => {
+    const want = keys.filter((k) => !songs.has(k));
+    for (let i = 0; i < want.length; i += 100) {
+      const part = want.slice(i, i + 100);
+      const got = await invoke('plex_tracks', { keys: part }).catch(() => []);
+      part.forEach((k) => songs.set(k, got.find((t) => t.key === k) || null));
+    }
+  };
+  const listen = async (t) => {
+    if (!MIX_FACTS.has(t.key)) MIX_FACTS.set(t.key, await invoke('mix_listen', { req: trackReq(t, 0) }).catch(() => null));
+    document.dispatchEvent(new CustomEvent('mh-heard', { detail: t.key }));
+  };
+  const known = async (keys) => { for (const [k, f] of Object.entries(await invoke('mix_known', { keys }).catch(() => null) || {})) MIX_FACTS.set(k, f); };
+  const row = ({ t, fit }, i) => {
+    const to = one ? '' : seeds.find((x) => x.key === fit.to)?.title;
+    const how = to ? `After “${to}” · ${fit.how}` : fit.how[0].toUpperCase() + fit.how.slice(1);
+    const has = added.has(t.key);
+    return `<div class="mf-row"><span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy">` : ic('tracks')}</span>
+      <span class="ar-st"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small><small class="mf-how">${esc(how)}</small></span>${mixTag(t.key)}
+      <button class="iconbtn" data-mf-next="${i}" title="Play next" aria-label="Play ${esc(t.title)} next">${ic('next')}</button>
+      <button class="iconbtn" data-mf-add="${i}" ${has ? 'disabled' : ''} title="${into ? (has ? 'Added' : `Add to ${esc(into.title)}`) : 'Add to playlist…'}" aria-label="${has ? 'Added' : 'Add'} ${esc(t.title)}${has ? '' : into ? ` to ${esc(into.title)}` : ' to a playlist'}">${ic(has ? 'check' : into ? 'plus' : 'playlistAdd')}</button></div>`;
+  };
+  const draw = () => {
+    if (!open()) return;
+    const group = (title, keys) => { const l = rows.map((r, i) => (r.fit.keys === keys ? row(r, i) : '')).join(''); return l && `<h3 class="mf-head">${title}</h3>${l}`; };
+    $('#mfList', m).innerHTML = group('Beats and keys go together', true) + group('Only the beats go together', false);
+    if ($('#mfSave', m)) $('#mfSave', m).hidden = !one || !rows.length;
+  };
+  // What's known by now; new finds come under the ones that are there.
+  let near = { keys: [], alike: false };
+  const look = async () => {
+    const got = await invoke('mix_fits', { seeds: seeds.map((t) => t.key), alike: near.alike ? near.keys : [], not: list?.not() || [] }).catch(() => null) || [];
+    const there = new Set(rows.map((r) => r.t.key));
+    const fresh = [true, false].flatMap((k) => got.filter((f) => f.keys === k).slice(0, 60)).filter((f) => !there.has(f.key));
+    await fetchSongs(fresh.map((f) => f.key));
+    for (const fit of fresh) {
+      const t = songs.get(fit.key);
+      // (not one rated low, nor another version of a song that's here)
+      if (!t || (!t.stream_url && !t.transcode_url) || (t.rating > 0 && t.rating < 5) || names.has(nameOf(t))) continue;
+      names.add(nameOf(t));
+      MIX_FACTS.set(t.key, fit.shown);
+      rows.push({ t, fit });
+    }
+    draw();
+  };
+  m.onclick = async (e) => {
+    const next = e.target.closest('[data-mf-next]');
+    if (next) { enqueue([{ ...rows[+next.dataset.mfNext].t }], true); return; }
+    const add = e.target.closest('[data-mf-add]');
+    if (!add) return;
+    const { t, fit } = rows[+add.dataset.mfAdd];
+    if (!into) { npAddToPlaylist(add, t); return; }
+    if (added.has(t.key)) return;
+    added.add(t.key);
+    draw();
+    if (!(await into.add(t, fit.to))) { added.delete(t.key); draw(); }
+  };
+  if ($('#mfSave', m)) {
+    $('#mfSave', m).onclick = () => {
+      const best = rows.filter((r) => r.fit.keys);
+      const l = mixOrder([one, ...(best.length ? best : rows).map((r) => r.t)]);
+      listSave(`${one.title} mix`, l.map((t) => t.key), 'They run into each other when you play it: Mix is on for it.', (key) => mixSet(key, (x) => { x.on = true; }));
+    };
+  }
+
+  head();
+  say('Looking through your library…');
+  await known(seeds.map((t) => t.key));
+  await fetchSongs((one ? seeds : seeds.filter((t) => !MIX_FACTS.has(t.key)).slice(0, MIX_FIND_SEEDS)).map((t) => t.key));
+  const beat = (t) => MIX_FACTS.get(t.key)?.bpm;
+  head();
+  for (const t of seeds) {
+    if (!open()) return;
+    if (seeds.filter(beat).length >= Math.min(seeds.length, MIX_FIND_SEEDS)) break;
+    const s = songs.get(t.key);
+    if (MIX_FACTS.has(t.key) || !s || onMobile()) continue;
+    say(`Listening to “${t.title}” for its tempo and key…`);
+    await listen(s);
+    head();
+  }
+  if (!open()) return;
+  const from = seeds.filter(beat);
+  if (!from.length) {
+    const wait = onMobile() && seeds.some((t) => !MIX_FACTS.has(t.key));
+    say(wait ? `Plexora has to listen to ${one ? `“${one.title}”` : 'these songs'} first. It waits for Wi-Fi with that, as this connection counts as mobile data.`
+      : one && !MIX_FACTS.get(one.key) ? `Plexora couldn't listen to “${one.title}”, so it can't tell what mixes well with it.`
+      : `Plexora hears no steady beat in ${one ? `“${one.title}”` : 'these songs'}, so it can't tell what mixes well with ${one ? 'it' : 'them'}.`);
+    return;
+  }
+  near = await invoke('mix_near', { keys: from.map((t) => t.key) }).catch(() => null) || near;
+  await known(near.keys);
+  await look();
+  const like = near.alike ? `songs that sound like ${one ? 'it' : 'them'}` : `songs by the same artist or of the same genre`;
+  const left = () => near.keys.filter((k) => !MIX_FACTS.has(k) && songs.get(k) !== null);
+  let keys = left();
+  while (open() && keys.length && !onMobile()) {
+    say(`Listening to ${like}: ${(near.keys.length - keys.length).toLocaleString()} of ${near.keys.length.toLocaleString()}. What fits shows up here.`);
+    if (!songs.has(keys[0])) await fetchSongs(keys.slice(0, 40));
+    const t = songs.get(keys[0]);
+    if (t && open()) { await listen(t); if (open() && MIX_FACTS.get(t.key)?.bpm) await look(); }
+    keys = left();
+  }
+  say(keys.length ? 'These are from the songs Plexora has listened to. It listens to more once you\'re on Wi-Fi.'
+    : rows.length ? 'Plexora picks from every song it has listened to, so it finds more as you mix more playlists.'
+    : 'None of the songs Plexora has listened to go well with this. It finds more as you mix more playlists.');
+}
 // Between two songs: how the one goes into the other. What's picked counts straight away. The songs
 // are drawn as they're heard, one above the other: dragged sideways, the mix falls somewhere else in
 // them, and its end can be dragged too. On them, what's heard of each during the mix, as lines to
@@ -168,12 +307,7 @@ const mixFixed = (first, line, i) => (first ? i === 0 || (line === 0 && i === 4)
 function mixPanel(key, a, b, changed, hear) {
   const V = MIX_VIEW;
   const now = () => mixOwn(key, a, b) || { style: 'auto', beats: 0 };
-  const song = (t) => {
-    const f = MIX_FACTS.get(t.key);
-    const at = f?.key ? (parseInt(f.key, 10) * 30 + 140) % 360 : 0; // (each place on the wheel has a colour, neighbours nearly the same)
-    return `<div class="mxt-song" data-song="${esc(t.key)}"><span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span><span class="ar-st"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></span>
-      <span class="mxt-f">${f?.bpm ? `<b>${f.bpm} BPM</b>` : ''}<small>${f?.key ? `<i title="${esc(f.name)}" style="background:hsl(${at} 80% 68%)">${esc(f.key)}</i>` : ''}${t.duration ? fmtDur(t.duration) : ''}</small></span></div>`;
-  };
+  const song = mixSong;
   const seg = (name, list, cur) => `<div class="seg" role="group" aria-label="${name}">${list.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-mx-${name.toLowerCase()}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
   const m = modal('Transition', `${song(a)}
     <div class="mxt" id="mxTime">
@@ -585,6 +719,7 @@ async function viewPlaylist(key) {
       { icon: 'next', label: 'Play next', run: () => enqueue(tracks.map((t) => ({ ...t })), true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue(tracks.map((t) => ({ ...t }))) },
       { icon: 'check', label: 'Select songs', run: () => pick([]) },
+      ...(!offline ? [{ icon: 'mix', label: 'Find songs that mix well…', run: () => mixFinder([...new Map(tracks.filter((t) => t.key).map((t) => [t.key, t])).values()], p.smart ? { title: p.title, not: () => tracks.map((t) => t.key) } : finding()) }] : []),
       ...(!p.smart && !offline ? [{ icon: 'cleanup', label: 'Find duplicates…', run: () => findDups() }] : []),
       '-',
     ] : []),
@@ -833,6 +968,21 @@ async function viewPlaylist(key) {
       if (at >= 0) { tracks.splice(at, 1); tracks.splice(Math.min(from, tracks.length), 0, t); draw(); }
     }));
   };
+  // For mixFinder: a song found goes in right after the one it mixes well with.
+  const finding = () => ({
+    title: p.title,
+    not: () => tracks.map((t) => t.key),
+    add: (t, to) => new Promise((done) => send(async () => {
+      const after = tracks.find((x) => x.key === to)?.item_id || tracks.at(-1)?.item_id || null;
+      let id;
+      try { id = await call('plex_playlist_restore', { key, trackKey: t.key, after }); } catch { done(false); return; }
+      tracks.splice(tracks.findIndex((x) => x.item_id === after) + 1, 0, { ...t, item_id: id });
+      draw();
+      refreshMeta();
+      if (mixOn(key)) listenAll();
+      done(true);
+    })),
+  });
   const removeAt = (i) => {
     const t = tracks[i];
     const after = i > 0 ? tracks[i - 1].item_id : null;
@@ -858,7 +1008,7 @@ async function viewPlaylist(key) {
       { icon: 'play', label: 'Play from here', run: () => playFrom(t) },
       { icon: 'next', label: 'Play next', run: () => enqueue([{ ...t }], true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue([{ ...t }]) },
-      ...(offline ? [] : likeItem(t)),
+      ...(offline ? [] : likeItem(t, editable ? finding() : null)),
       ...(offline ? [] : [{ icon: 'playlistAdd', label: 'Add to playlist…', run: () => npAddToPlaylist(anchor || $(`.pl-song[data-i="${i}"]`, box), t) }]),
       ...(offline ? [] : dlSongItem(t)),
       ...shareItem(t, !offline),

@@ -347,8 +347,8 @@ function mixSave(m, tracks) {
   const name = `${m.title} · ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
   listSave(name, tracks.map((t) => t.key), 'It stays as it is when the mix changes tomorrow.');
 }
-// Asks for a name and makes a Plex playlist of these songs (their keys).
-function listSave(name, keys, note = '') {
+// Asks for a name and makes a Plex playlist of these songs (their keys). `made` is told its key.
+function listSave(name, keys, note = '', made = null) {
   const md = modal('Save as a playlist', `<label class="fld">Name<input type="text" id="mxName" value="${esc(name)}" maxlength="120" style="width:100%"></label>
     <p class="muted small" style="margin-bottom:0">A playlist in Plex with ${keys.length === 1 ? 'this song' : `these ${plural(keys.length, 'song')}`}. ${esc(note)}</p>`,
   '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="mxGo">Save</button>');
@@ -362,6 +362,7 @@ function listSave(name, keys, note = '') {
     b.disabled = true; // (a second tap would make a second one)
     let key;
     try { key = await call('plex_playlist_from', { title, keys }); } catch { b.disabled = false; return; }
+    if (key) made?.(key);
     closeModal();
     await loadPlaylists();
     renderNav();
