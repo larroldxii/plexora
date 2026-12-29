@@ -76,7 +76,7 @@ class CarMenus(private val app: Context, private val parts: Parts) : MediaLibrar
 
     override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> {
         // The phone may have left home since the app was last open.
-        if (ready && session.isAutoCompanionController(browser)) read {
+        if (parts.connected && session.isAutoCompanionController(browser)) read {
             try {
                 parts.plex.preferBest()
                 parts.library.refreshAlbums()
@@ -91,11 +91,8 @@ class CarMenus(private val app: Context, private val parts: Parts) : MediaLibrar
         return Futures.immediateFuture(LibraryResult.ofItem(item(MenuItem(ROOT, "Plexora")), LibraryParams.Builder().setExtras(looks).build()))
     }
 
-    /** Whether there's a library to show. */
-    private val ready get() = parts.settings.plex.run { base.isNotEmpty() && sectionKey.isNotEmpty() }
-
     override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-        if (!ready) return Futures.immediateFuture(LibraryResult.ofError(SessionError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED, "Open Plexora on your phone and connect it to Plex first.")))
+        if (!parts.connected) return Futures.immediateFuture(LibraryResult.ofError(SessionError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED, "Open Plexora on your phone and connect it to Plex first.")))
         if (parentId == ROOT) return Futures.immediateFuture(LibraryResult.ofItemList(tabs().page(page, pageSize), params))
         return menu(page, pageSize, params) { parts.menu.open(parentId) }
     }
