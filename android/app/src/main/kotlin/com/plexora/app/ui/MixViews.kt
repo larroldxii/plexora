@@ -155,7 +155,7 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
 
 /** One of the two songs: its tempo, key and length at its end. */
 @Composable
-private fun MixSong(t: Track, f: MixFacts?) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+internal fun MixSong(t: Track, f: MixFacts?) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
     CoverImage(t.thumb, 200, Modifier.size(44.dp), 6.dp)
     Column(Modifier.weight(1f)) {
         Words(t.title, size = 15f, weight = 600, lines = 1)

@@ -146,6 +146,18 @@ async fn mix_listen(state: State<'_, AppState>, req: TrackReq) -> Res<Option<mh:
     work(&state, move |c| Ok(c.mix_facts(&req, true).as_ref().map(mh::mix::Shown::from))).await
 }
 
+/// The songs listened to so far that go well after one of `seeds`, the best first, without those in `not`.
+#[tauri::command]
+async fn mix_fits(state: State<'_, AppState>, seeds: Vec<String>, alike: Vec<String>, not: Vec<String>) -> Res<Vec<mh::mix::Fit>> {
+    work(&state, move |c| Ok(c.mix_fits(&seeds, &alike, &not))).await
+}
+
+/// Which songs to listen to, to find some that mix well with these.
+#[tauri::command]
+async fn mix_near(state: State<'_, AppState>, keys: Vec<String>) -> Res<mh::listening::Near> {
+    work(&state, move |c| c.mix_near(&keys)).await
+}
+
 /// How loud a song is through its first and last seconds, to draw it; null when it hasn't been listened to.
 #[tauri::command]
 async fn mix_wave(state: State<'_, AppState>, key: String) -> Res<Option<mh::mix::Wave>> {
@@ -1449,8 +1461,10 @@ pub fn run() {
             log_page,
             diagnostics,
             player_eq,
+            mix_fits,
             mix_known,
             mix_listen,
+            mix_near,
             mix_plan,
             mix_wave,
             player_status,

@@ -32,6 +32,7 @@ import com.plexora.core.LoudnessFinder
 import com.plexora.core.LyricsFinder
 import com.plexora.core.MissedPlays
 import com.plexora.core.MixFactsStore
+import com.plexora.core.MixFinder
 import com.plexora.core.MixedStore
 import com.plexora.core.Mixes
 import com.plexora.core.MusicMenu
@@ -87,6 +88,7 @@ class Parts(
     private val mixFacts = MixFactsStore(File(app.filesDir, "mixing.json")) { settings.plex.serverId }
     val history = PlayHistory(plex)
     val songsLike = SongsLike(plex, library)
+    val mixFinder = MixFinder(plex, library, songsLike, mixFacts)
     val mixes = Mixes(plex, library, File(app.filesDir, "mixes.json")) { playedLately.songs }
     val online = Online(plex, BuildConfig.VERSION_NAME, sites)
     val artwork = Artwork(plex, online)

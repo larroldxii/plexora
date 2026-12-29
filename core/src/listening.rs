@@ -70,6 +70,18 @@ pub struct Likes {
 const LIKE_SIZE: usize = 49;
 const LIKE_ENOUGH: usize = 24;
 
+/// Songs that may mix well with others, to be listened to.
+#[derive(Serialize, Clone, Debug)]
+pub struct Near {
+    pub keys: Vec<String>,
+    /// They sound like them, by Plex's sonic analysis.
+    pub alike: bool,
+}
+
+/// How many of those there are at most, and around how many of a playlist's songs they're looked for.
+const NEAR_SIZE: usize = 200;
+const NEAR_SEEDS: usize = 8;
+
 /// Who a song is by; on a compilation, the song's own artist.
 fn by(t: &Value) -> String {
     let artist = s(&t["grandparentTitle"]);
@@ -321,6 +333,38 @@ impl Core {
         Ok(Likes { songs, alike: had > 0 })
     }
 
+    /// Which songs to listen to, to find some that mix well with `keys`: those that sound most like
+    /// them, the closest first. When Plex hasn't analysed them, others by the artist and of the genre
+    /// (and not `alike`). (MixFinder in the Android app's SongsLike.kt.)
+    pub fn mix_near(&self, keys: &[String]) -> Result<Near> {
+        let mut seeds: Vec<&String> = keys.iter().filter(|k| is_key(k)).collect();
+        if seeds.len() > NEAR_SEEDS {
+            seeds.sort_by_cached_key(|_| getrandom::u64().unwrap_or(0));
+            seeds.truncate(NEAR_SEEDS);
+        }
+        let Some(first) = seeds.first() else { bail!("Plex doesn't have that song.") };
+        let q = [("limit", (NEAR_SIZE / seeds.len()).to_string()), ("maxDistance", "0.5".to_string())];
+        let lists: Vec<Vec<Value>> = seeds
+            .iter()
+            .map(|k| self.plex_get(&format!("/library/metadata/{k}/nearest"), &q).ok().and_then(|v| v["MediaContainer"]["Metadata"].as_array().cloned()).unwrap_or_default())
+            .collect();
+        let mut had: HashSet<String> = keys.iter().cloned().collect();
+        let mut near = Vec::new();
+        for i in 0..lists.iter().map(Vec::len).max().unwrap_or(0) {
+            for t in lists.iter().filter_map(|l| l.get(i)) {
+                let (key, r) = (s(&t["ratingKey"]), t["userRating"].as_f64().unwrap_or(0.0));
+                if is_key(&key) && !(r > 0.0 && r < 5.0) && had.insert(key.clone()) {
+                    near.push(key);
+                }
+            }
+        }
+        if !near.is_empty() {
+            return Ok(Near { keys: near, alike: true });
+        }
+        let others = self.plex_songs_like(first)?.songs;
+        Ok(Near { keys: others.into_iter().map(|t| t.key).filter(|k| had.insert(k.clone())).collect(), alike: false })
+    }
+
     /// A new playlist of these songs, in this order. Returns its key.
     pub fn plex_playlist_from(&self, title: &str, keys: &[String]) -> Result<String> {
         let title = title.trim();
@@ -437,5 +481,33 @@ mod tests {
         assert_eq!(l.songs.len(), 25);
         assert_eq!(l.songs.iter().filter(|t| t.artist == "A7").count(), 8);
         assert_eq!(asked.lock().unwrap().iter().find(|a| a.path.ends_with("/all")).unwrap().get("album.genre").as_deref(), Some("12"));
+    }
+
+    #[test]
+    fn finds_songs_to_listen_to_for_a_mix() {
+        let (bx, asked) = plex("mix-near", |a| match a.path.as_str() {
+            "/library/metadata/1/nearest" => many(vec![track(10, 1), track(2, 1), track(11, 1)]),
+            "/library/metadata/2/nearest" => {
+                let mut low = track(12, 1);
+                low["userRating"] = json!(4.0);
+                many(vec![track(20, 1), low, track(10, 1), track(21, 1)])
+            }
+            _ => whole(a),
+        });
+        let mut n = bx.core().mix_near(&["1".into(), "2".into()]).unwrap();
+        n.keys.sort();
+        assert_eq!((n.keys, n.alike), (["10", "11", "20", "21"].map(String::from).to_vec(), true));
+        assert_eq!(asked.lock().unwrap()[0].get("limit").as_deref(), Some("100"));
+    }
+
+    #[test]
+    fn without_sonic_analysis_songs_for_a_mix_share_the_artist() {
+        let (bx, _) = plex("mix-near-none", |a| match a.path.as_str() {
+            p if p.ends_with("/nearest") => None,
+            "/library/metadata/7/allLeaves" => many((2..=5).map(|i| track(i * 100 + 7, 7)).collect()),
+            _ => whole(a),
+        });
+        let n = bx.core().mix_near(&["107".into()]).unwrap();
+        assert_eq!((n.keys.len(), n.alike), (4, false));
     }
 }

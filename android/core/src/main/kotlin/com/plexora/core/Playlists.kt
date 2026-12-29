@@ -70,6 +70,16 @@ class Playlists internal constructor(private val plex: PlexClient, private val t
         call("PUT", "/playlists/${id(key)}/items/${id(itemId)}/move", *q)
     }
 
+    /** Adds a song just after another one that's in the playlist, [to] (by their keys), or at the end when that one is gone. */
+    fun addAfter(key: String, song: String, to: String) {
+        val before = items(key)
+        val had = before.mapTo(HashSet()) { it["playlistItemID"].text }
+        append(key, listOf(song))
+        val after = before.firstOrNull { it["ratingKey"].text == to }["playlistItemID"].text
+        val item = items(key).firstOrNull { it["playlistItemID"].text !in had } ?: throw PlexException("Plex didn't add the song.")
+        if (after.isNotEmpty()) move(key, item["playlistItemID"].text, after)
+    }
+
     /** The playlists each song is in, by their keys. (Not the smart ones: Plex fills those itself.) */
     internal fun ofSongs(): Map<String, List<String>> {
         val out = HashMap<String, MutableList<String>>()

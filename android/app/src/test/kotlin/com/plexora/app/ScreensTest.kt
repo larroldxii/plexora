@@ -723,11 +723,16 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
             val b = Beats(tempos[i], 0.2, i != 6)
             "sample/$key" to MixFacts(200.0, 0.1, 199.0, b, b, i * 7 % 24)
         }
+        // (and some that aren't in the playlist, all but one of those that sound like its songs)
+        val others = (0 until 12).map { 1003 + it * 9 }.filter { it !in plex.inPlaylist }.dropLast(1).mapIndexed { i, key ->
+            val b = Beats(124.0 + i % 5 - 2, 0.2, true)
+            "sample/$key" to MixFacts(200.0, 0.1, 199.0, b, b, listOf(0, 7, 3, 21)[i % 4])
+        }
         val wave = List(450) { if (it % 5 == 0) 235 else 80 + it * 37 % 60 }
         java.io.File(app.filesDir, "waves").mkdirs()
         for (key in plex.inPlaylist) java.io.File(app.filesDir, "waves/sample-$key.json").writeText("""{"len":200.0,"head":$wave,"tail":$wave,"tailAt":155.0}""")
         java.io.File(app.filesDir, "mixing.json").writeText(
-            """{"version":2,"songs":{${facts.joinToString(",") { (k, f) -> "\"$k\":${kotlinx.serialization.json.Json.encodeToString(MixFacts.serializer(), f)}" }}}}""",
+            """{"version":2,"songs":{${(facts + others).joinToString(",") { (k, f) -> "\"$k\":${kotlinx.serialization.json.Json.encodeToString(MixFacts.serializer(), f)}" }}}}""",
         )
         openPlaylist()
         waitFor("My order")
@@ -819,9 +824,29 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNodeWithText("Smoothest mix").performClick()
         waitFor("Smoothest mix")
         picture("62-smoothest")
+        findSongsForAMix()
         onButton("Mix songs into each other, on").performClick()
         waitFor("My order")
         assertTrue(!there(hasContentDescription("Change", substring = true)))
+    }
+
+    /** Songs that go well with one of the playlist's, and one of them put in after it. */
+    private fun findSongsForAMix() {
+        val a = plex.inPlaylist[0]
+        onButton("More").performClick()
+        waitFor("Find songs that mix well…")
+        compose.onNodeWithText("Find songs that mix well…").performClick()
+        waitFor("Beats and keys go together")
+        waitFor("These are from the songs Plexora has listened to. It listens to more once you’re on Wi-Fi.")
+        picture("63-mix-find")
+        val add = compose.onAllNodes(hasContentDescription("to ${compose.runOnIdle { compose.activity.model().mixSearch!!.into!!.title }}", substring = true))
+        val had = plex.inPlaylist.size
+        add.onFirst().performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); plex.inPlaylist.size == had + 1 }
+        assertEquals(a, plex.inPlaylist[0])
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Added ", substring = true)) }
+        compose.onNodeWithText("Done").performClick()
+        compose.waitForIdle()
     }
 
     /** Drags the first song of a playlist down two places, finds one, picks some, and sorts. */

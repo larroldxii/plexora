@@ -189,7 +189,13 @@ class MusicPlayer(
     fun listenTo(tracks: List<Track>, onData: Boolean = false) {
         if (onData) tracks.mapTo(this.onData) { it.key }
         for (t in tracks) songs[t.key] = t
-        ear.want(tracks, plays = false)
+        ear.want(tracks, MixEar.LISTED)
+    }
+
+    /** Has songs listened to, to find some that mix well, before a playlist's. */
+    fun lookThrough(tracks: List<Track>) {
+        for (t in tracks) songs[t.key] = t
+        ear.want(tracks, MixEar.FINDING)
     }
 
     private lateinit var mixer: MixSink
@@ -603,7 +609,7 @@ class MusicPlayer(
         val near = if (mixed.lists.on(q.from)) q.items.drop(maxOf(q.index, 0)).take(4).map { it.track } else emptyList()
         if (near.map { it.key } == ahead) return
         ahead = near.map { it.key }
-        ear.want(near, plays = true)
+        ear.want(near, MixEar.PLAYING)
     }
 
     private var ahead = emptyList<String>()
