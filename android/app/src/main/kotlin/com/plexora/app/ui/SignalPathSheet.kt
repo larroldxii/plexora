@@ -5,11 +5,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +37,7 @@ import com.plexora.core.Effect
 import com.plexora.core.Fix
 import com.plexora.core.Part
 import com.plexora.core.PathStep
+import com.plexora.core.Quality
 import com.plexora.core.SignalPath
 import com.plexora.core.signalPath
 import kotlinx.coroutines.delay
@@ -43,7 +46,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun SignalPathSheet(model: AppModel, onClose: () -> Unit) {
     val state by model.player.state.collectAsState()
-    fun now(): SignalPath? = model.player.facts(::format)?.let(::signalPath)
+    fun now(): SignalPath? = model.player.facts()?.let(::signalPath)
     var path by remember { mutableStateOf(now()) }
     // (headphones are plugged in, or the next song is of another kind)
     LaunchedEffect(state) {
@@ -68,7 +71,7 @@ fun SignalPathSheet(model: AppModel, onClose: () -> Unit) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                    Words(p.title, size = 17f, weight = 700, color = ink(p.effect, whole = true))
+                    Words(p.quality.title, size = 17f, weight = 700, color = when (p.quality) { Quality.LOSSLESS, Quality.HIGH -> Colors.green; Quality.STANDARD -> Colors.amber; Quality.UNKNOWN -> Colors.text })
                     Words(p.about, size = 13f, color = Colors.text2)
                 }
             }
@@ -78,26 +81,20 @@ fun SignalPathSheet(model: AppModel, onClose: () -> Unit) {
 }
 
 @Composable
-private fun ink(e: Effect, whole: Boolean = false): Color = when (e) {
+private fun ink(e: Effect): Color = when (e) {
     Effect.SAME -> Colors.green
     Effect.CHANGED -> Colors.accentText
-    Effect.LOSSY -> Colors.amber
-    Effect.UNKNOWN -> if (whole) Colors.text else Colors.text3
-}
-
-private fun word(s: PathStep) = when (s.effect) {
-    Effect.SAME -> if (s.part == Part.FILE) "Lossless" else "Unchanged"
-    Effect.CHANGED -> "Changed"
-    Effect.LOSSY -> "Compressed"
-    Effect.UNKNOWN -> "Can't tell"
+    Effect.LOSSY, Effect.LOW -> Colors.amber
+    Effect.UNKNOWN -> Colors.text3
 }
 
 private fun icon(p: Part) = when (p) {
-    Part.FILE -> Icons.Tracks
+    Part.SOURCE -> Icons.Tracks
     Part.PLEX -> Icons.Plex
-    Part.APP -> Icons.Pulse
+    Part.DECODER -> Icons.Pulse
     Part.EQUALIZER -> Icons.Equalizer
-    Part.LEVEL -> Icons.Levels
+    Part.LEVEL -> Icons.Volume
+    Part.MIXER -> Icons.Levels
     Part.OUTPUT -> Icons.Speaker
 }
 
@@ -111,10 +108,13 @@ private fun Step(s: PathStep, last: Boolean, change: (() -> Unit)?) = Row(
         Box(Modifier.size(38.dp).background(color.copy(alpha = 0.16f), CircleShape), Alignment.Center) { Icon(icon(s.part), null, Modifier.size(19.dp), color) }
         if (!last) Box(Modifier.padding(vertical = 3.dp).width(2.dp).weight(1f).background(Colors.line2, CircleShape))
     }
-    Column(Modifier.weight(1f).padding(bottom = if (last) 8.dp else 20.dp), Arrangement.spacedBy(2.dp)) {
-        Words(word(s), size = 11.5f, weight = 700, color = color)
-        Words(s.title, weight = 600)
-        Words(s.about, size = 12.5f, color = Colors.text2)
+    Column(Modifier.weight(1f).padding(bottom = if (last) 8.dp else 18.dp).heightIn(min = 38.dp), Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Words(s.part.title, weight = 600)
+            if (s.name.isNotEmpty()) Words(s.name, color = Colors.text2)
+        }
+        if (s.about.isNotEmpty()) Words(s.about, size = 13f, color = Colors.text2)
+        if (s.why.isNotEmpty()) Words(s.why, size = 12.5f, color = Colors.text3)
         if (change != null) Words("Change", Modifier.padding(top = 2.dp), 12.5f, 600, Colors.accentText)
     }
 }

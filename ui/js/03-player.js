@@ -964,67 +964,67 @@ function convertedWhy(why) {
   toast(`Playing Plex's MP3 conversion: the original file couldn't be played.${why ? ` ${why}.` : ''}${url ? ` (Server: ${url})` : ''}`, 'warn', 12000);
 }
 /* ---------- signal path: how the song playing gets to the speakers ----------
-   Each step from its file, and whether that step changes the sound: 'same', 'changed', 'lossy' or
-   'unknown'. What the engine does comes with its status (signal, in core/src/player/mod.rs). The
-   Android app's is in android/core/…/SignalPath.kt. */
-const khz = (hz) => `${+(hz / 1000).toFixed(1)} kHz`;
+   Each step from its file, as Plexamp shows it, and what that step does to the sound: 'same',
+   'changed', 'lossy', 'low' (compressed so much that it can be heard) or 'unknown'. What the engine
+   does comes with its status (signal, in core/src/player/mod.rs). The Android app's is in
+   android/core/…/SignalPath.kt. */
+const khz = (hz) => (hz ? `${+(hz / 1000).toFixed(1)} kHz` : '');
 const isExact = (codec) => /^(flac|alac|wav|aiff|pcm.*)$/i.test(codec || '');
+const sigLayout = (n) => (!n ? '' : n === 1 ? 'Mono' : n === 2 ? 'Stereo' : layoutName(n));
+const sigList = (by, ...words) => words.filter(Boolean).join(by);
 function signalPath() {
   const t = curTrack();
   if (!t) return null;
   const steps = [];
-  const add = (part, title, about, effect, fix) => steps.push({ part, title, about, effect, fix });
+  const add = (part, name, about, effect, why = '', fix = '') => steps.push({ part, name, about, effect, why, fix });
   const s = P.audio.s, g = s.signal || {};
-  const file = (about) => add('file', fmtFormat(t), about, t.codec ? isExact(t.codec) ? 'same' : 'lossy' : 'unknown');
+  const exact = isExact(t.codec), type = /^pcm/i.test(t.codec || '') ? 'WAV' : (t.codec || '').toUpperCase();
+  const lossy = (kbps) => (kbps > 0 && kbps < 256 ? 'low' : 'lossy');
+  const has = (e) => steps.some((x) => x.effect === e);
+  const source = (local) => add('source', sigList(' · ', type, local && 'Downloaded'),
+    sigList(' · ', t.bitrate >= 1000 ? `${+(t.bitrate / 1000).toFixed(1)} Mbps` : t.bitrate ? `${t.bitrate} kbps` : '', sigList(' / ', khz(t.sample_rate), exact && t.bit_depth ? `${t.bit_depth}-bit int` : '', sigLayout(t.channels))),
+    exact ? 'same' : t.codec ? lossy(t.bitrate) : 'unknown');
+  const plexStep = (kbps, why, fix) => add('plex', 'Plex', sigList(' › ', type, `MP3 ${kbps} kbps`), lossy(kbps), why, fix);
   if (CAST.on) {
     const { name, platform } = CAST.player;
-    file('On your Plex server');
-    if (s.converted === true) add('plex', 'Made into MP3 320 by Plex', `${name} doesn't take the original file.`, 'lossy');
-    if (s.converted === false) add('plex', 'Sent as it is', `${name} gets the original file.`, 'same');
-    add('output', name, ['speaker', 'chromecast'].includes(platform) ? 'It plays the song by itself. Plexora can\'t see what it does with the sound.'
-      : 'It gets the song from your Plex server by itself, and may have it converted. Plexora can\'t see that.', 'unknown');
-    return signalSum(steps);
+    source(false);
+    if (s.converted === true) plexStep(320, `${name} doesn't take the original file.`);
+    add('output', name, ['speaker', 'chromecast'].includes(platform) ? 'Plays the song by itself' : 'Gets the song from Plex by itself', 'unknown');
+    return { quality: has('low') ? 'standard' : s.converted == null || !t.codec ? 'unknown' : 'high', about: `${name} · ${s.converted ? 'Converted by Plex' : s.converted === false ? 'Gets the original file' : 'What it does with the sound can\'t be seen'}`, steps };
   }
-  const ready = s.id === P.curId && !!g.rate;
+  if (s.id !== P.curId || !g.rate) {
+    source(false);
+    add('output', s.output || HERE, '', 'unknown');
+    return { quality: 'unknown', about: 'The rest shows once the song has loaded', steps };
+  }
+  source(g.local);
   const plex = S.settings?.plex || {};
   // A download can be the smaller MP3 Plex made of it.
-  const small = ready && g.local && isExact(t.codec) && !isExact(g.codec);
-  file(ready && g.local && !small ? 'Downloaded to this computer' : 'On your Plex server');
-  if (!ready) {
-    add('output', s.output || HERE, 'The rest shows once the song has loaded.', 'unknown');
-    return signalSum(steps);
-  }
-  if (small) add('plex', 'Made into MP3 320 by Plex', 'That\'s how it was downloaded to this computer.', 'lossy');
-  else if (s.converted) {
+  const small = g.local && exact && !isExact(g.codec), converted = small || !!s.converted;
+  if (small) plexStep(320, 'That\'s how it was downloaded.');
+  else if (converted) {
     const relay = plex.server_via === 'relay' || /\.plex\.direct:8443$/.test(plex.server_url || '');
     const why = (s.converted_why || '').replace(/\.$/, '');
-    add('plex', `Made into MP3 ${s.kbps || 320} by Plex`, s.kbps ? 'To use less data, as set in Settings.' : relay ? 'Your server is reached through Plex\'s relay, which won\'t send the original file.'
-      : `The original file can't be played here.${why ? ` ${why}.` : ''}`, 'lossy', s.kbps ? 'settings:playback' : relay ? 'plex' : '');
-  } else if (!g.local) add('plex', 'Sent as it is', plex.server_via === 'outside' ? 'The original file, from outside your home.' : plex.server_via === 'home' ? 'The original file, over your home network.' : 'The original file.', 'same');
-  if (g.rate !== s.out_rate) add('app', `${khz(g.rate)} to ${khz(s.out_rate)}`, 'Your output is set to that rate in Windows, so Plexora converts the song to it.', 'changed');
-  if (g.channels > s.out_channels) add('app', `${layoutName(g.channels) || (g.channels === 2 ? 'Stereo' : `${g.channels} channels`)} to ${s.out_channels === 1 ? 'mono' : layoutName(s.out_channels) || 'stereo'}`, 'Your output has fewer speakers, so the channels are mixed together.', 'changed');
+    plexStep(s.kbps || 320, s.kbps ? 'To use less data, as set in Settings.' : relay ? 'Your server is reached through Plex\'s relay, which won\'t send the original file.'
+      : `The original file can't be played here.${why ? ` ${why}.` : ''}`, s.kbps ? 'settings:playback' : relay ? 'plex' : '');
+  }
+  add('decoder', '', `${isExact(g.codec) && g.bits ? `${g.bits}-bit int` : g.codec} › 32-bit float`, 'same');
   const db = g.level > 0 ? 20 * Math.log10(g.level) : 0;
-  if (Math.abs(db) >= 0.05) add('level', `Volume levelling: ${db > 0 ? '+' : '−'}${Math.abs(db).toFixed(1)} dB`, 'So that songs play about equally loud.', 'changed', 'settings:playback');
-  if (g.eq) add('eq', `Equalizer: ${eqName()}`, 'It\'s on, as you set it.', 'changed', 'eq');
-  if (P.audio.volume < 0.995) add('volume', `Volume: ${Math.round(P.audio.volume * 100)}%`, 'Plexora turns the sound down itself. At 100% it leaves it as it is.', 'changed');
-  const fewer = g.bits > g.out_bits;
-  add('output', s.output || HERE, fewer ? `It takes ${g.out_bits}-bit sound, and the song has ${g.bits}-bit.` : `Windows plays at ${khz(s.out_rate)}. What the device does after that can't be seen, such as Bluetooth compressing it.`, fewer ? 'changed' : 'same');
-  return signalSum(steps);
+  if (Math.abs(db) >= 0.05) add('level', '', `${db > 0 ? '+' : '-'}${Math.abs(db).toFixed(1)} dB`, 'changed', '', 'settings:playback');
+  if (g.eq) add('eq', eqName(), 'On, as you set it', 'changed', '', 'eq');
+  if (P.audio.volume < 0.995) add('volume', '', `${Math.round(P.audio.volume * 100)}%`, 'changed');
+  const mixed = sigList(' · ', g.rate !== s.out_rate && `${khz(g.rate)} › ${khz(s.out_rate)}`, g.channels > s.out_channels && `${sigLayout(g.channels)} › ${sigLayout(s.out_channels)}`);
+  add('mixer', '', mixed, mixed ? 'changed' : 'same');
+  add('output', s.output || HERE, sigList(' / ', khz(s.out_rate), g.out_bits && `${g.out_bits}-bit`, sigLayout(s.out_channels)), g.bits > g.out_bits ? 'changed' : 'same');
+  const quality = has('low') ? 'standard' : !t.codec && !converted ? 'unknown' : steps.every((x) => x.effect === 'same') ? 'lossless' : 'high';
+  // (what the device does after Windows, such as Bluetooth compressing it, can't be seen)
+  return { quality, about: `This device · ${converted ? 'Converted by Plex' : has('changed') ? 'Adjusted by Plexora' : 'Untouched up to Windows'}`, steps };
 }
-function signalSum(steps) {
-  const first = steps[0].effect;
-  const after = (e) => steps.slice(1).some((x) => x.effect === e);
-  const [effect, title, about] = after('lossy') ? ['lossy', 'Compressed on the way', 'Some detail is lost where it says Compressed.']
-    : after('changed') ? ['changed', 'Changed on the way', first === 'lossy' ? 'The sound is adjusted where it says Changed. The file itself is compressed too.' : 'Nothing is compressed, but the sound is adjusted where it says Changed.']
-      : after('unknown') || first === 'unknown' ? ['unknown', 'Can\'t see all of it', 'Plexora changes nothing, but it can\'t see what happens at the end.']
-        : first === 'lossy' ? ['lossy', 'As good as the file', 'Nothing is changed between the file and Windows. The file itself is compressed.'] : ['same', 'Lossless', 'Nothing is changed between the file and Windows.'];
-  return { effect, title, about, steps };
-}
-const SIG_ICON = { file: 'tracks', plex: 'plex', app: 'pulse', level: 'levels', eq: 'eq', volume: 'volume', output: 'speaker' };
+const SIG_PART = { source: ['tracks', 'Source'], plex: ['plex', 'Converter'], decoder: ['pulse', 'Decoder'], level: ['volume', 'Volume Levelling'], eq: ['eq', 'Equalizer'], volume: ['volume', 'Volume'], mixer: ['levels', 'Mixer'], output: ['speaker', 'Output'] };
+const SIG_QUALITY = { lossless: 'Lossless', high: 'High Quality', standard: 'Standard Quality', unknown: 'Can\'t Tell' };
 function signalHtml(p) {
-  const word = (x) => ({ same: x.part === 'file' ? 'Lossless' : 'Unchanged', changed: 'Changed', lossy: 'Compressed', unknown: 'Can\'t tell' })[x.effect];
-  return `<div class="sig-sum ${p.effect}"><b>${esc(p.title)}</b><span>${esc(p.about)}</span></div><ol class="sig-steps">${p.steps.map((x) => `<li class="${x.effect}"><i class="sig-ic">${ic(SIG_ICON[x.part])}</i>
-    <div><small>${word(x)}</small><b>${esc(x.title)}</b><span>${esc(x.about)}</span>${x.fix ? `<button class="sig-fix" data-fix="${x.fix}">Change</button>` : ''}</div></li>`).join('')}</ol>`;
+  return `<div class="sig-sum ${p.quality}"><b>${SIG_QUALITY[p.quality]}</b><span>${esc(p.about)}</span></div><ol class="sig-steps">${p.steps.map((x) => `<li class="${x.effect}"><i class="sig-ic">${ic(SIG_PART[x.part][0])}</i>
+    <div><span class="sig-t"><b>${SIG_PART[x.part][1]}</b> ${esc(x.name)}</span>${x.about ? `<span>${esc(x.about)}</span>` : ''}${x.why ? `<small>${esc(x.why)}</small>` : ''}${x.fix ? `<button class="sig-fix" data-fix="${x.fix}">Change</button>` : ''}</div></li>`).join('')}</ol>`;
 }
 function signalPanel() {
   const first = signalPath();

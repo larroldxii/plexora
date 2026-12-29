@@ -657,17 +657,17 @@ class MusicPlayer(
     }
 
     /** What's known of how the song playing gets to the speakers; [format] names its file's. */
-    fun facts(format: (Track) -> String): SoundFacts? {
+    fun facts(): SoundFacts? {
         val item = queue.current ?: return null
         val t = item.track
         val c = (out as? CastPlayer)?.link
-        if (c != null) return SoundFacts(t, format(t), cast = c.target, castConverted = c.converted(item.id))
+        if (c != null) return SoundFacts(t, cast = c.target, castConverted = c.converted(item.id))
         val file = downloads.file(t.key)?.takeIf { opened[t.key] == FROM_HERE || opened[t.key] == null && t.key !in converted }
         val small = file != null && downloads.isSmall(file)
         val conv = conversion()
         return SoundFacts(
-            t, format(t), file != null, if (small) 320 else conv?.kbps ?: 0, conv?.needed == true, conv?.why.orEmpty(), plex.overRelay, plex.atHome,
-            exo.audioFormat?.sampleRate?.takeIf { it > 0 } ?: 0, levels.wanted, sound.eq.active, output(),
+            t, file != null, if (small) 320 else conv?.kbps ?: 0, conv?.needed == true, conv?.why.orEmpty(), plex.overRelay,
+            exo.audioFormat?.sampleRate?.takeIf { it > 0 } ?: 0, exo.audioFormat?.channelCount?.takeIf { it > 0 } ?: t.channels, levels.wanted, sound.eq.active, output(),
         )
     }
 
@@ -682,7 +682,7 @@ class MusicPlayer(
         return SoundOutput(
             kind,
             when (kind) {
-                SoundOutput.Kind.SPEAKER -> "This phone's speaker"
+                SoundOutput.Kind.SPEAKER -> "Phone speaker"
                 SoundOutput.Kind.WIRED -> "Headphones"
                 SoundOutput.Kind.USB -> name.ifEmpty { "USB" }
                 SoundOutput.Kind.BLUETOOTH -> name.ifEmpty { "Bluetooth" }

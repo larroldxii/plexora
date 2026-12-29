@@ -235,20 +235,22 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         val model = compose.activity.model()
         compose.runOnIdle {
             model.player.sound = model.player.sound.copy(eq = EqSettings(on = true, preamp = -2f))
-            model.player.play(listOf(Track("1061", "Paper Boats", "Juno Field", "Harbour Lights", durationMs = 200_000, part = "/library/parts/1061/a.flac", codec = "flac", sampleRate = 96_000, bitDepth = 24, thumb = "/cover/6")))
+            model.player.play(listOf(Track("1061", "Paper Boats", "Juno Field", "Harbour Lights", durationMs = 200_000, part = "/library/parts/1061/a.flac", codec = "flac", bitrate = 2900, channels = 2, sampleRate = 96_000, bitDepth = 24, thumb = "/cover/6")))
             model.playerOpen = true
         }
         waitFor("FLAC 96/24")
         // (on the open screen it's also in the bar behind the player)
         compose.onAllNodes(hasText("FLAC 96/24") and hasClickAction()).onLast().performClick()
-        waitFor("Changed on the way")
-        waitFor("24-bit to 16-bit")
-        waitFor("This phone's speaker")
+        waitFor("High Quality")
+        waitFor("This device · Adjusted by Plexora")
+        waitFor("24-bit int › 16-bit int")
+        waitFor("Phone speaker")
         picture("41-signal-path")
         // Headphones are connected meanwhile.
         on(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
         compose.mainClock.advanceTimeBy(1500)
-        waitFor("Compressed on the way")
+        waitFor("This device · Re-encoded for Bluetooth")
+        picture("42-signal-path-bluetooth")
         compose.onNode(hasText("Equalizer") and hasClickAction()).performClick()
         compose.waitUntil(5000) { compose.waitForIdle(); !model.pathOpen && !model.playerOpen && model.page == Page.Equalizer }
     }
@@ -1391,8 +1393,8 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("MP3 128")
         picture("52-smaller")
         press("MP3 128")
-        waitFor("To use less data, as set in Settings.")
-        press("Change")
+        waitFor("Standard Quality")
+        press("To use less data, as set in Settings.")
         compose.waitUntil(5_000) { compose.waitForIdle(); model.page == Page.Settings("playback") }
     }
 }
