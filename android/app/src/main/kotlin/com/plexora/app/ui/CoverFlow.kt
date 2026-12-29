@@ -125,19 +125,19 @@ internal fun flowItems(model: AppModel, l: HomeLook, all: List<Album>, lists: Li
                     val songs = { if (a.artistKey.isEmpty()) mine.sortedBy { it.year }.flatMap { model.parts.library.albumTracks(it.key) } else model.parts.library.artistTracks(a.artistKey) }
                     FlowItem(
                         name, name, count(mine.size, "album"), a.thumb, true, Icons.Artist, songs, { mine.sortedByDescending { it.year }.map { (if (it.year > 0) "${it.year}" else "") to it.title } }, { it.artist == name || it.artistKey == a.artistKey },
-                        { model.playFrom(it, songs) },
+                        { model.playFrom(it, read = songs) },
                     ) { model.open(if (a.artistKey.isNotEmpty()) Page.ArtistPage(a.artistKey, name) else Page.AlbumPage(a)) }
                 }
             }
             "al" -> (favs.al.mapNotNull { k -> all.find { "plex:${it.key}" == k } }.takeIf { fav && it.isNotEmpty() } ?: all.sortedWith { a, b -> order.compare(a.artist, b.artist).takeIf { it != 0 } ?: order.compare(a.title, b.title) }).map { a ->
                 val songs = { model.parts.library.albumTracks(a.key) }
-                FlowItem(a.key, a.title, a.artist, a.thumb, false, Icons.Album, songs, { songs().mapIndexed { i, t -> "${if (t.track > 0) t.track else i + 1}" to t.title } }, { it.albumKey == a.key }, { model.playFrom(it, songs) }) { model.open(Page.AlbumPage(a)) }
+                FlowItem(a.key, a.title, a.artist, a.thumb, false, Icons.Album, songs, { songs().mapIndexed { i, t -> "${if (t.track > 0) t.track else i + 1}" to t.title } }, { it.albumKey == a.key }, { model.playFrom(it, read = songs) }) { model.open(Page.AlbumPage(a)) }
             }
             else -> (favs.pl.mapNotNull { k -> lists.find { it.key == k } }.takeIf { fav && it.isNotEmpty() } ?: lists.sortedWith { a, b -> order.compare(a.title, b.title) }).map { p ->
                 val songs = { model.parts.playlists.tracks(p.key) }
                 FlowItem(p.key, p.title, count(p.songs, "song"), p.thumb, false, Icons.Playlist, songs, { songs().mapIndexed { i, t -> "${i + 1}" to t.title + if (t.artist.isEmpty()) "" else " · ${t.artist}" } }, { it.playlistItemId.isNotEmpty() && model.playedFrom == p.key }, {
                     model.playedFrom = p.key
-                    model.playFrom(it, songs)
+                    model.playFrom(it, p.key, songs)
                 }) { model.open(Page.PlaylistPage(p)) }
             }
         }.distinctBy { it.key }

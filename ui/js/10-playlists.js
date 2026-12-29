@@ -109,6 +109,393 @@ const plSortFn = (by) => {
 };
 const plPlain = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+/* ---------- mixing, on a playlist's page ----------
+   What playing them mixed needs is in 03-player.js; how it's worked out and sounds is in the app
+   (core/src/mix.rs, core/src/player/blend.rs). */
+const MIX_FACTS = new Map(); // Plex key -> { bpm, key, name }, or null when it couldn't be heard
+const plSorts = (key) => (mixOn(key) ? [...PL_SORTS, ['mix', 'Smoothest mix', 'mix']] : PL_SORTS);
+function mixTag(k) {
+  const f = MIX_FACTS.get(k);
+  const parts = f ? [f.bpm ? `<i title="${f.bpm} beats a minute">${f.bpm}</i>` : '', f.key ? `<i title="${esc(f.name)}">${esc(f.key)}</i>` : ''].filter(Boolean) : [];
+  return `<span class="pl-mk" data-mixkey="${esc(k || '')}">${parts.join('')}</span>`;
+}
+const mixPlain = (style) => style === 'cut' || style === 'off'; // it has no length
+const mixMoved = (s) => s.style !== 'off' && (s.out != null || s.into != null);
+function mixName(own) {
+  const s = own || { style: 'auto', beats: 0 };
+  return [MIX_STYLES.find(([v]) => v === s.style)?.[1] || 'Auto', s.beats && !mixPlain(s.style) ? MIX_LENGTHS.find(([v]) => v === s.beats)?.[1].toLowerCase() || `${s.beats} beats` : '', mixMoved(s) ? 'moved' : ''].filter(Boolean).join(' · ');
+}
+function mixChip(key, a, b, n) {
+  const own = mixOwn(key, a, b);
+  return `<div class="pl-tr"><button data-mixat="${n}" class="${own ? 'own' : ''}" aria-label="From ${esc(a.title)} to ${esc(b.title)}: ${esc(mixName(own))}. Change">${ic('mix')}${esc(mixName(own))}</button></div>`;
+}
+// The songs in the order in which each goes best into the next, from the first on: a tempo close by
+// (half or double counts as the same), and a key beside it on the Camelot wheel. Songs without
+// either come last, in their own order. (Mixing.kt has the same.)
+function mixFar(a, b) {
+  const r = [1, 2, 0.5].map((k) => Math.abs(Math.log2((b.bpm * k) / a.bpm))).sort((x, y) => x - y)[0];
+  const na = parseInt(a.key, 10);
+  const nb = parseInt(b.key, 10);
+  if (!na || !nb) return r * 12 + 1.5;
+  const d = Math.abs(na - nb);
+  return r * 12 + Math.min(d, 12 - d) * 0.5 + (a.key.slice(-1) === b.key.slice(-1) ? 0 : 0.5);
+}
+function mixOrder(tracks) {
+  const known = (t) => MIX_FACTS.get(t.key)?.bpm;
+  const left = tracks.filter(known);
+  const out = left.splice(0, 1);
+  while (left.length) {
+    const from = MIX_FACTS.get(out.at(-1).key);
+    let best = 0;
+    left.forEach((t, i) => { if (mixFar(from, MIX_FACTS.get(t.key)) < mixFar(from, MIX_FACTS.get(left[best].key))) best = i; });
+    out.push(...left.splice(best, 1));
+  }
+  return [...out, ...tracks.filter((t) => !known(t))];
+}
+// Between two songs: how the one goes into the other. What's picked counts straight away. The songs
+// are drawn as they're heard, one above the other: dragged sideways, the mix falls somewhere else in
+// them, and its end can be dragged too. On them, what's heard of each during the mix, as lines to
+// draw; and as it plays, a line that goes along. (MixEditor.kt has the same.)
+const MIX_LINES = [['Volume', 'all of it', 'silent', '#6fd6ff'], ['Bass', 'all of it', 'none', '#ffd84d'], ['Treble', 'all of it', 'none', '#b6f27a'], ['Filter', 'only the high notes', 'only the low notes', '#e9a2ff']];
+const MIX_BLEND = { a: [[1, 0.87, 0.82, 0.62, 0], [1, 1, 0.5, 0, 0], [1, 1, 1, 1, 1], [0, 0, 0, 0, 0]], b: [[0, 0.62, 0.82, 0.87, 1], [0, 0, 0.5, 1, 1], [1, 1, 1, 1, 1], [0, 0, 0, 0, 0]] };
+let MIX_FIRST = []; // the two songs whose transition is open: listened to before the others
+// The mix takes this much of the width, after this much of the song before it; a shorter one than
+// `least` seconds isn't drawn any wider. Then heights: above a song, a song, between the two.
+const MIX_VIEW = { part: 0.7, ahead: 0.17, least: 4, soon: 2.5, top: 14, row: 112, gap: 34 };
+const mixBars = (beats) => (beats % 4 ? plural(beats, 'beat') : plural(beats / 4, 'bar'));
+// Where these lines start and end, a jump would be heard otherwise (Curves in core/src/mix.rs).
+const mixFixed = (first, line, i) => (first ? i === 0 || (line === 0 && i === 4) : i === 4);
+function mixPanel(key, a, b, changed, hear) {
+  const V = MIX_VIEW;
+  const now = () => mixOwn(key, a, b) || { style: 'auto', beats: 0 };
+  const song = (t) => {
+    const f = MIX_FACTS.get(t.key);
+    const at = f?.key ? (parseInt(f.key, 10) * 30 + 140) % 360 : 0; // (each place on the wheel has a colour, neighbours nearly the same)
+    return `<div class="mxt-song" data-song="${esc(t.key)}"><span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span><span class="ar-st"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></span>
+      <span class="mxt-f">${f?.bpm ? `<b>${f.bpm} BPM</b>` : ''}<small>${f?.key ? `<i title="${esc(f.name)}" style="background:hsl(${at} 80% 68%)">${esc(f.key)}</i>` : ''}${t.duration ? fmtDur(t.duration) : ''}</small></span></div>`;
+  };
+  const seg = (name, list, cur) => `<div class="seg" role="group" aria-label="${name}">${list.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-mx-${name.toLowerCase()}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
+  const m = modal('Transition', `${song(a)}
+    <div class="mxt" id="mxTime">
+      <canvas aria-hidden="true"></canvas>
+      <div class="mxt-w" data-w="a" tabindex="0" role="slider" aria-label="Where the mix starts in ${esc(a.title)}" style="top:${V.top}px;height:${V.row}px"></div>
+      <div class="mxt-w" data-w="b" tabindex="0" role="slider" aria-label="Where ${esc(b.title)} starts from" style="top:${V.top + V.row + V.gap}px;height:${V.row}px"></div>
+      <div class="mxt-len" data-w="len" tabindex="0" role="slider" aria-label="How long the mix is" style="top:${V.top + V.row + V.gap / 2 - 20}px"></div>
+      <div id="mxPts"></div>
+      <span class="mxt-now" id="mxNow" hidden></span>
+      <button class="mxt-play" id="mxHear" style="top:${V.top + V.row + V.gap / 2 - 18}px;left:${(V.ahead + V.part / 2) * 100}%"></button>
+      <button class="mxt-bars" id="mxLen" aria-haspopup="menu" style="left:${(V.ahead + V.part / 2) * 100}%"></button>
+    </div>
+    ${song(b)}
+    <div class="pl-look-row" id="mxDraw"><div class="seg" role="group" aria-label="What you hear">${MIX_LINES.map(([l], i) => `<button data-line="${i}">${l}</button>`).join('')}</div><p class="hint" id="mxTip"></p></div>
+    <div id="mxSet"></div>`, '<button class="btn ghost" id="mxAgain" hidden>Start over</button><button class="btn primary" data-close>Done</button>', true);
+  const time = $('#mxTime', m);
+  let plan = null;
+  let waves = [null, null];
+  let line = 0;
+  let held = null; // what's being dragged: { w, dx } sideways, or { curves } for a point
+  let secs = 12; // how many seconds the mix is and how many are drawn, on their way to what they should be
+  let shown = 12 / V.part;
+  let still = true;
+  const lines = () => held?.curves || now().curves || plan?.curves || MIX_BLEND;
+  const set = (s) => {
+    const auto = s.style === 'auto' && !s.beats && s.out == null && s.into == null;
+    mixSet(key, (l) => { if (auto) delete l.own[mixPair(a, b)]; else l.own[mixPair(a, b)] = s; });
+    changed();
+    return draw();
+  };
+  const loud = (w, from, to) => {
+    if (!w) return from >= 0 ? 0.3 : 0;
+    const [x, at] = from >= w.tail_at ? [w.tail, w.tail_at] : [w.head, 0];
+    const i = (from - at) * 10;
+    const k = Math.floor(i);
+    // (drawn finer than it's known, it goes evenly from one to the next)
+    if (to - from < 0.1) return ((x[k] || 0) + ((x[k + 1] || 0) - (x[k] || 0)) * (i - k)) / 255;
+    let v = 0;
+    for (let n = Math.max(0, k); n <= (to - at) * 10 && n < x.length; n++) v = Math.max(v, x[n]);
+    return v / 255;
+  };
+  const scale = () => time.clientWidth / shown;
+  const lengthNow = () => (held?.w === 'len' ? Math.max(plan.beat, Math.min(plan.secs + held.dx / scale(), Math.max(1, Math.floor(plan.most)) * plan.beat, shown * (1 - V.ahead - 0.02))) : secs);
+  const topOf = (row) => V.top + row * (V.row + V.gap);
+  const yOf = (l, v) => V.row * (l === 3 ? (1 - v) / 2 : 1 - v);
+  // All of it, as far as it's been dragged.
+  const drawTime = () => {
+    const [w, h, r] = [time.clientWidth, time.clientHeight, devicePixelRatio || 1];
+    if (!w) return;
+    const c = $('canvas', time);
+    if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); }
+    const g = c.getContext('2d');
+    g.setTransform(r, 0, 0, r, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const css = getComputedStyle(time);
+    const plain = mixPlain(now().style);
+    const len = plain ? 0 : lengthNow();
+    const pps = scale();
+    const x0 = w * V.ahead;
+    const wide = len * pps;
+    const foot = h - 14;
+    // The mix, with its beats.
+    if (!plain) {
+      g.fillStyle = css.getPropertyValue('--mxt-in');
+      g.beginPath(); g.roundRect(x0, 0, wide, foot, 10); g.fill();
+      g.fillStyle = 'rgb(255 255 255 / .045)';
+      if (plan) for (let k = 1; k < Math.floor(len / plan.beat + 0.01); k += 2) g.fillRect(x0 + k * plan.beat * pps, 0, plan.beat * pps, foot);
+    }
+    if (plan) [['a', waves[0]], ['b', waves[1]]].forEach(([n, wave], row) => {
+      const mid = topOf(row) + V.row / 2;
+      g.fillStyle = css.getPropertyValue(`--mxt-${n}`);
+      // Each bar is always of the same moment of its song, and moves along with it.
+      const start = (row ? plan.into : plan.at) - (held?.w === n ? held.dx / pps : 0);
+      const bar = 3 / pps;
+      for (let k = Math.max(0, Math.floor((start - shown * V.ahead) / bar)); ; k++) {
+        const u = k * bar - start;
+        const t = !row && u > 0 ? u / plan.rate : u;
+        const x = x0 + t * pps;
+        if (x > w) break;
+        g.globalAlpha = (row ? t >= 0 : t < len) ? 0.85 : 0.25;
+        const y = Math.max(1, loud(wave, k * bar, (k + 1) * bar) * V.row * 0.4);
+        g.fillRect(x, mid - y, 2, y * 2);
+      }
+      g.globalAlpha = 1;
+    });
+    const curves = lines();
+    if (plain) {
+      g.fillStyle = '#ffffffb0';
+      g.fillRect(x0 - 1, 0, 2, foot);
+    } else {
+      // The lines: the one being drawn over the others.
+      g.lineJoin = 'round';
+      MIX_LINES.map((l, i) => i).sort((p, q) => (p === line) - (q === line)).forEach((l) => ['a', 'b'].forEach((n, row) => {
+        const v = curves[n][l];
+        if (l !== line && v.every((x) => x === (l === 3 ? 0 : 1))) return;
+        g.beginPath();
+        v.forEach((x, i) => g.lineTo(x0 + (wide * i) / 4, topOf(row) + yOf(l, x)));
+        if (l === line) { g.strokeStyle = 'rgb(0 0 0 / .55)'; g.lineWidth = 6; g.stroke(); }
+        g.globalAlpha = l === line ? 1 : 0.45;
+        g.strokeStyle = MIX_LINES[l][3];
+        g.lineWidth = l === line ? 2.5 : 1.5;
+        g.stroke();
+        g.globalAlpha = 1;
+      }));
+    }
+    $('.mxt-len', time).style.left = `${x0 + wide}px`;
+    const pts = $('#mxPts', time);
+    pts.hidden = plain;
+    ['a', 'b'].forEach((n, row) => curves[n][line].forEach((v, i) => {
+      const e = pts.children[row * 5 + i];
+      if (!e) return;
+      e.style.left = `${x0 + (wide * i) / 4}px`;
+      e.style.top = `${topOf(row) + yOf(line, v)}px`;
+      e.setAttribute('aria-valuenow', Math.round(v * 100));
+    }));
+    if (!plain && plan) $('#mxLen', time).innerHTML = `${mixBars(Math.round(len / plan.beat))}${ic('down')}`;
+  };
+  const drawPoints = () => {
+    $$('[data-line]', m).forEach((x) => { x.classList.toggle('on', +x.dataset.line === line); x.setAttribute('aria-pressed', +x.dataset.line === line); });
+    const [name, top, low, color] = MIX_LINES[line];
+    $('#mxTip', m).textContent = `Drag the points: at the top ${top}, at the bottom ${low}.${plan ? ' Drag a song sideways to choose where they meet, and the grip at the mix\'s end for its length.' : ''}`;
+    $('#mxPts', time).innerHTML = [a, b].map((t, row) => [0, 1, 2, 3, 4].map((i) => (mixFixed(!row, line, i) ? `<span class="mxt-pt fix" style="--c:${color}"></span>`
+      : `<span class="mxt-pt" data-pt="${row}${i}" tabindex="0" role="slider" aria-orientation="vertical" aria-label="${name} of ${esc(t.title)}, ${['at the start', 'a quarter in', 'halfway', 'three quarters in', 'at the end'][i]}" aria-valuemin="${line === 3 ? -100 : 0}" aria-valuemax="100" style="--c:${color}"></span>`)).join('')).join('');
+    drawTime();
+  };
+  // Lets the length and what's drawn go to what they should be.
+  const settle = () => {
+    if (!still || !plan) return;
+    still = false;
+    let last = performance.now();
+    const step = (t) => {
+      const [s, w] = [plan ? plan.secs : secs, Math.max(plan ? plan.secs : secs, V.least) / V.part];
+      const by = 1 - Math.exp(-Math.max(1, t - last) / 45);
+      last = t;
+      if (held?.w !== 'len') { secs += (s - secs) * by; shown += (w - shown) * by; }
+      still = held?.w === 'len' || Math.abs(s - secs) + Math.abs(w - shown) < 0.01;
+      if (still && held?.w !== 'len') { secs = s; shown = w; }
+      drawTime();
+      if (!still && m.isConnected) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  // How far into the mix it's playing, in seconds; null when it isn't.
+  const playing = () => {
+    if (!plan || CAST.on || P.audio.paused) return null;
+    const cur = curTrack()?.key;
+    const at = P.audio.currentTime || 0;
+    const t = cur === a.key ? (at > plan.at ? (at - plan.at) / plan.rate : at - plan.at) : cur === b.key && P.back.at(-1)?.key === a.key ? at - plan.into : null;
+    return t;
+  };
+  let was;
+  let trying = false; // started here: it stops where what's drawn ends
+  let waiting = 0; // since when the next song is being fetched, for the mix to be on time
+  let at = null;
+  let said = null;
+  let last = performance.now();
+  const follow = () => {
+    if (!m.isConnected) return;
+    const clock = performance.now();
+    const by = (clock - last) / 1000;
+    last = clock;
+    if (waiting) {
+      const s = P.audio.s;
+      if (curTrack()?.key !== a.key || !P.audio.paused) waiting = 0;
+      else if (P.audio.error) { waiting = 0; trying = false; }
+      else if ((s.id === P.curId && s.ready && s.state !== 'loading') || clock - waiting > 12000) { waiting = 0; P.audio.play(); }
+    } else if (P.audio.paused) trying = false;
+    // Led to where the player says it is, which comes a little unevenly.
+    const p = playing();
+    at = p == null || at == null || Math.abs(p - at) > 1 ? p : p === said ? at : Math.max(at, at + by + (p - at - by) * 0.1);
+    said = p;
+    const end = shown * (1 - V.ahead);
+    if (trying && at != null && at > end) { trying = false; P.audio.pause(); }
+    const t = at != null && at < end && at > -shown * V.ahead - (trying ? 5 : 0) ? at : null;
+    const mark = $('#mxNow', time);
+    mark.hidden = t == null;
+    // (until it comes to what's drawn, it waits at the side)
+    if (t != null) mark.style.transform = `translateX(${Math.max(0, (V.ahead + t / shown) * time.clientWidth - 1)}px)`;
+    const does = waiting ? 'wait' : t != null || trying ? 'stop' : 'play';
+    if (was !== does) {
+      was = does;
+      const hearIt = $('#mxHear', time);
+      hearIt.innerHTML = was === 'wait' ? '<span class="mxt-wait"></span>' : ic(was);
+      hearIt.title = was === 'play' ? 'Hear it' : 'Stop';
+      hearIt.setAttribute('aria-label', hearIt.title);
+    }
+    requestAnimationFrame(follow);
+  };
+  const draw = async () => {
+    const s = now();
+    const plain = mixPlain(s.style);
+    $('#mxSet', m).innerHTML = `<div class="pl-look-row"><span class="k">Style</span>${seg('Style', MIX_STYLES, s.style)}<p class="hint">${MIX_STYLES.find(([v]) => v === s.style)[2]}</p><p class="hint" id="mxPlan"></p></div>`;
+    $('#mxAgain', m).hidden = !mixOwn(key, a, b);
+    const next = await invoke('mix_plan', { a: a.key, b: b.key, ask: s }).catch(() => null);
+    const say = $('#mxPlan', m);
+    if (!say || JSON.stringify(now()) !== JSON.stringify(s)) return;
+    const first = !plan && next;
+    plan = next;
+    const heard = MIX_FACTS.get(a.key) && MIX_FACTS.get(b.key);
+    const not = [a, b].find((t) => MIX_FACTS.get(t.key) === null);
+    say.textContent = s.style === 'off' ? '' : !plan ? (heard ? 'These songs are too short to mix.' : not ? `Plexora couldn't listen to “${not.title}”, so one song just fades into the other.` : onMobile() ? 'Plexora listens to both songs once you\'re on Wi-Fi. Until then, one just fades into the other.' : 'Plexora is listening to these songs. Their waveforms show here in a moment. Until then, one just fades into the other.')
+      : s.style === 'cut' ? '' : [`${MIX_STYLES.find(([v]) => v === plan.style)[1]}, ${Math.max(1, Math.round(plan.secs))} seconds.`, plan.in_time ? 'Their beats fall together.' : 'Their tempos are too far apart to match the beats.', plan.keys_fit ? 'Their keys go together.' : ''].filter(Boolean).join(' ');
+    time.hidden = s.style === 'off';
+    $('#mxHear', m).hidden = !plan;
+    $('#mxDraw', m).hidden = plain;
+    $('.mxt-len', time).hidden = $('#mxLen', time).hidden = plain || !plan;
+    if (plan) {
+      $('[data-w="a"]', time).setAttribute('aria-valuetext', fmtDur(plan.at));
+      $('[data-w="b"]', time).setAttribute('aria-valuetext', fmtDur(plan.into));
+      $('[data-w="len"]', time).setAttribute('aria-valuetext', mixBars(Math.round(plan.secs / plan.beat)));
+      if (first) { secs = plan.secs; shown = Math.max(secs, V.least) / V.part; $('#mxPts', time).innerHTML = ''; }
+    }
+    if (!$('#mxPts', time).children.length) drawPoints(); else drawTime();
+    settle();
+  };
+  $('#mxSet', m).onclick = (e) => {
+    const x = e.target.closest('[data-mx-style]');
+    if (!x) return;
+    const s = { ...now(), style: x.dataset.mxStyle };
+    const curves = lines(); // (what's heard now, to go on from)
+    if (s.style === 'own') s.curves = curves; else delete s.curves;
+    set(s).then(() => { if (s.style === 'own') time.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+  };
+  $('#mxAgain', m).onclick = () => set({ style: 'auto', beats: 0 });
+  $('#mxLen', m).onclick = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    contextMenu(r.left, r.top, MIX_LENGTHS.map(([beats, l]) => ({ icon: now().beats === beats ? 'check' : 'mix', label: l, hint: beats ? mixBars(beats) : 'What suits the two songs', run: () => set({ ...now(), beats }) })));
+  };
+  // By so many seconds; the core has them meet on the beat nearest to it.
+  const move = (w, by) => {
+    const s = { ...now() };
+    const to = (v) => Math.max(0, Math.round(v * 1000) / 1000);
+    if (w !== 'len') {
+      // (the other song and the length stay as they are now, rather than being worked out anew)
+      s.out = to(w === 'a' ? plan.at - by : s.out ?? plan.at);
+      s.into = to(w === 'b' ? plan.into - by : s.into ?? plan.into);
+      if (!s.beats && !mixPlain(s.style)) s.beats = Math.max(1, Math.round(plan.secs / plan.beat));
+    } else s.beats = Math.min(Math.max(1, Math.round((plan.secs + by) / plan.beat)), Math.max(1, Math.floor(plan.most)));
+    return set(s);
+  };
+  const point = (n, i, v) => {
+    const c = lines();
+    return { ...c, [n]: c[n].map((x, k) => (k === line ? x.map((o, j) => (j === i ? Math.round(v * 100) / 100 : o)) : x)) };
+  };
+  const own = (curves) => set({ ...now(), style: 'own', curves });
+  time.onpointerdown = (e) => {
+    const at = e.target.closest('[data-w], [data-pt]');
+    if (!at || e.button || held) return;
+    const { w, pt } = at.dataset;
+    if (w && !plan) return;
+    const [x, y] = [e.clientX, e.clientY];
+    const [n, i] = pt ? [pt[0] === '1' ? 'b' : 'a', +pt[1]] : [];
+    const from = pt ? lines()[n][line][i] : 0;
+    held = pt ? {} : { w, dx: 0 };
+    time.setPointerCapture(e.pointerId);
+    at.classList.add('held');
+    time.onpointermove = (ev) => {
+      if (w) held.dx = ev.clientX - x;
+      else if (held.curves || Math.abs(ev.clientY - y) > 2) {
+        const low = line === 3 ? -1 : 0;
+        const v = Math.min(1, Math.max(low, from - ((ev.clientY - y) / V.row) * (1 - low)));
+        // (easy to find again: the filter's middle lets everything through)
+        held.curves = point(n, i, line === 3 && Math.abs(v) < 0.08 ? 0 : v);
+      }
+      drawTime();
+    };
+    const over = async (keep) => {
+      time.onpointermove = time.onpointerup = time.onpointercancel = null;
+      at.classList.remove('held');
+      const { dx, curves } = held;
+      if (w === 'len') { secs = lengthNow(); }
+      // (it stays where it was let go until it's known which beat that is)
+      if (keep && curves) await own(curves);
+      else if (keep && w && Math.abs(dx) > 2) await move(w, w === 'len' ? secs - plan.secs : dx / scale());
+      held = null;
+      still = true;
+      drawTime();
+      settle();
+    };
+    time.onpointerup = () => over(true);
+    time.onpointercancel = () => over(false);
+  };
+  time.onkeydown = (e) => {
+    const { w, pt } = e.target.dataset;
+    const across = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    const up = { ArrowDown: -1, ArrowUp: 1 }[e.key];
+    if (w && across && plan) { e.preventDefault(); move(w, across * plan.beat); }
+    if (pt && up) {
+      e.preventDefault();
+      const n = pt[0] === '1' ? 'b' : 'a';
+      own(point(n, +pt[1], Math.min(1, Math.max(line === 3 ? -1 : 0, lines()[n][line][+pt[1]] + up * 0.05))));
+    }
+  };
+  $('#mxDraw', m).onclick = (e) => {
+    const x = e.target.closest('[data-line]');
+    if (!x) return;
+    line = +x.dataset.line;
+    drawPoints();
+  };
+  const sized = new ResizeObserver(() => { if (m.isConnected) drawTime(); else sized.disconnect(); });
+  sized.observe(time);
+  // From right before the next song comes in, once that's ready.
+  $('#mxHear', m).onclick = () => {
+    if (was !== 'play') { waiting = 0; trying = false; P.audio.pause(); return; }
+    if (!plan) return;
+    hear(Math.max(0, plan.at - Math.max(shown * V.ahead, V.soon)));
+    if (!CAST.on) { trying = true; waiting = performance.now(); }
+  };
+  draw();
+  follow();
+  const look = () => Promise.all([a, b].map((t) => invoke('mix_wave', { key: t.key }).catch(() => null))).then((w) => { waves = w; drawTime(); });
+  look();
+  MIX_FIRST = [a.key, b.key];
+  // One of them has been listened to since.
+  const heardOne = (e) => {
+    if (!m.isConnected) return document.removeEventListener('mh-heard', heardOne);
+    [a, b].forEach((t, i) => { if (t.key === e.detail) $$('.mxt-song', m)[i].outerHTML = song(t); });
+    if (e.detail === a.key || e.detail === b.key) { draw(); look(); }
+  };
+  document.addEventListener('mh-heard', heardOne);
+}
+
 async function viewPlaylist(key) {
   key = realKey(key);
   const draft = isDraft(key);
@@ -131,6 +518,7 @@ async function viewPlaylist(key) {
       </div>
     </section>
     <div class="pl-btns">
+      <button class="pl-gbtn pl-mix" id="plMix" hidden></button>
       <button class="pl-gbtn" id="plShuf" title="Shuffle" aria-label="Shuffle ${esc(p.title)}" disabled>${ic('shuffle')}</button>
       <button class="ar-play pl-play" id="plPlay" aria-label="Play ${esc(p.title)}" disabled>${ic('play')}Play</button>
       <button class="pl-gbtn pl-fav" id="plFav"></button>
@@ -238,12 +626,18 @@ async function viewPlaylist(key) {
   let sel = null; // the songs picked, while picking
   const sortBy = () => PL_SORT.get(key) || '';
   const plain = () => !sortBy() && !find.trim(); // (only then can they be moved)
-  const sorted = () => (sortBy() ? [...tracks].sort(plSortFn(sortBy())) : tracks);
+  const sorted = () => (sortBy() === 'mix' ? smooth() : sortBy() ? [...tracks].sort(plSortFn(sortBy())) : tracks);
+  // Mixing: the order in which the songs go together best stays as it is while more are listened to.
+  let smoothed = null;
+  const smooth = () => {
+    if (smoothed?.of !== tracks || smoothed.n !== tracks.length) smoothed = { of: tracks, n: tracks.length, list: mixOrder(tracks) };
+    return smoothed.list;
+  };
   const shown = () => {
     const words = plPlain(find).split(/\s+/).filter(Boolean);
     return words.length ? sorted().filter((t) => { const s = plPlain(`${t.title} ${t.artist} ${t.album}`); return words.every((w) => s.includes(w)); }) : sorted();
   };
-  const playFrom = (t) => { const l = sorted(); playTracks(l, l.indexOf(t), false); };
+  const playFrom = (t) => { const l = sorted(); playTracks(l, l.indexOf(t), false, { from: `pl:${key}` }); };
   let chain = Promise.resolve();
   const send = (fn) => (chain = chain.then(fn, fn));
   const refreshMeta = () => loadPlaylists().then(renderNav).catch(() => {});
@@ -261,26 +655,80 @@ async function viewPlaylist(key) {
     $('#plKind').textContent = offline ? 'Downloaded playlist' : p.smart ? 'Smart playlist' : 'Playlist';
     play.disabled = shuf.disabled = !tracks.length;
     $('#plTools').hidden = tracks.length < 2;
-    $('#plSort').innerHTML = `${ic('down')}<span>${PL_SORTS.find(([v]) => v === sortBy())[1]}</span>`;
+    $('#plSort').innerHTML = `${ic('down')}<span>${plSorts(key).find(([v]) => v === sortBy())[1]}</span>`;
     const missing = local ? tracks.filter((t) => !t.in_library).length : 0;
     const hint = offline ? 'Offline: the downloaded songs, played from this device.'
       : p.smart ? 'Plex picks a smart playlist\'s songs, so they can\'t be moved or removed here.' : !editable || tracks.length < 2 || !plain() || sel ? '' : drag ? 'Drag songs to reorder them.' : 'Hold a song, then drag it up or down to move it.';
-    $('#plNotes').innerHTML = `${hint ? `<p class="pl-hint">${hint}</p>` : ''}${missing ? `<div class="note">${missing === 1 ? "1 song isn't in your scanned library, so it won't sync to devices (it still plays)" : `${missing.toLocaleString()} songs aren't in your scanned library, so they won't sync to devices (they still play)`}. Rescan the library, or check the path mapping on the Plex page.</div>` : ''}`;
+    const mixing = mixOn(key) && !sel;
+    const listed = shown();
+    $('#plNotes').innerHTML = `${mixing ? '<p class="pl-hint" id="plMixHint"></p>' : ''}${hint ? `<p class="pl-hint">${hint}</p>` : ''}${missing ? `<div class="note">${missing === 1 ? "1 song isn't in your scanned library, so it won't sync to devices (it still plays)" : `${missing.toLocaleString()} songs aren't in your scanned library, so they won't sync to devices (they still play)`}. Rescan the library, or check the path mapping on the Plex page.</div>` : ''}`;
     box.classList.toggle('picking', !!sel);
     const at = new Map(tracks.map((t, i) => [t, i]));
-    box.innerHTML = shown().slice(0, 3000).map((t) => {
+    box.innerHTML = listed.slice(0, 3000).map((t, n) => {
       const i = at.get(t);
       const gone = local && !t.in_library;
       return `<div class="ar-song pl-song${gone ? ' missing' : ''}" data-i="${i}" data-key="${esc(t.key)}" tabindex="0"${sel ? ` role="checkbox" aria-checked="${sel.has(t)}"` : ''}${drag && plain() && !sel ? ' draggable="true"' : ''}${gone ? ' title="Not in your scanned library, so it won\'t sync. It can still play."' : ''}>
         ${sel ? `<span class="pl-ck">${ic('check')}</span>` : ''}<span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy" decoding="async" draggable="false">` : ic('tracks')}</span>
         <span class="ar-st"><b>${dlMark(t.key)}${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist)}</span>${stars && t.key && ratingOf(t) ? starsHtml(t.key, ratingOf(t), true) : ''}</small></span>
         <span class="ar-al">${esc(t.album || '')}</span>
-        <span class="d">${fmtDur(t.duration)}</span>
-        <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
+        ${mixing ? mixTag(t.key) : ''}<span class="d">${fmtDur(t.duration)}</span>
+        <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>${mixing && !find.trim() && listed[n + 1] ? mixChip(key, t, listed[n + 1], n) : ''}`;
     }).join('') || (tracks.length ? `<p class="muted pl-none">No songs here match "${esc(find.trim())}".</p>` : `<div class="pl-empty"><p class="muted">This playlist has no songs${editable ? ' yet' : ''}.</p>${editable ? `<button class="btn primary" id="plAddSongs">${ic('plus')}Add songs</button>${draft ? '<p class="muted small">Your other Plex apps show it once it has a song.</p>' : ''}` : ''}</div>`);
+    paintMix();
     if ($('#plAddSongs', box)) $('#plAddSongs', box).onclick = () => addSongs(p);
     markPlaying();
     pickBar();
+  };
+  /* Mixing: its button, and what's known of each song. The ones that aren't yet are listened to one
+     after another while this page is open. */
+  const paintMix = () => {
+    const b = $('#plMix');
+    const on = mixOn(key);
+    b.hidden = tracks.length < 2;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.title = on ? 'Songs mix into each other. Turn off' : 'Mix songs into each other';
+    b.innerHTML = `${ic('mix')}<span>Mix</span>`;
+    const h = $('#plMixHint');
+    if (!h) return;
+    const all = new Set(tracks.map((t) => t.key).filter(Boolean));
+    const done = [...all].filter((k) => MIX_FACTS.has(k)).length;
+    h.textContent = CAST.on ? 'Songs only mix when they play on this computer.'
+      : done >= all.size ? 'Songs mix into each other. Click between two songs to choose how.'
+      : onMobile() ? 'Songs mix into each other. The rest are listened to for their tempo and key once you\'re on Wi-Fi.'
+      : `Listening for each song's tempo and key: ${done.toLocaleString()} of ${all.size.toLocaleString()}. You can play it meanwhile.`;
+  };
+  let listening = false;
+  const listenAll = async () => {
+    if (listening) return;
+    listening = true;
+    const missing = () => tracks.find((t) => MIX_FIRST.includes(t.key) && !MIX_FACTS.has(t.key)) || tracks.find((t) => t.key && !MIX_FACTS.has(t.key));
+    const go = () => stillHere() && mixOn(key);
+    let more = false;
+    try {
+      const known = await invoke('mix_known', { keys: [...new Set(tracks.map((t) => t.key).filter(Boolean))] }).catch(() => null);
+      for (const [k, f] of Object.entries(known || {})) MIX_FACTS.set(k, f);
+      if (go()) { smoothed = null; draw(); }
+      while (go() && !onMobile() && missing()) {
+        const t = missing();
+        MIX_FACTS.set(t.key, await invoke('mix_listen', { req: trackReq(t, 0) }).catch(() => null));
+        more = true;
+        document.dispatchEvent(new CustomEvent('mh-heard', { detail: t.key }));
+        if (!go()) break;
+        $$('[data-mixkey]', box).forEach((e) => { if (e.dataset.mixkey === t.key) e.outerHTML = mixTag(t.key); });
+        paintMix();
+      }
+    } finally { listening = false; }
+    if (more && go() && sortBy() === 'mix' && !sel) { smoothed = null; draw(); }
+  };
+  $('#plMix').onclick = () => {
+    mixSet(key, (l) => { l.on = !l.on; });
+    if (!mixOn(key) && sortBy() === 'mix') PL_SORT.set(key, '');
+    draw();
+    if (mixOn(key)) {
+      if (P.shuffle || P.from !== `pl:${key}`) toast('Mix is on. Press Play to hear it.', 'ok');
+      listenAll();
+    }
   };
   // The songs again, as Plex has them now.
   const reload = async () => {
@@ -372,7 +820,7 @@ async function viewPlaylist(key) {
   const finder = $('#plFind');
   finder.oninput = () => { find = finder.value; draw(); };
   finder.onkeydown = (e) => { if (e.key === 'Enter') finder.blur(); };
-  $('#plSort').onclick = (e) => npMenuAt(e.currentTarget, [{ head: 'Sort by' }, ...PL_SORTS.map(([v, label, icon]) => ({ icon, label, current: v === sortBy(), run: () => { PL_SORT.set(key, v); draw(); } }))]);
+  $('#plSort').onclick = (e) => npMenuAt(e.currentTarget, [{ head: 'Sort by' }, ...plSorts(key).map(([v, label, icon]) => ({ icon, label, current: v === sortBy(), run: () => { PL_SORT.set(key, v); draw(); } }))]);
   const moveTo = (from, to) => {
     if (from === to || to < 0 || to >= tracks.length) return;
     const [t] = tracks.splice(from, 1);
@@ -428,6 +876,13 @@ async function viewPlaylist(key) {
   box.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
   box.onclick = (e) => {
     if (e.target.closest('.stars')) return;
+    const chip = e.target.closest('[data-mixat]');
+    if (chip) {
+      const l = shown();
+      const n = +chip.dataset.mixat;
+      mixPanel(key, l[n], l[n + 1], () => { if (stillHere()) draw(); }, (at) => playTracks(sorted(), sorted().indexOf(l[n]), false, { from: `pl:${key}`, offset: at, paused: true }));
+      return;
+    }
     const dots = e.target.closest('[data-more]');
     if (dots) { songMenu(+dots.dataset.more, dots); return; }
     const row = e.target.closest('.pl-song[data-i]');
@@ -484,6 +939,7 @@ async function viewPlaylist(key) {
   if (editable) plTouchDrag(box, moveTo, (i, row) => songMenu(i, $('[data-more]', row)), playNext, plain);
   else songDrag(box, '.pl-songs:not(.picking) > .pl-song[data-i]', (row) => playNext(+row.dataset.i), (row) => songMenu(+row.dataset.i, $('[data-more]', row)));
   draw();
+  if (mixOn(key)) listenAll();
 }
 
 /* Moving a playlist's songs by touch: hold one (it lifts), then drag it up or down; the others step

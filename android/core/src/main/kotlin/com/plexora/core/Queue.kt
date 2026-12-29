@@ -27,6 +27,8 @@ data class Queue(
     val repeat: Repeat = Repeat.OFF,
     val unshuffled: List<Long>? = null,
     private val nextId: Long = 1,
+    /** The playlist these songs were played from: its songs may be mixed into each other ([MixedLists]). */
+    val from: String = "",
 ) {
     val current: QueueItem? get() = items.getOrNull(index)
     val shuffled: Boolean get() = unshuffled != null
@@ -35,11 +37,11 @@ data class Queue(
     private fun number(tracks: List<Track>) = tracks.mapIndexed { i, t -> QueueItem(nextId + i, t) }
 
     /** Plays these songs from [start]; shuffled, it plays first (or any, when [start] is null). */
-    fun play(tracks: List<Track>, start: Int? = 0, shuffle: Boolean = false, random: Random = Random): Queue {
-        if (tracks.isEmpty()) return copy(items = emptyList(), index = -1, unshuffled = null)
+    fun play(tracks: List<Track>, start: Int? = 0, shuffle: Boolean = false, random: Random = Random, from: String = ""): Queue {
+        if (tracks.isEmpty()) return copy(items = emptyList(), index = -1, unshuffled = null, from = "")
         val new = number(tracks)
         val first = (start ?: if (shuffle) random.nextInt(tracks.size) else 0).coerceIn(tracks.indices)
-        val q = copy(items = new, index = first, unshuffled = null, nextId = nextId + new.size)
+        val q = copy(items = new, index = first, unshuffled = null, nextId = nextId + new.size, from = from)
         return if (shuffle) q.shuffle(random) else q
     }
 
@@ -63,7 +65,7 @@ data class Queue(
     fun goOnWith(tracks: List<Track>): Queue {
         val now = current ?: return play(tracks)
         val new = number(tracks)
-        return copy(items = listOf(now) + new, index = 0, unshuffled = null, nextId = nextId + new.size)
+        return copy(items = listOf(now) + new, index = 0, unshuffled = null, nextId = nextId + new.size, from = "")
     }
 
     fun addNext(tracks: List<Track>): Queue = insert(tracks, index + 1)

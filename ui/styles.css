@@ -964,6 +964,49 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .pl-song.lifted { position: relative; z-index: 3; background: var(--surface-2); box-shadow: 0 14px 32px -10px #000d, 0 0 0 1px rgb(255 255 255 / .12); }
 .pl-song.drop-above { box-shadow: inset 0 2px 0 var(--blue-hi); }
 .pl-song.drop-below { box-shadow: inset 0 -2px 0 var(--blue-hi); }
+/* Mixing: its button, a song's tempo and key, and between two songs how the one goes into the other. */
+.pl-gbtn.pl-mix { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: auto; padding: 0 17px 0 14px; border-radius: 999px; font-size: 14px; font-weight: 600; }
+.pl-gbtn.pl-mix[hidden] { display: none; }
+.pl-gbtn.pl-mix.on { background: #fff; color: #111; border-color: #fff; }
+.pl-mk { flex: none; display: inline-flex; gap: 6px; }
+.pl-mk i { min-width: 26px; padding: 2px 7px; border-radius: 7px; background: rgb(255 255 255 / .1); color: #ffffffd0; font: 600 12px/1.4 var(--font-display); font-variant-numeric: tabular-nums; text-align: center; }
+.pl-tr { display: flex; align-items: center; height: 26px; padding-left: 28px; border-left: 0; }
+.pl-tr button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 11px 0 8px; margin-left: -12px; border-radius: 999px; cursor: pointer; color: #ffffffa6; font-size: 12px; font-weight: 600; }
+.pl-tr button svg.i { width: 15px; height: 15px; }
+.pl-tr button.own { background: rgb(255 255 255 / .14); color: #fff; }
+@media (hover: hover) { .pl-tr button:hover { background: rgb(255 255 255 / .2); color: #fff; } }
+.pl-tr button:focus-visible { outline: 2px solid #fff; }
+.seg button:disabled { opacity: .45; cursor: default; }
+/* The transition drawn (mixPanel): the two songs, and on them what's heard of each during the mix. */
+.mxt { --mxt-a: #5b93ff; --mxt-b: #ffb35c; --mxt-in: #26282d; position: relative; height: 306px; margin: 8px 0; border-radius: 12px; overflow: hidden; user-select: none; }
+.mxt[hidden], .mxt [hidden] { display: none; }
+.mxt canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mxt-w { position: absolute; left: 0; right: 0; cursor: grab; touch-action: pan-y; border-radius: 10px; }
+.mxt-w.held { cursor: grabbing; }
+.mxt-len { position: absolute; width: 28px; height: 40px; margin-left: -14px; cursor: ew-resize; touch-action: none; }
+.mxt-len::after { content: ""; position: absolute; left: 10px; top: 4px; width: 8px; height: 32px; border-radius: 4px; background: #c9cdd6; box-shadow: 0 1px 5px #0009; }
+.mxt-pt { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; box-sizing: border-box; border-radius: 50%; background: #16171a; border: 3.5px solid var(--c); box-shadow: 0 1px 5px #0009; cursor: ns-resize; touch-action: none; }
+.mxt-pt:not(.fix)::after { content: ""; position: absolute; inset: -13px; border-radius: 50%; } /* (easier to get hold of) */
+.mxt-pt.fix { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border: 0; background: var(--c); box-shadow: none; pointer-events: none; }
+.mxt-w:focus-visible, .mxt-len:focus-visible, .mxt-pt:focus-visible, .mxt button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.mxt-now { position: absolute; left: 0; top: 0; bottom: 6px; width: 2.5px; border-radius: 2px; background: #fff; pointer-events: none; }
+.mxt-play, .mxt-bars { all: unset; box-sizing: border-box; position: absolute; transform: translateX(-50%); display: inline-flex; align-items: center; justify-content: center; background: #3a3d44; color: #fff; cursor: pointer; }
+.mxt-play { width: 50px; height: 36px; border-radius: 12px; box-shadow: 0 2px 10px #0008; }
+.mxt-play svg.i { width: 20px; height: 20px; }
+.mxt-wait { width: 16px; height: 16px; border: 2px solid #fff; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+.mxt-play svg.i rect { fill: currentColor; }
+.mxt-bars { bottom: 0; height: 28px; gap: 4px; padding: 0 8px 0 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.mxt-bars svg.i { width: 15px; height: 15px; }
+@media (hover: hover) { .mxt-play:hover, .mxt-bars:hover { background: #4a4e57; } }
+.mxt-song { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
+.mxt-song .ar-st { flex: 1; min-width: 0; }
+.mxt-f { flex: none; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+.mxt-f b { display: block; font-weight: 500; }
+.mxt-f small { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 13px; }
+.mxt-f i { padding: 0 6px; border-radius: 4px; color: #111; font: 700 11.5px/1.5 var(--font-display); }
+#mxDraw { margin-top: 14px; }
+#mxDraw .hint, #mxSet .hint { color: var(--text-2); font-size: 13px; }
+@media (max-width: 440px) { .pl-mk ~ .d { display: none; } .pl-gbtn.pl-mix span { display: none; } .pl-gbtn.pl-mix { width: 46px; padding: 0; } }
 /* ⋮ › Background and glass (plLookPanel): beside the page, as the full-screen player's colour panel. */
 .pl-look-row { margin-bottom: 16px; }
 .pl-look-row .k { display: block; margin-bottom: 8px; font-size: 13px; color: var(--text-2); }

@@ -20,6 +20,7 @@ pub mod listening;
 pub mod log;
 pub mod lyrics;
 mod missedplays;
+pub mod mix;
 pub mod musicbrainz;
 pub mod newid;
 pub mod nowplaying;
@@ -105,6 +106,8 @@ pub struct Core {
     pub(crate) plex_found_at: Mutex<Option<Instant>>,
     /// The better addresses tried last time that didn't answer (shown on the Plex page).
     pub(crate) plex_tried: Mutex<Vec<String>>,
+    /// What's known of songs for mixing them (see mix.rs).
+    pub(crate) mixing: mix::Store,
     /// plex.tv's address (a stand-in server's in tests).
     pub(crate) plextv: String,
     /// A check of the library folder for new music is running (see library_check).
@@ -164,6 +167,7 @@ impl Core {
             .timeout(Duration::from_secs(60))
             .build()?;
         Ok(Core {
+            mixing: mix::Store::open(&data_dir),
             data_dir,
             settings: Mutex::new(s),
             library: RwLock::new(lib),

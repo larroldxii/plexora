@@ -96,7 +96,7 @@ async function updTick() {
    What's kept on this device that you made or chose, in one JSON file: the page's own storage (by
    name: BACKUP_KEYS), a few of the settings kept by the core, and your own pictures. Never the
    sign-ins: links kept in the page's storage carry a stand-in (linkTokens), put back here too. */
-const BACKUP_KEYS = ['mh-custom', 'mh-looks', 'mh-favs', 'mh-pins', 'mh-playback', 'mh-eq', 'mh-np-colors', 'mh-lyr-shift', 'mh-viz', 'mh-viz-color', 'mh-viz-last', 'mh-lyrics', 'mh-dj', 'mh-share-fav', 'mh-now-side', 'mh-now-tab', 'mh-np-tab'];
+const BACKUP_KEYS = ['mh-custom', 'mh-looks', 'mh-favs', 'mh-pins', 'mh-playback', 'mh-mix', 'mh-eq', 'mh-np-colors', 'mh-lyr-shift', 'mh-viz', 'mh-viz-color', 'mh-viz-last', 'mh-lyrics', 'mh-dj', 'mh-share-fav', 'mh-now-side', 'mh-now-tab', 'mh-np-tab'];
 const BACKUP_SET = ['lyrics_online', 'organize_pattern', 'custom_profiles'];
 const BACKUP_PIC = 8 * 1024 * 1024; // the biggest picture taken along, and all of them together:
 const BACKUP_PICS = 16 * 1024 * 1024;

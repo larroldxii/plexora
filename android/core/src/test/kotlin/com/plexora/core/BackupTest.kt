@@ -21,6 +21,7 @@ class BackupTest {
             look, listOf(SavedLook("Beach", Look(base = "dim"))), "aurora", "aurora", "#ff0000", sound, DjSettings(DjMode.ERA, 2), pins, Favourites(listOf("900"), listOf("Vela Park")), mapOf("k:103" to "black"), mapOf("1061" to -750), AutoDownload(true, "mp3"),
             listOf(Music(true, "Undertow", "Vela Park", songs = 9, cover = "https://x.example/a.jpg?t=secret-token")), false,
             listOf(OwnPicture("banner", "image/png", byteArrayOf(1, 2, 3))), "0.8.0", "Android", Instant.parse("2026-12-26T12:00:00Z"),
+            mixed = mapOf("900" to MixedLists.Mixed(true, mapOf("1>2" to MixAsk(MixStyle.RISE, 16)))),
         ).write(listOf("secret-token"))
         assertFalse("no sign-ins", "secret-token" in text)
         val b = Backup.read(text)
@@ -34,6 +35,7 @@ class BackupTest {
         assertEquals("favourites", Favourites(listOf("900"), listOf("Vela Park")), b.favourites)
         assertEquals("favourites kept downloaded", AutoDownload(true, "mp3"), b.auto)
         assertEquals("albums' colours", mapOf("k:103" to "black"), b.colors)
+        assertEquals("mixed playlists", MixAsk(MixStyle.RISE, 16), b.mixed!!["900"]!!.own["1>2"])
         assertEquals("moved lyrics", mapOf("1061" to -750), b.shifts)
         assertEquals("wishes", listOf(Music(true, "Undertow", "Vela Park", songs = 9, cover = "https://x.example/a.jpg?t=")), b.wishes)
         assertEquals("lyrics", false, b.lyricsOnline)
@@ -49,6 +51,7 @@ class BackupTest {
             "page":{"mh-custom":"{\"accent\":\"#EC4899\",\"side\":\"left\",\"home\":[{\"id\":\"flow\",\"on\":true},{\"id\":\"pinned\",\"on\":false},{\"id\":\"mixes\",\"on\":true}]}",
             "mh-viz":"off","mh-viz-color":"cover","mh-favs":"{\"pl\":[\"5\"],\"ar\":[],\"al\":[\"plex:7\",3]}","mh-np-colors":"{\"k:1\":\"#ABCDEF\",\"k:2\":\"red\"}",
             "mh-playback":"{\"transition\":\"gapless\",\"secs\":\"6\",\"ratings\":\"like\",\"level\":\"song\",\"qWifi\":0,\"qMobile\":256}",
+            "mh-mix":"{\"5\":{\"on\":true,\"own\":{\"7>8\":{\"style\":\"cut\",\"beats\":0}}},\"6\":{\"on\":true,\"own\":{\"7>8\":{\"style\":\"later\"}}}}",
             "mh-dj":"{\"mode\":\"off\",\"every\":1}",
             "mh-pins":"[{\"t\":\"browse\",\"id\":\"browse:genre:5\",\"name\":\"Jazz\",\"sub\":\"\",\"icon\":\"tag\"},{\"t\":\"playlist\",\"id\":\"900\",\"name\":\"Kitchen\"}]"},
             "wish":[{"id":"song|a|b","kind":"song","title":"A","artist":"B","duration":200,"at":5,"cover":"javascript:x"}],"settings":{"lyrics_online":true},
@@ -56,6 +59,7 @@ class BackupTest {
         )
         assertEquals("#ec4899", b.look!!.accent)
         assertFalse(b.look.home.first { it.id == "pinned" }.on)
+        assertEquals(mapOf("5" to MixedLists.Mixed(true, mapOf("7>8" to MixAsk(MixStyle.CUT))), "6" to MixedLists.Mixed(true, mapOf("7>8" to MixAsk()))), b.mixed)
         assertEquals("the cover", "", b.visual)
         assertEquals("", b.visualColor)
         assertEquals(SoundSettings(Transition.GAPLESS, 6, Levelling.SONG, 0, 256), b.sound)

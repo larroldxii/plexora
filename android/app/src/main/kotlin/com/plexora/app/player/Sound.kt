@@ -12,6 +12,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -24,7 +25,9 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.MediaSource
 import com.plexora.core.EqSettings
 import com.plexora.core.Equalizer
 import com.plexora.core.Fade
@@ -56,6 +59,26 @@ class Renderers(context: Context, private val sink: (Context) -> AudioSink) : De
         eventHandler: Handler, eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
     ) {
         out += object : MediaCodecAudioRenderer(context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink) {
+            /** The songs whose sound is on its way, by when they start on the player's clock. */
+            private val songs = LinkedHashMap<Long, String>()
+
+            override fun onStreamChanged(formats: Array<out Format>, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaSource.MediaPeriodId) {
+                super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+                val i = timeline.getIndexOfPeriod(mediaPeriodId.periodUid)
+                if (i == C.INDEX_UNSET) return
+                songs -= offsetUs
+                songs[offsetUs] = timeline.getWindow(timeline.getPeriod(i, Timeline.Period()).windowIndex, Timeline.Window()).mediaItem.mediaId
+                if (songs.size > 4) songs -= songs.keys.first()
+            }
+
+            override fun processOutputBuffer(
+                positionUs: Long, elapsedRealtimeUs: Long, codec: MediaCodecAdapter?, buffer: ByteBuffer?, bufferIndex: Int, bufferFlags: Int, sampleCount: Int,
+                bufferPresentationTimeUs: Long, isDecodeOnlyBuffer: Boolean, isLastBuffer: Boolean, format: Format,
+            ): Boolean {
+                (audioSink as? MixSink)?.now(songs[outputStreamOffsetUs], outputStreamOffsetUs)
+                return super.processOutputBuffer(positionUs, elapsedRealtimeUs, codec, buffer, bufferIndex, bufferFlags, sampleCount, bufferPresentationTimeUs, isDecodeOnlyBuffer, isLastBuffer, format)
+            }
+
             override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int, codecOperatingRate: Float) =
                 super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate).also { decodeAs(it, format) }
         }
@@ -70,7 +93,7 @@ internal fun decodeAs(asked: MediaFormat, song: Format) {
 
 /** The samples in [b], one at a time from -1 to 1, or null for a kind of sound that isn't known here. */
 @OptIn(UnstableApi::class)
-private fun samples(b: ByteBuffer, encoding: Int): (() -> Float)? = when (encoding) {
+internal fun samples(b: ByteBuffer, encoding: Int): (() -> Float)? = when (encoding) {
     C.ENCODING_PCM_16BIT -> ({ b.short / 32768f })
     C.ENCODING_PCM_FLOAT -> ({ b.float })
     C.ENCODING_PCM_32BIT -> ({ b.int / 2147483648f })
@@ -332,7 +355,9 @@ class Levels(private val exo: ExoPlayer, session: Int) {
         private set
 
     /** The level the song is to have, as far as this phone can play it that loud. */
-    val wanted: Float get() = if (booster == null) minOf(target, 1f) else target
+    val wanted: Float get() = able(target)
+
+    fun able(factor: Float) = if (booster == null) minOf(factor, 1f) else factor
 
     var fade = 1f
         set(v) {

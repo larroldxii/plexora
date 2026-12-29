@@ -67,6 +67,8 @@ object Icons {
         Line("M3 17h3.5a4 4 0 0 0 3.3-1.7M14.2 8.7A4 4 0 0 1 17.5 7H21"),
         Line("m18 4 3 3-3 3M18 14l3 3-3 3"),
     )
+    /** Two songs crossing. */
+    val Mix by icon(Line("M3 7c5 0 5.5 10 9 10s4-10 9-10"), Line("M3 17c5 0 5.5-10 9-10s4 10 9 10"))
     val Repeat by icon(Line("M4 11V9a3 3 0 0 1 3-3h13"), Line("m17 3 3 3-3 3"), Line("M20 13v2a3 3 0 0 1-3 3H4"), Line("m7 21-3-3 3-3"))
     val RepeatOne by icon(
         Line("M4 11V9a3 3 0 0 1 3-3h13"),

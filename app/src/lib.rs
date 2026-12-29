@@ -134,6 +134,30 @@ fn player_level(state: State<'_, AppState>, mode: String) -> Res<()> {
     Ok(())
 }
 
+/// The tempo and key of those of these songs that have been listened to (core/src/mix.rs).
+#[tauri::command]
+async fn mix_known(state: State<'_, AppState>, keys: Vec<String>) -> Res<std::collections::HashMap<String, mh::mix::Shown>> {
+    work(&state, move |c| Ok(c.mix_known(&keys))).await
+}
+
+/// Listens to a song for its tempo and key, which takes a few seconds. null: it couldn't be heard.
+#[tauri::command]
+async fn mix_listen(state: State<'_, AppState>, req: TrackReq) -> Res<Option<mh::mix::Shown>> {
+    work(&state, move |c| Ok(c.mix_facts(&req, true).as_ref().map(mh::mix::Shown::from))).await
+}
+
+/// How loud a song is through its first and last seconds, to draw it; null when it hasn't been listened to.
+#[tauri::command]
+async fn mix_wave(state: State<'_, AppState>, key: String) -> Res<Option<mh::mix::Wave>> {
+    work(&state, move |c| Ok(c.mix_wave(&key))).await
+}
+
+/// What a transition from song `a` to song `b` comes to; null when it isn't known yet.
+#[tauri::command]
+async fn mix_plan(state: State<'_, AppState>, a: String, b: String, ask: mh::mix::Ask) -> Res<Option<mh::mix::Planned>> {
+    work(&state, move |c| Ok(c.mix_plan(&a, &b, ask))).await
+}
+
 /// The equalizer: { on, bands (ten, dB), preamp (dB), limit }.
 #[tauri::command]
 fn player_eq(state: State<'_, AppState>, eq: mh::player::eq::EqSettings) -> Res<()> {
@@ -1378,10 +1402,11 @@ pub fn run() {
                 default_hook(info);
             }));
             mh::log::add("note", &format!("Plexora {APP_VERSION} started"));
-            let c2 = core.clone();
+            let (c2, c3) = (core.clone(), core.clone());
             let player = Arc::new(Player::start(
                 core.http.clone(),
                 Arc::new(move |key: &str| c2.plex_loudness(key)),
+                Arc::new(move |req: &TrackReq, listen: bool| c3.mix_facts(req, listen)),
                 Arc::new(emitter(app.handle())),
             ));
             // What's playing shows in the Plex server's Dashboard.
@@ -1424,6 +1449,10 @@ pub fn run() {
             log_page,
             diagnostics,
             player_eq,
+            mix_known,
+            mix_listen,
+            mix_plan,
+            mix_wave,
             player_status,
             player_outputs,
             player_viz,

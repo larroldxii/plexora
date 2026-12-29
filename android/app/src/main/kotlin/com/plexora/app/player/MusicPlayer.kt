@@ -47,8 +47,15 @@ import com.plexora.core.Fade
 import com.plexora.core.GuestDj
 import com.plexora.core.Heard
 import com.plexora.core.Loudness
+import com.plexora.core.Handover
 import com.plexora.core.LoudnessFinder
 import com.plexora.core.MissedPlays
+import com.plexora.core.MixFacts
+import com.plexora.core.MixFactsStore
+import com.plexora.core.MixWave
+import com.plexora.core.MixStyle
+import com.plexora.core.MixedLists
+import com.plexora.core.MixedStore
 import com.plexora.core.Picked
 import com.plexora.core.PlayReporter
 import com.plexora.core.PlayedLately
@@ -111,6 +118,8 @@ class MusicPlayer(
     private val guestDj: GuestDj,
     private val casting: Casting,
     private val missed: MissedPlays,
+    private val kept: MixFactsStore,
+    private val mixed: MixedStore,
     private val sink: (Context, EqualizerProcessor, Boolean) -> AudioSink,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -157,11 +166,39 @@ class MusicPlayer(
     /** What's heard, for the visualizers. */
     val listener = Listener()
 
-    val exo: ExoPlayer = build(equalizers[0], true, listener::tap)
+    /** The mix coming up. */
+    @Volatile
+    private var mix: MixPlan? = null
+
+    /** A song drawn, once it's been listened to. Reads a file. */
+    fun mixWave(key: String): MixWave? = kept.wave(key)
+
+    /** Songs that may be fetched on mobile data to be listened to, by key. */
+    private val onData: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Listens to songs for their tempo and key. */
+    val ear = MixEar(app, source(ConcurrentHashMap()), kept) { downloads.file(it.key) != null || it.key in onData || !network.isActiveNetworkMetered }
+
+    /** What's known of songs for mixing them, by key. */
+    val mixFacts: StateFlow<Map<String, MixFacts?>> get() = ear.facts
+
+    /** Songs aren't fetched just to listen to them on mobile data. */
+    val metered: Boolean get() = network.isActiveNetworkMetered
+
+    /** Has a playlist's songs listened to, until others are asked for. */
+    fun listenTo(tracks: List<Track>, onData: Boolean = false) {
+        if (onData) tracks.mapTo(this.onData) { it.key }
+        for (t in tracks) songs[t.key] = t
+        ear.want(tracks, plays = false)
+    }
+
+    private lateinit var mixer: MixSink
+
+    val exo: ExoPlayer = build(equalizers[0], true) { s -> MixSink(listener.tap(s)) { mix }.also { mixer = it } }
         .setAudioAttributes(MUSIC, true)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
-        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, 1_000, 3_000).build())
+        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(MIX_BUFFER_MS, 120_000, 1_000, 3_000).setPrioritizeTimeOverSizeThresholds(true).build())
         .build()
         .apply { audioSessionId = session }
 
@@ -171,11 +208,15 @@ class MusicPlayer(
     private val fader = Fader(main, exo, levels) { build(equalizers[1], false).setAudioAttributes(MUSIC, false).build().apply { audioSessionId = session } }
 
     private fun build(eq: EqualizerProcessor, full: Boolean, tap: (AudioSink) -> AudioSink = { it }) = ExoPlayer.Builder(app, Renderers(app) { tap(sink(it, eq, full)) })
-        .setMediaSourceFactory(DefaultMediaSourceFactory(source(), DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)).setLoadErrorHandlingPolicy(Patience()))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(source(opened), DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)).setLoadErrorHandlingPolicy(Patience()))
         .setStuckBufferingDetectionTimeoutMs(Int.MAX_VALUE)
 
     private val queue: Queue get() = _state.value.queue
-    val positionMs: Long get() = out.currentPosition
+    val positionMs: Long get() {
+        if (out !== exo) return out.currentPosition
+        val begun = mixer.begun?.takeIf { it.from == exo.currentMediaItem?.mediaId }
+        return if (begun != null) (begun.how.outAt * 1000).toLong() else maxOf(exo.currentPosition - mixer.aheadUs / 1000, 0)
+    }
     val durationMs: Long get() = out.duration.takeIf { it > 0 && !isConverted(_state.value.track) } ?: _state.value.track?.durationMs ?: 0
 
     /** What plays the queue now: [exo], or what's cast to. */
@@ -214,12 +255,52 @@ class MusicPlayer(
 
     // ---------- what the screens ask for ----------
 
-    fun play(tracks: List<Track>, start: Int? = 0, shuffle: Boolean = false, positionMs: Long = 0, paused: Boolean = false) {
+    fun play(tracks: List<Track>, start: Int? = 0, shuffle: Boolean = false, positionMs: Long = 0, paused: Boolean = false, from: String = "") {
         fader.drop()
-        val q = queue.play(tracks, start, shuffle)
+        val q = queue.play(tracks, start, shuffle, from = from)
         show(q)
         load(q, positionMs)
         if (paused) out.pause() else out.play()
+    }
+
+    /** What's to be heard of a mix is being fetched. */
+    private val _readying = MutableStateFlow(false)
+    val readying: StateFlow<Boolean> = _readying
+    private var readyFor = 0
+
+    /**
+     * Plays [tracks] from right before one goes into the next: once there's enough of the next one, up to
+     * [nextMs] in it, for the mix to be on time.
+     */
+    fun hearMix(tracks: List<Track>, start: Int, positionMs: Long, nextMs: Long, from: String) {
+        play(tracks, start, positionMs = positionMs, paused = out === exo, from = from)
+        if (out !== exo) return
+        val mine = ++readyFor
+        val id = queue.current?.id
+        val since = SystemClock.elapsedRealtime()
+        _readying.value = true
+        main.post(object : Runnable {
+            override fun run() {
+                if (mine != readyFor) return
+                if (exo.playWhenReady || queue.current?.id != id || out !== exo) {
+                    _readying.value = false
+                    return
+                }
+                val left = exo.duration - exo.currentPosition
+                val there = exo.playbackState == Player.STATE_READY && exo.duration > 0 && exo.totalBufferedDuration >= left + nextMs
+                if (there || SystemClock.elapsedRealtime() - since > READY_MS) {
+                    exo.play()
+                    _readying.value = false
+                } else main.postDelayed(this, 50)
+            }
+        })
+    }
+
+    /** Not to be heard after all. */
+    fun hush() {
+        readyFor++
+        _readying.value = false
+        out.pause()
     }
 
     /** Plays the first of these and then the rest. When it's on already, it isn't started again. */
@@ -233,7 +314,7 @@ class MusicPlayer(
     /** The same for songs picked in a car: the session gives what this returns to [out], and has it play. */
     fun hand(picked: Picked): MediaSession.MediaItemsWithStartPosition {
         fader.drop()
-        show(queue.play(picked.songs, if (picked.shuffle) null else picked.start, picked.shuffle))
+        show(queue.play(picked.songs, if (picked.shuffle) null else picked.start, picked.shuffle, from = picked.from))
         return handed(0)
     }
 
@@ -333,6 +414,7 @@ class MusicPlayer(
     fun sleepAtEnd() {
         sleep(null)
         exo.pauseAtEndOfMediaItems = true
+        mix = null
         _state.value = _state.value.copy(sleepAtEnd = true)
     }
 
@@ -460,13 +542,21 @@ class MusicPlayer(
         null
     }
 
+    /** Until when the volume stays as it is: a mix that has just been sent to the speaker isn't heard yet. */
+    private var levelAt = 0L
+
     /** Sets the volume the song playing should have, at once or gliding there. */
     private fun level(now: Boolean) {
-        val q = queue
-        val t = q.current?.track ?: return
+        if (SystemClock.elapsedRealtime() < levelAt) return
+        levels.song(factor(queue) ?: return, now)
+    }
+
+    /** How loud the song that's on in [q] should be. */
+    private fun factor(q: Queue): Float? {
+        val t = q.current?.track ?: return null
         val near = listOfNotNull(q.items.getOrNull(q.index - 1), q.items.getOrNull(q.index + 1))
         val inAlbum = !q.shuffled && t.albumKey.isNotEmpty() && near.any { it.track.albumKey == t.albumKey }
-        levels.song(analysis(t)?.factor(sound.levelling, inAlbum) ?: 1f, now)
+        return analysis(t)?.factor(sound.levelling, inAlbum) ?: 1f
     }
 
     /** Has the end of this song overlap the next one, when it's nearly there and they should. */
@@ -474,16 +564,55 @@ class MusicPlayer(
         val now = queue.current ?: return
         val q = queue.next()
         val next = q?.current
-        if (next == null || next.id == now.id || queue.repeat == Repeat.ONE || _state.value.sleepAtEnd || out !== exo || !exo.isPlaying) return
+        if (next == null || next.id == now.id || queue.repeat == Repeat.ONE || _state.value.sleepAtEnd || out !== exo) {
+            mix = null
+            return
+        }
+        if (!exo.isPlaying) return
+        val ask = mixed.lists.between(queue.from, now.track, next.track)
+        val (fa, fb) = listOf(now, next).map { mixFacts.value[it.track.key] }
+        if (ask != null && fa != null && fb != null) return planMix(now, next, Handover.between(fa, fb, ask), fa.len)
+        mix = null
         val left = durationMs - positionMs
-        if (left > FADE_AHEAD_MS) return
-        val fade = Fade.between(now.track, next.track, analysis(now.track), analysis(next.track), sound) ?: return
+        if (left > FADE_AHEAD_MS || ask?.style == MixStyle.OFF) return
+        // (songs to be mixed that nothing is known of yet at least overlap)
+        val fade = (if (ask != null) Fade.over(now.track, next.track, sound) else Fade.between(now.track, next.track, analysis(now.track), analysis(next.track), sound)) ?: return
         fader.plan(item(now.id, now.track), durationMs - (fade.overlap * 1000).toLong(), fade) {
             // (the queue may have changed since)
             val then = queue.takeIf { it.current?.id == now.id }?.next()?.takeIf { it.current?.id == next.id }
             if (then != null) moveTo(then)
             then != null
         }
+    }
+
+    /** Has the song playing go into the next as [how] says, once enough of both is here. */
+    private fun planMix(now: QueueItem, next: QueueItem, how: Handover?, lengthS: Double) {
+        val at = positionMs / 1000.0
+        if (how == null || at > how.outAt || how.outAt - at > FADE_AHEAD_MS / 1000 || exo.totalBufferedDuration / 1000.0 < lengthS - at + how.inAt + MIX_AHEAD_S) {
+            if (mix?.from != "${now.id}" || how == null) mix = null
+            return
+        }
+        val was = mix
+        if (was != null && was.from == "${now.id}" && was.to == "${next.id}" && was.how == how) return
+        val q = queue.next() ?: return
+        mix = MixPlan("${now.id}", "${next.id}", how, levels.wanted / levels.able(factor(q) ?: 1f).coerceAtLeast(0.01f), exo.duration.takeIf { it > 0 }?.let { it / 1000.0 } ?: lengthS)
+    }
+
+    /** The songs coming up are listened to in time, when they're to be mixed. */
+    private fun listenAhead(q: Queue) {
+        val near = if (mixed.lists.on(q.from)) q.items.drop(maxOf(q.index, 0)).take(4).map { it.track } else emptyList()
+        if (near.map { it.key } == ahead) return
+        ahead = near.map { it.key }
+        ear.want(near, plays = true)
+    }
+
+    private var ahead = emptyList<String>()
+
+    /** Which playlists are mixed, and how. */
+    fun mixing(lists: MixedLists) {
+        mixed.save(lists)
+        listenAhead(queue)
+        planFade()
     }
 
     // ---------- what has played, and the Guest DJ ----------
@@ -511,6 +640,8 @@ class MusicPlayer(
 
     /** Another server's history isn't shown. */
     fun serverChanged() {
+        ear.forget()
+        ahead = emptyList()
         _heard.value = playedLately.songs
     }
 
@@ -557,6 +688,8 @@ class MusicPlayer(
     private fun show(q: Queue) {
         _state.value = _state.value.copy(queue = q)
         for (i in q.items) songs[i.track.key] = i.track
+        mix?.let { if ("${q.current?.id}" != it.from || "${q.next()?.current?.id}" != it.to || q.repeat == Repeat.ONE) mix = null }
+        listenAhead(q)
         save()
         level(now = false)
         q.next()?.current?.let { analysis(it.track) }
@@ -578,6 +711,8 @@ class MusicPlayer(
     private fun edit(q: Queue) {
         val before = queue
         if (q == before) return
+        // (told to be ahead for a mix that won't be now, it would go on from there)
+        val back = if (out === exo && mixer.aheadUs > 0 && q.next()?.current?.id != before.next()?.current?.id) positionMs else null
         show(q)
         if (q.current == null || q.current?.id != before.current?.id || out.mediaItemCount != before.items.size) {
             load(q, 0)
@@ -596,6 +731,7 @@ class MusicPlayer(
             out.addMediaItems(q.items.drop(q.index + 1).map { item(it.id, it.track) })
             out.addMediaItems(0, q.items.take(q.index).map { item(it.id, it.track) })
         }
+        back?.let(out::seekTo)
     }
 
     private fun item(id: Long, t: Track) = MediaItem.Builder()
@@ -751,7 +887,7 @@ class MusicPlayer(
     }
 
     /** Songs are given to ExoPlayer by key; their links are made as each one is opened. */
-    private fun source(): DataSource.Factory {
+    private fun source(opened: ConcurrentHashMap<String, Int>): DataSource.Factory {
         val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
         return ResolvingDataSource.Factory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http).setTransferListener(Answers()))) { spec: DataSpec ->
             val t = songs[spec.uri.schemeSpecificPart] ?: throw IOException("That song isn't in the queue any more.")
@@ -824,6 +960,13 @@ class MusicPlayer(
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             val id = item?.mediaId?.toLongOrNull() ?: return
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mix?.to == item.mediaId) {
+                val wait = listener.delayMs.coerceIn(0, 2000).toLong()
+                levelAt = SystemClock.elapsedRealtime() + wait
+                main.postDelayed({ level(now = true) }, wait)
+            } else {
+                levelAt = 0
+            }
             if (id != queue.current?.id) show(queue.jump(id))
             level(now = true)
         }
@@ -897,11 +1040,20 @@ class MusicPlayer(
         sendMissedAt = if (missed.send(now, plex::played)) 0 else at + 60_000
     }
 
-    private companion object {
+    internal companion object {
         const val SONG = "plexora"
         const val FROM_HERE = -1
         const val ORIGINAL = 0
         const val FADE_AHEAD_MS = 25_000
+
+        /** How much of the next song has to be here for a mix. */
+        const val MIX_AHEAD_S = 2.0
+
+        /** A mix put by hand can start 30 seconds before a song's end, and 30 into the next: both have to be here. */
+        const val MIX_BUFFER_MS = 75_000
+
+        /** How long the next song may take before a mix is played without waiting for it any longer. */
+        const val READY_MS = 12_000L
         const val ASK_AGAIN_MS = 60_000L
         val MUSIC: AudioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         const val FADE_MS = 15_000

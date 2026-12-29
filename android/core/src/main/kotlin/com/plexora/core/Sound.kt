@@ -184,6 +184,9 @@ data class Fade(val overlap: Double, val fadeOut: Double, val fadeIn: Double) {
             return Fade(overlap, min(tail, overlap), 0.0).takeIf { overlap >= SHORTEST }
         }
 
+        /** A plain crossfade between [a] and [b], whatever the setting is. */
+        fun over(a: Track, b: Track, set: SoundSettings): Fade? = between(a.copy(albumKey = ""), b, null, null, set.copy(transition = Transition.CROSSFADE))
+
         /** Shorter overlaps wouldn't be heard. */
         private const val SHORTEST = 0.25
 

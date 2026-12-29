@@ -333,3 +333,80 @@ fn the_signal_is_what_the_file_is() {
     // A conversion always comes from the server.
     assert!(!Info::new(&t.req, &t.voice, Level::default(), Some(String::new()), 1.0).signal.local);
 }
+
+/// A made-up song in both ears, in a file.
+fn beat_song(name: &str, bpm: f64, first: f64) -> PathBuf {
+    let p = tmp(name);
+    let x = mix::tests::song(44_100, 60.0, bpm, first, &[220.0, 261.63, 329.63]);
+    wav(&p, 44_100, x.len(), |i, _| x[i]);
+    p
+}
+
+/// When the kicks fall: in seconds, by the loudness of the lowest notes.
+fn kicks(x: &[f32], rate: f64) -> Vec<f64> {
+    let (mut low, mut env, mut was, mut last) = (0.0f64, 0.0f64, 0.0f64, -1.0f64);
+    let mut out = Vec::new();
+    for (i, v) in x.iter().enumerate() {
+        low += (*v as f64 - low) * 0.02;
+        env = low.abs().max(env * 0.9995);
+        let t = i as f64 / rate;
+        if env > 0.1 && was <= 0.1 && t - last > 0.3 {
+            out.push(t);
+            last = t;
+        }
+        was = env;
+    }
+    out
+}
+
+#[test]
+fn a_mixed_song_keeps_time_with_the_next() {
+    let (a, b) = (beat_song("mix-a.wav", 124.0, 0.5), beat_song("mix-b.wav", 120.0, 0.25));
+    let client = Client::new();
+    let hear = |p: &Path| mix::facts_of(&listen(&client, &TrackReq { url: p.to_string_lossy().into(), ..Default::default() }).unwrap()).unwrap();
+    let (fa, fb) = (hear(&a), hear(&b));
+    assert!((fa.len - 60.0).abs() < 0.01 && fa.tail.sure && fb.head.sure, "{fa:?} {fb:?}");
+    let h = mix::handover(&fa, &fb, mix::Ask::default()).unwrap();
+    let mut mix = Mixer::new(48_000, 2);
+    mix.cur = Some(track(&a, 1, "same", 48_000, 2, Edges::default()));
+    let mut next = track(&b, 2, "same", 48_000, 2, Edges::default());
+    next.voice.seek(h.in_at).unwrap();
+    next.handover = Some(h);
+    mix.next = Some(next);
+    mix.replan();
+    let (out, marks) = run(&mut mix);
+    let r = 48_000.0;
+    assert_eq!(marks[0].info.as_ref().unwrap().req.id, 2);
+    assert!((marks[0].at as f64 / r - h.out_at).abs() < 0.001 && (marks[0].pos as f64 / r - h.in_at).abs() < 0.001);
+    // As long as the first up to there and the second from there.
+    let secs = out.len() as f64 / 2.0 / r;
+    assert!((secs - (h.out_at + 60.0 - h.in_at)).abs() < 0.01, "{secs}");
+    // Through the mix and after it, the beats fall where the second song's do.
+    let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+    let k = kicks(&left[(h.out_at * r) as usize..], r);
+    let heavy: Vec<f64> = k.into_iter().filter(|t| *t < h.secs + 8.0).collect();
+    assert!(heavy.len() > 20, "{heavy:?}");
+    for t in &heavy {
+        let into = (t + h.in_at - 0.25).rem_euclid(0.5);
+        assert!(into < 0.05 || into > 0.45, "a beat at {t} is {into} into one: {heavy:?}");
+    }
+    assert!(out.iter().all(|x| x.abs() <= 1.0));
+}
+
+#[test]
+fn songs_to_be_mixed_that_are_unknown_fade_and_off_just_follows() {
+    let (a, b) = (tmp("unk-a.wav"), tmp("unk-b.wav"));
+    wav(&a, 44_100, 44_100, |_, _| 0.5);
+    wav(&b, 44_100, 44_100, |_, _| -0.5);
+    for (style, frames) in [(mix::Style::Auto, 88_200 - 8820), (mix::Style::Off, 88_200)] {
+        let mut m = Mixer::new(44_100, 2);
+        m.mode = Mode::Gapless;
+        m.max_secs = 0.2;
+        m.cur = Some(track(&a, 1, "one", 44_100, 2, Edges::default()));
+        let mut next = track(&b, 2, "one", 44_100, 2, Edges::default());
+        next.req.mix = Some(mix::Ask { style, ..Default::default() });
+        m.next = Some(next);
+        m.replan();
+        assert_eq!(run(&mut m).0.len() / 2, frames, "{style:?}");
+    }
+}

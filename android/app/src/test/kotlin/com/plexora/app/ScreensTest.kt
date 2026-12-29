@@ -23,6 +23,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -54,6 +55,10 @@ import com.google.common.collect.ImmutableList
 import com.plexora.app.player.PlaybackService
 import com.plexora.app.ui.Visual
 import com.plexora.app.ui.top
+import com.plexora.core.Beats
+import com.plexora.core.MixFacts
+import com.plexora.core.MixStyle
+import com.plexora.core.curves
 import com.plexora.core.EqSettings
 import com.plexora.core.Music
 import com.plexora.core.Track
@@ -115,7 +120,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         repeat(8) { Thread.sleep(80); compose.waitForIdle() } // (the covers load meanwhile)
         val image = compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, true)
         // (a sheet or a dialog has a window of its own, over a dimmed screen)
-        ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.let { d ->
+        ShadowDialog.getShownDialogs().lastOrNull { it.isShowing }?.let { d ->
             compose.runOnIdle {
                 Canvas(image).apply { drawColor(0x66000000) }.let { d.window!!.decorView.draw(it) }
             }
@@ -706,6 +711,117 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.runOnIdle { compose.activity.model().open(Page.Settings("playback")) }
         waitFor("Playback")
         picture("14-sound")
+    }
+
+    /** Mixes a playlist: tempos and keys, how one song goes into the next, and the order that suits. */
+    protected fun mixPlaylist() {
+        val app = ApplicationProvider.getApplicationContext<TestApp>()
+        val tempos = listOf(124.0, 121.0, 97.0, 122.0, 90.0, 126.0, 60.0, 118.0, 100.0, 128.0, 95.0, 174.0, 87.0, 110.0)
+        // (all but the fourth have been listened to)
+        val facts = plex.inPlaylist.mapIndexedNotNull { i, key ->
+            if (i == 3) return@mapIndexedNotNull null
+            val b = Beats(tempos[i], 0.2, i != 6)
+            "sample/$key" to MixFacts(200.0, 0.1, 199.0, b, b, i * 7 % 24)
+        }
+        val wave = List(450) { if (it % 5 == 0) 235 else 80 + it * 37 % 60 }
+        java.io.File(app.filesDir, "waves").mkdirs()
+        for (key in plex.inPlaylist) java.io.File(app.filesDir, "waves/sample-$key.json").writeText("""{"len":200.0,"head":$wave,"tail":$wave,"tailAt":155.0}""")
+        java.io.File(app.filesDir, "mixing.json").writeText(
+            """{"version":2,"songs":{${facts.joinToString(",") { (k, f) -> "\"$k\":${kotlinx.serialization.json.Json.encodeToString(MixFacts.serializer(), f)}" }}}}""",
+        )
+        openPlaylist()
+        waitFor("My order")
+        onButton("Mix songs into each other").performClick()
+        waitFor("Songs mix into each other. The rest are listened to for their tempo and key once you’re on Wi-Fi.")
+        picture("60-mix")
+        val (a, b) = plex.inPlaylist.take(2).map(plex::titleOf)
+        onButton("From $a to $b: Auto. Change").performScrollTo().performClick()
+        waitFor("Blend, 16 seconds. Their beats fall together. Their keys go together.")
+        fun node(about: String) = compose.onNodeWithContentDescription(about, useUnmergedTree = true).performScrollTo()
+        fun own() = compose.runOnIdle { compose.activity.model().mixed.lists.values.single().own.values.last() }
+        compose.onNodeWithText("Rise", useUnmergedTree = true).performScrollTo().performClick()
+        node("Length").performClick()
+        compose.onNodeWithText("Medium").performClick()
+        waitFor("Rise, 8 seconds. Their beats fall together. Their keys go together.")
+        picture("61-transition")
+        // One that hasn't been listened to: its own style still can be picked and drawn.
+        compose.onNodeWithText("Done").performClick()
+        val (c, d) = plex.inPlaylist.subList(2, 4).map(plex::titleOf)
+        onButton("From $c to $d: Auto. Change").performScrollTo().performClick()
+        waitFor("Listen now")
+        compose.onNodeWithText("Own", useUnmergedTree = true).performScrollTo().performClick()
+        waitFor("As you draw it.")
+        assertEquals(MixStyle.BLEND.curves(), own().curves)
+        compose.onNodeWithContentDescription("Volume of $c, halfway", useUnmergedTree = true).assertIsDisplayed()
+        picture("61-transition-unheard")
+        // (asked for, it's listened to on mobile data too, and both are drawn)
+        compose.onNodeWithText("Listen now", useUnmergedTree = true).performScrollTo().performClick()
+        compose.waitUntil(30_000) { compose.waitForIdle(); there(hasContentDescription("Where the mix starts in $c")) }
+        picture("61-transition-heard")
+        compose.onNodeWithText("Start over").performClick()
+        compose.onNodeWithText("Done").performClick()
+        onButton("From $a to $b: Rise · medium. Change").performScrollTo().performClick()
+        waitFor("Rise, 8 seconds. Their beats fall together. Their keys go together.")
+        // By hand: where they meet, how long, and what's heard. Then all of it left to Plexora again.
+        fun drag(about: String, x: Float, y: Float = 0f, held: () -> Unit = {}) {
+            node(about).performTouchInput {
+                // (beside the mix, where there are no points)
+                down(if (about.startsWith("Where")) center.copy(x = right * 0.95f) else center)
+                repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(x * density / 10, y * density / 10)) }
+            }
+            compose.waitForIdle()
+            held()
+            compose.onAllNodes(isRoot()).onLast().performTouchInput { up() }
+        }
+        drag("Where the mix starts in $a", 60f)
+        val before = own()
+        assertTrue("$before", before.beats == 16 && before.into!! < 1 && before.out!! in 180.0..191.0)
+        drag("Where $b starts from", -60f)
+        assertEquals("the rest stays", before, own().copy(into = before.into))
+        assertTrue("${own()}", own().into!! in 0.8..5.0)
+        fun line() = node("How long the mix is").fetchSemanticsNode().positionInRoot.x
+        val at = line()
+        drag("How long the mix is", -80f) {
+            // (as far as the finger, but for what it takes to be a drag)
+            assertTrue("${(line() - at) / compose.density.density}", (line() - at) / compose.density.density in -80f..-55f)
+        }
+        assertTrue("${own()}", own().beats in 3..14)
+        assertEquals("the mix is as wide again", at, line(), 2f)
+        // (a finger beside the points scrolls: nothing changes)
+        val whole = own()
+        node("Where $b starts from").performTouchInput { swipe(center.copy(x = right * 0.05f), center.copy(x = right * 0.05f, y = center.y - 50 * density)) }
+        assertEquals(whole, own())
+        drag("Volume of $a, halfway", 0f, 40f)
+        assertTrue("${own()}", own().style == MixStyle.OWN && own().curves!!.a.volume[2] < 0.8f && own().curves!!.a.volume[0] == 1f)
+        compose.onNodeWithText("Filter", useUnmergedTree = true).performScrollTo().performClick()
+        drag("Filter of $b, at the start", 0f, -30f)
+        assertTrue("${own()}", own().curves!!.b.filter[0] > 0.3f)
+        node("Filter of $a, halfway")
+        picture("61-transition-drawn")
+        compose.onNodeWithText("Start over").performClick()
+        waitFor("Blend, 16 seconds. Their beats fall together. Their keys go together.")
+        compose.onNodeWithText("Rise", useUnmergedTree = true).performScrollTo().performClick()
+        node("Length").performClick()
+        compose.onNodeWithText("Medium").performClick()
+        node("Hear it").performClick()
+        compose.waitUntil(20_000) { compose.waitForIdle(); compose.activity.model().player.run { state.value.track?.title == a && positionMs > 185_000 } }
+        assertEquals("900", compose.activity.model().player.state.value.queue.from)
+        // The line goes along, and the button stops it.
+        compose.runOnIdle { compose.activity.model().player.seek(191_500) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Playing")) }
+        picture("61-transition-playing")
+        node("Stop").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Hear it")) }
+        compose.onNodeWithText("Done").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("From $a to $b: Rise · medium. Change")) }
+        compose.onNodeWithText("My order").performClick()
+        waitFor("Smoothest mix")
+        compose.onNodeWithText("Smoothest mix").performClick()
+        waitFor("Smoothest mix")
+        picture("62-smoothest")
+        onButton("Mix songs into each other, on").performClick()
+        waitFor("My order")
+        assertTrue(!there(hasContentDescription("Change", substring = true)))
     }
 
     /** Drags the first song of a playlist down two places, finds one, picks some, and sorts. */
@@ -1511,6 +1627,18 @@ class SoundPageTest : ScreenTest("closed") {
 class ArrangePlaylistTest : ScreenTest("closed") {
     @Test
     fun aPlaylistIsReorderedFoundInAndPickedFrom() = arrangePlaylist()
+}
+
+@Config(qualifiers = CLOSED)
+class MixClosedTest : ScreenTest("closed") {
+    @Test
+    fun aPlaylistIsMixed() = mixPlaylist()
+}
+
+@Config(qualifiers = OPEN)
+class MixOpenTest : ScreenTest("open") {
+    @Test
+    fun aPlaylistIsMixed() = mixPlaylist()
 }
 
 @Config(qualifiers = CLOSED)

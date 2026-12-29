@@ -10,10 +10,16 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioSink
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 
 /** A speaker that takes sound at the pace it's heard. Robolectric's takes it all at once. */
 class SilentSink : AudioSink {
+    /** Everything it was sent, with when, once this is set. */
+    @Volatile
+    var kept: ByteArrayOutputStream? = null
+    val times = ArrayList<Long>()
+    private var jumps = false
     private var bytesPerSecond = 1
     private var start = C.TIME_UNSET
     private var written = 0L
@@ -46,11 +52,20 @@ class SilentSink : AudioSink {
         settle()
         since = null
     }
-    override fun handleDiscontinuity() = Unit
+    override fun handleDiscontinuity() { jumps = true }
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         if (start == C.TIME_UNSET) start = presentationTimeUs
         if (written - played() > 250_000) return false
         settle()
+        if (jumps && presentationTimeUs != start + written) {
+            start = presentationTimeUs - written
+            listener?.onPositionDiscontinuity()
+        }
+        jumps = false
+        kept?.let { k ->
+            times += presentationTimeUs
+            k.write(ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) })
+        }
         written += buffer.remaining() * 1_000_000L / bytesPerSecond
         buffer.position(buffer.limit())
         ended = false
@@ -77,6 +92,7 @@ class SilentSink : AudioSink {
     override fun setVolume(v: Float) = Unit
     override fun flush() {
         start = C.TIME_UNSET
+        jumps = false
         written = 0
         playedUs = 0
         ended = false

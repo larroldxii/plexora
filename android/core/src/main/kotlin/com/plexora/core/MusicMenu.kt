@@ -18,7 +18,7 @@ data class MenuItem(
 )
 
 /** Songs to play, from [start]; shuffled, any of them first. */
-class Picked(val songs: List<Track>, val start: Int = 0, val shuffle: Boolean = false)
+class Picked(val songs: List<Track>, val start: Int = 0, val shuffle: Boolean = false, val from: String = "")
 
 /** What was asked for out loud. [words] is all of it; the rest is there when it was understood. */
 data class Asked(val words: String, val artist: String = "", val album: String = "", val song: String = "", val playlist: String = "", val genre: String = "")
@@ -67,18 +67,19 @@ class MusicMenu(
     /** What a line plays. */
     fun pick(id: String): Picked {
         val at = parts(id)
-        if (at.last() == SHUFFLE) return Picked(songsOf(id.removeSuffix("/$SHUFFLE")), shuffle = true)
+        val from = if (at[0] == "playlist") at.getOrElse(1) { "" } else ""
+        if (at.last() == SHUFFLE) return Picked(songsOf(id.removeSuffix("/$SHUFFLE")), shuffle = true, from = from)
         if (at[0] == "song") return fromAlbum(at[1])
         // (where the song is in its list comes last: "/3/1021")
         val deep = if (at[0] == "download") 5 else if (at[0] == "lately") 3 else 4
-        if (at.size < deep) return Picked(songsOf(id), shuffle = at[0] == "mix")
+        if (at.size < deep) return Picked(songsOf(id), shuffle = at[0] == "mix", from = from)
         val songs = songsOf(id.split('/').dropLast(2).joinToString("/"))
         val key = at.last()
         val place = at[at.size - 2].toIntOrNull() ?: 0
         // (the list may have changed since)
         val start = if (songs.getOrNull(place)?.key == key) place else songs.indexOfFirst { it.key == key }
         if (start < 0) throw PlexException("That song isn't there any more.")
-        return Picked(songs, start)
+        return Picked(songs, start, from = from)
     }
 
     private fun home(): List<MenuItem> {
@@ -269,7 +270,7 @@ class MusicMenu(
 
     private fun playlistCalled(name: String, like: Int): Picked? = called(
         try { playlistMenu() } catch (e: NoServerException) { emptyList() }, { it.title }, name, like,
-    )?.let { Picked(songsOf(it.id)) }
+    )?.let { Picked(songsOf(it.id), from = parts(it.id).last()) }
 
     private fun artistCalled(name: String, like: Int): Picked? = called(artists(albums()), { it.name }, name, like)?.let { Picked(songsOf(id("artist", it.key)), shuffle = true) }
 

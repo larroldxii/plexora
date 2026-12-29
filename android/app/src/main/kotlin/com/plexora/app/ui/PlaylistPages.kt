@@ -97,6 +97,7 @@ import com.plexora.core.fileName
 import com.plexora.core.isDraft
 import com.plexora.core.music
 import com.plexora.core.playlistCsv
+import com.plexora.core.smoothest
 import java.io.IOException
 import java.text.Normalizer
 import kotlinx.coroutines.delay
@@ -198,7 +199,11 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
     var dragged by remember { mutableStateOf<List<Track>?>(null) }
     LaunchedEffect(list) { dragged = null }
     val sort = model.sorts[p.key] ?: PlaylistSort.MINE
-    val sorted = remember(list, sort) { sort.order?.let { list?.sortedWith(it) } ?: list }
+    val mixing = model.mixed.on(p.key)
+    val facts by model.player.mixFacts.collectAsState()
+    // (the order for mixing stays as it is while more songs are listened to, until they all are)
+    val all = list.orEmpty().all { it.key in facts }
+    val sorted = remember(list, sort, sort == PlaylistSort.MIX && all) { if (sort == PlaylistSort.MIX) list?.let { smoothest(it, facts) } else sort.order?.let { list?.sortedWith(it) } ?: list }
     val words = plain(find).split(' ').filter { it.isNotEmpty() }
     val shown = dragged ?: remember(sorted, words) { if (words.isEmpty()) sorted else sorted?.filter { t -> plain("${t.title} ${t.artist} ${t.album}").let { s -> words.all { it in s } } } }
     val state = rememberLazyListState()
@@ -227,9 +232,17 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
         model.picking = picking
         onDispose { model.picking = false }
     }
+    DisposableEffect(mixing, list) {
+        if (mixing) model.player.listenTo(list.orEmpty())
+        onDispose { if (mixing) model.player.listenTo(emptyList()) }
+    }
+    /** The two songs whose transition is being changed. */
+    var between by remember { mutableStateOf<Pair<Track, Track>?>(null) }
+    // (those two are listened to before the others)
+    LaunchedEffect(between) { between?.let { (a, b) -> if (mixing) model.player.listenTo(listOf(a, b) + list.orEmpty()) } }
     fun play(shuffle: Boolean) {
         model.playedFrom = p.key
-        model.player.play(sorted.orEmpty(), if (shuffle) null else 0, shuffle)
+        model.player.play(sorted.orEmpty(), if (shuffle) null else 0, shuffle, from = p.key)
     }
     fun duplicates() {
         val more = list.orEmpty().groupBy { it.key }.values.flatMap { it.drop(1) }
@@ -258,13 +271,23 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
                 }
             }
             val hint = if (p.smart) "Plex picks a smart playlist's songs, so they can't be moved or removed here." else if (movable) "Hold a song, then drag it up or down to move it." else ""
-            item { if (hint.isNotEmpty() && list != null) Words(hint, Modifier.padding(horizontal = side).padding(start = 8.dp, top = 18.dp), 13f, color = Color.White.copy(alpha = 0.5f)) }
+            item {
+                Column(Modifier.padding(horizontal = side).padding(start = 8.dp)) {
+                    if (hint.isNotEmpty() && list != null) Words(hint, Modifier.padding(top = 18.dp), 13f, color = Color.White.copy(alpha = 0.5f))
+                    if (mixing && list != null) Words(mixHint(model, list, facts), Modifier.padding(top = if (hint.isNotEmpty()) 4.dp else 18.dp), 13f, color = Color.White.copy(alpha = 0.5f))
+                }
+            }
             if ((list?.size ?: 0) > 1) item {
                 Row(Modifier.padding(horizontal = side).padding(vertical = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     FindPill(find, { find = it }, "Find in this playlist", look.glass.button, Modifier.weight(1f))
                     Row(Modifier.height(46.dp).clip(CircleShape).background(look.glass.button).clickable { ask = Ask.SORT }.padding(start = 14.dp, end = 18.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                         Icon(Icons.Down, "Sort by", Modifier.size(18.dp), Color.White)
                         Words(sort.title, size = 14f, weight = 600, color = Color.White, lines = 1)
+                    }
+                    MixButton(mixing, look) {
+                        model.mix(model.mixed.switched(p.key, !mixing))
+                        if (mixing && sort == PlaylistSort.MIX) model.sorts -= p.key
+                        if (!mixing && model.player.state.value.queue.from != p.key) model.say("Mix is on. Press Play to hear it.")
                     }
                 }
             } else item { Spacer(Modifier.height(22.dp)) }
@@ -288,16 +311,20 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
                             if (mine) add(MenuItem(Icons.Stop, "Remove from playlist") { model.removeFrom(p, list.orEmpty(), listOf(t)) })
                         }
                         val ids = picked
-                        SongLine(
-                            model, t, RowKind.PLAYLIST, i, t.artist, look, i == 0, i == now.lastIndex, Modifier.zIndex(if (mover.row == id) 1f else 0f).padding(horizontal = side - if (side < 20.dp) 2.dp else 0.dp), extra,
-                            picked = ids?.let { id in it }, mover = mover.takeIf { movable },
-                        ) {
-                            if (ids != null) picked = if (id in ids) ids - id else ids + id
-                            else {
-                                // (playing a song found goes on through the whole playlist)
-                                model.playedFrom = p.key
-                                sorted.orEmpty().let { model.player.play(it, it.indexOf(t)) }
+                        Column {
+                            SongLine(
+                                model, t, RowKind.PLAYLIST, i, t.artist, look, i == 0, i == now.lastIndex, Modifier.zIndex(if (mover.row == id) 1f else 0f).padding(horizontal = side - if (side < 20.dp) 2.dp else 0.dp), extra,
+                                picked = ids?.let { id in it }, mover = mover.takeIf { movable }, tags = facts[t.key]?.takeIf { mixing && (it.bpm > 0 || it.key >= 0) }?.let { f -> { MixTags(f) } },
+                            ) {
+                                if (ids != null) picked = if (id in ids) ids - id else ids + id
+                                else {
+                                    // (playing a song found goes on through the whole playlist)
+                                    model.playedFrom = p.key
+                                    sorted.orEmpty().let { model.player.play(it, it.indexOf(t), from = p.key) }
+                                }
                             }
+                            val next = now.getOrNull(i + 1)
+                            if (mixing && next != null && words.isEmpty() && ids == null) MixChip(model.mixed.own(p.key, t, next), t, next, Modifier.padding(horizontal = side - if (side < 20.dp) 2.dp else 0.dp).slab(look, false, false)) { between = t to next }
                         }
                     }
                 }
@@ -351,12 +378,18 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
             { if (ask == Ask.MENU) done() }, p.thumb,
         )
         Ask.SHARE -> ShareListSheet(model, "playlist", p.title, p.thumb, count(list?.size ?: p.songs, "song"), { sorted.orEmpty().map { it.music() } }, Gift(p.title, one = false) { sorted.orEmpty().map { it.key } }, done)
-        Ask.SORT -> Menu("Sort by", "", PlaylistSort.entries.map { s -> MenuItem(if (s == sort) Icons.Check else Icons.Blank, s.title) { model.sorts[p.key] = s } }, done, p.thumb)
+        Ask.SORT -> Menu("Sort by", "", PlaylistSort.entries.filter { it != PlaylistSort.MIX || mixing }.map { s -> MenuItem(if (s == sort) Icons.Check else Icons.Blank, s.title) { model.sorts[p.key] = s } }, done, p.thumb)
         Ask.RENAME -> NameDialog("Rename playlist", p.title, "Rename", done) { model.rename(p, it) }
         Ask.DESCRIBE -> NameDialog("Description", p.summary, "Save", done, "What's in this playlist", long = true, about = "Saved in Plex, so its other apps show it too. Leave it empty for none.") { model.describe(p, it) }
         Ask.DELETE -> Sure("Delete this playlist?", "“${p.title}” is deleted from Plex. Its songs stay in your library.", "Delete", done) { model.delete(p) }
         Ask.ADD -> AddSongs(model, "Add songs", done) { model.addTo(p, it) }
         Ask.LOOK -> GlassLook(model, p.thumb, done)
+    }
+    between?.let { (a, b) ->
+        MixSheet(model, p.key, a, b, facts, { between = null }) { at, next ->
+            model.playedFrom = p.key
+            sorted.orEmpty().let { model.player.hearMix(it, it.indexOf(a), at, next, p.key) }
+        }
     }
     dropping?.let { l -> Sure("Remove ${l.size} songs?", "They come out of ${p.title}. They stay in your library.", "Remove ${l.size}", { dropping = null }) { model.removeFrom(p, list.orEmpty(), l) } }
     extras?.let { l ->
