@@ -16,6 +16,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -105,8 +109,13 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
     val fb = facts[b.key]
     val plan = if (fa != null && fb != null) Handover.between(fa, fb, ask) else null
     fun pick(to: MixAsk) = model.mix(model.mixed.picked(list, a, b, to))
+    val curves = ask.curves ?: plan?.let { it.curves ?: it.style.curves() } ?: MixStyle.BLEND.curves()
+    var toLines by remember { mutableIntStateOf(0) }
     // (in its own style, it goes on from what's heard now)
-    fun style(s: MixStyle) = if (s != MixStyle.OWN) pick(ask.copy(style = s, curves = null)) else (ask.curves ?: plan?.let { it.curves ?: it.style.curves() })?.let { pick(ask.copy(style = s, curves = it)) }
+    fun style(s: MixStyle) {
+        pick(ask.copy(style = s, curves = if (s == MixStyle.OWN) curves else null))
+        if (s == MixStyle.OWN) toLines++
+    }
     Modal("Transition", onClose, foot = {
         // (from a few seconds before the next song comes in)
         Btn("Hear it", icon = Icons.Play, kind = Kind.GHOST, enabled = plan != null) { hear(((plan!!.outAt - 8) * 1000).toLong().coerceAtLeast(0)) }
@@ -122,7 +131,7 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
         }
         if (plan != null) MixTimeline(model, a, b, ask, plan, ::pick)
         if (plan != null || ask != MixAsk()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Words("Drag a song sideways to choose where they meet, and the line at the end of the mix for its length.", Modifier.weight(1f), 13f, color = Colors.text2)
+            Words(if (plan == null) "" else "Drag a song sideways to choose where they meet, and the line at the end of the mix for its length.", Modifier.weight(1f), 13f, color = Colors.text2)
             if (ask != MixAsk()) Btn("Start over", kind = Kind.GHOST) { pick(MixAsk()) }
         }
         Words("Style", Modifier.padding(top = 14.dp, bottom = 9.dp), 13f, color = Colors.text2)
@@ -138,7 +147,14 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
         }
         val say = when {
             ask.style == MixStyle.OFF -> ""
-            fa == null || fb == null -> "Plexora hasn’t listened to both songs yet. Until then, one fades into the other."
+            fa == null || fb == null -> {
+                val t = if (fa == null) a else b
+                when {
+                    t.key in facts -> "Plexora couldn’t listen to “${t.title}”, so one song just fades into the other."
+                    model.player.metered -> "Plexora listens to both songs once you’re on Wi-Fi. Until then, one just fades into the other."
+                    else -> "Plexora is listening to these songs. Their waveforms show here in a moment. Until then, one just fades into the other."
+                }
+            }
             plan == null -> "These songs are too short to mix."
             ask.style == MixStyle.CUT -> ""
             else -> listOf(
@@ -148,6 +164,6 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
             ).filter { it.isNotEmpty() }.joinToString(" ")
         }
         if (say.isNotEmpty()) Words(say, Modifier.padding(top = 9.dp), 13f, color = Colors.text2)
-        if (plan != null && !ask.style.instant) MixLines(a, b, plan) { pick(ask.copy(style = MixStyle.OWN, curves = it)) }
+        if (!ask.style.instant) MixLines(a, b, curves, toLines) { pick(ask.copy(style = MixStyle.OWN, curves = it)) }
     }
 }

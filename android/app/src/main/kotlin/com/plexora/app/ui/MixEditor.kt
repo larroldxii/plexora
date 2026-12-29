@@ -23,7 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,7 +63,6 @@ import com.plexora.core.MixAsk
 import com.plexora.core.MixCurves
 import com.plexora.core.MixWave
 import com.plexora.core.Track
-import com.plexora.core.curves
 import com.plexora.core.instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -189,13 +191,14 @@ private val LINES = listOf(
 )
 private val MOMENTS = listOf("at the start", "a quarter in", "halfway", "three quarters in", "at the end")
 
-/** What's heard of each song during the mix. */
+/** What's heard of each song during the mix. It comes into view when [show] goes up. */
 @Composable
-internal fun MixLines(a: Track, b: Track, plan: Handover, draw: (MixCurves) -> Unit) {
+internal fun MixLines(a: Track, b: Track, kept: MixCurves, show: Int, draw: (MixCurves) -> Unit) {
     var line by remember { mutableIntStateOf(0) }
     var second by remember { mutableStateOf(false) }
     var held by remember { mutableStateOf<MixCurves?>(null) }
-    val kept = remember(plan) { plan.curves ?: plan.style.curves() }
+    val view = remember { BringIntoViewRequester() }
+    LaunchedEffect(show) { if (show > 0) view.bringIntoView() }
     val curves = held ?: kept
     val now by rememberUpdatedState(kept)
     val done by rememberUpdatedState(draw)
@@ -222,7 +225,7 @@ internal fun MixLines(a: Track, b: Track, plan: Handover, draw: (MixCurves) -> U
         }
     }
     val floor = if (line == 3) -1f else 0f
-    Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(152.dp).clip(RoundedCornerShape(12.dp)).background(PIT).border(1.dp, Colors.line, RoundedCornerShape(12.dp))) {
+    Box(Modifier.bringIntoViewRequester(view).padding(top = 4.dp).fillMaxWidth().height(152.dp).clip(RoundedCornerShape(12.dp)).background(PIT).border(1.dp, Colors.line, RoundedCornerShape(12.dp))) {
         Words(LINES[line].top, Modifier.align(Alignment.TopCenter).padding(top = 3.dp), 11f, color = Colors.text3, lines = 1)
         Words(LINES[line].low, Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp), 11f, color = Colors.text3, lines = 1)
         BoxWithConstraints(

@@ -156,6 +156,8 @@ function mixOrder(tracks) {
 // are drawn as they're heard, one above the other: dragged sideways, the mix falls somewhere else in
 // them, and its end can be dragged too. Below, what's heard of each during the mix, as lines to draw.
 const MIX_LINES = [['Volume', 'All of it', 'Silent'], ['Bass', 'All of it', 'None'], ['Treble', 'All of it', 'None'], ['Filter', 'Only the high notes', 'Only the low notes']];
+const MIX_BLEND = { a: [[1, 0.87, 0.82, 0.62, 0], [1, 1, 0.5, 0, 0], [1, 1, 1, 1, 1], [0, 0, 0, 0, 0]], b: [[0, 0.62, 0.82, 0.87, 1], [0, 0, 0.5, 1, 1], [1, 1, 1, 1, 1], [0, 0, 0, 0, 0]] };
+let MIX_FIRST = []; // the two songs whose transition is open: listened to before the others
 const MIX_VIEW = { before: 6, secs: 30 }; // how much of the songs is drawn, in seconds: from this long before the mix
 // Where these lines start and end, a jump would be heard otherwise (Curves in core/src/mix.rs).
 const mixFixed = (first, line, i) => (first ? i === 0 || (line === 0 && i === 4) : i === 4);
@@ -179,6 +181,7 @@ function mixPanel(key, a, b, changed, hear) {
     </div>`, '<button class="btn ghost" id="mxHear">Hear it</button><button class="btn primary" data-close>Done</button>', true);
   const time = $('#mxTime', m);
   const box = $('#mxBox', m);
+  const lines = () => now().curves || plan?.curves || MIX_BLEND;
   let plan = null;
   let waves = [null, null];
   let line = 0;
@@ -230,10 +233,9 @@ function mixPanel(key, a, b, changed, hear) {
     $('.mxt-len', time).style.left = `${x0 + secs * pps}px`;
   };
   const drawBox = () => {
-    if (!plan) return;
     $$('[data-line]', m).forEach((x) => { x.classList.toggle('on', +x.dataset.line === line); x.setAttribute('aria-pressed', +x.dataset.line === line); });
     $$('[data-who]', m).forEach((x) => { x.classList.toggle('on', x.dataset.who === who); x.setAttribute('aria-pressed', x.dataset.who === who); });
-    const curves = held?.curves || plan.curves;
+    const curves = held?.curves || lines();
     const y = (v) => (line === 3 ? (1 - v) / 2 : 1 - v) * 100;
     const [name, top, low] = MIX_LINES[line];
     const was = document.activeElement?.dataset?.pt;
@@ -254,19 +256,21 @@ function mixPanel(key, a, b, changed, hear) {
     if (!say || JSON.stringify(now()) !== JSON.stringify(s)) return;
     plan = next;
     const heard = MIX_FACTS.get(a.key) && MIX_FACTS.get(b.key);
-    say.textContent = s.style === 'off' ? '' : !plan ? (heard ? 'These songs are too short to mix.' : 'Plexora hasn\'t listened to both songs yet. Until then, one fades into the other.')
+    const not = [a, b].find((t) => MIX_FACTS.get(t.key) === null);
+    say.textContent = s.style === 'off' ? '' : !plan ? (heard ? 'These songs are too short to mix.' : not ? `Plexora couldn't listen to “${not.title}”, so one song just fades into the other.` : onMobile() ? 'Plexora listens to both songs once you\'re on Wi-Fi. Until then, one just fades into the other.' : 'Plexora is listening to these songs. Their waveforms show here in a moment. Until then, one just fades into the other.')
       : s.style === 'cut' ? '' : [`${MIX_STYLES.find(([v]) => v === plan.style)[1]}, ${Math.max(1, Math.round(plan.secs))} seconds.`, plan.in_time ? 'Their beats fall together.' : 'Their tempos are too far apart to match the beats.', plan.keys_fit ? 'Their keys go together.' : ''].filter(Boolean).join(' ');
     $('#mxHear', m).disabled = !plan;
     time.hidden = !plan;
     $('#mxSay', m).hidden = !plan && !mixOwn(key, a, b);
-    $('#mxDraw', m).hidden = !plan || plain;
+    $('#mxSay p', m).hidden = !plan;
+    $('#mxDraw', m).hidden = plain;
     $('.mxt-len', time).hidden = plain;
+    drawBox();
     if (!plan) return;
     $('[data-w="a"]', time).setAttribute('aria-valuetext', fmtDur(plan.at));
     $('[data-w="b"]', time).setAttribute('aria-valuetext', fmtDur(plan.into));
     $('[data-w="len"]', time).setAttribute('aria-valuetext', `${Math.round(plan.secs / plan.beat)} beats`);
     drawTime();
-    drawBox();
   };
   $('#mxSet', m).onclick = (e) => {
     const x = e.target.closest('[data-mx-style], [data-mx-length]');
@@ -275,9 +279,10 @@ function mixPanel(key, a, b, changed, hear) {
     if (x.dataset.mxStyle) {
       s.style = x.dataset.mxStyle;
       if (s.style !== 'own') delete s.curves;
-      else if (!s.curves) {
-        if (!plan) return;
-        s.curves = plan.curves; // (what's heard now, to go on from)
+      else {
+        s.curves = lines(); // (what's heard now, to go on from)
+        set(s).then(() => box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+        return;
       }
     } else s.beats = +x.dataset.mxLength;
     set(s);
@@ -294,7 +299,7 @@ function mixPanel(key, a, b, changed, hear) {
   };
   const drag = (el, start, go, end) => {
     el.onpointerdown = (e) => {
-      if (e.button || held || !plan || !start(e)) return;
+      if (e.button || held || !start(e)) return;
       el.setPointerCapture(e.pointerId);
       const over = (keep) => { el.onpointermove = el.onpointerup = el.onpointercancel = null; end(keep); };
       el.onpointermove = go;
@@ -306,7 +311,7 @@ function mixPanel(key, a, b, changed, hear) {
   $$('[data-w]', time).forEach((el) => {
     const w = el.dataset.w;
     let from = 0;
-    drag(el, (e) => { from = e.clientX; held = { w, dx: 0 }; el.classList.add('held'); return true; }, (e) => { held.dx = e.clientX - from; drawTime(); }, async (keep) => {
+    drag(el, (e) => { if (!plan) return false; from = e.clientX; held = { w, dx: 0 }; el.classList.add('held'); return true; }, (e) => { held.dx = e.clientX - from; drawTime(); }, async (keep) => {
       el.classList.remove('held');
       const { dx } = held;
       // (it stays where it was let go until it's known which beat that is)
@@ -322,7 +327,7 @@ function mixPanel(key, a, b, changed, hear) {
     };
   });
   const point = (i, v) => {
-    const c = held?.curves || plan.curves;
+    const c = held?.curves || lines();
     const l = c[who].map((x, k) => (k === line ? x.map((o, j) => (j === i ? Math.round(v * 100) / 100 : o)) : x));
     return { ...c, [who]: l };
   };
@@ -332,7 +337,7 @@ function mixPanel(key, a, b, changed, hear) {
     const r = box.getBoundingClientRect();
     const near = [0, 1, 2, 3, 4].filter((i) => !mixFixed(who === 'a', line, i)).map((i) => [Math.abs(e.clientX - r.left - (i * r.width) / 4), i]).sort((x, y) => x[0] - y[0])[0];
     at = near[1];
-    held = { curves: plan.curves };
+    held = { curves: lines() };
     return true;
   }, (e) => {
     const r = box.getBoundingClientRect();
@@ -348,9 +353,9 @@ function mixPanel(key, a, b, changed, hear) {
   box.onkeydown = (e) => {
     const way = { ArrowDown: -1, ArrowUp: 1 }[e.key];
     const i = +(e.target.dataset.pt ?? -1);
-    if (!way || i < 0 || !plan) return;
+    if (!way || i < 0) return;
     e.preventDefault();
-    own(point(i, Math.min(1, Math.max(line === 3 ? -1 : 0, plan.curves[who][line][i] + way * 0.05))));
+    own(point(i, Math.min(1, Math.max(line === 3 ? -1 : 0, lines()[who][line][i] + way * 0.05))));
   };
   $('#mxDraw', m).onclick = (e) => {
     const x = e.target.closest('[data-line], [data-who]');
@@ -363,7 +368,18 @@ function mixPanel(key, a, b, changed, hear) {
   // From a few seconds before the next song comes in.
   $('#mxHear', m).onclick = () => { if (plan) hear(Math.max(0, plan.at - 8)); };
   draw();
-  Promise.all([a, b].map((t) => invoke('mix_wave', { key: t.key }).catch(() => null))).then((w) => { waves = w; drawTime(); });
+  const look = () => Promise.all([a, b].map((t) => invoke('mix_wave', { key: t.key }).catch(() => null))).then((w) => { waves = w; drawTime(); });
+  look();
+  MIX_FIRST = [a.key, b.key];
+  // One of them has been listened to since.
+  const heardOne = (e) => {
+    if (!m.isConnected) return document.removeEventListener('mh-heard', heardOne);
+    if (e.detail !== a.key && e.detail !== b.key) return;
+    $$('[data-mixkey]', m).forEach((x) => { if (x.dataset.mixkey === e.detail) x.outerHTML = mixTag(e.detail); });
+    draw();
+    look();
+  };
+  document.addEventListener('mh-heard', heardOne);
 }
 
 async function viewPlaylist(key) {
@@ -572,7 +588,7 @@ async function viewPlaylist(key) {
   const listenAll = async () => {
     if (listening) return;
     listening = true;
-    const missing = () => tracks.find((t) => t.key && !MIX_FACTS.has(t.key));
+    const missing = () => tracks.find((t) => MIX_FIRST.includes(t.key) && !MIX_FACTS.has(t.key)) || tracks.find((t) => t.key && !MIX_FACTS.has(t.key));
     const go = () => stillHere() && mixOn(key);
     let more = false;
     try {
@@ -583,6 +599,7 @@ async function viewPlaylist(key) {
         const t = missing();
         MIX_FACTS.set(t.key, await invoke('mix_listen', { req: trackReq(t, 0) }).catch(() => null));
         more = true;
+        document.dispatchEvent(new CustomEvent('mh-heard', { detail: t.key }));
         if (!go()) break;
         $$('[data-mixkey]', box).forEach((e) => { if (e.dataset.mixkey === t.key) e.outerHTML = mixTag(t.key); });
         paintMix();

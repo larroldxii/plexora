@@ -23,6 +23,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -57,6 +58,7 @@ import com.plexora.app.ui.top
 import com.plexora.core.Beats
 import com.plexora.core.MixFacts
 import com.plexora.core.MixStyle
+import com.plexora.core.curves
 import com.plexora.core.EqSettings
 import com.plexora.core.Music
 import com.plexora.core.Track
@@ -715,7 +717,9 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
     protected fun mixPlaylist() {
         val app = ApplicationProvider.getApplicationContext<TestApp>()
         val tempos = listOf(124.0, 121.0, 97.0, 122.0, 90.0, 126.0, 60.0, 118.0, 100.0, 128.0, 95.0, 174.0, 87.0, 110.0)
-        val facts = plex.inPlaylist.mapIndexed { i, key ->
+        // (all but the fourth have been listened to)
+        val facts = plex.inPlaylist.mapIndexedNotNull { i, key ->
+            if (i == 3) return@mapIndexedNotNull null
             val b = Beats(tempos[i], 0.2, i != 6)
             "sample/$key" to MixFacts(200.0, 0.1, 199.0, b, b, i * 7 % 24)
         }
@@ -728,7 +732,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         openPlaylist()
         waitFor("My order")
         onButton("Mix songs into each other").performClick()
-        waitFor("Songs mix into each other. Tap between two songs to choose how.")
+        waitFor("Songs mix into each other. The rest are listened to for their tempo and key once you’re on Wi-Fi.")
         picture("60-mix")
         val (a, b) = plex.inPlaylist.take(2).map(plex::titleOf)
         onButton("From $a to $b: Auto. Change").performScrollTo().performClick()
@@ -737,6 +741,20 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNodeWithText("Medium").performClick()
         waitFor("Rise, 8 seconds. Their beats fall together. Their keys go together.")
         picture("61-transition")
+        // One that hasn't been listened to: its own style still can be picked and drawn.
+        compose.onNodeWithText("Done").performClick()
+        val (c, d) = plex.inPlaylist.subList(2, 4).map(plex::titleOf)
+        onButton("From $c to $d: Auto. Change").performScrollTo().performClick()
+        waitFor("Plexora listens to both songs once you’re on Wi-Fi. Until then, one just fades into the other.")
+        compose.onNodeWithText("Own").performClick()
+        waitFor("As you draw it below.")
+        assertEquals(MixStyle.BLEND.curves(), compose.runOnIdle { compose.activity.model().mixed.lists.values.single().own.values.last() }.curves)
+        compose.onNodeWithContentDescription("Volume of $c, halfway", useUnmergedTree = true).assertIsDisplayed()
+        picture("61-transition-unheard")
+        compose.onNodeWithText("Start over", useUnmergedTree = true).performScrollTo().performClick()
+        compose.onNodeWithText("Done").performClick()
+        onButton("From $a to $b: Rise · medium. Change").performScrollTo().performClick()
+        waitFor("Rise, 8 seconds. Their beats fall together. Their keys go together.")
         // By hand: where they meet, how long, and what's heard. Then all of it left to Plexora again.
         fun drag(about: String, x: Float, y: Float = 0f) = compose.onNodeWithContentDescription(about, useUnmergedTree = true).performScrollTo().performTouchInput {
             // (beside the line at the mix's end)

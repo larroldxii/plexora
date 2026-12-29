@@ -238,6 +238,8 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
     }
     /** The two songs whose transition is being changed. */
     var between by remember { mutableStateOf<Pair<Track, Track>?>(null) }
+    // (those two are listened to before the others)
+    LaunchedEffect(between) { between?.let { (a, b) -> if (mixing) model.player.listenTo(listOf(a, b) + list.orEmpty()) } }
     fun play(shuffle: Boolean) {
         model.playedFrom = p.key
         model.player.play(sorted.orEmpty(), if (shuffle) null else 0, shuffle, from = p.key)
