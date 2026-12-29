@@ -67,6 +67,8 @@ pub struct Output {
     pub name: String,
     pub channels: usize,
     pub rate: u32,
+    /// How many bits of each sample it takes: 16, 24 (what 32-bit floats hold) or 32.
+    pub bits: u16,
     running: bool,
 }
 
@@ -161,6 +163,11 @@ impl Output {
             .default_output_config()
             .with_context(|| format!("Can't use {dev_name}"))?;
         let format = supported.sample_format();
+        let bits = match format {
+            SampleFormat::I16 | SampleFormat::U16 => 16,
+            SampleFormat::F32 => 24,
+            _ => 32,
+        };
         let config: cpal::StreamConfig = supported.config();
         let channels = config.channels as usize;
         let rate = config.sample_rate.0;
@@ -189,7 +196,7 @@ impl Output {
         }
         .with_context(|| format!("Can't open {dev_name}"))?;
         stream.play().with_context(|| format!("Can't start {dev_name}"))?;
-        Ok(Output { stream, shared, name: dev_name, channels, rate, running: true })
+        Ok(Output { stream, shared, name: dev_name, channels, rate, bits, running: true })
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Shared> {

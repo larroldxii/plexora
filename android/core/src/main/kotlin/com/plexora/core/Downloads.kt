@@ -119,6 +119,9 @@ class Downloads(
     @Synchronized
     fun file(song: String): File? = shelf()?.files?.get(song)?.takeIf { it.isFile }
 
+    /** Whether the song's file here is the smaller one Plex made. */
+    fun isSmall(file: File) = SMALL in file.name
+
     /** The cover at this path on the server, if it was saved with a download. */
     fun cover(path: String): File? = synchronized(this) { shelf()?.dir }?.let { File(it, coverName(path)) }?.takeIf { it.isFile }
 

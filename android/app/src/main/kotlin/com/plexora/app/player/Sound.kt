@@ -203,6 +203,9 @@ class Levels(private val exo: ExoPlayer, session: Int) {
     var boost = 1f
         private set
 
+    /** The level the song is to have, as far as this phone can play it that loud. */
+    val wanted: Float get() = if (booster == null) minOf(target, 1f) else target
+
     var fade = 1f
         set(v) {
             field = v

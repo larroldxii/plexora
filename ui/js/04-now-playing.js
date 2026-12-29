@@ -1972,7 +1972,7 @@ function npMoreMenu(anchor) {
   if (!t) return;
   const sleep = !sleepOn() ? 'Off' : SLEEP.end ? 'At the end of this song' : `Pauses in ${fmtDur(sleepLeft())}`;
   const album = albumIdOf(t) || (t.album_key ? `plex:${t.album_key}` : '');
-  const placed = npPlaced('menu').map((id) => npMenuItem(id, t, anchor));
+  const placed = npPlaced('menu').filter((id) => id !== 'format').map((id) => npMenuItem(id, t, anchor));
   npMenuAt(anchor, [
     ...(placed.length ? [...placed, '-'] : []),
     ...likeItem(t),
@@ -1980,6 +1980,7 @@ function npMoreMenu(anchor) {
     ...((LYR.on || NP.tab === 'lyrics') && LYR.cache.get(lyrKey(t))?.l?.synced ? [{ icon: 'lyrics', label: 'Lyrics timing', hint: lyrShiftWords(lyrShift(t)), run: () => { lyrTiming(t); } }] : []),
     { icon: 'moon', label: 'Sleep timer', hint: sleep, run: () => sleepMenu(anchor) },
     { icon: 'eq', label: 'Equalizer', hint: EQ.on ? eqName() : 'Off', run: () => { closeNowPlaying(); go('eq'); } },
+    { icon: 'pulse', label: 'Signal path', hint: P.fallback ? convName() : fmtFormat(t), run: signalPanel },
     ...dlSongItem(t),
     { icon: 'share', label: 'Share', run: () => shareSheet(t) },
     '-',
@@ -2851,12 +2852,10 @@ const NP_ITEMS = {
     menu: (t) => (starsOn() && t.key ? { own: `${ic('heart')}<span>Rating</span>${starsHtml(t.key, ratingOf(t))}` }
       : { icon: 'heart', label: ratingOf(t) >= 9 ? 'Unlike' : 'Like', run: toggleLike }),
   },
-  format: { label: 'Format', icon: 'tracks', bar: true, html: (t) => (P.fallback
-    ? `<button class="np-pill np-fmt" id="npFmtWhy" title="Why it's converted">${convName()}</button>`
-    : `<span class="np-pill np-fmt ${isHires(t) ? 'hr' : ''}" title="Format">${esc(fmtFormat(t))}</span>`),
-    corner: (t) => NP_ITEMS.format.html(t),
-    menu: (t) => (P.fallback ? { icon: 'tracks', label: 'Format', hint: convName(), run: () => convertedWhy(P.audio.s.converted_why || '', true) }
-      : { own: `${ic('tracks')}<span>Format</span><b>${esc(fmtFormat(t))}</b>` }) },
+  // (In the ⋮ menu it's with the signal path, which is always there.)
+  format: { label: 'Format', icon: 'tracks', bar: true,
+    html: (t) => `<button class="np-pill np-fmt ${!P.fallback && isHires(t) ? 'hr' : ''}" id="npFmt" title="Signal path">${esc(P.fallback ? convName() : fmtFormat(t))}</button>`,
+    corner: (t) => NP_ITEMS.format.html(t) },
   // Playing elsewhere: the player's name on the button.
   cast: {
     label: 'Play on another player', icon: 'cast', on: () => CAST.on, title: () => (CAST.on ? `Playing on ${CAST.player.name}` : 'Play on another Plex player'), hint: () => (CAST.on ? `Playing on ${CAST.player.name}` : ''), run: () => castPanel(),
@@ -2995,7 +2994,7 @@ function renderNowPlaying() {
   $('#npShuf', el).onclick = toggleShuffle;
   $('#npRep', el).onclick = cycleRepeat;
   if ($('#npLike', el)) $('#npLike', el).onclick = toggleLike;
-  if ($('#npFmtWhy', el)) $('#npFmtWhy', el).onclick = () => convertedWhy(P.audio.s.converted_why || '', true);
+  if ($('#npFmt', el)) $('#npFmt', el).onclick = signalPanel;
   if ($('#npVol', el)) $('#npVol', el).oninput = (e) => setVolume(e.target.value);
   bindSeek($('#npSeek', el));
   updateProgress();

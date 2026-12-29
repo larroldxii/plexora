@@ -78,6 +78,9 @@ interface CastLink {
     /** What it's doing now. Some wait to answer until there's news. */
     fun look(): Said
 
+    /** Whether it was sent Plex's MP3 of this song (by its id in the queue) and not the file itself; null when that isn't known. */
+    fun converted(id: Long): Boolean? = null
+
     /** The ids that the songs of its own queue ([Said.queue]) have been given here. */
     fun named(ids: List<Long>) {}
 }

@@ -85,6 +85,7 @@ pub struct Status {
     pub output: String,
     pub out_channels: u16,
     pub out_rate: u32,
+    pub signal: Signal,
     /// 0..1
     pub volume: f32,
     /// The song's Plex ratingKey (for remote controllers).
@@ -93,6 +94,25 @@ pub struct Status {
     pub artist: String,
     pub album: String,
     pub art_url: String,
+}
+
+/// What the song heard is, and what the engine does to it on its way out (the UI's signal path).
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Signal {
+    /// The stream decoded: the file itself, or Plex's conversion. "FLAC", "MP3"…
+    pub codec: String,
+    pub rate: u32,
+    /// 0 when it has none (MP3 and the like).
+    pub bits: u32,
+    pub channels: u16,
+    /// Its file is on this device.
+    pub local: bool,
+    /// What volume levelling plays it at: 1 for as it is.
+    pub level: f32,
+    /// The equalizer changes it.
+    pub eq: bool,
+    /// The output takes this many bits of each sample.
+    pub out_bits: u16,
 }
 
 /// Plex's loudness analysis for a ratingKey: the ramps that shape sweet fades, and the levels
@@ -138,6 +158,23 @@ struct Info {
     format: String,
     converted: Option<String>,
     len_secs: f64,
+    level: Level,
+    signal: Signal,
+}
+
+impl Info {
+    fn new(req: &TrackReq, voice: &Voice, level: Level, converted: Option<String>, len_secs: f64) -> Info {
+        let signal = Signal {
+            codec: voice.codec.clone(),
+            rate: voice.in_rate,
+            bits: voice.bits,
+            channels: voice.channels as u16,
+            local: converted.is_none() && !req.url.starts_with("http://") && !req.url.starts_with("https://"),
+            level: 1.0,
+            ..Default::default()
+        };
+        Info { req: req.clone(), format: voice.desc.clone(), converted, len_secs, level, signal }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +215,11 @@ impl Track {
     fn apply_level(&mut self, mode: LevelMode, buf: &mut [f32], ch: usize) {
         let target = self.level.factor(mode, self.req.in_album);
         level::apply(buf, ch, &mut self.gain_now, target);
+    }
+
+    /// Nothing done to it can take it past full scale.
+    fn untouched(&self) -> bool {
+        self.voice.untouched() && self.gain_now <= 1.0
     }
 }
 
@@ -296,11 +338,15 @@ impl Mixer {
         out.clear();
         out.resize(n * ch, 0.0);
         let mut filled = 0usize;
+        // Whether it may go past full scale. A song played as it is isn't limited: its own loudest
+        // samples are to come out as they are in the file.
+        let mut hot = false;
         while filled < n {
             if self.cur.is_none() {
                 break;
             }
             if self.fade.is_some() {
+                hot = true;
                 let k = n - filled;
                 if self.tmp_a.len() < k * ch {
                     self.tmp_a.resize(k * ch, 0.0);
@@ -365,6 +411,7 @@ impl Mixer {
             let cur = self.cur.as_mut().expect("current song");
             let got = cur.voice.read(&mut out[filled * ch..(filled + k) * ch]);
             cur.apply_level(lm, &mut out[filled * ch..(filled + got) * ch], ch);
+            hot |= !cur.untouched();
             filled += got;
             if got < k {
                 // This song has ended. Straight on to the next one if it's ready (gapless).
@@ -394,8 +441,10 @@ impl Mixer {
                 break;
             }
         }
-        for x in &mut out[..filled * ch] {
-            *x = soft_clip(*x);
+        if hot {
+            for x in &mut out[..filled * ch] {
+                *x = soft_clip(*x);
+            }
         }
         filled
     }
@@ -706,7 +755,7 @@ impl Engine {
                 match res {
                     Ok(o) => {
                         let len_secs = o.voice.len.map_or(req.duration, |l| l as f64 / o.voice.rate() as f64);
-                        let info = Arc::new(Info { req: req.clone(), format: o.voice.desc.clone(), converted: o.converted, len_secs });
+                        let info = Arc::new(Info::new(&req, &o.voice, o.level, o.converted, len_secs));
                         let t = Track::new(req, o.voice, o.edges, o.level, info);
                         self.flush();
                         let at = self.pushed();
@@ -726,7 +775,7 @@ impl Engine {
                 self.mix.next_pending = false;
                 if let Ok(o) = res {
                     let len_secs = o.voice.len.map_or(req.duration, |l| l as f64 / o.voice.rate() as f64);
-                    let info = Arc::new(Info { req: req.clone(), format: o.voice.desc.clone(), converted: o.converted, len_secs });
+                    let info = Arc::new(Info::new(&req, &o.voice, o.level, o.converted, len_secs));
                     self.mix.next = Some(Track::new(req, o.voice, o.edges, o.level, info));
                     self.mix.replan();
                 }
@@ -933,7 +982,9 @@ impl Engine {
             s.out_rate = o.rate;
         }
         s.volume = self.volume;
+        let (level_mode, eq, out_bits) = (self.mix.level_mode, self.eq.active(), self.out.as_ref().map_or(0, |o| o.bits));
         let set_info = |s: &mut Status, i: &Info| {
+            s.signal = Signal { level: i.level.factor(level_mode, i.req.in_album), eq, out_bits, ..i.signal.clone() };
             s.id = i.req.id;
             s.key = i.req.key.clone();
             s.dur = i.len_secs;
@@ -978,7 +1029,7 @@ impl Engine {
         } else {
             s.state = "idle".into();
         }
-        let sig = format!("{}|{}|{}|{}|{}|{}", s.id, s.state, s.error, s.format, s.output, s.fading);
+        let sig = format!("{}|{}|{}|{}|{}|{}|{}|{}", s.id, s.state, s.error, s.format, s.output, s.fading, s.signal.eq, s.signal.level);
         let now = Instant::now();
         let periodic = s.state == "playing" && now.duration_since(self.last_emit) >= Duration::from_millis(250);
         if sig != self.last_sig || periodic {

@@ -16,6 +16,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -363,6 +364,11 @@ internal class Speaker(
     private var looks = 0
     private val rates = HashMap<String, Int>()
 
+    /** For each song handed over, whether it went as Plex's MP3. (Asked for from another thread.) */
+    private val made = ConcurrentHashMap<Long, Boolean>()
+
+    override fun converted(id: Long) = made[id]
+
     private fun position(): Long {
         val p = pos + if (state == PlayState.PLAYING) clock() - posAt else 0
         val length = length()
@@ -406,6 +412,7 @@ internal class Speaker(
         }
         val fits = t.channels <= 2 && t.bitDepth <= 24 && (mp3 || rate(t) <= line.maxRate)
         val original = !mp3 && t.part.isNotEmpty() && fits && (known || formats.isEmpty() && t.codec in setOf("flac", "aac"))
+        made[i.id] = !original
         // (A conversion of its own for each song, so lining one up doesn't end the one playing.)
         val url = if (original) plex.streamUrl(t, server) else plex.transcodeUrl(t, base = server) + "&session=plexora-${i.id}"
         return Handed(i.id, t, "$url&$MARK=${i.id}", if (original) kind else MP3, plex.photoUrl(t.thumb, server))
