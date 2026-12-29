@@ -682,6 +682,7 @@ function bindSeek(el) {
 function markPlaying() {
   const t = curTrack();
   if (typeof flowMark === 'function') flowMark();
+  dupMark();
   $$('.trow[data-key], .ar-song[data-key], .tr-row[data-key], .hs-song[data-key], .hs-sc[data-key]').forEach((r) => r.classList.toggle('playing', !!t && r.dataset.key === t.key));
   $$('.trow[data-path], .tr-row[data-path]:not([data-key])').forEach((r) => r.classList.toggle('playing', !!t && r.dataset.path === pathKey(t.local_path)));
 }
@@ -833,8 +834,8 @@ function onAudio(type, fn) {
   for (const a of [ENGINE_AUDIO, CAST.audio]) a.addEventListener(type, (e) => { if (P.audio === a) fn(e); });
 }
 onAudio('timeupdate', updateProgress);
-onAudio('play', () => { P.idle = false; planNext(); $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('pause'); }); histNote(); if (NP.open) npTuck(); });
-onAudio('pause', () => { $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('play'); }); savePos(); if (NP.open) npTuck(); });
+onAudio('play', () => { P.idle = false; planNext(); dupMark(); $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('pause'); }); histNote(); if (NP.open) npTuck(); });
+onAudio('pause', () => { dupMark(); $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('play'); }); savePos(); if (NP.open) npTuck(); });
 onAudio('ended', () => { if (SLEEP.end && !CAST.on) sleepSongEnded(); else nextTrack(true); });
 onAudio('advance', advanced);
 // Listening together: the host's changes go to the listeners at once; a listener pausing here stops
@@ -947,14 +948,10 @@ onAudio('loadedmetadata', () => {
   if (conv && !P.audio.s.kbps) convertedWhy(P.audio.s.converted_why || '');
 });
 // Playing Plex's MP3 conversion instead of the original: say why (once a session for each reason,
-// and again on a tap on the format), with the server address in use, so it can be put right.
+// and in the signal path any time), with the server address in use, so it can be put right.
 const CONV_TOLD = new Set();
-function convertedWhy(why, always = false) {
-  if (P.audio.s.kbps) {
-    toast(`Streaming as MP3 ${P.audio.s.kbps} to use less data, as set in Settings.`, 'info', 6000, { label: 'Change', run: () => go('settings:playback') });
-    return;
-  }
-  if (!always && CONV_TOLD.has(why)) return;
+function convertedWhy(why) {
+  if (CONV_TOLD.has(why)) return;
   CONV_TOLD.add(why);
   const url = S.settings?.plex?.server_url || '';
   if (S.settings?.plex?.server_via === 'relay' || /\.plex\.direct:8443$/.test(url)) {
@@ -965,6 +962,93 @@ function convertedWhy(why, always = false) {
     return;
   }
   toast(`Playing Plex's MP3 conversion: the original file couldn't be played.${why ? ` ${why}.` : ''}${url ? ` (Server: ${url})` : ''}`, 'warn', 12000);
+}
+/* ---------- signal path: how the song playing gets to the speakers ----------
+   Each step from its file, as Plexamp shows it, and what that step does to the sound: 'same',
+   'changed', 'lossy', 'low' (compressed so much that it can be heard) or 'unknown'. What the engine
+   does comes with its status (signal, in core/src/player/mod.rs). The Android app's is in
+   android/core/…/SignalPath.kt. */
+const khz = (hz) => (hz ? `${+(hz / 1000).toFixed(1)} kHz` : '');
+const isExact = (codec) => /^(flac|alac|wav|aiff|pcm.*)$/i.test(codec || '');
+const sigLayout = (n) => (!n ? '' : n === 1 ? 'Mono' : n === 2 ? 'Stereo' : layoutName(n));
+const sigList = (by, ...words) => words.filter(Boolean).join(by);
+function signalPath() {
+  const t = curTrack();
+  if (!t) return null;
+  const steps = [];
+  const add = (part, name, about, effect, why = '', fix = '') => steps.push({ part, name, about, effect, why, fix });
+  const s = P.audio.s, g = s.signal || {};
+  const exact = isExact(t.codec), type = /^pcm/i.test(t.codec || '') ? 'WAV' : (t.codec || '').toUpperCase();
+  const lossy = (kbps) => (kbps > 0 && kbps < 256 ? 'low' : 'lossy');
+  const has = (e) => steps.some((x) => x.effect === e);
+  const source = (local) => add('source', sigList(' · ', type, local && 'Downloaded'),
+    sigList(' · ', t.bitrate >= 1000 ? `${+(t.bitrate / 1000).toFixed(1)} Mbps` : t.bitrate ? `${t.bitrate} kbps` : '', sigList(' / ', khz(t.sample_rate), exact && t.bit_depth ? `${t.bit_depth}-bit int` : '', sigLayout(t.channels))),
+    exact ? 'same' : t.codec ? lossy(t.bitrate) : 'unknown');
+  const plexStep = (kbps, why, fix) => add('plex', 'Plex', sigList(' › ', type, `MP3 ${kbps} kbps`), lossy(kbps), why, fix);
+  if (CAST.on) {
+    const { name, platform } = CAST.player;
+    source(false);
+    if (s.converted === true) plexStep(320, `${name} doesn't take the original file.`);
+    add('output', name, ['speaker', 'chromecast'].includes(platform) ? 'Plays the song by itself' : 'Gets the song from Plex by itself', 'unknown');
+    return { quality: has('low') ? 'standard' : s.converted == null || !t.codec ? 'unknown' : 'high', about: `${name} · ${s.converted ? 'Converted by Plex' : s.converted === false ? 'Gets the original file' : 'What it does with the sound can\'t be seen'}`, steps };
+  }
+  if (s.id !== P.curId || !g.rate) {
+    source(false);
+    add('output', s.output || HERE, '', 'unknown');
+    return { quality: 'unknown', about: 'The rest shows once the song has loaded', steps };
+  }
+  source(g.local);
+  const plex = S.settings?.plex || {};
+  // A download can be the smaller MP3 Plex made of it.
+  const small = g.local && exact && !isExact(g.codec), converted = small || !!s.converted;
+  if (small) plexStep(320, 'That\'s how it was downloaded.');
+  else if (converted) {
+    const relay = plex.server_via === 'relay' || /\.plex\.direct:8443$/.test(plex.server_url || '');
+    const why = (s.converted_why || '').replace(/\.$/, '');
+    plexStep(s.kbps || 320, s.kbps ? 'To use less data, as set in Settings.' : relay ? 'Your server is reached through Plex\'s relay, which won\'t send the original file.'
+      : `The original file can't be played here.${why ? ` ${why}.` : ''}`, s.kbps ? 'settings:playback' : relay ? 'plex' : '');
+  }
+  add('decoder', '', `${isExact(g.codec) && g.bits ? `${g.bits}-bit int` : g.codec} › 32-bit float`, 'same');
+  const db = g.level > 0 ? 20 * Math.log10(g.level) : 0;
+  if (Math.abs(db) >= 0.05) add('level', '', `${db > 0 ? '+' : '-'}${Math.abs(db).toFixed(1)} dB`, 'changed', '', 'settings:playback');
+  if (g.eq) add('eq', eqName(), 'On, as you set it', 'changed', '', 'eq');
+  if (P.audio.volume < 0.995) add('volume', '', `${Math.round(P.audio.volume * 100)}%`, 'changed');
+  const mixed = sigList(' · ', g.rate !== s.out_rate && `${khz(g.rate)} › ${khz(s.out_rate)}`, g.channels > s.out_channels && `${sigLayout(g.channels)} › ${sigLayout(s.out_channels)}`);
+  add('mixer', '', mixed, mixed ? 'changed' : 'same');
+  add('output', s.output || HERE, sigList(' / ', khz(s.out_rate), g.out_bits && `${g.out_bits}-bit`, sigLayout(s.out_channels)), g.bits > g.out_bits ? 'changed' : 'same');
+  const quality = has('low') ? 'standard' : !t.codec && !converted ? 'unknown' : steps.every((x) => x.effect === 'same') ? 'lossless' : 'high';
+  // (what the device does after Windows, such as Bluetooth compressing it, can't be seen)
+  return { quality, about: `This device · ${converted ? 'Converted by Plex' : has('changed') ? 'Adjusted by Plexora' : 'Untouched up to Windows'}`, steps };
+}
+const SIG_PART = { source: ['tracks', 'Source'], plex: ['plex', 'Converter'], decoder: ['pulse', 'Decoder'], level: ['volume', 'Volume Levelling'], eq: ['eq', 'Equalizer'], volume: ['volume', 'Volume'], mixer: ['levels', 'Mixer'], output: ['speaker', 'Output'] };
+const SIG_QUALITY = { lossless: 'Lossless', high: 'High Quality', standard: 'Standard Quality', unknown: 'Can\'t Tell' };
+function signalHtml(p) {
+  return `<div class="sig-sum ${p.quality}"><b>${SIG_QUALITY[p.quality]}</b><span>${esc(p.about)}</span></div><ol class="sig-steps">${p.steps.map((x) => `<li class="${x.effect}"><i class="sig-ic">${ic(SIG_PART[x.part][0])}</i>
+    <div><span class="sig-t"><b>${SIG_PART[x.part][1]}</b> ${esc(x.name)}</span>${x.about ? `<span>${esc(x.about)}</span>` : ''}${x.why ? `<small>${esc(x.why)}</small>` : ''}${x.fix ? `<button class="sig-fix" data-fix="${x.fix}">Change</button>` : ''}</div></li>`).join('')}</ol>`;
+}
+function signalPanel() {
+  const first = signalPath();
+  if (!first) return;
+  const m = modal('Signal path', '<div id="sigBody"></div>');
+  m.classList.add('sig-panel');
+  const body = $('#sigBody', m);
+  let shown = '';
+  const draw = () => {
+    const p = signalPath();
+    if (!p) { closeModal(); return; }
+    const html = signalHtml(p);
+    if (html !== shown) body.innerHTML = shown = html;
+  };
+  draw();
+  // (the next song, another output, the equalizer…)
+  const timer = setInterval(() => { if (S.modal?.[1] === m) draw(); else clearInterval(timer); }, 500);
+  body.onclick = (e) => {
+    const to = e.target.closest('[data-fix]')?.dataset.fix;
+    if (!to) return;
+    closeModal();
+    if (NP.open) closeNowPlaying();
+    go(to);
+  };
 }
 onAudio('error', () => {
   const t = curTrack();
@@ -1093,7 +1177,7 @@ async function remoteSetup(onDone) {
    itself, also with this phone asleep. This app then shows what it plays and drives it: P.audio
    is CastAudio, which sends play, pause, seeks and the volume there; Next, Previous, picking a
    song in the queue, adding and removing songs go there too. "This phone" brings the music back.
-   Speakers on the home network that aren't Plex players (WiiM...) are listed as well: this app
+   Speakers on the home network that aren't Plex players (WiiM, Google Nest, Chromecast...) are listed as well: this app
    walks those through the queue itself, so it has to stay running. */
 const HERE = IS_ANDROID ? 'This phone' : 'This computer';
 const castRepeat = () => ({ off: 0, one: 1, all: 2 }[P.repeat] || 0);
@@ -1359,7 +1443,7 @@ function castPanelRedraw() {
     ${players.map((p) => row(p.id, p.product === 'Plexamp' || p.platform === 'speaker' ? 'speaker' : 'cast', p.name || p.product || 'Plex player', hint(p), on(p), CAST.busy === p.id, !p.uris?.length)).join('')}
     ${CAST.finding ? '<p class="muted small cast-note"><span class="spinner sm"></span>Looking for your Plex players…</p>' : ''}
     ${CAST.findError ? `<p class="small cast-note bad">Couldn't ask Plex for your players. ${esc(CAST.findError)}</p>` : ''}
-    ${!CAST.finding && !players.some((p) => p.platform === 'speaker') ? `<p class="muted small cast-note">${IS_ANDROID && lanNeeded() ? 'Android hasn\'t let Plexora reach your home network, so speakers such as a WiiM can\'t be found. <button class="btn sm" id="castLan">Allow it</button>' : `Speakers such as a WiiM show up while ${HERE.toLowerCase()} is on the same home network.`}</p>` : ''}
+    ${!CAST.finding && !players.some((p) => p.platform === 'speaker' || p.platform === 'chromecast') ? `<p class="muted small cast-note">${IS_ANDROID && lanNeeded() ? 'Android hasn\'t let Plexora reach your home network, so Chromecasts and speakers such as a Google Nest or a WiiM can\'t be found. <button class="btn sm" id="castLan">Allow it</button>' : `Chromecasts and speakers such as a Google Nest or a WiiM show up while ${HERE.toLowerCase()} is on the same home network.`}</p>` : ''}
     ${none ? '<p class="muted small cast-note">No other Plex players found. Plexamp, Plexora on a computer (Settings → Remote control) and Plex apps on TVs show up here while they\'re on and signed in to your Plex account.</p>' : ''}
     ${CAST.on ? `<label class="cast-vol">${ic('volume')}<span class="sr">Volume on ${esc(CAST.player.name)}</span><input type="range" id="castVol" min="0" max="1" step="0.01" value="${CAST.audio.volume}"></label>` : ''}`;
   if (m.matches('.popl-strip')) popStrip($$('.cast-row', m));

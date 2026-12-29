@@ -246,7 +246,7 @@ class CastingTest {
         fun link(): Speaker {
             val plex = FakePlex { null }.client()
             val target = CastTarget("upnp:x", "WiiM Pro", "", true, listOf(url))
-            return Speaker(plex, plex.http, target, speakerInfo(wiim, url)!!, "http://192.168.1.2:32400") { time }
+            return Speaker(plex, UpnpLine(plex.http, "WiiM Pro", speakerInfo(wiim, url)!!), target, "http://192.168.1.2:32400") { time }
         }
 
         /** Goes on to what's lined up, as it does by itself. */

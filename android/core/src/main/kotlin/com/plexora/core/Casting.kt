@@ -10,17 +10,22 @@ import java.util.concurrent.atomic.AtomicLong
 data class CastTarget(
     val id: String,
     val name: String,
-    /** "Plexamp", "WiiM Pro Receiver"… */
+    /** "Plexamp", "WiiM Pro Receiver", "Google Nest Mini"… */
     val product: String,
     /** Plex has heard from it lately. */
     val online: Boolean,
     /** Where it answers, home addresses first. */
     val uris: List<String>,
+    /** It's a TV, or something else with a screen, that isn't a Plex player. */
+    val screen: Boolean = false,
 ) {
-    val isSpeaker: Boolean get() = id.startsWith(SPEAKER)
+    /** On the home network, and not a Plex player. */
+    val isSpeaker: Boolean get() = id.startsWith(SPEAKER) || isGoogle
+    val isGoogle: Boolean get() = id.startsWith(GOOGLE)
 
     internal companion object {
         const val SPEAKER = "upnp:"
+        const val GOOGLE = "cast:"
     }
 }
 
@@ -72,6 +77,9 @@ interface CastLink {
 
     /** What it's doing now. Some wait to answer until there's news. */
     fun look(): Said
+
+    /** Whether it was sent Plex's MP3 of this song (by its id in the queue) and not the file itself; null when that isn't known. */
+    fun converted(id: Long): Boolean? = null
 
     /** The ids that the songs of its own queue ([Said.queue]) have been given here. */
     fun named(ids: List<Long>) {}

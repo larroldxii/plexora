@@ -67,10 +67,11 @@ The [guide](docs/guide.md) explains everything else.
 - Smart playlists that Plex keeps filled, such as 4 stars and up, not played in 3 months
 - Copy a playlist to Spotify
 - Browse by genre, mood, style and year, and change covers and artist photos
+- Find songs your library has more than once, and choose which copies to keep
 
 **Offline and around the house**
 - Download playlists to play with no connection. Your favourite ones can download and update by themselves.
-- Cast to Plexamp, Plex apps on TVs, Plexora on a computer, and speakers such as a WiiM
+- Cast to Plexamp, Plex apps on TVs, Plexora on a computer, Google Nest speakers, Chromecasts, and speakers such as a WiiM
 
 **With friends**
 - Share a song so a friend can open it on Apple Music, Deezer, Spotify, YouTube Music, Tidal or Amazon Music

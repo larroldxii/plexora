@@ -54,7 +54,7 @@ const stub = `
 // Pages that open without an album, artist, playlist or device to show.
 const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings',
   ...['playback', 'songs', 'remote', 'spotify', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
-  ...['layout', 'colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'wishlist', 'stats', 'recap', 'eq', ...['recent', 'most', 'rated'].map((x) => `browse:${x}`)];
+  ...['layout', 'colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'wishlist', 'duplicates', 'stats', 'recap', 'eq', ...['recent', 'most', 'rated'].map((x) => `browse:${x}`)];
 const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -104,6 +104,74 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { closeDrawer(); S.source = 'none'; S.albums = []; S.albumById = new Map(); });
     for (const e of errs.splice(before)) problems.push(`${name}, a folder album: ${e}`);
   }
+  // Duplicates: copies are set to Delete, one always stays, and only those are deleted once it's confirmed.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      const copy = (n, album, bitrate) => ({ id: { key: `${n}`, media: `${n}0`, file: `/m/${n}` }, year: 2001, size: 1e6 * n, plays: 0, lossless: false, song: { key: `${n}`, title: 'Song', artist: 'Artist', album, album_key: album, codec: 'mp3', bitrate, duration: 200, rating: 0, stream_url: `http://x/${n}` } });
+      const songs = [{ title: 'Two', artist: 'A', same_album: true, copies: [copy(1, 'X', 320), copy(2, 'X', 128)] }, { title: 'Three', artist: 'B', same_album: false, copies: [copy(3, 'X', 320), copy(4, 'Y', 320), copy(5, 'Z', 128)] }];
+      const asked = [], labels = [];
+      const { core } = window.__TAURI__;
+      const was = core.invoke;
+      core.invoke = (cmd, args) => {
+        if (cmd === 'duplicates') return Promise.resolve({ songs: structuredClone(songs), kept: [], allowed: true, checked: 9 });
+        if (cmd === 'duplicates_keep') { labels.push(args); return labels.length === 3 ? Promise.reject('No.') : Promise.resolve(); }
+        if (cmd === 'duplicates_playlists') return Promise.resolve({ 2: ['77'], 9: ['78'] });
+        if (cmd === 'duplicates_delete') { asked.push(args); return args.keep[0].key === '3' ? Promise.reject('Not that one.') : Promise.resolve({ gone: args.delete, error: '' }); }
+        return was(cmd, args);
+      };
+      const section = S.settings.plex.section_key;
+      S.settings.plex.section_key = '1';
+      go('duplicates');
+      await wait();
+      const set = (d, c, v) => document.querySelector(`[data-du="${d}"] [data-copy="${c}"] [data-du-set="${v}"]`).click();
+      const marked = () => [...DUPS.out].sort().join();
+      is('its songs are not shown', document.querySelectorAll('.du-song').length === 2 && document.querySelectorAll('.du-copy').length === 5);
+      is('something is marked from the start', marked() === '' && !document.querySelector('#duGo'));
+      const play = window.playTracks;
+      const played = [];
+      window.playTracks = (l) => played.push(l[0].key);
+      document.querySelector('[data-du="0"] [data-copy="1"] [data-du-play]').click();
+      window.playTracks = play;
+      is('Play does not play that copy', played.join() === DUPS.found.songs[0].copies[1].song.key && marked() === '');
+      const tap = async (q) => { document.querySelector(q).click(); await wait(); };
+      const shown = () => `${DUPS.found.songs.map((d) => d.title)}|${DUPS.found.kept.map((d) => d.title)}`;
+      set(0, 1, 'out');
+      await tap('[data-du="0"] [data-du-both]');
+      is('Keep both does not put the song away', shown() === 'Three|Two' && marked() === '' && document.querySelectorAll('.du-song').length === 1);
+      await tap('[data-du-show="kept"]');
+      is('what is kept is not shown', document.querySelectorAll('.du-copy').length === 2 && !document.querySelector('.du-seg'));
+      await tap('[data-du-ask]');
+      is('it does not come up again', shown() === 'Two,Three|' && DUPS.show === 'all');
+      await tap('[data-du="0"] [data-du-both]');
+      is('a song is put away though that was not saved', shown() === 'Two,Three|');
+      is('it keeps the wrong ones', JSON.stringify(labels) === '[{"keys":["1","2"],"keep":true},{"keys":["1","2"],"keep":false},{"keys":["1","2"],"keep":true}]');
+      set(0, 1, 'out');
+      set(0, 0, 'out');
+      is('of two, the other one does not stay', marked() === '1/10');
+      set(1, 0, 'out'); set(1, 1, 'out'); set(1, 2, 'out');
+      is('the last copy can be marked', marked() === '1/10,3/30,4/40');
+      document.querySelector('#duTop').click();
+      is('the top ones do not stay', marked() === '2/20,4/40,5/50');
+      document.querySelector('#duGo').click();
+      is('it deletes without asking', asked.length === 0 && !!document.querySelector('#duSure'));
+      document.querySelector('#duSure').click();
+      await wait();
+      is('it asks for the wrong ones', JSON.stringify(asked.map((a) => [a.keep.map((x) => x.key), a.delete.map((x) => x.key)])) === '[[["1"],["2"]],[["3"],["4","5"]]]');
+      is('the playlists of what goes are not sent along', JSON.stringify(asked.map((a) => a.playlists)) === '[["77"],[]]');
+      is('what is gone is still shown, or what is not is not', document.querySelectorAll('.du-song').length === 1 && document.querySelectorAll('.du-copy').length === 3 && marked() === '4/40,5/50');
+      core.invoke = was;
+      S.settings.plex.section_key = section;
+      Object.assign(DUPS, { found: null });
+      DUPS.out.clear();
+      document.querySelectorAll('.toast').forEach((t) => t.remove());
+      return out;
+    });
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, duplicates: ${e}`);
+  }
   // Lyrics that run early or late are moved, for that song.
   {
     const before = errs.length;
@@ -138,6 +206,56 @@ for (const name of ['desktop', 'wide', 'phone']) {
       return out;
     });
     for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, moving lyrics: ${e}`);
+  }
+  // The signal path: each step of the song playing, and what it comes to.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      const was = [P.queue, P.idx, P.curId, P.audio.s, S.settings.plex, P.audio.vol];
+      P.queue = [{ key: '78', title: 'Song', artist: 'Artist', stream_url: 'http://x/78', codec: 'flac', bitrate: 2900, sample_rate: 96000, bit_depth: 24, channels: 2, duration: 200 }];
+      P.idx = 0; P.curId = 78; P.audio.vol = 1;
+      S.settings.plex = { server_via: 'home' };
+      const signal = { codec: 'FLAC', rate: 96000, bits: 24, channels: 2, local: false, level: 1, eq: false, out_bits: 24 };
+      const path = (s, g) => { P.audio.s = { id: 78, state: 'paused', pos: 0, dur: 200, output: 'Speakers', out_rate: 96000, out_channels: 2, ...s, signal: { ...signal, ...g } }; return signalPath(); };
+      const is = (what, p, title, steps) => { const has = `${p.quality}: ${p.steps.map((x) => `${x.part}=${x.effect}`).join(', ')}`; if (has !== `${title}: ${steps}`) out.push(`${what}: ${has}`); };
+      is('as it is', path(), 'lossless', 'source=same, decoder=same, mixer=same, output=same');
+      is('a download', path({}, { local: true }), 'lossless', 'source=same, decoder=same, mixer=same, output=same');
+      is('a small download', path({}, { local: true, codec: 'MP3', bits: 0 }), 'high', 'source=same, plex=lossy, decoder=same, mixer=same, output=same');
+      const all = path({ out_rate: 48000 }, { channels: 6, level: 0.5, eq: true, out_bits: 16 });
+      is('changes', all, 'high', 'source=same, decoder=same, level=changed, eq=changed, mixer=changed, output=changed');
+      const words = all.steps.map((x) => x.about).join('; ');
+      if (words !== '2.9 Mbps · 96 kHz / 24-bit int / Stereo; 24-bit int › 32-bit float; -6.0 dB; On, as you set it; 96 kHz › 48 kHz · 5.1 › Stereo; 48 kHz / 16-bit / Stereo') out.push(`words: ${words}`);
+      is('less data', path({ converted: true, kbps: 192 }, { codec: 'MP3', bits: 0 }), 'standard', 'source=same, plex=low, decoder=same, mixer=same, output=same');
+      P.queue[0].codec = 'mp3'; P.queue[0].bitrate = 320;
+      is('an MP3', path({}, { codec: 'MP3', bits: 0 }), 'high', 'source=lossy, decoder=same, mixer=same, output=same');
+      P.audio.vol = 0.5;
+      is('turned down', path({}, { codec: 'MP3', bits: 0 }), 'high', 'source=lossy, decoder=same, volume=changed, mixer=same, output=same');
+      P.audio.vol = 1;
+      const cast = [CAST.on, CAST.player];
+      CAST.on = true;
+      CAST.player = { id: 'x', name: 'Kitchen', platform: 'chromecast' };
+      is('casting', path({ converted: false }), 'high', 'source=lossy, output=unknown');
+      is('casting to a player', path({ converted: null }), 'unknown', 'source=lossy, output=unknown');
+      [CAST.on, CAST.player] = cast;
+      path({}, { level: 0.5 });
+      renderDock();
+      openNowPlaying();
+      await wait();
+      document.querySelector('#npFmt').click();
+      await wait();
+      if (document.querySelectorAll('.sig-panel .sig-steps li').length !== 5) out.push('the format does not open it');
+      document.querySelector('.sig-panel [data-fix]').click();
+      await wait();
+      if (S.modal || NP.open || S.route !== 'settings:playback') out.push('Change does not go to the setting');
+      closeNowPlaying();
+      [P.queue, P.idx, P.curId, P.audio.s, S.settings.plex, P.audio.vol] = was;
+      renderDock();
+      await wait();
+      return out;
+    }).catch((e) => [e.message]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, signal path: ${e}`);
   }
   // Searching: accents and signs don't matter, words can be of several names, and typos count only when nothing else does.
   {

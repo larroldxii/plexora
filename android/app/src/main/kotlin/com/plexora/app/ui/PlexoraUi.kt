@@ -151,7 +151,7 @@ private fun lit(id: String, page: Page, downloads: Boolean): Boolean = when (pag
     is Page.Settings, Page.Equalizer -> id == "settings"
     is Page.Customize -> id == "customize"
     Page.Downloads -> id == if (downloads) "downloads" else "library"
-    is Page.Browse, is Page.BrowseAlbums, is Page.TopSongs -> id == "library"
+    is Page.Browse, is Page.BrowseAlbums, is Page.TopSongs, Page.Duplicates -> id == "library"
     else -> mainPage(id) == page
 }
 
@@ -186,6 +186,7 @@ private fun Whole(model: AppModel) {
         model.downloading?.let { PickQuality(model, it) }
         model.sharing?.let { ShareSheet(model, it) { model.sharing = null } }
         if (model.casting) CastSheet(model) { model.casting = false }
+        if (model.pathOpen) SignalPathSheet(model) { model.pathOpen = false }
         HomeNetworkAsk(model)
         model.giving?.let { GiveSheet(model, it) }
         model.copying?.let { CopyingDialog(it, model::stopCopying) }
@@ -392,6 +393,7 @@ private fun Pages(model: AppModel) {
             is Page.Settings -> SettingsPage(model, page.part)
             Page.Plex -> PlexPage(model)
             Page.Wishlist -> WishlistPage(model)
+            Page.Duplicates -> DuplicatesPage(model)
             Page.Friends -> FriendsPage(model)
             Page.Equalizer -> EqualizerPage(model)
             Page.Stats -> StatsPage(model)

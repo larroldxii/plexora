@@ -434,7 +434,7 @@ function renderDock() {
     d.innerHTML = `
       <div class="now"><div class="tile open" id="pArt" title="Full screen" style="${t.art_url ? `background-image:url('${esc(t.art_url)}')` : ''}">${t.art_url ? '' : ic('tracks')}</div>
         <div style="min-width:0"><b>${esc(t.title)}${stars ? '' : `<button class="like ${liked ? 'on' : ''}" id="pLike" title="${liked ? 'Unlike' : 'Like'}" aria-label="Like">${ic('heart')}</button>`}</b><span>${CAST.on ? `<em class="dk-cast">${ic('cast')}${esc(CAST.player.name)}</em>` : ''}${esc(t.artist)}</span>
-        <div class="dk-sub"><span class="fmt ${isHires(t) ? 'hr' : ''}">${esc(fmt)}</span>${stars ? starsHtml(t.key, ratingOf(t), true) : ''}${t.dj ? `<em class="djtag" title="Picked by the Guest DJ (${esc(djName(t.dj))})">DJ</em>` : ''}</div></div></div>
+        <div class="dk-sub"><button class="fmt ${isHires(t) ? 'hr' : ''}" id="pFmt" title="Signal path">${esc(fmt)}</button>${stars ? starsHtml(t.key, ratingOf(t), true) : ''}${t.dj ? `<em class="djtag" title="Picked by the Guest DJ (${esc(djName(t.dj))})">DJ</em>` : ''}</div></div></div>
       <div class="mid">
         <div class="btns">
           <button class="ctl ${shuffleOn() ? 'on' : ''}" id="pShuf" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button>
@@ -466,6 +466,7 @@ function renderDock() {
     $('#pDj').onclick = (e) => djMenu(e.currentTarget);
     $('#pOut').onclick = (e) => outputMenu(e.currentTarget);
     $('#pCast').onclick = castPanel;
+    $('#pFmt').onclick = signalPanel;
     $('#pSleep').onclick = (e) => sleepMenu(e.currentTarget);
     $('#pVol').oninput = (e) => setVolume(e.target.value);
     if ($('#pLike')) $('#pLike').onclick = toggleLike;

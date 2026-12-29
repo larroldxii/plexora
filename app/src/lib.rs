@@ -3,6 +3,7 @@
 
 use plexora_core as mh;
 use mh::cleanup::CleanupReport;
+use mh::duplicates::{CopyId, Deleted, Duplicates};
 use mh::covers::{CoverApplyResult, CoverPushResult, CoverScan};
 use mh::export::CsvExportResult;
 use mh::spotify::{SpotifyCopyResult, SpotifyStatus};
@@ -579,6 +580,26 @@ async fn organize_apply(app: AppHandle, state: State<'_, AppState>, moves: Vec<M
 #[tauri::command]
 async fn cleanup_report(state: State<'_, AppState>) -> Res<CleanupReport> {
     work(&state, |c| c.cleanup_report()).await
+}
+
+#[tauri::command]
+async fn duplicates(state: State<'_, AppState>) -> Res<Duplicates> {
+    work(&state, |c| c.duplicates()).await
+}
+
+#[tauri::command]
+async fn duplicates_delete(state: State<'_, AppState>, keep: Vec<CopyId>, delete: Vec<CopyId>, playlists: Vec<String>) -> Res<Deleted> {
+    work(&state, move |c| c.duplicates_delete(&keep, &delete, &playlists)).await
+}
+
+#[tauri::command]
+async fn duplicates_keep(state: State<'_, AppState>, keys: Vec<String>, keep: bool) -> Res<()> {
+    work(&state, move |c| c.duplicates_keep(&keys, keep)).await
+}
+
+#[tauri::command]
+async fn duplicates_playlists(state: State<'_, AppState>) -> Res<std::collections::HashMap<String, Vec<String>>> {
+    work(&state, |c| c.duplicates_playlists()).await
 }
 
 // ---------- sharper album art ----------
@@ -1441,6 +1462,10 @@ pub fn run() {
             organize_preview,
             organize_apply,
             cleanup_report,
+            duplicates,
+            duplicates_delete,
+            duplicates_keep,
+            duplicates_playlists,
             cover_scan,
             cover_candidate_preview,
             cover_apply,

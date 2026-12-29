@@ -18,6 +18,8 @@ tungstenite = { version = "0.24", default-features = false, features = ["handsha
 rayon = "1"
 sha1_smol = "1"
 base64 = "0.22"
+# Talking to Google Cast devices, which have certificates of their own (googlecast.rs).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The shared Wishlist, packed small (wishbox.rs).
 flate2 = "1"
 # Spotify sign-in (PKCE): a SHA-256 code challenge from a random verifier.
@@ -35,3 +37,7 @@ fs2 = "0.4"
 # Sealing sign-ins in settings.json with DPAPI (secrets.rs).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+# A certificate for the pretend Google Cast device (googlecast.rs).
+[dev-dependencies]
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }

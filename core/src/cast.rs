@@ -8,7 +8,7 @@
 //! - Plex's remote-control ("companion") protocol, from the controller's side: commands to
 //!   /player/playback/... and what's playing from /player/timeline/poll, which the UI gets as
 //!   "cast" events.
-//! - Speakers on the home network that aren't Plex players (WiiM...) are listed and played on too,
+//! - Speakers on the home network that aren't Plex players (WiiM, Google Nest, Chromecast...) are listed and played on too,
 //!   in another way: speakers.rs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -68,6 +68,9 @@ pub struct Timeline {
     pub volume: Option<u32>,
     pub shuffle: bool,
     pub repeat: u8,
+    /// A speaker was sent Plex's MP3 of the song, not the file itself. None: not known (a Plex
+    /// player gets its songs by itself).
+    pub converted: Option<bool>,
 }
 
 /// The music timeline in a /player/timeline/poll answer; None when there's none.
@@ -104,6 +107,7 @@ pub fn parse_timeline(xml: &str) -> Option<Timeline> {
         volume: a("volume").parse::<f64>().ok().map(|v| v.clamp(0.0, 100.0).round() as u32),
         shuffle: a("shuffle") == "1",
         repeat: a("repeat").parse().unwrap_or(0),
+        converted: None,
     })
 }
 

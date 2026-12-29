@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Looper
 import android.view.View
 import android.widget.TextView
@@ -47,9 +50,11 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.common.collect.ImmutableList
 import com.plexora.app.player.PlaybackService
 import com.plexora.app.ui.Visual
 import com.plexora.app.ui.top
+import com.plexora.core.EqSettings
 import com.plexora.core.Music
 import com.plexora.core.Track
 import org.junit.Assert.assertEquals
@@ -64,6 +69,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
@@ -219,6 +225,36 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.waitUntil(5000) { model.timing.isEmpty() && model.lyricShifts.isEmpty() }
     }
 
+    /** The format opens how the song gets to the speakers, and what changes it there can be gone to. */
+    protected fun signalPath() {
+        atHome()
+        val audio = ApplicationProvider.getApplicationContext<Context>().getSystemService(AudioManager::class.java)
+        val music = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+        fun on(type: Int) = shadowOf(audio).setAudioDevicesForAttributes(music, ImmutableList.of(AudioDeviceInfoBuilder.newBuilder().setType(type).build()))
+        on(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val model = compose.activity.model()
+        compose.runOnIdle {
+            model.player.sound = model.player.sound.copy(eq = EqSettings(on = true, preamp = -2f))
+            model.player.play(listOf(Track("1061", "Paper Boats", "Juno Field", "Harbour Lights", durationMs = 200_000, part = "/library/parts/1061/a.flac", codec = "flac", bitrate = 2900, channels = 2, sampleRate = 96_000, bitDepth = 24, thumb = "/cover/6")))
+            model.playerOpen = true
+        }
+        waitFor("FLAC 96/24")
+        // (on the open screen it's also in the bar behind the player)
+        compose.onAllNodes(hasText("FLAC 96/24") and hasClickAction()).onLast().performClick()
+        waitFor("High Quality")
+        waitFor("This device · Adjusted by Plexora")
+        waitFor("24-bit int › 16-bit int")
+        waitFor("Phone speaker")
+        picture("41-signal-path")
+        // Headphones are connected meanwhile.
+        on(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        compose.mainClock.advanceTimeBy(1500)
+        waitFor("This device · Re-encoded for Bluetooth")
+        picture("42-signal-path-bluetooth")
+        compose.onNode(hasText("Equalizer") and hasClickAction()).performClick()
+        compose.waitUntil(5000) { compose.waitForIdle(); !model.pathOpen && !model.playerOpen && model.page == Page.Equalizer }
+    }
+
     protected fun state() = ApplicationProvider.getApplicationContext<TestApp>().parts.player.state.value
 
     protected fun removeAndUndo() {
@@ -274,6 +310,94 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("All the boats are made of paper")
         compose.waitForIdle()
         picture("13-offline-lyrics")
+    }
+
+    /** The songs that are there twice are found, some are marked, and only those are deleted once that's confirmed. */
+    protected fun duplicates() {
+        atHome()
+        plex.inPlaylist[3] = 1121
+        plex.doubles = mapOf(1120 to SamplePlex.Double(1006, "", 320), 1121 to SamplePlex.Double(1015, "Small Rooms, Loud Songs", 256), 1122 to SamplePlex.Double(1015, "The Best of Odd Weather", 128))
+        fun queue() = compose.activity.model().player.play(listOf(1120 to "Blue Hour", 1121 to "Signal Fires", 1120 to "Blue Hour", 1001 to "Paper Boats").map { (k, t) -> Track(key = "$k", title = t, artist = "Odd Weather", part = "/library/parts/$k/1/file.flac", container = "flac", codec = "flac", thumb = "/cover/1") }, 1, paused = true)
+        compose.runOnIdle { compose.activity.model().run { queue(); open(Page.Library(LibraryTab.BROWSE)) } }
+        waitFor("Artists")
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Duplicates"))
+        picture("40-library-tile")
+        compose.onNodeWithText("Duplicates").performClick()
+        waitFor("On the same album (1)")
+        val found = compose.activity.model().duplicates
+        assertEquals(listOf("Signal Fires" to 3, "Blue Hour" to 2), (found.found as Load.Ready).value.songs.map { it.title to it.copies.size })
+        assertTrue(found.marked.isEmpty())
+        picture("41-duplicates")
+        fun marked() = compose.runOnIdle { found.marked.map { it.id.key } }
+        val list = compose.onAllNodes(hasScrollToNodeAction()).onFirst()
+        fun tap(what: String, n: Int) {
+            list.performScrollToNode(hasText("Blue Hour"))
+            compose.onAllNodesWithText(what)[n].performScrollTo().performClick()
+        }
+        // Any copy can be listened to, and stopped again.
+        compose.onNodeWithContentDescription("Play this copy, from Night Bus").performScrollTo().performClick()
+        compose.waitUntil(8_000) { compose.onAllNodes(hasContentDescription("Pause this copy, from Night Bus")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("1015", compose.activity.model().player.state.value.track?.key)
+        picture("44-duplicates-playing")
+        compose.onNodeWithContentDescription("Pause this copy, from Night Bus").performClick()
+        compose.waitUntil(8_000) { !compose.activity.model().player.state.value.playing }
+        compose.runOnIdle { queue() }
+        // A song can be kept as it is: it's not found again, until it's brought up again.
+        fun titles() = compose.runOnIdle { (found.found as Load.Ready).value.let { f -> f.songs.map { it.title } to f.kept.map { it.title } } }
+        list.performScrollToNode(hasText("Blue Hour"))
+        compose.onNodeWithText("Keep both").performClick()
+        waitFor("Kept. \"Blue Hour\" won't come up again.")
+        assertEquals(setOf(1006, 1120), plex.labelled.toSet())
+        compose.onNodeWithText("Search again").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); found.found is Load.Ready }
+        assertEquals(listOf("Signal Fires") to listOf("Blue Hour"), titles())
+        compose.runOnIdle { found.keepBoth((found.found as Load.Ready).value.songs[0], true) }
+        waitFor("No duplicates left to go through")
+        compose.onNodeWithText("Show what you kept").performClick()
+        waitFor("Kept (2)")
+        picture("45-duplicates-kept")
+        repeat(2) { n ->
+            compose.onAllNodesWithText("Bring up again").onFirst().performScrollTo().performClick()
+            compose.waitUntil(8_000) { compose.waitForIdle(); titles().second.size == 1 - n && plex.labelled.size == 2 * (1 - n) + if (n == 0 && 1121 in plex.labelled) 1 else 0 }
+        }
+        waitFor("On the same album (1)")
+        compose.onAllNodesWithText("Kept. \"Signal Fires\"", substring = true).run { if (fetchSemanticsNodes().isNotEmpty()) onFirst().performClick() } // (away: it's over the buttons on a phone)
+        compose.waitForIdle()
+        // Of two, marking the one kept keeps the other. (The last two on the page are Blue Hour's.)
+        val last = { compose.onAllNodesWithText("Delete").fetchSemanticsNodes().size - 1 }
+        list.performScrollToNode(hasText("Blue Hour"))
+        tap("Delete", last())
+        assertEquals(listOf("1120"), marked())
+        tap("Delete", last() - 1)
+        assertEquals(listOf("1006"), marked())
+        // Of three, one has to be kept first.
+        compose.runOnIdle {
+            val d = (found.found as Load.Ready).value.songs[0]
+            for (c in d.copies) found.mark(d, c, true)
+        }
+        assertEquals(listOf("1015", "1121", "1006"), marked())
+        waitFor("One copy has to stay. Set another one to Keep first.")
+        compose.onNodeWithText("One copy has to stay. Set another one to Keep first.").performClick() // (away: it's over the buttons on a phone)
+        compose.waitForIdle()
+        compose.onNodeWithText("Keep all").performClick()
+        assertEquals(emptyList<String>(), marked())
+        compose.runOnIdle { found.keepTop((found.found as Load.Ready).value.songs) }
+        assertEquals(listOf("1121", "1122", "1120"), marked())
+        list.performScrollToNode(hasText("Signal Fires"))
+        picture("42-duplicates-marked")
+        compose.onNodeWithText("Delete…").performClick()
+        waitFor("Delete 3 files?")
+        picture("43-duplicates-sure")
+        assertTrue(plex.deleted.isEmpty())
+        compose.onNodeWithText("Delete 3 files").performClick()
+        waitFor("No duplicates")
+        assertEquals(setOf(1120, 1121, 1122), plex.deleted.toSet())
+        // They leave the queue, except the one playing.
+        compose.waitUntil(8_000) { compose.waitForIdle(); compose.activity.model().player.state.value.queue.items.map { it.track.key } == listOf("1121", "1001") }
+        waitFor("Deleted 3 files (16.8 MB). Your playlists have the copies you kept.")
+        // The one kept is where the deleted one was.
+        assertEquals(1015, plex.inPlaylist[3])
+        assertTrue(plex.inPlaylist.none { it > 1119 })
     }
 
     /** A friend's playlist is opened from its link; what's missing goes on the Wishlist, with something looked up. */
@@ -1269,8 +1393,8 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("MP3 128")
         picture("52-smaller")
         press("MP3 128")
-        waitFor("Streaming as MP3 128 to use less data, as set in Settings.")
-        press("Change")
+        waitFor("Standard Quality")
+        press("To use less data, as set in Settings.")
         compose.waitUntil(5_000) { compose.waitForIdle(); model.page == Page.Settings("playback") }
     }
 }
@@ -1303,6 +1427,30 @@ class SheetClosedTest : ScreenTest("closed", before = { it.parts.looks.set(it.pa
 class SheetOpenTest : ScreenTest("open") {
     @Test
     fun thePlayerFoldsIntoTheBar() = sheet()
+}
+
+@Config(qualifiers = CLOSED)
+class SignalPathClosedTest : ScreenTest("closed") {
+    @Test
+    fun theFormatShowsTheSignalPath() = signalPath()
+}
+
+@Config(qualifiers = OPEN)
+class SignalPathOpenTest : ScreenTest("open") {
+    @Test
+    fun theFormatShowsTheSignalPath() = signalPath()
+}
+
+@Config(qualifiers = CLOSED)
+class DuplicatesClosedTest : ScreenTest("closed") {
+    @Test
+    fun copiesAreChosenAndDeleted() = duplicates()
+}
+
+@Config(qualifiers = OPEN)
+class DuplicatesOpenTest : ScreenTest("open") {
+    @Test
+    fun copiesAreChosenAndDeleted() = duplicates()
 }
 
 @Config(qualifiers = OPEN)

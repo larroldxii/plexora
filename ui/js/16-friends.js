@@ -338,7 +338,7 @@ function bindArTop(onShare) {
 const VIEWS = {
   home: viewHome, albums: viewAlbums, artists: viewArtists, artist: viewArtist, album: viewAlbum, tracks: viewTracks,
   playlist: viewPlaylist, playlists: viewPlaylists, library: viewLibrary, browse: viewBrowse, device: viewDevice, import: viewImport, plex: viewPlex, cleanup: viewCleanup, settings: viewSettings,
-  customize: viewCustomize, search: viewSearch, friends: viewFriends, stats: viewStats, recap: viewRecap, eq: viewEq, mix: viewMix, wishlist: viewWish,
+  customize: viewCustomize, search: viewSearch, friends: viewFriends, stats: viewStats, recap: viewRecap, eq: viewEq, mix: viewMix, wishlist: viewWish, duplicates: viewDuplicates,
 };
 
 // A shortcut (holding the app's icon) or one of Plexora's notifications: the page it's for.

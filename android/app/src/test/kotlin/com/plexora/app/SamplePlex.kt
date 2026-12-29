@@ -128,6 +128,29 @@ class SamplePlex : AutoCloseable {
             "Media":[{"audioCodec":"flac","container":"flac","audioChannels":2,"bitrate":900,"Part":[{"key":"/library/parts/$key/1/file.flac","Stream":[{"streamType":2${if (whole) ""","samplingRate":96000,"bitDepth":24""" else ""}},{"streamType":4,"key":"/lyrics","codec":"lrc"}]}]}]}"""
     }
 
+    /** A copy of a song: another file of it, on an album of its own or on the same one. */
+    class Double(val of: Int, val album: String, val bitrate: Int)
+
+    /** The copies there are of songs, by their keys, and the songs deleted. */
+    @Volatile var doubles = mapOf<Int, Double>()
+    val deleted = CopyOnWriteArrayList<Int>()
+
+    /** The songs whose copies are all to be kept. */
+    val labelled = CopyOnWriteArrayList<Int>()
+
+    /** The song with its file, as the server has it. */
+    private fun filed(key: Int): String {
+        val d = doubles[key]
+        val of = d?.of ?: key
+        val a = (of - 1000) / 10
+        val album = d?.album?.ifEmpty { null } ?: albums[a].first
+        val name = "/music/${albums[a].second}/$album/%02d ${titleOf(of)}.${if (d == null) "flac" else "mp3"}".format((of - 1000) % 10 + 1)
+        val s = song(of).replace("\"Media\":[{", "\"Media\":[{\"id\":$key,").replace("\"Part\":[{", "\"Part\":[{\"file\":\"$name\",\"size\":${(d?.bitrate ?: 900) * 25_000},\"exists\":true,")
+        if (d == null) return s
+        return s.replace("\"ratingKey\":\"$of\"", "\"ratingKey\":\"$key\"").replace("\"viewCount\":\\d+".toRegex(), "\"viewCount\":0").replace("\"bitrate\":900", "\"bitrate\":${d.bitrate}").replace("\"flac\"", "\"mp3\"")
+            .let { if (d.album.isEmpty()) it else it.replace("\"parentTitle\":\"${albums[a].first}\",\"parentRatingKey\":\"${100 + a}\"", "\"parentTitle\":\"$album\",\"parentRatingKey\":\"9$key\"") }
+    }
+
     private fun list(items: List<String>) = MockResponse().setBody("""{"MediaContainer":{"totalSize":${items.size},"Metadata":[${items.joinToString(",")}]}}""")
 
     private fun answer(r: RecordedRequest): MockResponse {
@@ -207,7 +230,15 @@ class SamplePlex : AutoCloseable {
             u.encodedPath == "/library/sections/1/mood" -> MockResponse().setBody("""{"MediaContainer":{"Directory":[${listOf("Wistful", "Bright", "Late night", "Restless", "Warm").withIndex().joinToString(",") { (i, m) -> """{"key":"${20 + i}","title":"$m"}""" }}]}}""")
             u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("mood") != null -> list(listOf(1, 3, 4).map(::album))
             u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("X-Plex-Container-Size") == "0" -> MockResponse().setBody("""{"MediaContainer":{"size":0,"totalSize":37}}""")
-            u.encodedPath == "/library/sections/1/all" && r.method == "GET" -> list((1000 until 1120).map { song(it) })
+            u.encodedPath == "/library/sections/1/all" && r.method == "GET" && u.queryParameter("label") != null -> list(labelled.map(::filed))
+            u.encodedPath == "/library/sections/1/all" && r.method == "PUT" && u.queryParameterNames.any { it.startsWith("label") } -> MockResponse().also {
+                val ids = u.queryParameter("id")!!.split(',').map(String::toInt)
+                if (u.queryParameter("label[0].tag.tag") != null) labelled += ids else labelled -= ids.toSet()
+            }
+            u.encodedPath == "/library/sections/1/all" && r.method == "GET" -> list(((1000 until 1120) + doubles.keys - deleted.toSet()).map { if (doubles.isEmpty()) song(it) else filed(it) })
+            u.encodedPath == "/" && doubles.isNotEmpty() -> MockResponse().setBody("""{"MediaContainer":{"allowMediaDeletion":true}}""")
+            r.method == "DELETE" && u.encodedPath.startsWith("/library/metadata/") && p.size == 3 -> MockResponse().also { deleted += p[2].toInt(); inPlaylist -= p[2].toInt() }
+            u.queryParameter("checkFiles") == "1" -> list((p[2].split(',').map(String::toInt) - deleted.toSet()).map(::filed))
             u.encodedPath == "/playlists" && r.method == "GET" -> list(
                 playlists.map { (k, t) -> """{"ratingKey":"$k","title":"$t","leafCount":${inPlaylist.size},"duration":3400000,"smart":${k == 902},"thumb":"/cover/${k - 890}","updatedAt":$k}""" } + listOfNotNull(session?.let(::sessionList)),
             )
@@ -224,7 +255,7 @@ class SamplePlex : AutoCloseable {
             p.last() == "posters" && r.method == "GET" -> list(
                 (20..24).map { """{"ratingKey":"${if (it == 20) "upload" else "media"}://posters/$it","thumb":"/cover/$it","selected":${it == 20}}""" },
             )
-            p[0] == "playlists" && p.last() == "items" && r.method == "GET" -> list(inPlaylist.map { song(it, it + 5000) })
+            p[0] == "playlists" && p.last() == "items" && r.method == "GET" -> list(inPlaylist.map { song(doubles[it]?.of ?: it, it + 5000).replaceFirst("\"ratingKey\":\"${doubles[it]?.of}\"", "\"ratingKey\":\"$it\"") })
             p[0] == "playlists" && p.last() == "items" && r.method == "PUT" -> {
                 inPlaylist += u.queryParameter("uri")!!.substringAfterLast('/').split(',').map(String::toInt)
                 MockResponse()

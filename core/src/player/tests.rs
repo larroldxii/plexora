@@ -40,7 +40,7 @@ fn track(path: &Path, id: u64, album: &str, rate: u32, ch: usize, edges: Edges) 
     let voice = Voice::open(Box::new(file), "wav", 0.0, 0.0, rate, ch).unwrap();
     let req = TrackReq { id, url: path.to_string_lossy().into(), album_key: album.into(), ..Default::default() };
     let len_secs = voice.len.unwrap() as f64 / rate as f64;
-    let info = Arc::new(Info { req: req.clone(), format: voice.desc.clone(), converted: None, len_secs });
+    let info = Arc::new(Info::new(&req, &voice, Level::default(), None, len_secs));
     Track::new(req, voice, edges, Level::default(), info)
 }
 
@@ -297,4 +297,39 @@ fn a_smaller_copy_is_played_when_wanted() {
     assert!(!half(&v) && why.is_none());
     req.url.clear();
     assert!(open_track(&client, &req, 0.0, 44_100, 2).is_err());
+}
+
+#[test]
+fn a_song_played_as_it_is_keeps_its_loudest_samples() {
+    let p = tmp("full.wav");
+    let f = |i: usize, _: usize| if i % 100 < 50 { 1.0 } else { -0.99 };
+    wav(&p, 44_100, 4410, f);
+    let play = |rate: u32, ch: usize, level: Level| {
+        let mut mix = Mixer::new(rate, ch);
+        mix.level_mode = LevelMode::Song;
+        let mut t = track(&p, 1, "", rate, ch, Edges::default());
+        t.level = level;
+        mix.cur = Some(t);
+        run(&mut mix).0
+    };
+    let file: Vec<f32> = (0..4410 * 2).map(|i| (f(i / 2, 0) * 32767.0f32).round() / 32768.0).collect();
+    assert_eq!(play(44_100, 2, Level::default()), file, "every sample as in the file");
+    // Turned down it stays clear of full scale too; turned up, or at another rate, it's limited.
+    let half = play(44_100, 2, Level { gain: Some(-10.02), ..Default::default() });
+    assert!(half.iter().zip(&file).all(|(a, b)| (a - b * 0.5).abs() < 1e-3));
+    assert!(play(44_100, 2, Level { gain: Some(6.0), ..Default::default() }).iter().all(|x| x.abs() <= 1.0));
+    assert!(play(48_000, 2, Level::default()).iter().all(|x| x.abs() <= 1.0));
+}
+
+#[test]
+fn the_signal_is_what_the_file_is() {
+    let p = tmp("signal.wav");
+    wav(&p, 96_000, 960, |_, _| 0.1);
+    let t = track(&p, 1, "", 48_000, 2, Edges::default());
+    let s = &t.info.signal;
+    assert_eq!((s.codec.as_str(), s.rate, s.bits, s.channels, s.local), ("PCM", 96_000, 16, 2, true));
+    let far = TrackReq { url: "https://x/1.wav".into(), ..Default::default() };
+    assert!(!Info::new(&far, &t.voice, Level::default(), None, 1.0).signal.local);
+    // A conversion always comes from the server.
+    assert!(!Info::new(&t.req, &t.voice, Level::default(), Some(String::new()), 1.0).signal.local);
 }

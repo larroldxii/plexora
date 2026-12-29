@@ -168,6 +168,7 @@ private val tiles = listOf(
     LibraryTile("styles", "Styles", Icons.Layers, Page.Browse("style")),
     LibraryTile("downloaded", "Downloaded", Icons.Download, Page.Downloads),
     LibraryTile("wishlist", "Wishlist", Icons.Bookmark, Page.Wishlist),
+    LibraryTile("duplicates", "Duplicates", Icons.Cleanup, Page.Duplicates),
 )
 
 fun libraryTile(id: String): LibraryTile? = tiles.find { it.id == id }
