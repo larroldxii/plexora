@@ -887,6 +887,8 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNodeWithText("Add").performClick()
         val c = trying(b)
         waitFor("2 songs in the playlist")
+        // (the pretend server has one list of songs for every playlist, which could have this one already)
+        plex.inPlaylist.clear()
         assertTrue(plex.asked.any { it.startsWith("POST /playlists") && "1066%2C$b" in it.replace(",", "%2C") })
         compose.onNodeWithText("Add").performClick()
         trying(c)
