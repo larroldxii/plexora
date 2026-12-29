@@ -41,7 +41,12 @@ jobs:
           (async () => {
             let b;
             for (let i = 0; i < 40 && !b; i++) { b = await chromium.connectOverCDP('http://127.0.0.1:9222').catch(() => null); if (!b) await new Promise((r) => setTimeout(r, 1000)); }
-            const page = b.contexts()[0].pages()[0];
+            let page;
+            for (let i = 0; i < 60 && !page; i++) {
+              page = b.contexts().flatMap((c) => c.pages()).find((x) => x.url().includes('tauri.localhost'));
+              if (!page) { await new Promise((r) => setTimeout(r, 1000)); if (i % 10 === 9) { console.log('Targets:', await (await fetch('http://127.0.0.1:9222/json')).text()); await b.close().catch(() => {}); b = await chromium.connectOverCDP('http://127.0.0.1:9222'); } }
+            }
+            console.log('Page', page.url());
             await page.waitForFunction(() => typeof go === 'function' && document.querySelector('#nav')?.children.length > 0);
             console.log('Version', await page.evaluate(() => invoke('app_info').then((x) => x.version)));
             await page.evaluate(() => { localStorage.setItem('try-kept', 'yes'); go('settings:updates'); });
