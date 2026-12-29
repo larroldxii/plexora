@@ -218,13 +218,17 @@ function mixPanel(key, a, b, changed, hear) {
     [['a', waves[0]], ['b', waves[1]]].forEach(([n, wave], row) => {
       const mid = h * (row ? 0.75 : 0.25);
       g.fillStyle = css.getPropertyValue(`--mxt-${n}`);
-      for (let x = 0; x < w; x += 3) {
-        const t = (x - x0) / pps;
-        const at = (u) => (row ? plan.into + u : plan.at + (u > 0 ? u * plan.rate : u)) - off(n);
-        const v = loud(wave, at(t), at(t + 3 / pps));
+      // Each bar is always of the same moment of its song, and moves along with it.
+      const start = (row ? plan.into : plan.at) - off(n);
+      const bar = 3 / pps;
+      for (let k = Math.max(0, Math.floor((start - MIX_VIEW.before) / bar)); ; k++) {
+        const u = k * bar - start;
+        const t = !row && u > 0 ? u / plan.rate : u;
+        const x = x0 + t * pps;
+        if (x > w) break;
         g.globalAlpha = (row ? t >= 0 : t < secs) ? 1 : 0.28;
-        const y = Math.max(1, v * h * 0.2);
-        if (at(t) >= 0) g.fillRect(x, mid - y, 2, y * 2);
+        const y = Math.max(1, loud(wave, k * bar, (k + 1) * bar) * h * 0.2);
+        g.fillRect(x, mid - y, 2, y * 2);
       }
     });
     const mark = $('.mxt-in', time);
@@ -292,9 +296,12 @@ function mixPanel(key, a, b, changed, hear) {
   const move = (w, secs) => {
     const s = { ...now() };
     const to = (v) => Math.max(0, Math.round(v * 1000) / 1000);
-    if (w === 'a') s.out = to(plan.at - secs);
-    else if (w === 'b') s.into = to(plan.into - secs);
-    else s.beats = Math.min(Math.max(1, Math.round((plan.secs + secs) / plan.beat)), Math.max(1, Math.floor(plan.most)));
+    if (w !== 'len') {
+      // (the other song and the length stay as they are now, rather than being worked out anew)
+      s.out = to(w === 'a' ? plan.at - secs : s.out ?? plan.at);
+      s.into = to(w === 'b' ? plan.into - secs : s.into ?? plan.into);
+      if (!s.beats && !mixPlain(s.style)) s.beats = Math.max(1, Math.round(plan.secs / plan.beat));
+    } else s.beats = Math.min(Math.max(1, Math.round((plan.secs + secs) / plan.beat)), Math.max(1, Math.floor(plan.most)));
     return set(s);
   };
   const drag = (el, start, go, end) => {

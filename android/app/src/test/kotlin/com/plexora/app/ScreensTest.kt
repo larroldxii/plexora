@@ -760,18 +760,35 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         onButton("From $a to $b: Rise · medium. Change").performScrollTo().performClick()
         waitFor("Rise, 8 seconds. Their beats fall together. Their keys go together.")
         // By hand: where they meet, how long, and what's heard. Then all of it left to Plexora again.
-        fun drag(about: String, x: Float, y: Float = 0f) = compose.onNodeWithContentDescription(about, useUnmergedTree = true).performScrollTo().performTouchInput {
-            // (beside the line at the mix's end)
-            down(if (about.startsWith("Where")) center.copy(x = right * 0.8f) else center)
-            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(x * density / 10, y * density / 10)) }
-            up()
+        fun drag(about: String, x: Float, y: Float = 0f, held: () -> Unit = {}) {
+            val node = compose.onNodeWithContentDescription(about, useUnmergedTree = true).performScrollTo()
+            node.performTouchInput {
+                // (beside the line at the mix's end)
+                down(if (about.startsWith("Where")) center.copy(x = right * 0.8f) else center)
+                repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(x * density / 10, y * density / 10)) }
+            }
+            compose.waitForIdle()
+            held()
+            compose.onAllNodes(isRoot()).onLast().performTouchInput { up() }
         }
         fun own() = compose.runOnIdle { compose.activity.model().mixed.lists.values.single().own.values.single() }
         drag("Where the mix starts in $a", 40f)
+        val before = own()
+        assertTrue("$before", before.beats == 16 && before.into!! < 1)
         drag("Where $b starts from", -30f)
+        assertEquals("the rest stays", before, own().copy(into = before.into))
         assertTrue("${own()}", own().out!! in 180.0..191.0 && own().into!! in 0.8..5.0)
-        drag("How long the mix is", -30f)
-        assertTrue("${own()}", own().beats in 3..15)
+        fun line() = compose.onNodeWithContentDescription("How long the mix is", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+        val at = line()
+        drag("How long the mix is", -60f) {
+            // (as far as the finger, but for what it takes to be a drag)
+            assertTrue("${(line() - at) / compose.density.density}", (line() - at) / compose.density.density in -60f..-36f)
+        }
+        assertTrue("${own()}", own().beats in 3..14)
+        // (a finger beside the points scrolls: nothing changes)
+        val whole = own()
+        compose.onNodeWithContentDescription("Volume of $a, halfway", useUnmergedTree = true).performScrollTo().performTouchInput { swipe(center.copy(y = center.y + 60 * density), center.copy(y = center.y + 10 * density)) }
+        assertEquals(whole, own())
         drag("Volume of $a, halfway", 0f, 40f)
         assertTrue("${own()}", own().style == MixStyle.OWN && own().curves!!.a.volume[2] < 0.8f && own().curves!!.a.volume[0] == 1f)
         compose.onNodeWithContentDescription("Draw $b", useUnmergedTree = true).performScrollTo().performClick()

@@ -109,7 +109,8 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
     val ask = model.mixed.own(list, a, b) ?: MixAsk()
     val fa = facts[a.key]
     val fb = facts[b.key]
-    val plan = if (fa != null && fb != null) Handover.between(fa, fb, ask) else null
+    fun between(ask: MixAsk) = if (fa != null && fb != null) Handover.between(fa, fb, ask) else null
+    val plan = between(ask)
     val hearing by model.player.ear.now.collectAsState()
     fun pick(to: MixAsk) = model.mix(model.mixed.picked(list, a, b, to))
     val curves = ask.curves ?: plan?.let { it.curves ?: it.style.curves() } ?: MixStyle.BLEND.curves()
@@ -132,7 +133,7 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
             }
             MixTags(facts[t.key])
         }
-        if (plan != null) MixTimeline(model, a, b, ask, plan, ::pick)
+        if (plan != null) MixTimeline(model, a, b, ask, plan, ::between, ::pick)
         else if (fa == null || fb == null) Waiting(model, listOf(a, b).filter { facts[it.key] == null }, facts, hearing)
         if (plan != null || ask != MixAsk()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Words(if (plan == null) "" else "Drag a song sideways to choose where they meet, and the line at the end of the mix for its length.", Modifier.weight(1f), 13f, color = Colors.text2)

@@ -182,7 +182,7 @@ class MixingTest {
         val far = Handover.between(a, b, MixAsk(out = 20.0, into = 100.0))!!
         assertTrue("$far", abs(far.outAt - (a.end - 30)) < 0.3 && abs(far.inAt - (b.start + 30)) < 0.3)
         val late = Handover.between(a, b, MixAsk(out = 147.0, beats = 32))!!
-        assertTrue("$late", late.secs in 1.4..3.3 && late.most * late.beat <= 3.3)
+        assertTrue("$late", late.secs in 2.4..3.3 && late.most * late.beat <= 3.3)
         assertNotNull(Handover.between(a, b, MixAsk(out = 999.0, into = -5.0)))
         assertEquals(130.1, Handover.between(a, b, MixAsk(MixStyle.CUT, out = 130.1))!!.outAt, 0.25)
         val own = Handover.between(a, b, MixAsk(MixStyle.OWN, curves = MixCurves(WILD.a.with(0, 0, 0.5f), WILD.b.with(3, 1, -3f))))!!.curves!!

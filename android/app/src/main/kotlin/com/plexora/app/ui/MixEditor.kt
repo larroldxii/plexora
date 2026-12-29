@@ -1,12 +1,15 @@
 package com.plexora.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,17 +25,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +50,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -56,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.plexora.app.AppModel
 import com.plexora.core.Handover
@@ -65,6 +71,7 @@ import com.plexora.core.MixWave
 import com.plexora.core.Track
 import com.plexora.core.instant
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.floor
@@ -98,83 +105,125 @@ private fun time(s: Double) = "${s.toInt() / 60}:${"${s.toInt() % 60}".padStart(
 
 /** Where the two songs meet, and for how long. The core has them meet on the beat nearest to where they're put. */
 @Composable
-internal fun MixTimeline(model: AppModel, a: Track, b: Track, ask: MixAsk, plan: Handover, pick: (MixAsk) -> Unit) {
+internal fun MixTimeline(model: AppModel, a: Track, b: Track, ask: MixAsk, plan: Handover, between: (MixAsk) -> Handover?, pick: (MixAsk) -> Unit) {
     val waves by produceState<Pair<MixWave?, MixWave?>>(null to null, a.key, b.key) {
         value = withContext(Dispatchers.IO) { model.player.mixWave(a.key) to model.player.mixWave(b.key) }
     }
-    // What's being dragged (0 and 1: a song, 2: the mix's end), and how far, in pixels.
-    var held by remember { mutableIntStateOf(-1) }
-    var far by remember { mutableFloatStateOf(0f) }
     val most = max(floor(plan.most).toInt(), 1)
-    val move by rememberUpdatedState { what: Int, by: Double ->
-        pick(
-            when (what) {
-                0 -> ask.copy(out = max(plan.outAt - by, 0.0))
-                1 -> ask.copy(into = max(plan.inAt - by, 0.0))
-                else -> ask.copy(beats = ((plan.secs + by) / plan.beat).roundToInt().coerceIn(1, most))
-            },
+    // What's being dragged: 0 and 1 are the songs, 2 is the mix's end.
+    var held by remember { mutableIntStateOf(-1) }
+    // Where the mix starts in each song, and its length, as drawn: with the finger, and from there to the beat it falls on.
+    val outAt = remember { Animatable(plan.outAt.toFloat()) }
+    val inAt = remember { Animatable(plan.inAt.toFloat()) }
+    val length = remember { Animatable(plan.secs.toFloat()) }
+    val drawn = listOf(outAt, inAt, length)
+    val real = listOf(plan.outAt.toFloat(), plan.inAt.toFloat(), plan.secs.toFloat())
+    for (i in drawn.indices) LaunchedEffect(real[i], held == i) { if (held != i) drawn[i].animateTo(real[i], tween(160)) }
+
+    /** With one of them at [to]. The others stay as they are now, rather than being worked out anew. */
+    fun moved(what: Int, to: Double) = when (what) {
+        0, 1 -> ask.copy(
+            out = if (what == 0) max(to, 0.0) else ask.out ?: plan.outAt,
+            into = if (what == 1) max(to, 0.0) else ask.into ?: plan.inAt,
+            beats = if (ask.beats > 0 || ask.style.instant) ask.beats else max((plan.secs / plan.beat).roundToInt(), 1),
         )
+        else -> ask.copy(beats = (to / plan.beat).roundToInt().coerceIn(1, most))
     }
 
-    fun Modifier.dragged(what: Int, width: Float) = pointerInput(what, width) {
-        detectHorizontalDragGestures(
-            onDragStart = { held = what; far = 0f },
-            onDragCancel = { held = -1 },
-            onDragEnd = {
-                held = -1
-                if (abs(far) > 2) move(what, far * SHOWN / width.toDouble())
-            },
-        ) { c, by ->
-            c.consume()
-            far += by
+    // (the gesture goes on through recompositions)
+    val move by rememberUpdatedState { what: Int, to: Float -> pick(moved(what, to.toDouble())) }
+    // As far as it can go: beyond that it stays behind.
+    val reach by rememberUpdatedState { what: Int, to: Float ->
+        if (what == 2) to.coerceIn(plan.beat.toFloat(), (most * plan.beat).toFloat())
+        else {
+            val at = between(moved(what, to.toDouble()))?.let { if (what == 0) it.outAt else it.inAt }?.toFloat() ?: to
+            if (abs(at - to) > 1f) at else to
         }
     }
+    val instant by rememberUpdatedState(ask.style.instant)
+    val scope = rememberCoroutineScope()
 
     /** For those who can't drag: a beat at a time. */
     fun Modifier.steps(what: Int, about: String, state: String) = semantics {
         contentDescription = about
         stateDescription = state
         progressBarRangeInfo = ProgressBarRangeInfo(0f, -1f..1f)
-        setProgress { if (it != 0f) move(what, if (it > 0) plan.beat else -plan.beat); it != 0f }
+        setProgress { if (it != 0f) move(what, real[what] + (if ((it > 0) == (what == 2)) 1 else -1) * plan.beat.toFloat()); it != 0f }
     }
 
-    BoxWithConstraints(Modifier.padding(top = 12.dp).fillMaxWidth().height(148.dp).clip(RoundedCornerShape(12.dp)).background(PIT).border(1.dp, Colors.line, RoundedCornerShape(12.dp))) {
-        val width = constraints.maxWidth.toFloat()
+    BoxWithConstraints(
+        Modifier.padding(top = 12.dp).fillMaxWidth().height(148.dp).clip(RoundedCornerShape(12.dp)).background(PIT).border(1.dp, Colors.line, RoundedCornerShape(12.dp))
+            // (a swipe from the screen's side goes back otherwise)
+            .systemGestureExclusion()
+            // All of it here, on what stays in place: something that moves with the finger can't tell how far that went.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val pps = size.width / SHOWN
+                    val what = when {
+                        !instant && abs(down.position.x - (BEFORE + length.value) * pps) < 24.dp.toPx() -> 2
+                        down.position.y < size.height / 2 -> 0
+                        else -> 1
+                    }
+                    // (up and down scrolls the window)
+                    var far = 0f
+                    val start = awaitHorizontalTouchSlopOrCancellation(down.id) { c, over -> c.consume(); far = over } ?: return@awaitEachGesture
+                    held = what
+                    val from = drawn[what].value
+                    var to = from
+                    fun go() {
+                        to = reach(what, from + far / pps * if (what == 2) 1 else -1)
+                        scope.launch { drawn[what].snapTo(to) }
+                    }
+                    go()
+                    val whole = horizontalDrag(start.id) { c ->
+                        far += c.positionChange().x
+                        c.consume()
+                        go()
+                    }
+                    if (whole) move(what, to)
+                    held = -1
+                }
+            },
+    ) {
         val wide = maxWidth
         val second = wide / SHOWN
-        val secs = (if (held == 2) (plan.secs + far * SHOWN / width).coerceIn(plan.beat, most * plan.beat) else plan.secs).toFloat()
         val line = Colors.line
         Canvas(Modifier.fillMaxSize()) {
             val pps = size.width / SHOWN
             val x0 = BEFORE * pps
+            val secs = length.value
             drawRect(Color.White.copy(alpha = 0.09f), Offset(x0, 0f), Size(secs * pps, size.height))
             drawLine(line, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.dp.toPx())
+            // Each bar is always of the same moment of its song, and moves along with it.
+            val bar = 3.dp.toPx() / pps
             for (row in 0..1) {
                 val mid = size.height * if (row == 0) 0.25f else 0.75f
-                val off = if (held == row) far / pps else 0f
-                fun at(t: Float) = (if (row == 1) plan.inAt + t else plan.outAt + if (t > 0) t * plan.rate else t.toDouble()) - off
-                var x = 0f
-                while (x < size.width) {
-                    val t = (x - x0) / pps
-                    val high = max(loud(if (row == 0) waves.first else waves.second, at(t), at(t + 3.dp.toPx() / pps)) * size.height * 0.2f, 1f)
+                val start = (if (row == 0) outAt else inAt).value
+                var k = max(floor((start - BEFORE) / bar).toInt(), 0)
+                while (true) {
+                    val t = (k * bar - start).let { if (row == 0 && it > 0) it / plan.rate.toFloat() else it }
+                    val x = x0 + t * pps
+                    if (x > size.width) break
+                    val high = max(loud(if (row == 0) waves.first else waves.second, (k * bar).toDouble(), ((k + 1) * bar).toDouble()) * size.height * 0.2f, 1f)
                     val on = if (row == 0) t < secs else t >= 0
-                    if (at(t) >= 0) drawRect((if (row == 0) FIRST else SECOND).copy(alpha = if (on) 1f else 0.28f), Offset(x, mid - high), Size(2.dp.toPx(), high * 2))
-                    x += 3.dp.toPx()
+                    drawRect((if (row == 0) FIRST else SECOND).copy(alpha = if (on) 1f else 0.28f), Offset(x, mid - high), Size(2.dp.toPx(), high * 2))
+                    k++
                 }
             }
             drawLine(Color.White.copy(alpha = 0.7f), Offset(x0, 0f), Offset(x0, size.height), 2.dp.toPx())
         }
         for ((i, t) in listOf(a, b).withIndex()) {
             val about = if (i == 0) "Where the mix starts in ${t.title}" else "Where ${t.title} starts from"
-            Box(Modifier.offset(y = 74.dp * i).fillMaxWidth().height(74.dp).steps(i, about, time(if (i == 0) plan.outAt else plan.inAt)).dragged(i, width)) {
+            Box(Modifier.offset(y = 74.dp * i).fillMaxWidth().height(74.dp).steps(i, about, time(if (i == 0) plan.outAt else plan.inAt))) {
                 Box(Modifier.padding(start = 8.dp, top = 5.dp).widthIn(max = wide * 0.6f).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.62f)).padding(horizontal = 7.dp, vertical = 1.dp)) {
                     Words(t.title, Modifier.clearAndSetSemantics {}, 11.5f, 600, if (i == 0) Color(0xFFA9C6FF) else Color(0xFFFFD19B), 1)
                 }
             }
         }
         if (!ask.style.instant) Box(
-            Modifier.offset(x = second * (BEFORE + secs) - 18.dp).width(36.dp).fillMaxHeight()
-                .steps(2, "How long the mix is", "${(plan.secs / plan.beat).roundToInt()} beats").dragged(2, width),
+            Modifier.offset { IntOffset((second * (BEFORE + length.value) - 18.dp).roundToPx(), 0) }.width(36.dp).fillMaxHeight()
+                .steps(2, "How long the mix is", "${(plan.secs / plan.beat).roundToInt()} beats"),
             Alignment.Center,
         ) {
             Box(Modifier.width(2.dp).fillMaxHeight().background(Color.White))
@@ -232,22 +281,23 @@ internal fun MixLines(a: Track, b: Track, kept: MixCurves, show: Int, draw: (Mix
             Modifier.fillMaxSize().pointerInput(line, second) {
                 awaitEachGesture {
                     val edge = EDGE.toPx()
-                    val down = awaitFirstDown()
-                    // (the window mustn't scroll away under the finger)
-                    down.consume()
                     val wide = size.width - 2 * edge
-                    val point = (0..4).filter { !MixCurves.fixed(!second, line, it) }.minBy { abs(down.position.x - edge - it * wide / 4) }
-                    fun at(y: Float) {
-                        val v = 1 - ((y - edge) / (size.height - 2 * edge)).coerceIn(0f, 1f)
-                        // (easy to find again: the filter's middle lets everything through)
-                        held = with(held ?: now, point, if (line != 3) v else if (abs(v - 0.5f) < 0.04f) 0f else v * 2 - 1)
-                    }
-                    at(down.position.y)
+                    val high = size.height - 2 * edge
+                    val low = if (line == 3) -1f else 0f
+                    val down = awaitFirstDown()
+                    val values = (if (second) now.b else now.a).all[line]
+                    fun spot(i: Int) = Offset(edge + wide * i / 4, edge + high * (1 - values[i]) / (1 - low))
+                    // (only by a point: anywhere else the window scrolls)
+                    val point = (0..4).filter { !MixCurves.fixed(!second, line, it) }.minBy { (down.position - spot(it)).getDistance() }
+                    if ((down.position - spot(point)).getDistance() > 32.dp.toPx()) return@awaitEachGesture
+                    down.consume()
                     while (true) {
                         val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         if (!c.pressed) break
                         c.consume()
-                        at(c.position.y)
+                        val v = (values[point] - (c.position.y - down.position.y) / high * (1 - low)).coerceIn(low, 1f)
+                        // (easy to find again: the filter's middle lets everything through)
+                        if (held != null || abs(c.position.y - down.position.y) > 2.dp.toPx()) held = with(now, point, if (line == 3 && abs(v) < 0.08f) 0f else v)
                     }
                     held?.let { done(it) }
                     held = null

@@ -256,6 +256,10 @@ pub fn handover(a: &Facts, b: &Facts, ask: Ask) -> Option<Handover> {
     };
     // (as long as there's something left of the first song)
     let most = chosen.map_or(most, |x| most.min((a.len - x) / rate));
+    if chosen.is_some() && ask.beats > 0 {
+        // (moved along, it only gets as much shorter as it has to)
+        beats = beats.min((most / beat).floor()).max(1.0);
+    }
     while beats * beat > most && beats > 1.0 {
         beats /= 2.0;
     }
@@ -774,7 +778,7 @@ pub(crate) mod tests {
         let h = handover(&a, &b, Ask { out: Some(20.0), into: Some(100.0), ..Ask::default() }).unwrap();
         assert!((h.out_at - (a.end - 30.0)).abs() < 0.3 && (h.in_at - (b.start + 30.0)).abs() < 0.3, "{h:?}");
         let h = handover(&a, &b, Ask { out: Some(147.0), beats: 32, ..Ask::default() }).unwrap();
-        assert!(h.secs <= 3.3 && h.secs >= 1.4 && h.most * h.beat <= 3.3, "{h:?}");
+        assert!(h.secs <= 3.3 && h.secs >= 2.4 && h.most * h.beat <= 3.3, "{h:?}");
         assert!(handover(&a, &b, Ask { out: Some(999.0), into: Some(-5.0), ..Ask::default() }).is_some());
         let cut = handover(&a, &b, Ask { style: Style::Cut, out: Some(130.1), ..Ask::default() }).unwrap();
         assert!((cut.out_at - 130.1).abs() < 0.25);

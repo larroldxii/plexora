@@ -270,6 +270,8 @@ data class Handover(
             }
             // (as long as there's something left of the first song)
             val room = if (chosen != null) min(most, (a.len - chosen) / rate) else most
+            // (moved along by hand, it only gets as much shorter as it has to)
+            if (chosen != null && ask.beats > 0) beats = max(min(beats, floor(room / beat)), 1.0)
             while (beats * beat > room && beats > 1) beats /= 2
             val secs = beats * beat
             var outAt = a.end - secs * rate
