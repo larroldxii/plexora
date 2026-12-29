@@ -161,7 +161,7 @@ const MIX_BLEND = { a: [[1, 0.87, 0.82, 0.62, 0], [1, 1, 0.5, 0, 0], [1, 1, 1, 1
 let MIX_FIRST = []; // the two songs whose transition is open: listened to before the others
 // The mix takes this much of the width, after this much of the song before it; a shorter one than
 // `least` seconds isn't drawn any wider. Then heights: above a song, a song, between the two.
-const MIX_VIEW = { part: 0.72, ahead: 0.14, least: 4, top: 14, row: 112, gap: 34 };
+const MIX_VIEW = { part: 0.7, ahead: 0.17, least: 4, soon: 2.5, top: 14, row: 112, gap: 34 };
 const mixBars = (beats) => (beats % 4 ? plural(beats, 'beat') : plural(beats / 4, 'bar'));
 // Where these lines start and end, a jump would be heard otherwise (Curves in core/src/mix.rs).
 const mixFixed = (first, line, i) => (first ? i === 0 || (line === 0 && i === 4) : i === 4);
@@ -322,22 +322,43 @@ function mixPanel(key, a, b, changed, hear) {
     const cur = curTrack()?.key;
     const at = P.audio.currentTime || 0;
     const t = cur === a.key ? (at > plan.at ? (at - plan.at) / plan.rate : at - plan.at) : cur === b.key && P.back.at(-1)?.key === a.key ? at - plan.into : null;
-    return t != null && t > -20 && t < shown * (1 - V.ahead) ? t : null;
+    return t;
   };
   let was;
+  let trying = false; // started here: it stops where what's drawn ends
+  let waiting = 0; // since when the next song is being fetched, for the mix to be on time
+  let at = null;
+  let said = null;
+  let last = performance.now();
   const follow = () => {
     if (!m.isConnected) return;
-    const t = playing();
+    const clock = performance.now();
+    const by = (clock - last) / 1000;
+    last = clock;
+    if (waiting) {
+      const s = P.audio.s;
+      if (curTrack()?.key !== a.key || !P.audio.paused) waiting = 0;
+      else if (P.audio.error) { waiting = 0; trying = false; }
+      else if ((s.id === P.curId && s.ready && s.state !== 'loading') || clock - waiting > 12000) { waiting = 0; P.audio.play(); }
+    } else if (P.audio.paused) trying = false;
+    // Led to where the player says it is, which comes a little unevenly.
+    const p = playing();
+    at = p == null || at == null || Math.abs(p - at) > 1 ? p : p === said ? at : Math.max(at, at + by + (p - at - by) * 0.1);
+    said = p;
+    const end = shown * (1 - V.ahead);
+    if (trying && at != null && at > end) { trying = false; P.audio.pause(); }
+    const t = at != null && at < end && at > -shown * V.ahead - (trying ? 5 : 0) ? at : null;
     const mark = $('#mxNow', time);
     mark.hidden = t == null;
     // (until it comes to what's drawn, it waits at the side)
     if (t != null) mark.style.transform = `translateX(${Math.max(0, (V.ahead + t / shown) * time.clientWidth - 1)}px)`;
-    if (was !== (t != null)) {
-      was = t != null;
+    const does = waiting ? 'wait' : t != null || trying ? 'stop' : 'play';
+    if (was !== does) {
+      was = does;
       const hearIt = $('#mxHear', time);
-      hearIt.innerHTML = ic(was ? 'stop' : 'play');
-      hearIt.setAttribute('aria-label', was ? 'Stop' : 'Hear it');
-      hearIt.title = was ? 'Stop' : 'Hear it';
+      hearIt.innerHTML = was === 'wait' ? '<span class="mxt-wait"></span>' : ic(was);
+      hearIt.title = was === 'play' ? 'Hear it' : 'Stop';
+      hearIt.setAttribute('aria-label', hearIt.title);
     }
     requestAnimationFrame(follow);
   };
@@ -454,8 +475,13 @@ function mixPanel(key, a, b, changed, hear) {
   };
   const sized = new ResizeObserver(() => { if (m.isConnected) drawTime(); else sized.disconnect(); });
   sized.observe(time);
-  // From a few seconds before the next song comes in.
-  $('#mxHear', m).onclick = () => { if (playing() != null) P.audio.pause(); else if (plan) hear(Math.max(0, plan.at - 8)); };
+  // From right before the next song comes in, once that's ready.
+  $('#mxHear', m).onclick = () => {
+    if (was !== 'play') { waiting = 0; trying = false; P.audio.pause(); return; }
+    if (!plan) return;
+    hear(Math.max(0, plan.at - Math.max(shown * V.ahead, V.soon)));
+    if (!CAST.on) { trying = true; waiting = performance.now(); }
+  };
   draw();
   follow();
   const look = () => Promise.all([a, b].map((t) => invoke('mix_wave', { key: t.key }).catch(() => null))).then((w) => { waves = w; drawTime(); });
@@ -854,7 +880,7 @@ async function viewPlaylist(key) {
     if (chip) {
       const l = shown();
       const n = +chip.dataset.mixat;
-      mixPanel(key, l[n], l[n + 1], () => { if (stillHere()) draw(); }, (at) => playTracks(sorted(), sorted().indexOf(l[n]), false, { from: `pl:${key}`, offset: at }));
+      mixPanel(key, l[n], l[n + 1], () => { if (stillHere()) draw(); }, (at) => playTracks(sorted(), sorted().indexOf(l[n]), false, { from: `pl:${key}`, offset: at, paused: true }));
       return;
     }
     const dots = e.target.closest('[data-more]');

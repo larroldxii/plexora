@@ -104,9 +104,9 @@ internal fun mixHint(model: AppModel, list: List<Track>, facts: Map<String, MixF
     }
 }
 
-/** How [a] goes into [b] in a playlist. What's picked counts straight away. [hear] plays [a] from a time in it. */
+/** How [a] goes into [b] in a playlist. What's picked counts straight away. [hear] plays [a] from a time in it, once [b] is there up to a time in that. */
 @Composable
-internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: Map<String, MixFacts?>, onClose: () -> Unit, hear: (Long) -> Unit) {
+internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: Map<String, MixFacts?>, onClose: () -> Unit, hear: (Long, Long) -> Unit) {
     val ask = model.mixed.own(list, a, b) ?: MixAsk()
     val fa = facts[a.key]
     val fb = facts[b.key]
@@ -127,8 +127,7 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
         Btn("Done", kind = Kind.PRIMARY, onClick = onClose)
     }) {
         MixSong(a, fa)
-        // (it starts a few seconds before the next song comes in)
-        if (ask.style != MixStyle.OFF) MixTimeline(model, a, b, ask, plan, curves, line, toLines, ::between, ::pick) { hear(((plan!!.outAt - 8) * 1000).toLong().coerceAtLeast(0)) }
+        if (ask.style != MixStyle.OFF) MixTimeline(model, a, b, ask, plan, curves, line, toLines, ::between, ::pick) { before -> hear(((plan!!.outAt - before) * 1000).toLong().coerceAtLeast(0), ((plan.inAt + 3) * 1000).toLong()) }
         MixSong(b, fb)
         if (ask.style != MixStyle.OFF && (fa == null || fb == null)) Waiting(model, listOf(a, b).filter { facts[it.key] == null }, facts, hearing)
         if (!ask.style.instant) {

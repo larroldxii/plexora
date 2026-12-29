@@ -386,9 +386,9 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
         Ask.LOOK -> GlassLook(model, p.thumb, done)
     }
     between?.let { (a, b) ->
-        MixSheet(model, p.key, a, b, facts, { between = null }) { at ->
+        MixSheet(model, p.key, a, b, facts, { between = null }) { at, next ->
             model.playedFrom = p.key
-            sorted.orEmpty().let { model.player.play(it, it.indexOf(a), positionMs = at, from = p.key) }
+            sorted.orEmpty().let { model.player.hearMix(it, it.indexOf(a), at, next, p.key) }
         }
     }
     dropping?.let { l -> Sure("Remove ${l.size} songs?", "They come out of ${p.title}. They stay in your library.", "Remove ${l.size}", { dropping = null }) { model.removeFrom(p, list.orEmpty(), l) } }

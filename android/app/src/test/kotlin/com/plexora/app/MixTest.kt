@@ -163,6 +163,27 @@ class MixTest {
         assertEquals("Song 1", song)
     }
 
+    /** From the Transition window, with hardly any time for the next song to come. */
+    @Test
+    fun aMixIsHeardFromRightBefore() {
+        heardFirst()
+        for (to in listOf(MixAsk(), MixAsk(MixStyle.OWN, 8, 30.0, 30.0, MixStyle.RISE.curves()))) {
+            ask = to
+            player.mixing(MixedLists().switched("900", true).picked("900", songs[0], songs[1], ask))
+            val how = handover()
+            player.hearMix(songs, 0, ((how.outAt - 2.5) * 1000).toLong(), ((how.inAt + 3) * 1000).toLong(), "900")
+            assertTrue(player.readying.value && !player.exo.playWhenReady)
+            assertTrue("it starts", play(10) { !player.readying.value && player.state.value.playing })
+            mixes()
+            assertTrue("it goes on", play(20) { player.positionMs > (how.inAt + how.secs) * 1000 + 1000 })
+        }
+        // Called off before it plays.
+        player.hearMix(songs, 0, 1000, 5000, "900")
+        player.hush()
+        play(2) { false }
+        assertFalse(player.state.value.playing || player.readying.value)
+    }
+
     @Test
     fun aPairCanBeLeftUnmixed() {
         heardFirst()

@@ -804,7 +804,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         node("Length").performClick()
         compose.onNodeWithText("Medium").performClick()
         node("Hear it").performClick()
-        compose.waitUntil(8_000) { compose.waitForIdle(); compose.activity.model().player.run { state.value.track?.title == a && positionMs > 180_000 } }
+        compose.waitUntil(20_000) { compose.waitForIdle(); compose.activity.model().player.run { state.value.track?.title == a && positionMs > 185_000 } }
         assertEquals("900", compose.activity.model().player.state.value.queue.from)
         // The line goes along, and the button stops it.
         compose.runOnIdle { compose.activity.model().player.seek(191_500) }

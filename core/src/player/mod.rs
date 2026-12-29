@@ -86,6 +86,8 @@ pub struct Status {
     pub converted_why: String,
     /// The conversion was asked for, at this many kbps (0: not asked for).
     pub kbps: u32,
+    /// The song after it is there, ready to follow.
+    pub ready: bool,
     /// Two songs overlap right now.
     pub fading: bool,
     pub output: String,
@@ -1173,7 +1175,8 @@ impl Engine {
         } else {
             s.state = "idle".into();
         }
-        let sig = format!("{}|{}|{}|{}|{}|{}|{}|{}", s.id, s.state, s.error, s.format, s.output, s.fading, s.signal.eq, s.signal.level);
+        s.ready = self.mix.next.is_some();
+        let sig = format!("{}|{}|{}|{}|{}|{}|{}|{}|{}", s.ready, s.id, s.state, s.error, s.format, s.output, s.fading, s.signal.eq, s.signal.level);
         let now = Instant::now();
         let periodic = s.state == "playing" && now.duration_since(self.last_emit) >= Duration::from_millis(250);
         if sig != self.last_sig || periodic {

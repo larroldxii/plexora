@@ -57,7 +57,8 @@ function playTracks(list, start = 0, shuffle, opts = {}) {
   P.from = opts.from || ''; // (what it was started from, when that's a playlist: 'pl:<key>', for Cover Flow's marker)
   P.idx = P.shuffle && shuffle ? Math.floor(Math.random() * list.length) : Math.min(start, list.length - 1);
   reshuffle();
-  loadTrack(true, opts.offset || 0);
+  P.idle = false;
+  loadTrack(!opts.paused, opts.offset || 0);
 }
 function enqueue(list, playNext = false, quiet = false) {
   list = (list || []).filter((t) => t.stream_url || t.transcode_url);

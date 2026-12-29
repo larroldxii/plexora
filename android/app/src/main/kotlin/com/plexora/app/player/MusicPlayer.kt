@@ -263,6 +263,46 @@ class MusicPlayer(
         if (paused) out.pause() else out.play()
     }
 
+    /** What's to be heard of a mix is being fetched. */
+    private val _readying = MutableStateFlow(false)
+    val readying: StateFlow<Boolean> = _readying
+    private var readyFor = 0
+
+    /**
+     * Plays [tracks] from right before one goes into the next: once there's enough of the next one, up to
+     * [nextMs] in it, for the mix to be on time.
+     */
+    fun hearMix(tracks: List<Track>, start: Int, positionMs: Long, nextMs: Long, from: String) {
+        play(tracks, start, positionMs = positionMs, paused = out === exo, from = from)
+        if (out !== exo) return
+        val mine = ++readyFor
+        val id = queue.current?.id
+        val since = SystemClock.elapsedRealtime()
+        _readying.value = true
+        main.post(object : Runnable {
+            override fun run() {
+                if (mine != readyFor) return
+                if (exo.playWhenReady || queue.current?.id != id || out !== exo) {
+                    _readying.value = false
+                    return
+                }
+                val left = exo.duration - exo.currentPosition
+                val there = exo.playbackState == Player.STATE_READY && exo.duration > 0 && exo.totalBufferedDuration >= left + nextMs
+                if (there || SystemClock.elapsedRealtime() - since > READY_MS) {
+                    exo.play()
+                    _readying.value = false
+                } else main.postDelayed(this, 50)
+            }
+        })
+    }
+
+    /** Not to be heard after all. */
+    fun hush() {
+        readyFor++
+        _readying.value = false
+        out.pause()
+    }
+
     /** Plays the first of these and then the rest. When it's on already, it isn't started again. */
     fun playOnFrom(tracks: List<Track>) {
         // (listening along with a friend, music of one's own ends that)
@@ -1011,6 +1051,9 @@ class MusicPlayer(
 
         /** A mix put by hand can start 30 seconds before a song's end, and 30 into the next: both have to be here. */
         const val MIX_BUFFER_MS = 75_000
+
+        /** How long the next song may take before a mix is played without waiting for it any longer. */
+        const val READY_MS = 12_000L
         const val ASK_AGAIN_MS = 60_000L
         val MUSIC: AudioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         const val FADE_MS = 15_000

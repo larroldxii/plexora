@@ -25,8 +25,10 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -85,11 +87,14 @@ private val FIRST = Color(0xFF5B93FF)
 private val SECOND = Color(0xFFFFB35C)
 
 /** The mix takes this much of the width, after this much of the song before it. */
-private const val PART = 0.72f
-private const val AHEAD = 0.14f
+private const val PART = 0.7f
+private const val AHEAD = 0.17f
 
 /** A shorter mix isn't drawn any wider, in seconds. */
 private const val LEAST = 4f
+
+/** It plays from at least this long before the mix: the next song has to be ready by then. */
+private const val SOON = 2.5f
 private val TOP = 14.dp
 private val ROW = 104.dp
 private val GAP = 32.dp
@@ -145,7 +150,7 @@ private fun playing(model: AppModel, a: Track, b: Track, plan: Handover): Float?
 @Composable
 internal fun MixTimeline(
     model: AppModel, a: Track, b: Track, ask: MixAsk, plan: Handover?, curves: MixCurves, line: MixLine, show: Int,
-    between: (MixAsk) -> Handover?, pick: (MixAsk) -> Unit, hear: () -> Unit,
+    between: (MixAsk) -> Handover?, pick: (MixAsk) -> Unit, hear: (Float) -> Unit,
 ) {
     val waves by produceState<Pair<MixWave?, MixWave?>>(null to null, a.key, b.key, plan == null) {
         value = withContext(Dispatchers.IO) { model.player.mixWave(a.key) to model.player.mixWave(b.key) }
@@ -196,11 +201,42 @@ internal fun MixTimeline(
     // It plays: the line that goes along.
     val state by model.player.state.collectAsState()
     var at by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(state.playing, state.track?.key, plan) {
+    val readying by model.player.readying.collectAsState()
+    // It was started here: it stops where what's drawn ends.
+    var trying by remember { mutableStateOf(false) }
+    LaunchedEffect(state.playing, readying) { if (!state.playing && !readying) trying = false }
+    DisposableEffect(Unit) { onDispose { if (model.player.readying.value) model.player.hush() } }
+    LaunchedEffect(state.playing, plan) {
+        // The player only says a few times a second where it is, and when one song goes into the other a
+        // little too early: the line goes on by the clock, and is led to where the player is.
+        var line: Float? = null
+        var said = Float.NaN
+        var saidAt = 0L
+        var last = System.nanoTime()
         at = null
         while (plan != null && state.playing) {
-            at = playing(model, a, b, plan)?.takeIf { it > -20 && it < shown.value * (1 - AHEAD) }
-            delay(12)
+            val t = playing(model, a, b, plan)
+            val now = System.nanoTime()
+            val by = (now - last) / 1e9f
+            last = now
+            val was = line
+            line = when {
+                t == null -> null
+                was == null || abs(t - was) > 1 -> t
+                t != said -> max(was, was + by + (t - was - by) * 0.25f)
+                now - saidAt > 800_000_000L -> was
+                else -> was + by
+            }
+            if (t != null && t != said) {
+                said = t
+                saidAt = now
+            }
+            if (trying && line != null && line > shown.value * (1 - AHEAD)) {
+                trying = false
+                model.player.hush()
+            }
+            at = line?.takeIf { it > -shown.value * AHEAD - (if (trying) 5 else 0) && it < shown.value * (1 - AHEAD) }
+            delay(8)
         }
     }
 
@@ -357,11 +393,17 @@ internal fun MixTimeline(
         at?.let { t ->
             Box(Modifier.offset { IntOffset(((wide * AHEAD + wide * (t / shown.value)).coerceAtLeast(1.dp) - 1.dp).roundToPx(), 0) }.size(2.5.dp, HIGH - 6.dp).background(Color.White, CircleShape).semantics { contentDescription = "Playing" })
         }
+        val on = at != null || trying && (state.playing || readying)
         if (known) Box(
             Modifier.offset(wide * (AHEAD + PART / 2) - 25.dp, TOP + ROW + GAP / 2 - 18.dp).size(50.dp, 36.dp).shadow(4.dp, RoundedCornerShape(12.dp)).background(Color(0xFF3A3D44), RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button) { if (at != null) model.player.toggle() else hear() }.semantics { contentDescription = if (at != null) "Stop" else "Hear it" },
+                .clickable(role = Role.Button) {
+                    if (on) model.player.hush() else {
+                        trying = true
+                        hear(max(shown.value * AHEAD, SOON))
+                    }
+                }.semantics { contentDescription = if (on) "Stop" else "Hear it" },
             Alignment.Center,
-        ) { Icon(if (at != null) Icons.Stop else Icons.Play, null, Modifier.size(if (at != null) 24.dp else 18.dp), Color.White) }
+        ) { if (readying) CircularProgressIndicator(Modifier.size(18.dp), Color.White, 2.dp) else Icon(if (on) Icons.Stop else Icons.Play, null, Modifier.size(if (on) 24.dp else 18.dp), Color.White) }
         if (known && !ask.style.instant) Row(
             Modifier.align(Alignment.BottomStart).offset(x = wide * (AHEAD + PART / 2) - 65.dp).width(130.dp).height(28.dp), Arrangement.Center,
         ) {
