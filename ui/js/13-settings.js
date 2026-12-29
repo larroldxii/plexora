@@ -14,13 +14,50 @@ function patternExample(pattern) {
 
 /* ---------- updates (core/src/update.rs) ----------
    Looked for once a day (unless turned off in Settings → Updates); a newer version shows a notice
-   with Download, which opens the installer (the APK on a phone) in the browser. */
-const UPD = { auto: true, last: 0 };
+   with Install, which downloads it, closes Plexora, installs and opens it again. Where Plexora can't
+   do that itself it's Download instead, which opens the file in the browser. */
+const UPD = { auto: true, last: 0, tried: null }; // (tried: the update being installed, { version, url }, until the next start)
 try { Object.assign(UPD, JSON.parse(localStorage.getItem('mh-update') || '{}')); } catch { /* defaults */ }
 function updSave() {
-  try { localStorage.setItem('mh-update', JSON.stringify({ auto: UPD.auto, last: UPD.last })); } catch { /* this session */ }
+  try { localStorage.setItem('mh-update', JSON.stringify({ auto: UPD.auto, last: UPD.last, tried: UPD.tried })); } catch { /* this session */ }
+}
+const updLabel = (u) => (u.installs ? 'Install and restart' : 'Download');
+let updAt = null; // the notice of how far it is, while an update is being installed
+async function updInstall(u) {
+  if (updAt) return;
+  updAt = document.createElement('div');
+  updAt.className = 'toast info';
+  updAt.textContent = `Downloading Plexora ${u.latest}…`;
+  $('#toasts').append(updAt);
+  UPD.tried = { version: u.latest, url: u.download_url || u.page_url };
+  updSave();
+  try {
+    await invoke('update_install');
+    updAt.textContent = `Installing Plexora ${u.latest}. It opens again by itself.`;
+  } catch (e) {
+    updAt.remove();
+    updAt = null;
+    UPD.tried = null;
+    updSave();
+    toast(String(e), 'error', 15000, { label: 'Download it instead', run: () => updGet({ ...u, installs: false }) });
+  }
+}
+/* At the next start: when it's still another version, the update didn't go in, so the installer is
+   offered to run by hand. (Closed halfway through the download counts too.) */
+async function updCheckTried() {
+  const t = UPD.tried;
+  if (!t) return;
+  const v = (await invoke('app_info').catch(() => null))?.version;
+  if (!v) return;
+  UPD.tried = null;
+  updSave();
+  if (v !== t.version) toast(`Plexora ${t.version} wasn't installed. This is still ${v}.`, 'error', 30000, { label: 'Download it instead', run: () => updGet({ latest: t.version, download_url: t.url }) });
+}
+function updShow(e) {
+  if (updAt) updAt.textContent = e.payload.percent < 100 ? `Downloading Plexora ${e.payload.version}: ${e.payload.percent}%` : `Installing Plexora ${e.payload.version}. It opens again by itself.`;
 }
 function updGet(u) {
+  if (u.installs) { updInstall(u); return; }
   invoke('open_path', { path: u.download_url || u.page_url }).catch((e) => toast(String(e), 'error', 9000));
   if (IS_ANDROID) toast('Once it has downloaded, open it to install the update. Your settings are kept.', 'info', 9000);
 }
@@ -52,7 +89,7 @@ async function updTick() {
   try { u = await invoke('update_check'); } catch { return; } // offline, or nothing published yet
   UPD.last = Date.now();
   updSave();
-  if (u.newer) toast(`Plexora ${u.latest} is out.`, 'ok', 15000, { label: 'Download', run: () => updGet(u) });
+  if (u.newer) toast(`Plexora ${u.latest} is out.`, 'ok', 15000, { label: updLabel(u), run: () => updGet(u) });
 }
 
 /* ---------- back up and restore ----------
@@ -461,7 +498,7 @@ async function viewSettings() {
         UPD.last = Date.now();
         updSave();
         if (!u.newer) { hint.textContent = 'This is the newest version.'; return; }
-        hint.innerHTML = `<b>${esc(u.latest)}</b> is out.${u.notes ? ` ${esc(u.notes)}` : ''} <button class="btn sm primary" id="stUpdGet">Download</button>`;
+        hint.innerHTML = `<b>${esc(u.latest)}</b> is out.${u.notes ? ` ${esc(u.notes)}` : ''} <button class="btn sm primary" id="stUpdGet">${updLabel(u)}</button>${u.installs ? ' Plexora closes for a moment, and your settings are kept.' : ''}`;
         $('#stUpdGet').onclick = () => updGet(u);
       };
     },

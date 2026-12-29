@@ -423,6 +423,62 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => closeModal());
     for (const e of errs.splice(before)) problems.push(`${name}, Copy diagnostics: ${e}`);
   }
+  // Settings → Updates: a newer version is installed from here, or downloaded where that can't be done.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [], real = TAURI.core.invoke, asked = [];
+      const wait = () => new Promise((r) => setTimeout(r, 50));
+      let installs = true, fail = false;
+      TAURI.core.invoke = (cmd, a) => {
+        if (cmd === 'update_check') return Promise.resolve({ current: '1.0.0', latest: '9.9.9', newer: true, notes: 'New', page_url: 'p', download_url: 'https://d/setup.exe', installs });
+        if (cmd === 'update_install') { asked.push(cmd); return fail ? Promise.reject('Songs are still being downloaded.') : new Promise((r) => { window.__done = r; }); }
+        if (cmd === 'open_path') { asked.push(a.path); return Promise.resolve(); }
+        return real(cmd, a);
+      };
+      const look = async () => { $('#stUpd').click(); await wait(); return $('#stUpdGet'); };
+      const said = () => $('#toasts').textContent;
+      try {
+        let b = await look();
+        if (b.textContent !== 'Install and restart') out.push(`the button says ${b.textContent}`);
+        b.click(); b.click();
+        await wait();
+        window.__on.update({ payload: { version: '9.9.9', percent: 40 } });
+        if (!said().includes('9.9.9: 40%')) out.push(`no progress: ${said()}`);
+        window.__done(); await wait();
+        if (!said().includes('Installing Plexora 9.9.9')) out.push(`not installing: ${said()}`);
+        if (asked.join() !== 'update_install') out.push(`asked for ${asked}`);
+        updAt.remove(); updAt = null; asked.length = 0;
+        // The next start is still the old version (0.0.0-test): the installer is offered by hand, once.
+        if (JSON.parse(localStorage.getItem('mh-update')).tried?.version !== '9.9.9') out.push('the try is not kept');
+        $('#toasts').replaceChildren();
+        await updCheckTried();
+        if (!said().includes("9.9.9 wasn't installed")) out.push(`a failed update isn't told: ${said()}`);
+        $('.toast-act').click(); await wait();
+        if (asked.join() !== 'https://d/setup.exe') out.push(`by hand asked for ${asked}`);
+        $('#toasts').replaceChildren(); asked.length = 0;
+        await updCheckTried();
+        if (said()) out.push(`told again: ${said()}`);
+        // The new version is in: nothing to say.
+        UPD.tried = { version: '0.0.0-test', url: 'x' };
+        await updCheckTried();
+        if (said() || UPD.tried) out.push(`told after an update that worked: ${said()}`);
+        fail = true;
+        (await look()).click(); await wait();
+        if (!said().includes('still being downloaded')) out.push(`the failure isn't shown: ${said()}`);
+        if (UPD.tried) out.push('a try that failed here is kept for the next start');
+        $$('.toast-act').at(-1).click(); await wait();
+        if (asked.join() !== 'update_install,https://d/setup.exe') out.push(`then asked for ${asked}`);
+        installs = false; asked.length = 0;
+        b = await look();
+        if (b.textContent !== 'Download') out.push(`elsewhere the button says ${b.textContent}`);
+        b.click(); await wait();
+        if (asked.join() !== 'https://d/setup.exe') out.push(`elsewhere asked for ${asked}`);
+      } finally { TAURI.core.invoke = real; $('#toasts').replaceChildren(); }
+      return out;
+    }).catch((e) => [e.message.split('\n')[0]]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, installing an update: ${e}`);
+  }
   // Customize › Home banner: which part shows is a slider, and the three places it was before still count.
   {
     const before = errs.length;

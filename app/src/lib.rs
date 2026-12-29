@@ -450,6 +450,29 @@ async fn update_check(state: State<'_, AppState>) -> Res<mh::update::UpdateInfo>
     work(&state, move |c| c.update_check(APP_VERSION, "-setup.exe")).await
 }
 
+/// Downloads the newest version, checks it and starts its installer, which shows only its progress
+/// and opens Plexora again (core/src/update.rs). Plexora closes for it.
+#[tauri::command]
+async fn update_install(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
+    let emit = emitter(&app);
+    work(&state, move |c| {
+        c.update_install(APP_VERSION, "-setup.exe", &emit, |file| {
+            // Tauri's installer: /P only shows progress, /UPDATE keeps shortcuts as they are, /R opens the app after.
+            let mut setup = std::process::Command::new(file).args(["/P", "/R", "/UPDATE"]).spawn()?;
+            // One that gives up at once (blocked, say) leaves Plexora open to tell so.
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(50));
+                if let Some(end) = setup.try_wait()? {
+                    anyhow::bail!("It closed right away ({end})");
+                }
+            }
+            app.exit(0);
+            Ok(())
+        })
+    })
+    .await
+}
+
 /// Where the Albums, Artists and Tracks pages come from: "local" (the scanned library folder),
 /// "plex" (browsed straight from the Plex server: always on Android, and on Windows when no
 /// library folder is set), or "none" (neither is set up yet).
@@ -1313,6 +1336,8 @@ fn start_background(app: AppHandle, core: Arc<Core>) {
             std::thread::sleep(Duration::from_secs(300));
         }
     });
+    let c = core.clone();
+    std::thread::spawn(move || c.update_tidy());
     // Albums just imported: give Plex their sharp covers once it has added them.
     let c = core.clone();
     std::thread::spawn(move || loop {
@@ -1394,6 +1419,7 @@ pub fn run() {
             player_options,
             player_level,
             update_check,
+            update_install,
             update_notes,
             log_page,
             diagnostics,

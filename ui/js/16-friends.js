@@ -406,7 +406,10 @@ async function init() {
   setTimeout(updTick, 15000);
   // Just updated: what's new in this version (once).
   setTimeout(whatsNew, 2500);
+  // An update that didn't go in.
+  setTimeout(updCheckTried, 3000);
 
+  listen('update', updShow);
   listen('progress', (e) => {
     const p = e.payload;
     if (p.phase === 'done') {
