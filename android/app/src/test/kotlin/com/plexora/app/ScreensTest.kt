@@ -61,6 +61,7 @@ import com.plexora.core.MixStyle
 import com.plexora.core.curves
 import com.plexora.core.EqSettings
 import com.plexora.core.Music
+import com.plexora.core.Repeat
 import com.plexora.core.Track
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -847,6 +848,65 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Added ", substring = true)) }
         compose.onNodeWithText("Done").performClick()
         compose.waitForIdle()
+    }
+
+    /** Songs like one play over and over until each is added or skipped; then what was playing is back. */
+    protected fun buildSongBySong() {
+        atHome()
+        val model = compose.activity.model()
+        fun song(k: Int) = Track("$k", plex.titleOf(k), "Juno Field", part = "/library/parts/$k/1/file.flac", container = "flac", codec = "flac")
+        compose.runOnIdle { model.player.play(listOf(song(1061), song(1062)), 1, positionMs = 30_000); model.openMain(Page.Playlists) }
+        waitFor("New playlist")
+        tap("New playlist")
+        waitFor("Song by song…")
+        picture("70-build-menu")
+        compose.onNodeWithText("Song by song…").performClick()
+        waitFor("Pick a song to start from")
+        compose.onNode(hasSetTextAction()).performTextInput("small hours blue hour")
+        compose.waitUntil(8_000) { compose.waitForIdle(); compose.onAllNodes(hasText("Blue Hour") and hasClickAction()).fetchSemanticsNodes().size == 1 }
+        tap("Blue Hour")
+        waitFor("Build a playlist song by song")
+        picture("71-build-name")
+        compose.onNodeWithText("Start").performClick()
+        fun building() = compose.runOnIdle { model.building }
+        fun trying(not: String? = null): String {
+            compose.waitUntil(8_000) { compose.waitForIdle(); building()!!.let { !it.busy && it.now != null && it.now!!.key != not } }
+            return building()!!.now!!.key.also {
+                assertEquals(it, state().track?.key)
+                assertEquals(1 to Repeat.ONE, state().queue.run { items.size to repeat })
+            }
+        }
+        val a = trying()
+        picture("72-build")
+        // Next, as on headphones, doesn't get past it.
+        compose.runOnIdle { model.player.next() }
+        assertEquals(a, state().track?.key)
+        compose.onNodeWithText("Not this one").performClick()
+        val b = trying(a)
+        assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
+        compose.onNodeWithText("Add").performClick()
+        val c = trying(b)
+        waitFor("2 songs in the playlist")
+        assertTrue(plex.asked.any { it.startsWith("POST /playlists") && "1066%2C$b" in it.replace(",", "%2C") })
+        compose.onNodeWithText("Add").performClick()
+        trying(c)
+        waitFor("3 songs in the playlist")
+        assertEquals(c, "${plex.inPlaylist.last()}")
+        picture("73-build-added")
+        compose.onNodeWithText("Done").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); (model.page as? Page.PlaylistPage)?.playlist?.title == "Songs like Blue Hour" }
+        assertEquals(null, building())
+        assertEquals(listOf("1061", "1062"), state().queue.items.map { it.track.key })
+        assertEquals("1062" to Repeat.OFF, state().run { track?.key to queue.repeat })
+        assertFalse(state().playing)
+        assertTrue("${compose.runOnIdle { model.player.positionMs }}", compose.runOnIdle { model.player.positionMs } >= 30_000)
+        // Other music played meanwhile goes on, and nothing added is no playlist.
+        compose.runOnIdle { model.building = SongBySong(model, song(1066), "None") }
+        trying()
+        compose.runOnIdle { model.player.play(listOf(song(1010), song(1011))) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); building() == null }
+        assertEquals("1010" to Repeat.OFF, state().run { track?.key to queue.repeat })
+        assertTrue(plex.asked.none { "title=None" in it })
     }
 
     /** Drags the first song of a playlist down two places, finds one, picks some, and sorts. */
@@ -1803,6 +1863,18 @@ class HostTest : ScreenTest("closed") {
 class FollowTest : ScreenTest("open") {
     @Test
     fun aFriendsMusicPlaysHere() = followAFriend()
+}
+
+@Config(qualifiers = CLOSED)
+class SongBySongTest : ScreenTest("closed") {
+    @Test
+    fun aPlaylistIsBuiltSongBySong() = buildSongBySong()
+}
+
+@Config(qualifiers = OPEN)
+class SongBySongOpenTest : ScreenTest("open") {
+    @Test
+    fun aPlaylistIsBuiltSongBySong() = buildSongBySong()
 }
 
 @Config(qualifiers = CLOSED)

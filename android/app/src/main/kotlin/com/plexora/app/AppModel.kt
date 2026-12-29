@@ -1166,6 +1166,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reloadPlaylists()
     }
 
+    /** Whether a song is being picked to build a playlist from, the song, and the building itself (SongBySong). */
+    var buildPick by mutableStateOf(false)
+    var buildFrom by mutableStateOf<Track?>(null)
+    var building by mutableStateOf<SongBySong?>(null)
+
     /** The songs waiting for a playlist to be picked, while that's asked. */
     var adding by mutableStateOf<List<Track>?>(null)
 

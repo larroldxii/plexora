@@ -432,9 +432,9 @@ fun FindPill(value: String, set: (String) -> Unit, hint: String, back: Color, mo
     if (value.isNotEmpty()) IconBtn(Icons.Close, "Clear", size = 28.dp, of = 16.dp) { set("") }
 }
 
-/** Songs from the library, looked for and ticked (addSongs). */
+/** Songs from the library, looked for and ticked (addSongs), or just [one]. */
 @Composable
-fun AddSongs(model: AppModel, title: String, onClose: () -> Unit, onAdd: (List<Track>) -> Unit) {
+fun AddSongs(model: AppModel, title: String, onClose: () -> Unit, one: Boolean = false, onAdd: (List<Track>) -> Unit) {
     val songs by model.load("songs") { model.parts.library.songs() }.collectAsState()
     var find by remember { mutableStateOf("") }
     var picked by remember { mutableStateOf(emptyMap<String, Track>()) }
@@ -447,7 +447,7 @@ fun AddSongs(model: AppModel, title: String, onClose: () -> Unit, onAdd: (List<T
     }
     Modal(title, onClose, scrolls = false, foot = {
         Btn("Cancel", kind = Kind.GHOST, onClick = onClose)
-        Btn(if (picked.isEmpty()) "Add songs" else "Add ${count(picked.size, "song")}", kind = Kind.PRIMARY, enabled = picked.isNotEmpty()) { onClose(); onAdd(picked.values.toList()) }
+        if (!one) Btn(if (picked.isEmpty()) "Add songs" else "Add ${count(picked.size, "song")}", kind = Kind.PRIMARY, enabled = picked.isNotEmpty()) { onClose(); onAdd(picked.values.toList()) }
     }) {
         FindPill(find, { find = it }, "Songs, artists, albums", Colors.raised, Modifier.fillMaxWidth())
         val head = when { all == null -> ""; words.isNotEmpty() -> if (shown.isEmpty()) "No songs match." else ""; shown.isEmpty() -> "Your library has no songs yet."; else -> "Newest in your library" }
@@ -458,13 +458,13 @@ fun AddSongs(model: AppModel, title: String, onClose: () -> Unit, onAdd: (List<T
             is Load.Ready -> LazyColumn(Modifier.weight(1f, false).height((LocalConfiguration.current.screenHeightDp * 0.52f).dp)) {
                 items(shown, key = { it.key }) { t ->
                     val on = t.key in picked
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { picked = if (on) picked - t.key else picked + (t.key to t) }.semantics { selected = on }.padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { if (one) { onClose(); onAdd(listOf(t)) } else picked = if (on) picked - t.key else picked + (t.key to t) }.semantics { selected = on }.padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         CoverImage(t.thumb, 200, Modifier.size(44.dp), 5.dp)
                         Column(Modifier.weight(1f)) {
                             Words(t.title, size = 15f, weight = 600, lines = 1)
                             Words("${t.artist} · ${t.album}", size = 13f, color = Colors.text2, lines = 1)
                         }
-                        Box(Modifier.size(28.dp).clip(CircleShape).then(if (on) Modifier.background(Colors.text) else Modifier.border(1.dp, Colors.line2, CircleShape)), Alignment.Center) { Icon(if (on) Icons.Check else Icons.Plus, null, Modifier.size(15.dp), if (on) Colors.onText else Colors.text2) }
+                        if (!one) Box(Modifier.size(28.dp).clip(CircleShape).then(if (on) Modifier.background(Colors.text) else Modifier.border(1.dp, Colors.line2, CircleShape)), Alignment.Center) { Icon(if (on) Icons.Check else Icons.Plus, null, Modifier.size(15.dp), if (on) Colors.onText else Colors.text2) }
                     }
                 }
             }

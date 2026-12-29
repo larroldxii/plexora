@@ -55,6 +55,7 @@ The [guide](docs/guide.md) explains everything else.
 - Volume levelling, so a quiet old album doesn't follow a loud new one at half the volume
 - A 10-band equalizer with presets, and room for your own
 - *Play songs like this*: a whole queue from one song
+- Build a playlist song by song: pick a song, then add or skip others like it as they play
 - A Guest DJ that slips in songs: sound-alikes, the same era, the same artist, or favourites you haven't heard in months
 - A sleep timer that fades the music out, or stops at the end of the song
 

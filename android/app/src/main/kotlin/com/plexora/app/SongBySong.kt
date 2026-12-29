@@ -1,0 +1,112 @@
+package com.plexora.app
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.plexora.core.SongPicker
+import com.plexora.core.Track
+import kotlinx.coroutines.Job
+import java.io.IOException
+
+/**
+ * A playlist built song by song from [seed]: others like it play one at a time, each over and over until
+ * it's added or skipped. It's made in Plex with the first one added, and [seed] goes in too.
+ * (buildStart in ui/js/10-playlists.js has the same.)
+ */
+class SongBySong(private val model: AppModel, val seed: Track, val title: String) {
+    private val picker = SongPicker(model.parts.songsLike, seed)
+
+    /** The song to add or skip. */
+    var now by mutableStateOf<Track?>(null)
+        private set
+
+    /** How many songs are in the playlist: none until it's made. */
+    var songs by mutableIntStateOf(0)
+        private set
+    var busy by mutableStateOf(true)
+        private set
+
+    /** Why there's no song to try, when Plex couldn't say. */
+    var problem by mutableStateOf("")
+        private set
+
+    /** Plex has no more songs like these. */
+    var over by mutableStateOf(false)
+        private set
+    var alike by mutableStateOf(true)
+        private set
+
+    private var key = ""
+    private var ended = false
+    private var adding: Job? = null
+    private val watch = model.act {
+        // Something else was played meanwhile, from a widget or a car: that goes on.
+        model.player.state.collect { s -> now?.let { if (s.track?.key != it.key && !over) finish() } }
+    }
+
+    init {
+        next()
+    }
+
+    fun next() {
+        busy = true
+        problem = ""
+        model.act {
+            val t = try {
+                model.io { picker.next() }
+            } catch (e: IOException) {
+                problem = e.message ?: "Plex didn't answer."
+                null
+            }
+            if (ended) return@act
+            busy = false
+            alike = picker.alike
+            if (t == null) {
+                over = problem.isEmpty()
+                if (now != null && model.player.state.value.playing) model.player.toggle()
+            } else {
+                now = t
+                model.player.tryOut(t)
+            }
+        }
+    }
+
+    fun add() {
+        val t = now ?: return
+        if (busy) return
+        busy = true
+        adding = model.act {
+            try {
+                model.io {
+                    if (key.isEmpty()) key = model.parts.playlists.create(title, listOf(seed.key, t.key))
+                    else model.parts.playlists.add(key, listOf(t.key))
+                }
+            } catch (e: IOException) {
+                // (the song plays on, to try again)
+                busy = false
+                throw e
+            }
+            picker.added(t)
+            songs = if (songs == 0) 2 else songs + 1
+            if (!ended) next()
+        }
+    }
+
+    /** The end of it: the playlist opens, if there is one. */
+    fun finish() {
+        if (ended) return
+        ended = true
+        if (model.building === this) model.building = null
+        model.player.triedOut()
+        model.act {
+            adding?.join()
+            watch.cancel()
+            if (key.isEmpty()) return@act model.say("No songs were added, so no playlist was made.", null)
+            model.say("Saved \"$title\" with $songs songs.", null)
+            model.reloadPlaylists()
+            val made = model.io { model.parts.playlists.all() }.find { it.key == key }
+            if (made != null) model.open(Page.PlaylistPage(made))
+        }
+    }
+}

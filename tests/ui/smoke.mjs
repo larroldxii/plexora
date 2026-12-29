@@ -546,6 +546,73 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { CAST.on = false; CAST.player = null; CAST.session = 0; P.shuffle = false; P.repeat = 'off'; P.remote = null; renderDock(); });
     for (const e of errs.splice(before)) problems.push(`${name}, shuffle while casting: ${e}`);
   }
+  // A playlist built song by song: each song repeats until it's added or skipped, the playlist is made
+  // with the first one added, and what was playing is back at the end.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [], core = window.__TAURI__.core, was = core.invoke, asked = [];
+      const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+      const is = (what, x) => { if (x !== true) out.push(`${what} (${JSON.stringify(x)})`); };
+      const song = (n) => ({ key: String(n), title: `Song ${n}`, artist: `Artist ${n}`, album: 'B', duration: 200, stream_url: `http://a.test/${n}`, transcode_url: '', art_url: '' });
+      const plexWas = S.settings.plex;
+      let fail = false;
+      S.settings.plex = { server_url: 'http://x.test', section_key: '1' };
+      core.invoke = (cmd, a) => {
+        if (cmd.startsWith('plex_playlist')) asked.push([cmd, a]);
+        if (cmd === 'plex_songs_like') { asked.push([cmd, a]); return Promise.resolve({ alike: a.key === '1', songs: [song(+a.key), ...(a.key === '1' ? [2, 3, 4] : a.key === '9' ? [] : [5]).filter((n) => !a.not.includes(String(n))).map(song)] }); }
+        if (cmd === 'plex_playlist_from') return fail ? Promise.reject('No') : Promise.resolve('77');
+        if (cmd === 'plex_playlist_add') return Promise.resolve(null);
+        if (cmd === 'plex_playlist_tracks') return Promise.resolve([]);
+        if (cmd === 'plex_playlists') return Promise.resolve([{ key: '77', title: 'Songs like Song 1', summary: '', count: 3, duration: 9, smart: false, art_url: '', updated: 0 }]);
+        return was(cmd, a);
+      };
+      try {
+        playTracks([song(20), song(21)], 1, false);
+        const kept = localStorage.getItem('mh-queue');
+        S.tracks = [song(1)];
+        buildPick(); await wait();
+        $('[data-as="0"]').click(); await wait();
+        is('the name', $('#sbName').value === 'Songs like Song 1');
+        $('#sbGo').click(); await wait();
+        const first = curTrack().key;
+        is('a song like it repeats', ['2', '3', '4'].includes(first) && P.repeat === 'one' && P.queue.length === 1);
+        is('the queue from before is still the one kept', localStorage.getItem('mh-queue') === kept);
+        const id = P.curId;
+        nextTrack(false); await wait();
+        is('Next only starts it again', curTrack().key === first && P.curId !== id);
+        $('.modal-scrim').click();
+        is('a click beside it ends it', !!BUILD.on);
+        $('#sbNo').click(); await wait();
+        const second = curTrack().key;
+        is('skipped, and nothing made yet', second !== first && !asked.some((x) => x[0] === 'plex_playlist_from'));
+        fail = true;
+        $('#sbYes').click(); await wait();
+        is('one that could not be added stays', curTrack().key === second && !$('#sbYes').disabled);
+        fail = false;
+        $('#sbYes').click(); await wait();
+        is('made with both songs', asked.findLast((x) => x[0] === 'plex_playlist_from')[1].keys.join() === `1,${second}`);
+        const third = curTrack().key;
+        is('the third is another', ![first, second].includes(third));
+        $('#sbYes').click(); await wait();
+        is('added', asked.findLast((x) => x[0] === 'plex_playlist_add')[1].trackKey === third && $('#sbCount').textContent === '3 songs in the playlist');
+        is('then songs like those added', curTrack().key === '5' && !!$('.sb-how'));
+        $('#sbNo').click(); await wait();
+        is('until there are none', $('#sbSong').textContent.includes('no more songs') && $('#sbYes').disabled);
+        $('.sb-top [data-close]').click(); await wait(200);
+        is('its page opens', S.route === 'playlist:77');
+        is('what was playing is back', P.queue.map((t) => t.key).join() === '20,21' && P.idx === 1 && P.repeat === 'off' && P.idle && !BUILD.on);
+        // Something else played meanwhile goes on, and nothing added is no playlist.
+        asked.length = 0;
+        buildStart(song(1), 'None'); await wait();
+        playTracks([song(30), song(31)], 0, false);
+        P.audio.dispatchEvent(new Event('timeupdate')); await wait();
+        is('other music goes on', curTrack().key === '30' && P.repeat === 'off' && !BUILD.on && !S.modal && !asked.some((x) => x[0] === 'plex_playlist_from'));
+      } finally { core.invoke = was; S.settings.plex = plexWas; S.tracks = null; closeModal(); stopAll(); $('#toasts').replaceChildren(); }
+      return out;
+    }).catch((e) => [e.message.split('\n')[0]]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, a playlist song by song: ${e}`);
+  }
   // Downloads: an album from its page (the quality asked first), a song asked for meanwhile waits its
   // turn, and the Downloads page lists both. A music link pasted opens; another link doesn't. And the
   // mini player is told what's playing.

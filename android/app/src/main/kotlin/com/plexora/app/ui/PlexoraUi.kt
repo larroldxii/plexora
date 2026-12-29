@@ -100,6 +100,7 @@ import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.Setup
 import com.plexora.app.Sharing
+import com.plexora.app.SongBySong
 import com.plexora.app.mainPage
 import com.plexora.core.Album
 import com.plexora.core.Download
@@ -182,6 +183,14 @@ private fun Whole(model: AppModel) {
             Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { AlreadyNote(model, x, Modifier.safeDrawingPadding().padding(bottom = if (model.playerOpen) 16.dp else if (model.look.navStyle == "bar") 164.dp else 120.dp)) { model.already = null } }
         }
         model.mixSearch?.let { f -> key(f) { MixFindSheet(model, f) { model.mixSearch = null } } }
+        if (model.buildPick) AddSongs(model, "Pick a song to start from", { model.buildPick = false }, one = true) { model.buildFrom = it[0] }
+        model.buildFrom?.let { t ->
+            NameDialog(
+                "Build a playlist song by song", "Songs like ${t.title}", "Start", { model.buildFrom = null },
+                about = "“${t.title}” goes in first. Then songs like it play one at a time. Each one repeats until you add it or skip it.",
+            ) { model.building = SongBySong(model, t, it.trim()) }
+        }
+        model.building?.let { BuildSheet(model, it) }
         model.adding?.let { AddToPlaylist(model, it) }
         model.artOf?.let { ArtPicker(model, it) { model.artOf = null } }
         if (model.smartNew) SmartRulesDialog(model) { model.smartNew = false }

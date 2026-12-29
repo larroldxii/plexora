@@ -141,6 +141,9 @@ data class Queue(
     /** Takes out the DJ's songs that haven't played yet. */
     fun withoutDj(): Queue = upNext.filter { it.dj }.fold(this) { q, i -> q.remove(i.id) }
 
+    /** Back to the queue there [was] before this one. */
+    fun backTo(was: Queue): Queue = was.copy(nextId = maxOf(nextId, was.nextId))
+
     fun jump(id: Long): Queue = items.indexOfFirst { it.id == id }.let { if (it < 0) this else copy(index = it) }
 
     /** Where the queue goes when the song ends ([ended]) or Next is pressed; null at its end. */

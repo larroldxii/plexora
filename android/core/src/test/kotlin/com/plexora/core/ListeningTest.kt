@@ -215,6 +215,42 @@ class ListeningTest {
     }
 
     @Test
+    fun picksSongsLikeOneForAPlaylist() = FakePlex { r ->
+        val path = r.requestUrl!!.encodedPath
+        when {
+            // 60 songs like the first; one more like the song that's added, and one there twice.
+            path == "/library/metadata/100/nearest" -> list((0 until 60).map { by(1000 + it, it) })
+            path.endsWith("/nearest") -> list(listOf(by(1003, 3), by(5077, 77), by(100, 0)))
+            path.endsWith("/allLeaves") || path.startsWith("/library/sections/") -> list(emptyList())
+            else -> whole(path)
+        }
+    }.use {
+        val c = it.client()
+        val seed = song(100)
+        val p = SongPicker(SongsLike(c, Library(c, File(tempDir(), "albums.json")), Random(1)), seed, Random(1))
+        val first = List(49) { p.next()!! }
+        assertTrue(p.alike)
+        assertTrue(first.map { t -> t.key }.let { k -> k != k.sorted() && seed.key !in k })
+        p.added(first[5])
+        // (those like the song that was added, then what's left of the first one's)
+        assertEquals("5077", p.next()!!.key)
+        val rest = generateSequence { p.next() }.toList()
+        assertEquals(11, rest.size)
+        assertEquals(61, (first + rest).distinctBy { t -> t.key }.size + 1)
+        assertNull(p.next())
+        assertTrue(it.asked.last { r -> "/library/metadata/100/nearest" in r.path!! }.param("limit")!!.toInt() > 200)
+    }
+
+    @Test
+    fun goesBackToAnEarlierQueue() {
+        val was = Queue(repeat = Repeat.ALL).play(listOf(song(1), song(2)), 1)
+        val back = was.play(listOf(song(9))).copy(repeat = Repeat.ONE).backTo(was)
+        assertEquals(was.items, back.items)
+        assertEquals(1 to Repeat.ALL, back.index to back.repeat)
+        assertEquals(4, back.addLast(listOf(song(3))).items.last().id)
+    }
+
+    @Test
     fun goesOnWithOtherSongs() {
         val q = Queue().play(listOf(song(1), song(2), song(3)), 1, shuffle = true)
         val on = q.goOnWith(listOf(song(8), song(9)))

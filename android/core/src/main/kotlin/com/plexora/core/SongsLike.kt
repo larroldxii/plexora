@@ -8,14 +8,15 @@ data class Likes(val songs: List<Track>, val alike: Boolean)
 
 /** "Play songs like this": the songs that sound most like one, the closest first (plex_songs_like in core/src/listening.rs). */
 class SongsLike(private val plex: PlexClient, private val library: Library, private val random: Random = Random) {
-    fun of(key: String): Likes {
+    /** [not]: songs to do without. */
+    fun of(key: String, not: Set<String> = emptySet()): Likes {
         val seed = plex.get("/library/metadata/$key").metadata.firstOrNull() ?: throw PlexException("Plex doesn't have that song any more.")
         val album = seed["parentRatingKey"].text
-        val not = if (album.isEmpty()) emptyArray() else arrayOf("excludeParentID" to album)
-        val near = orNone { plex.get("/library/metadata/$key/nearest", "limit" to "150", "maxDistance" to "0.5", *not).metadata }
+        val elsewhere = if (album.isEmpty()) emptyArray() else arrayOf("excludeParentID" to album)
+        val near = orNone { plex.get("/library/metadata/$key/nearest", "limit" to "${150 + not.size.coerceAtMost(350)}", "maxDistance" to "0.5", *elsewhere).metadata }
 
         val picked = ArrayList<JsonElement>()
-        val keys = hashSetOf(key)
+        val keys = HashSet(not).apply { add(key) }
         val names = hashSetOf(name(seed))
         val per = hashMapOf(artist(seed) to 1)
         fun add(from: List<JsonElement>, most: Int, upTo: Int = SIZE) {

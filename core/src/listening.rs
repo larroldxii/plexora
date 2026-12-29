@@ -283,15 +283,15 @@ impl Core {
     }
 
     /// "Play songs like this": the song, then those that sound most like it, the closest first
-    /// (SongsLike.kt in the Android app).
-    pub fn plex_songs_like(&self, key: &str) -> Result<Likes> {
+    /// (SongsLike.kt in the Android app). `not`: songs it's to do without.
+    pub fn plex_songs_like(&self, key: &str, not: &[String]) -> Result<Likes> {
         if !is_key(key) {
             bail!("Plex doesn't have that song.");
         }
         let list = |path: &str, q: &[(&str, String)]| -> Result<Vec<Value>> { Ok(self.plex_get(path, q)?["MediaContainer"]["Metadata"].as_array().cloned().unwrap_or_default()) };
         let seed = list(&format!("/library/metadata/{key}"), &[])?.into_iter().next().context("Plex doesn't have that song any more.")?;
         let album = s(&seed["parentRatingKey"]);
-        let mut q: Vec<(&str, String)> = vec![("limit", "150".into()), ("maxDistance", "0.5".into())];
+        let mut q: Vec<(&str, String)> = vec![("limit", (150 + not.len().min(350)).to_string()), ("maxDistance", "0.5".into())];
         if !album.is_empty() {
             q.push(("excludeParentID", album.clone()));
         }
@@ -302,6 +302,7 @@ impl Core {
         close.sort_by_key(|(at, _)| *at);
         let close: Vec<Value> = close.into_iter().map(|(_, t)| t).collect();
         let mut picked = Picked::after(&seed);
+        picked.keys.extend(not.iter().cloned());
         picked.add(&close, 3, LIKE_SIZE);
         // A small library: more by each artist rather than a short queue.
         if picked.songs.len() < LIKE_ENOUGH {
@@ -361,7 +362,7 @@ impl Core {
         if !near.is_empty() {
             return Ok(Near { keys: near, alike: true });
         }
-        let others = self.plex_songs_like(first)?.songs;
+        let others = self.plex_songs_like(first, &[])?.songs;
         Ok(Near { keys: others.into_iter().map(|t| t.key).filter(|k| had.insert(k.clone())).collect(), alike: false })
     }
 
@@ -454,7 +455,7 @@ mod tests {
             }
             whole(a)
         });
-        let l = bx.core().plex_songs_like("100").unwrap();
+        let l = bx.core().plex_songs_like("100", &[]).unwrap();
         assert!(l.alike);
         assert_eq!(l.songs.len(), 50);
         assert_eq!(l.songs[0].key, "100");
@@ -468,6 +469,16 @@ mod tests {
     }
 
     #[test]
+    fn leaves_out_songs_it_is_to_do_without() {
+        let (bx, asked) = plex("songs-like-not", |a| if a.path.ends_with("/nearest") { many((0..100).map(|i| track(1000 + i, i)).collect()) } else { whole(a) });
+        let not: Vec<String> = (0..70).map(|i| (1000 + i).to_string()).collect();
+        let l = bx.core().plex_songs_like("100", &not).unwrap();
+        assert_eq!(l.songs.len(), 31);
+        assert!(l.alike && l.songs.iter().all(|t| !not.contains(&t.key)));
+        assert_eq!(asked.lock().unwrap().iter().find(|a| a.path.ends_with("/nearest")).unwrap().get("limit").as_deref(), Some("220"));
+    }
+
+    #[test]
     fn songs_like_one_without_sonic_analysis_share_its_artist_and_genre() {
         let (bx, asked) = plex("songs-like-none", |a| match a.path.as_str() {
             p if p.ends_with("/nearest") => None,
@@ -476,7 +487,7 @@ mod tests {
             "/library/sections/1/all" => many((0..60).map(|i| track(5000 + i, i)).collect()),
             _ => whole(a),
         });
-        let l = bx.core().plex_songs_like("107").unwrap();
+        let l = bx.core().plex_songs_like("107", &[]).unwrap();
         assert!(!l.alike);
         assert_eq!(l.songs.len(), 25);
         assert_eq!(l.songs.iter().filter(|t| t.artist == "A7").count(), 8);

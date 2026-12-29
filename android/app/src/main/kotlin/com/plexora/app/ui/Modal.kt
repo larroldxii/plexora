@@ -55,6 +55,8 @@ fun Modal(
     foot: (@Composable RowScope.() -> Unit)? = null,
     /** Without it, [content] scrolls by itself. */
     scrolls: Boolean = true,
+    /** A tap beside it doesn't close it. */
+    firm: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
@@ -67,7 +69,7 @@ fun Modal(
     val back = if (dressed) popGlass(style.look.popLook, if (style.look.popLook == "color") coverColor(LocalContext.current, thumb.ifEmpty { style.thumb }) else Color.Black) else Modifier.background(Colors.modal)
     CompositionLocalProvider(LocalNarrow provides narrow, LocalTight provides true) {
         Box(
-            Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = onClose).safeDrawingPadding().imePadding()
+            Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, enabled = !firm, onClickLabel = "Close", onClick = onClose).safeDrawingPadding().imePadding()
                 .padding(if (narrow && (aside || low)) 8.dp else if (aside) 20.dp else 10.dp),
             if (!aside && !(low && narrow)) Alignment.Center else if (narrow) Alignment.BottomCenter else Alignment.TopEnd,
         ) {
