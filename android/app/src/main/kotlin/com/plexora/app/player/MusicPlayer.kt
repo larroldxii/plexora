@@ -170,11 +170,14 @@ class MusicPlayer(
     @Volatile
     private var mix: MixPlan? = null
 
-    /** Listens to songs for their tempo and key. */
     /** A song drawn, once it's been listened to. Reads a file. */
     fun mixWave(key: String): MixWave? = kept.wave(key)
 
-    private val ear = MixEar(app, source(ConcurrentHashMap()), kept) { downloads.file(it.key) != null || !network.isActiveNetworkMetered }
+    /** Songs that may be fetched on mobile data to be listened to, by key. */
+    private val onData: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Listens to songs for their tempo and key. */
+    val ear = MixEar(app, source(ConcurrentHashMap()), kept) { downloads.file(it.key) != null || it.key in onData || !network.isActiveNetworkMetered }
 
     /** What's known of songs for mixing them, by key. */
     val mixFacts: StateFlow<Map<String, MixFacts?>> get() = ear.facts
@@ -183,7 +186,8 @@ class MusicPlayer(
     val metered: Boolean get() = network.isActiveNetworkMetered
 
     /** Has a playlist's songs listened to, until others are asked for. */
-    fun listenTo(tracks: List<Track>) {
+    fun listenTo(tracks: List<Track>, onData: Boolean = false) {
+        if (onData) tracks.mapTo(this.onData) { it.key }
         for (t in tracks) songs[t.key] = t
         ear.want(tracks, plays = false)
     }

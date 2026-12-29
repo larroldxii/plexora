@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -108,6 +110,7 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
     val fa = facts[a.key]
     val fb = facts[b.key]
     val plan = if (fa != null && fb != null) Handover.between(fa, fb, ask) else null
+    val hearing by model.player.ear.now.collectAsState()
     fun pick(to: MixAsk) = model.mix(model.mixed.picked(list, a, b, to))
     val curves = ask.curves ?: plan?.let { it.curves ?: it.style.curves() } ?: MixStyle.BLEND.curves()
     var toLines by remember { mutableIntStateOf(0) }
@@ -130,6 +133,7 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
             MixTags(facts[t.key])
         }
         if (plan != null) MixTimeline(model, a, b, ask, plan, ::pick)
+        else if (fa == null || fb == null) Waiting(model, listOf(a, b).filter { facts[it.key] == null }, facts, hearing)
         if (plan != null || ask != MixAsk()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Words(if (plan == null) "" else "Drag a song sideways to choose where they meet, and the line at the end of the mix for its length.", Modifier.weight(1f), 13f, color = Colors.text2)
             if (ask != MixAsk()) Btn("Start over", kind = Kind.GHOST) { pick(MixAsk()) }
@@ -147,14 +151,7 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
         }
         val say = when {
             ask.style == MixStyle.OFF -> ""
-            fa == null || fb == null -> {
-                val t = if (fa == null) a else b
-                when {
-                    t.key in facts -> "Plexora couldn’t listen to “${t.title}”, so one song just fades into the other."
-                    model.player.metered -> "Plexora listens to both songs once you’re on Wi-Fi. Until then, one just fades into the other."
-                    else -> "Plexora is listening to these songs. Their waveforms show here in a moment. Until then, one just fades into the other."
-                }
-            }
+            fa == null || fb == null -> "Until both songs have been listened to, one just fades into the other."
             plan == null -> "These songs are too short to mix."
             ask.style == MixStyle.CUT -> ""
             else -> listOf(
@@ -166,4 +163,22 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
         if (say.isNotEmpty()) Words(say, Modifier.padding(top = 9.dp), 13f, color = Colors.text2)
         if (!ask.style.instant) MixLines(a, b, curves, toLines) { pick(ask.copy(style = MixStyle.OWN, curves = it)) }
     }
+}
+
+/** Where the waveforms will be: what's still missing for them, and what can be done about it. */
+@Composable
+private fun Waiting(model: AppModel, left: List<Track>, facts: Map<String, MixFacts?>, hearing: Pair<String, Int>?) = Column(
+    Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 110.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.28f)).padding(16.dp),
+    Arrangement.spacedBy(10.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+) {
+    val now = left.find { it.key == hearing?.first }
+    val failed = left.find { it.key in facts }
+    val say = when {
+        now != null -> "Listening to “${now.title}”: ${hearing!!.second / 60}:${"${hearing.second % 60}".padStart(2, '0')}"
+        failed != null -> "Plexora couldn’t listen to “${failed.title}”" + model.player.ear.why[failed.key]?.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty() + "."
+        hearing == null && model.player.metered -> "The waveforms need both songs to be listened to. Plexora waits for Wi-Fi with that, as this connection counts as mobile data."
+        else -> "The waveforms show here once Plexora has listened to both songs. It finishes another song first."
+    }
+    Words(say, size = 13f, color = Colors.text2, align = TextAlign.Center)
+    if (now == null && (failed != null || hearing == null && model.player.metered)) Btn(if (failed != null) "Try again" else "Listen now", kind = Kind.GHOST) { model.player.listenTo(left, onData = true) }
 }

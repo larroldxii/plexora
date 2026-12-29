@@ -444,6 +444,15 @@ class MixEar(
     /** What's known of the songs asked for, by key. Null for one that couldn't be listened to. */
     val facts: StateFlow<Map<String, MixFacts?>> = _facts
 
+    /** The song being listened to, by key, and how many seconds of it have been. */
+    private val _now = MutableStateFlow<Pair<String, Int>?>(null)
+    val now: StateFlow<Pair<String, Int>?> = _now
+
+    /** Why the songs that couldn't be listened to couldn't, by key. */
+    @Volatile
+    var why = emptyMap<String, String>()
+        private set
+
     private val wanted = sortedMapOf<Int, List<Track>>()
     private var player: ExoPlayer? = null
     private var on: Track? = null
@@ -469,6 +478,7 @@ class MixEar(
         thread.post {
             wanted.clear()
             _facts.value = emptyMap()
+            why = emptyMap()
             if (on != null) done(null, tried = false)
         }
     }
@@ -482,6 +492,7 @@ class MixEar(
             return
         }
         on = t
+        _now.value = t.key to 0
         sink.start(quick = t.lossless && t.playable && t.durationMs > 2.5 * HeardSong.EDGE * 1000)
         val p = player ?: make().also { player = it }
         p.setMediaItem(MediaItem.fromUri("${MusicPlayer.SONG}:${t.key}"))
@@ -490,16 +501,27 @@ class MixEar(
         thread.postDelayed(late, LATE_MS)
     }
 
+    /** It goes on: a slow connection isn't given up on as long as it does. */
+    private fun going(ear: SongEar, seconds: Int) {
+        val t = on ?: return
+        if (sink.ear !== ear) return
+        _now.value = t.key to seconds
+        thread.removeCallbacks(late)
+        thread.postDelayed(late, LATE_MS)
+    }
+
     private val late = Runnable {
-        done(null)
+        done(null, "nothing came for ${LATE_MS / 1000} seconds, after ${_now.value?.second ?: 0}")
         next()
     }
 
-    private fun done(f: MixFacts?, tried: Boolean = true) {
+    private fun done(f: MixFacts?, reason: String = "", tried: Boolean = true) {
         val t = on ?: return
         thread.removeCallbacks(late)
         on = null
+        _now.value = null
         player?.stop()
+        why = if (f == null && tried) why + (t.key to reason) else why - t.key
         if (f != null) store.keep(t.key, f)
         if (f != null || tried) _facts.value += t.key to f
     }
@@ -515,12 +537,12 @@ class MixEar(
                     if (state != Player.STATE_ENDED || on == null) return
                     val heard = sink.ear.heard()
                     on?.let { store.keep(it.key, heard.wave()) }
-                    done(heard.facts())
+                    done(heard.facts(), "only ${heard.len.toInt()} seconds of sound were found")
                     next()
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    done(null)
+                    done(null, listOfNotNull(error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '), error.cause?.javaClass?.simpleName).joinToString(", "))
                     next()
                 }
             })
@@ -542,6 +564,7 @@ class MixEar(
         private var at = AudioSink.CURRENT_POSITION_NOT_SET
         private var ended = false
         private var mono = FloatArray(0)
+        private var pieces = 0
 
         fun start(quick: Boolean) {
             ear = SongEar()
@@ -575,6 +598,10 @@ class MixEar(
                     if (i >= skip) mono[i - skip] = sum / f.channelCount
                 }
                 ear.hear(mono, frames - skip, f.sampleRate)
+                if (++pieces % 64 == 0) {
+                    val whose = ear
+                    thread.post { going(whose, into.toInt()) }
+                }
                 at = presentationTimeUs + frames * 1_000_000L / f.sampleRate
                 if (quick && ear.startHeard) {
                     quick = false
@@ -609,6 +636,6 @@ class MixEar(
     }
 
     private companion object {
-        const val LATE_MS = 180_000L
+        const val LATE_MS = 60_000L
     }
 }

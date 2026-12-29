@@ -662,6 +662,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     "Spotify connected: ${yes(parts.settings.spotify.connected)}",
                     "Downloads: ${d.items.size}, ${d.saved.size} songs",
                     "Player: ${if (s.playing) "playing" else "not playing"}, ${s.track?.codec ?: "no song"}${if (s.cast != null) ", casting" else ""}, transitions ${player.sound.transition}",
+                    "Mixing: ${player.mixFacts.value.count { it.value != null }} songs listened to${if (player.metered) ", on mobile data" else ""}${player.ear.now.value?.let { ", now ${it.second} seconds into one" }.orEmpty()}" + player.ear.why.values.groupingBy { it }.eachCount().map { (why, n) -> "; $n couldn't be: $why" }.joinToString(""),
                 ),
             )
         }
