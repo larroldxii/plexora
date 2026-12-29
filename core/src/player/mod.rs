@@ -113,6 +113,8 @@ pub struct Signal {
     pub eq: bool,
     /// The output takes this many bits of each sample.
     pub out_bits: u16,
+    /// How long the sound takes from here to the speakers, in ms (0 while nothing plays).
+    pub delay: u32,
 }
 
 /// Plex's loudness analysis for a ratingKey: the ramps that shape sweet fades, and the levels
@@ -543,6 +545,8 @@ struct Engine {
     error: Option<(u64, String)>,
     idle_since: Option<Instant>,
     last_check: Instant,
+    /// The output's delay in seconds, evened out: it goes up and down with each chunk.
+    delay: f64,
     last_emit: Instant,
     last_sig: String,
     seq: u64,
@@ -983,8 +987,16 @@ impl Engine {
         }
         s.volume = self.volume;
         let (level_mode, eq, out_bits) = (self.mix.level_mode, self.eq.active(), self.out.as_ref().map_or(0, |o| o.bits));
+        self.delay = match &self.out {
+            Some(o) if self.playing => {
+                let now = o.lock().delay();
+                if self.delay > 0.0 { self.delay + (now - self.delay) * 0.05 } else { now }
+            }
+            _ => 0.0,
+        };
+        let delay = (self.delay * 100.0).round() as u32 * 10;
         let set_info = |s: &mut Status, i: &Info| {
-            s.signal = Signal { level: i.level.factor(level_mode, i.req.in_album), eq, out_bits, ..i.signal.clone() };
+            s.signal = Signal { level: i.level.factor(level_mode, i.req.in_album), eq, out_bits, delay, ..i.signal.clone() };
             s.id = i.req.id;
             s.key = i.req.key.clone();
             s.dur = i.len_secs;
@@ -1106,6 +1118,7 @@ impl Player {
             error: None,
             idle_since: None,
             last_check: Instant::now(),
+            delay: 0.0,
             last_emit: Instant::now(),
             last_sig: String::new(),
             seq: 0,

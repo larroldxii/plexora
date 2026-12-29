@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioSink
 import java.nio.ByteBuffer
 
@@ -38,7 +39,7 @@ class SilentSink : AudioSink {
         if (format.sampleMimeType == MimeTypes.AUDIO_RAW) AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY else AudioSink.SINK_FORMAT_UNSUPPORTED
     override fun getCurrentPositionUs(sourceEnded: Boolean) = if (start == C.TIME_UNSET) AudioSink.CURRENT_POSITION_NOT_SET else start + played()
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
-        bytesPerSecond = inputFormat.sampleRate * inputFormat.channelCount * 2
+        bytesPerSecond = inputFormat.sampleRate * inputFormat.channelCount * Util.getByteDepth(inputFormat.pcmEncoding)
     }
     override fun play() { if (since == null) since = SystemClock.uptimeMillis() }
     override fun pause() {

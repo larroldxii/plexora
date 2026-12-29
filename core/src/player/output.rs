@@ -36,11 +36,17 @@ pub struct Shared {
     pub failed: Option<String>,
     /// The equalizer, when it's on and changes anything.
     pub eq: Option<super::eq::Dsp>,
+    /// How many seconds the sound card is behind: what it has been given but not played yet.
+    pub lag: f64,
 }
 
 impl Shared {
     pub fn queued(&self) -> u64 {
         self.pushed.saturating_sub(self.played)
+    }
+    /// How many seconds a sample queued now takes to be heard.
+    pub fn delay(&self) -> f64 {
+        self.queued() as f64 / self.rate.max(1) as f64 + self.lag
     }
     /// Drops everything queued (a seek or a new song).
     pub fn flush(&mut self) {
@@ -141,7 +147,13 @@ fn build<T: SizedSample + FromSample<f32>>(
     let sh = shared.clone();
     let stream = device.build_output_stream(
         config,
-        move |data: &mut [T], _: &cpal::OutputCallbackInfo| fill(data, &sh),
+        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+            fill(data, &sh);
+            let at = info.timestamp();
+            if let Some(d) = at.playback.duration_since(&at.callback) {
+                lock(&sh).lag = d.as_secs_f64();
+            }
+        },
         move |e| {
             lock(&shared).failed = Some(e.to_string());
         },
@@ -185,6 +197,7 @@ impl Output {
             viz_pos: 0,
             failed: None,
             eq: None,
+            lag: 0.0,
         }));
         let stream = match format {
             SampleFormat::F32 => build::<f32>(&device, &config, shared.clone()),

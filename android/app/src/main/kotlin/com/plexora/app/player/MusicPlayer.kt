@@ -111,7 +111,7 @@ class MusicPlayer(
     private val guestDj: GuestDj,
     private val casting: Casting,
     private val missed: MissedPlays,
-    private val sink: (Context, EqualizerProcessor) -> AudioSink,
+    private val sink: (Context, EqualizerProcessor, Boolean) -> AudioSink,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val disk = Handler(HandlerThread("plexora-queue").apply { start() }.looper)
@@ -157,7 +157,7 @@ class MusicPlayer(
     /** What's heard, for the visualizers. */
     val listener = Listener()
 
-    val exo: ExoPlayer = build(equalizers[0], listener::tap)
+    val exo: ExoPlayer = build(equalizers[0], true, listener::tap)
         .setAudioAttributes(MUSIC, true)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -168,9 +168,9 @@ class MusicPlayer(
     private val levels = Levels(exo, session)
 
     /** Plays the end of a song while [exo] is on the next one already. */
-    private val fader = Fader(main, exo, levels) { build(equalizers[1]).setAudioAttributes(MUSIC, false).build().apply { audioSessionId = session } }
+    private val fader = Fader(main, exo, levels) { build(equalizers[1], false).setAudioAttributes(MUSIC, false).build().apply { audioSessionId = session } }
 
-    private fun build(eq: EqualizerProcessor, tap: (AudioSink) -> AudioSink = { it }) = ExoPlayer.Builder(app, Renderers(app) { tap(sink(it, eq)) })
+    private fun build(eq: EqualizerProcessor, full: Boolean, tap: (AudioSink) -> AudioSink = { it }) = ExoPlayer.Builder(app, Renderers(app) { tap(sink(it, eq, full)) })
         .setMediaSourceFactory(DefaultMediaSourceFactory(source(), DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)).setLoadErrorHandlingPolicy(Patience()))
         .setStuckBufferingDetectionTimeoutMs(Int.MAX_VALUE)
 
@@ -656,7 +656,7 @@ class MusicPlayer(
         return Conversion(kbps, t.key in converted || !t.playable || plex.overRelay, faults[t.key].orEmpty())
     }
 
-    /** What's known of how the song playing gets to the speakers; [format] names its file's. */
+    /** What's known of how the song playing gets to the speakers. */
     fun facts(): SoundFacts? {
         val item = queue.current ?: return null
         val t = item.track
@@ -668,6 +668,7 @@ class MusicPlayer(
         return SoundFacts(
             t, file != null, if (small) 320 else conv?.kbps ?: 0, conv?.needed == true, conv?.why.orEmpty(), plex.overRelay,
             exo.audioFormat?.sampleRate?.takeIf { it > 0 } ?: 0, exo.audioFormat?.channelCount?.takeIf { it > 0 } ?: t.channels, levels.wanted, sound.eq.active, output(),
+            full = listener.full ?: (t.bitDepth > 16), delayMs = if (exo.isPlaying) listener.delayMs else 0,
         )
     }
 
