@@ -977,43 +977,34 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 @media (hover: hover) { .pl-tr button:hover { background: rgb(255 255 255 / .2); color: #fff; } }
 .pl-tr button:focus-visible { outline: 2px solid #fff; }
 .seg button:disabled { opacity: .45; cursor: default; }
-/* The transition drawn (mixPanel): the two songs, and what's heard of each during the mix. */
-.mxt, #mxDraw { --mxt-a: #5b93ff; --mxt-b: #ffb35c; }
-.mxt { position: relative; height: 148px; margin-top: 12px; border-radius: 12px; overflow: hidden; background: rgb(0 0 0 / .28); border: 1px solid var(--line); user-select: none; }
-.mxt[hidden], .mxt-say[hidden], .mxt-len[hidden], .mxt-say .btn[hidden] { display: none; }
+/* The transition drawn (mixPanel): the two songs, and on them what's heard of each during the mix. */
+.mxt { --mxt-a: #5b93ff; --mxt-b: #ffb35c; --mxt-in: #26282d; position: relative; height: 306px; margin: 8px 0; border-radius: 12px; overflow: hidden; user-select: none; }
+.mxt[hidden], .mxt [hidden] { display: none; }
 .mxt canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.mxt-in { position: absolute; top: 0; bottom: 0; background: rgb(255 255 255 / .09); border-left: 2px solid #ffffffb0; pointer-events: none; }
-.mxt-w { position: absolute; left: 0; right: 0; top: 0; height: 50%; cursor: grab; touch-action: pan-y; }
-.mxt-w.b { top: 50%; border-top: 1px solid var(--line); }
-.mxt-w.held { cursor: grabbing; background: rgb(255 255 255 / .05); }
-.mxt-w:focus-visible { outline: 2px solid #fff; outline-offset: -2px; border-radius: 10px; }
-.mxt-w b { position: absolute; left: 8px; top: 5px; max-width: 60%; padding: 1px 7px; border-radius: 6px; background: rgb(0 0 0 / .62); font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.mxt-w.a b { color: #a9c6ff; } .mxt-w.b b { color: #ffd19b; }
-.mxt-len { position: absolute; top: 0; bottom: 0; width: 28px; margin-left: -14px; cursor: ew-resize; touch-action: none; }
-.mxt-len::before { content: ""; position: absolute; left: 13px; top: 0; bottom: 0; width: 2px; background: #fff; }
-.mxt-len::after { content: ""; position: absolute; left: 9px; top: 50%; width: 10px; height: 34px; margin-top: -17px; border-radius: 5px; background: #fff; box-shadow: 0 1px 5px #0009; }
-.mxt-len:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
-.mxt-say { display: flex; align-items: center; gap: 14px; margin-top: 8px; min-height: 30px; }
-.mxt-say .hint { flex: 1; margin: 0; } .mxt-say .btn { flex: none; }
-.mxt-who { display: flex; gap: 8px; margin-top: 10px; }
-.mxt-who button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 50%; padding: 6px 12px; border-radius: 999px; font-size: 13px; color: var(--text-2); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
-.mxt-who button::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--mxt-a); }
-.mxt-who button.b::before { background: var(--mxt-b); }
-.mxt-who button.on { background: var(--surface-2); color: var(--text); font-weight: 600; }
-.mxt-who button:focus-visible { outline: 2px solid var(--blue); }
-.mxt-box { position: relative; height: 130px; margin: 14px 11px 12px; cursor: pointer; touch-action: none; user-select: none; }
-.mxt-box::before { content: ""; position: absolute; inset: -11px; border-radius: 12px; background: rgb(0 0 0 / .28); border: 1px solid var(--line); }
-.mxt-box svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.mxt-box polyline, .mxt-box .mid { fill: none; vector-effect: non-scaling-stroke; stroke-width: 2; stroke-linejoin: round; opacity: .4; }
-.mxt-box polyline.a { stroke: var(--mxt-a); } .mxt-box polyline.b { stroke: var(--mxt-b); }
-.mxt-box polyline.on { opacity: 1; stroke-width: 3; }
-.mxt-box .mid { stroke: #fff; stroke-dasharray: 3 5; }
-.mxt-box i { position: absolute; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 11px; color: var(--text-3); pointer-events: none; }
-.mxt-box .t { top: -7px; } .mxt-box .l { bottom: -7px; }
-.mxt-pt { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 4px solid var(--mxt-a); box-shadow: 0 1px 5px #0009; }
-.mxt-pt.b { border-color: var(--mxt-b); }
-.mxt-pt.fix { width: 8px; height: 8px; margin: -4px 0 0 -4px; border: 0; background: var(--mxt-a); box-shadow: none; } .mxt-pt.fix.b { background: var(--mxt-b); }
-.mxt-pt:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.mxt-w { position: absolute; left: 0; right: 0; cursor: grab; touch-action: pan-y; border-radius: 10px; }
+.mxt-w.held { cursor: grabbing; }
+.mxt-len { position: absolute; width: 28px; height: 40px; margin-left: -14px; cursor: ew-resize; touch-action: none; }
+.mxt-len::after { content: ""; position: absolute; left: 10px; top: 4px; width: 8px; height: 32px; border-radius: 4px; background: #c9cdd6; box-shadow: 0 1px 5px #0009; }
+.mxt-pt { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; box-sizing: border-box; border-radius: 50%; background: #16171a; border: 3.5px solid var(--c); box-shadow: 0 1px 5px #0009; cursor: ns-resize; touch-action: none; }
+.mxt-pt:not(.fix)::after { content: ""; position: absolute; inset: -13px; border-radius: 50%; } /* (easier to get hold of) */
+.mxt-pt.fix { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border: 0; background: var(--c); box-shadow: none; pointer-events: none; }
+.mxt-w:focus-visible, .mxt-len:focus-visible, .mxt-pt:focus-visible, .mxt button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.mxt-now { position: absolute; left: 0; top: 0; bottom: 6px; width: 2.5px; border-radius: 2px; background: #fff; pointer-events: none; }
+.mxt-play, .mxt-bars { all: unset; box-sizing: border-box; position: absolute; transform: translateX(-50%); display: inline-flex; align-items: center; justify-content: center; background: #3a3d44; color: #fff; cursor: pointer; }
+.mxt-play { width: 50px; height: 36px; border-radius: 12px; box-shadow: 0 2px 10px #0008; }
+.mxt-play svg.i { width: 20px; height: 20px; }
+.mxt-play svg.i rect { fill: currentColor; }
+.mxt-bars { bottom: 0; height: 28px; gap: 4px; padding: 0 8px 0 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.mxt-bars svg.i { width: 15px; height: 15px; }
+@media (hover: hover) { .mxt-play:hover, .mxt-bars:hover { background: #4a4e57; } }
+.mxt-song { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
+.mxt-song .ar-st { flex: 1; min-width: 0; }
+.mxt-f { flex: none; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+.mxt-f b { display: block; font-weight: 500; }
+.mxt-f small { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 13px; }
+.mxt-f i { padding: 0 6px; border-radius: 4px; color: #111; font: 700 11.5px/1.5 var(--font-display); }
+#mxDraw { margin-top: 14px; }
+#mxDraw .hint, #mxSet .hint { color: var(--text-2); font-size: 13px; }
 @media (max-width: 440px) { .pl-mk ~ .d { display: none; } .pl-gbtn.pl-mix span { display: none; } .pl-gbtn.pl-mix { width: 46px; padding: 0; } }
 /* ⋮ › Background and glass (plLookPanel): beside the page, as the full-screen player's colour panel. */
 .pl-look-row { margin-bottom: 16px; }

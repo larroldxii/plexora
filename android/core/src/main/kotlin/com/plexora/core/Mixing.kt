@@ -87,7 +87,7 @@ enum class MixStyle(val title: String, val about: String) {
     @SerialName("fade") FADE("Fade", "The first song fades out while the next fades in."),
     @SerialName("rise") RISE("Rise", "The first song thins out upwards, as if it lifts off, while the next comes in under it."),
     @SerialName("melt") MELT("Melt", "The first song gets duller and sinks away under the next."),
-    @SerialName("own") OWN("Own", "As you draw it below."),
+    @SerialName("own") OWN("Own", "As you draw it."),
     @SerialName("cut") CUT("Cut", "The next song starts at once, on the beat."),
     @SerialName("off") OFF("No mix", "The next song starts when this one ends."),
 }

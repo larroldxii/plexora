@@ -1545,7 +1545,7 @@ const MIX_STYLES = [
   ['fade', 'Fade', 'The first song fades out while the next fades in.'],
   ['rise', 'Rise', 'The first song thins out upwards, as if it lifts off, while the next comes in under it.'],
   ['melt', 'Melt', 'The first song gets duller and sinks away under the next.'],
-  ['own', 'Own', 'As you draw it below.'],
+  ['own', 'Own', 'As you draw it.'],
   ['cut', 'Cut', 'The next song starts at once, on the beat.'],
   ['off', 'No mix', 'The next song starts when this one ends.'],
 ];

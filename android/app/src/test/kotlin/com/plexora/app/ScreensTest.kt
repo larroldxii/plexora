@@ -737,7 +737,10 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         val (a, b) = plex.inPlaylist.take(2).map(plex::titleOf)
         onButton("From $a to $b: Auto. Change").performScrollTo().performClick()
         waitFor("Blend, 16 seconds. Their beats fall together. Their keys go together.")
-        compose.onNodeWithText("Rise").performClick()
+        fun node(about: String) = compose.onNodeWithContentDescription(about, useUnmergedTree = true).performScrollTo()
+        fun own() = compose.runOnIdle { compose.activity.model().mixed.lists.values.single().own.values.last() }
+        compose.onNodeWithText("Rise", useUnmergedTree = true).performScrollTo().performClick()
+        node("Length").performClick()
         compose.onNodeWithText("Medium").performClick()
         waitFor("Rise, 8 seconds. Their beats fall together. Their keys go together.")
         picture("61-transition")
@@ -746,64 +749,69 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         val (c, d) = plex.inPlaylist.subList(2, 4).map(plex::titleOf)
         onButton("From $c to $d: Auto. Change").performScrollTo().performClick()
         waitFor("Listen now")
-        compose.onNodeWithText("Own").performClick()
-        waitFor("As you draw it below.")
-        assertEquals(MixStyle.BLEND.curves(), compose.runOnIdle { compose.activity.model().mixed.lists.values.single().own.values.last() }.curves)
+        compose.onNodeWithText("Own", useUnmergedTree = true).performScrollTo().performClick()
+        waitFor("As you draw it.")
+        assertEquals(MixStyle.BLEND.curves(), own().curves)
         compose.onNodeWithContentDescription("Volume of $c, halfway", useUnmergedTree = true).assertIsDisplayed()
         picture("61-transition-unheard")
         // (asked for, it's listened to on mobile data too, and both are drawn)
         compose.onNodeWithText("Listen now", useUnmergedTree = true).performScrollTo().performClick()
         compose.waitUntil(30_000) { compose.waitForIdle(); there(hasContentDescription("Where the mix starts in $c")) }
         picture("61-transition-heard")
-        compose.onNodeWithText("Start over", useUnmergedTree = true).performScrollTo().performClick()
+        compose.onNodeWithText("Start over").performClick()
         compose.onNodeWithText("Done").performClick()
         onButton("From $a to $b: Rise · medium. Change").performScrollTo().performClick()
         waitFor("Rise, 8 seconds. Their beats fall together. Their keys go together.")
         // By hand: where they meet, how long, and what's heard. Then all of it left to Plexora again.
         fun drag(about: String, x: Float, y: Float = 0f, held: () -> Unit = {}) {
-            val node = compose.onNodeWithContentDescription(about, useUnmergedTree = true).performScrollTo()
-            node.performTouchInput {
-                // (beside the line at the mix's end)
-                down(if (about.startsWith("Where")) center.copy(x = right * 0.8f) else center)
+            node(about).performTouchInput {
+                // (beside the mix, where there are no points)
+                down(if (about.startsWith("Where")) center.copy(x = right * 0.95f) else center)
                 repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(x * density / 10, y * density / 10)) }
             }
             compose.waitForIdle()
             held()
             compose.onAllNodes(isRoot()).onLast().performTouchInput { up() }
         }
-        fun own() = compose.runOnIdle { compose.activity.model().mixed.lists.values.single().own.values.single() }
-        drag("Where the mix starts in $a", 40f)
+        drag("Where the mix starts in $a", 60f)
         val before = own()
-        assertTrue("$before", before.beats == 16 && before.into!! < 1)
-        drag("Where $b starts from", -30f)
+        assertTrue("$before", before.beats == 16 && before.into!! < 1 && before.out!! in 180.0..191.0)
+        drag("Where $b starts from", -60f)
         assertEquals("the rest stays", before, own().copy(into = before.into))
-        assertTrue("${own()}", own().out!! in 180.0..191.0 && own().into!! in 0.8..5.0)
-        fun line() = compose.onNodeWithContentDescription("How long the mix is", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+        assertTrue("${own()}", own().into!! in 0.8..5.0)
+        fun line() = node("How long the mix is").fetchSemanticsNode().positionInRoot.x
         val at = line()
-        drag("How long the mix is", -60f) {
+        drag("How long the mix is", -80f) {
             // (as far as the finger, but for what it takes to be a drag)
-            assertTrue("${(line() - at) / compose.density.density}", (line() - at) / compose.density.density in -60f..-36f)
+            assertTrue("${(line() - at) / compose.density.density}", (line() - at) / compose.density.density in -80f..-55f)
         }
         assertTrue("${own()}", own().beats in 3..14)
+        assertEquals("the mix is as wide again", at, line(), 2f)
         // (a finger beside the points scrolls: nothing changes)
         val whole = own()
-        compose.onNodeWithContentDescription("Volume of $a, halfway", useUnmergedTree = true).performScrollTo().performTouchInput { swipe(center.copy(y = center.y + 60 * density), center.copy(y = center.y + 10 * density)) }
+        node("Where $b starts from").performTouchInput { swipe(center.copy(x = right * 0.05f), center.copy(x = right * 0.05f, y = center.y - 50 * density)) }
         assertEquals(whole, own())
         drag("Volume of $a, halfway", 0f, 40f)
         assertTrue("${own()}", own().style == MixStyle.OWN && own().curves!!.a.volume[2] < 0.8f && own().curves!!.a.volume[0] == 1f)
-        compose.onNodeWithContentDescription("Draw $b", useUnmergedTree = true).performScrollTo().performClick()
         compose.onNodeWithText("Filter", useUnmergedTree = true).performScrollTo().performClick()
-        drag("Filter of $b, at the start", 0f, -40f)
+        drag("Filter of $b, at the start", 0f, -30f)
         assertTrue("${own()}", own().curves!!.b.filter[0] > 0.3f)
+        node("Filter of $a, halfway")
         picture("61-transition-drawn")
-        compose.onNodeWithText("Start over", useUnmergedTree = true).performScrollTo().performClick()
+        compose.onNodeWithText("Start over").performClick()
         waitFor("Blend, 16 seconds. Their beats fall together. Their keys go together.")
-        picture("61-transition-top")
         compose.onNodeWithText("Rise", useUnmergedTree = true).performScrollTo().performClick()
-        compose.onNodeWithText("Medium", useUnmergedTree = true).performScrollTo().performClick()
-        compose.onNodeWithText("Hear it").performClick()
+        node("Length").performClick()
+        compose.onNodeWithText("Medium").performClick()
+        node("Hear it").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); compose.activity.model().player.run { state.value.track?.title == a && positionMs > 180_000 } }
         assertEquals("900", compose.activity.model().player.state.value.queue.from)
+        // The line goes along, and the button stops it.
+        compose.runOnIdle { compose.activity.model().player.seek(191_500) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Playing")) }
+        picture("61-transition-playing")
+        node("Stop").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Hear it")) }
         compose.onNodeWithText("Done").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("From $a to $b: Rise · medium. Change")) }
         compose.onNodeWithText("My order").performClick()

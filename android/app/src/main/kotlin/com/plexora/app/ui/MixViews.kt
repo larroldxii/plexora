@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -114,6 +115,7 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
     val hearing by model.player.ear.now.collectAsState()
     fun pick(to: MixAsk) = model.mix(model.mixed.picked(list, a, b, to))
     val curves = ask.curves ?: plan?.let { it.curves ?: it.style.curves() } ?: MixStyle.BLEND.curves()
+    var line by remember { mutableStateOf(MixLine.VOLUME) }
     var toLines by remember { mutableIntStateOf(0) }
     // (in its own style, it goes on from what's heard now)
     fun style(s: MixStyle) {
@@ -121,52 +123,58 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
         if (s == MixStyle.OWN) toLines++
     }
     Modal("Transition", onClose, foot = {
-        // (from a few seconds before the next song comes in)
-        Btn("Hear it", icon = Icons.Play, kind = Kind.GHOST, enabled = plan != null) { hear(((plan!!.outAt - 8) * 1000).toLong().coerceAtLeast(0)) }
+        if (ask != MixAsk()) Btn("Start over", kind = Kind.GHOST) { pick(MixAsk()) }
         Btn("Done", kind = Kind.PRIMARY, onClick = onClose)
     }) {
-        for (t in listOf(a, b)) Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            CoverImage(t.thumb, 200, Modifier.size(44.dp), 9.dp)
-            Column(Modifier.weight(1f)) {
-                Words(t.title, size = 15f, weight = 600, lines = 1)
-                Words(t.artist, size = 13f, color = Colors.text2, lines = 1)
-            }
-            MixTags(facts[t.key])
+        MixSong(a, fa)
+        // (it starts a few seconds before the next song comes in)
+        if (ask.style != MixStyle.OFF) MixTimeline(model, a, b, ask, plan, curves, line, toLines, ::between, ::pick) { hear(((plan!!.outAt - 8) * 1000).toLong().coerceAtLeast(0)) }
+        MixSong(b, fb)
+        if (ask.style != MixStyle.OFF && (fa == null || fb == null)) Waiting(model, listOf(a, b).filter { facts[it.key] == null }, facts, hearing)
+        if (!ask.style.instant) {
+            FlowRow(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { for (l in MixLine.entries) Chip(l.title, line == l) { line = l } }
+            Words("Drag the points: at the top ${line.top}, at the bottom ${line.low}." + if (plan == null) "" else " Drag a song sideways to choose where they meet, and the grip at the mix’s end for its length.", Modifier.padding(top = 9.dp), 13f, color = Colors.text2)
         }
-        if (plan != null) MixTimeline(model, a, b, ask, plan, ::between, ::pick)
-        else if (fa == null || fb == null) Waiting(model, listOf(a, b).filter { facts[it.key] == null }, facts, hearing)
-        if (plan != null || ask != MixAsk()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Words(if (plan == null) "" else "Drag a song sideways to choose where they meet, and the line at the end of the mix for its length.", Modifier.weight(1f), 13f, color = Colors.text2)
-            if (ask != MixAsk()) Btn("Start over", kind = Kind.GHOST) { pick(MixAsk()) }
-        }
-        Words("Style", Modifier.padding(top = 14.dp, bottom = 9.dp), 13f, color = Colors.text2)
+        Words("Style", Modifier.padding(top = 16.dp, bottom = 9.dp), 13f, color = Colors.text2)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (s in MixStyle.entries) Chip(s.title, ask.style == s) { style(s) }
         }
-        Words(ask.style.about, Modifier.padding(top = 9.dp), 13f, color = Colors.text2)
-        if (!ask.style.instant) {
-            Words("Length", Modifier.padding(top = 16.dp, bottom = 9.dp), 13f, color = Colors.text2)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((beats, name) in MixAsk.LENGTHS) Chip(name, ask.beats == beats) { pick(ask.copy(beats = beats)) }
-            }
-        }
         val say = when {
-            ask.style == MixStyle.OFF -> ""
+            ask.style == MixStyle.OFF || ask.style == MixStyle.CUT && plan != null -> ""
             fa == null || fb == null -> "Until both songs have been listened to, one just fades into the other."
             plan == null -> "These songs are too short to mix."
-            ask.style == MixStyle.CUT -> ""
             else -> listOf(
                 "${plan.style.title}, ${plan.secs.roundToInt().coerceAtLeast(1)} seconds.",
                 if (plan.inTime) "Their beats fall together." else "Their tempos are too far apart to match the beats.",
                 if (keysFit(fa.key, fb.key)) "Their keys go together." else "",
             ).filter { it.isNotEmpty() }.joinToString(" ")
         }
-        if (say.isNotEmpty()) Words(say, Modifier.padding(top = 9.dp), 13f, color = Colors.text2)
-        if (!ask.style.instant) MixLines(a, b, curves, toLines) { pick(ask.copy(style = MixStyle.OWN, curves = it)) }
+        Words(ask.style.about, Modifier.padding(top = 9.dp), 13f, color = Colors.text2)
+        if (say.isNotEmpty()) Words(say, Modifier.padding(top = 4.dp), 13f, color = Colors.text2)
     }
 }
 
-/** Where the waveforms will be: what's still missing for them, and what can be done about it. */
+/** One of the two songs: its tempo, key and length at its end. */
+@Composable
+private fun MixSong(t: Track, f: MixFacts?) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    CoverImage(t.thumb, 200, Modifier.size(44.dp), 6.dp)
+    Column(Modifier.weight(1f)) {
+        Words(t.title, size = 15f, weight = 600, lines = 1)
+        Words(t.artist, size = 13f, color = Colors.text2, lines = 1)
+    }
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (f != null && f.bpm > 0) Words("${f.bpm} BPM", size = 13f, lines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            // (each place on the wheel has a colour, neighbours nearly the same)
+            if (f != null && f.camelot.isNotEmpty()) Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color.hsl((f.camelot.dropLast(1).toInt() * 30 + 140) % 360f, 0.8f, 0.68f)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+                Words(f.camelot, Modifier.semantics { contentDescription = f.keyName }, 11.5f, 700, Color(0xFF111111), 1)
+            }
+            Words("${t.durationMs / 60_000}:${"${t.durationMs / 1000 % 60}".padStart(2, '0')}", size = 13f, color = Colors.text2, lines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+        }
+    }
+}
+
+/** What's still missing for them, and what can be done about it. */
 @Composable
 private fun Waiting(model: AppModel, left: List<Track>, facts: Map<String, MixFacts?>, hearing: Pair<String, Int>?) = Column(
     Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 110.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.28f)).padding(16.dp),
