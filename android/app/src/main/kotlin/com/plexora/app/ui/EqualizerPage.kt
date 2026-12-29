@@ -159,7 +159,7 @@ fun Toggle(name: String, on: Boolean, modifier: Modifier = Modifier, set: (Boole
 ) { Box(Modifier.size(22.dp).background(if (on) Colors.onAccent else Color(0xFFC8C8CC), CircleShape)) }
 
 @Composable
-private fun Chip(name: String, on: Boolean, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Box(
+internal fun Chip(name: String, on: Boolean, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Box(
     Modifier.height(34.dp).clip(CircleShape).background(if (on) Colors.text else Color.Transparent).border(1.dp, if (on) Colors.text else Colors.line2, CircleShape)
         .combinedClickable(role = Role.RadioButton, onLongClick = onHold, onClick = onClick).semantics { selected = on }.padding(horizontal = 14.dp),
     Alignment.Center,

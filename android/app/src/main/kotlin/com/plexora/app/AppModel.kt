@@ -36,6 +36,7 @@ import com.plexora.core.Invite
 import com.plexora.core.Listening
 import com.plexora.core.Look
 import com.plexora.core.Mix
+import com.plexora.core.MixedLists
 import com.plexora.core.Music
 import com.plexora.core.NoServerException
 import com.plexora.core.Pinned
@@ -145,6 +146,9 @@ enum class PlaylistSort(val title: String, val order: Comparator<Track>?) {
     ALBUM("Album", byAlbum),
     // (Plex numbers a playlist's entries as they're added)
     NEWEST("Newest added", compareByDescending { it.playlistItemId.toLongOrNull() ?: 0 }),
+
+    /** The one in which they go together best, for a list that's mixed ([smoothest]). */
+    MIX("Smoothest mix", null),
 }
 
 private val articles = Regex("^(the|an|a) ")
@@ -550,7 +554,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val b = Backup(
             look, savedLooks, visual?.id.orEmpty(), lastVisual.id, visualColor.orEmpty(), player.sound, player.state.value.dj, pins, favourites, albumColors, lyricShifts, autoDownload,
             parts.wishlist.state.value.list.map { it.music }, parts.settings.lyricsOnline,
-            io { banner.pictures(left) }, BuildConfig.VERSION_NAME, "Android",
+            io { banner.pictures(left) }, BuildConfig.VERSION_NAME, "Android", mixed = mixed.lists,
         )
         return io { b.write(parts.signIns()) } to left
     }
@@ -578,6 +582,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         b.colors?.let(::keepAlbumColors)
         b.shifts?.let(::keepShifts)
         b.auto?.let(::keepFavouritesDownloaded)
+        b.mixed?.let { mix(MixedLists(it)) }
         b.sound?.let {
             player.sound = it
             stars = it.stars
@@ -1077,9 +1082,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // ---------- playing, rating and playlists ----------
 
     /** Plays the songs [read] gives. */
-    fun playFrom(shuffle: Boolean = false, read: () -> List<Track>) = act {
+    fun playFrom(shuffle: Boolean = false, from: String = "", read: () -> List<Track>) = act {
         val list = io(read)
-        if (list.isEmpty()) say("There are no songs to play.") else player.play(list, if (shuffle) null else 0, shuffle)
+        if (list.isEmpty()) say("There are no songs to play.") else player.play(list, if (shuffle) null else 0, shuffle, from = from)
     }
 
     private var likeJob: Job? = null
@@ -1195,6 +1200,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun playlistChanged(key: String) {
         reload("playlist/$key") { songsOf(key) }
         reloadPlaylists()
+    }
+
+    /** The playlists whose songs are mixed into each other, and how. */
+    var mixed by mutableStateOf(parts.mixed.lists)
+        private set
+
+    fun mix(lists: MixedLists) {
+        mixed = lists
+        player.mixing(lists)
     }
 
     /** The order each playlist is listed in, while the app is open. */

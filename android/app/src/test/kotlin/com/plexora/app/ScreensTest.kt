@@ -54,6 +54,8 @@ import com.google.common.collect.ImmutableList
 import com.plexora.app.player.PlaybackService
 import com.plexora.app.ui.Visual
 import com.plexora.app.ui.top
+import com.plexora.core.Beats
+import com.plexora.core.MixFacts
 import com.plexora.core.EqSettings
 import com.plexora.core.Music
 import com.plexora.core.Track
@@ -706,6 +708,44 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.runOnIdle { compose.activity.model().open(Page.Settings("playback")) }
         waitFor("Playback")
         picture("14-sound")
+    }
+
+    /** Mixes a playlist: tempos and keys, how one song goes into the next, and the order that suits. */
+    protected fun mixPlaylist() {
+        val app = ApplicationProvider.getApplicationContext<TestApp>()
+        val tempos = listOf(124.0, 121.0, 97.0, 122.0, 90.0, 126.0, 60.0, 118.0, 100.0, 128.0, 95.0, 174.0, 87.0, 110.0)
+        val facts = plex.inPlaylist.mapIndexed { i, key ->
+            val b = Beats(tempos[i], 0.2, i != 6)
+            "sample/$key" to MixFacts(200.0, 0.1, 199.0, b, b, i * 7 % 24)
+        }
+        java.io.File(app.filesDir, "mixing.json").writeText(
+            """{"version":1,"songs":{${facts.joinToString(",") { (k, f) -> "\"$k\":${kotlinx.serialization.json.Json.encodeToString(MixFacts.serializer(), f)}" }}}}""",
+        )
+        openPlaylist()
+        waitFor("My order")
+        onButton("Mix songs into each other").performClick()
+        waitFor("Songs mix into each other. Tap between two songs to choose how.")
+        picture("60-mix")
+        val (a, b) = plex.inPlaylist.take(2).map(plex::titleOf)
+        onButton("From $a to $b: Auto. Change").performScrollTo().performClick()
+        waitFor("Blend, 16 seconds. Their beats fall together. Their keys go together.")
+        compose.onNodeWithText("Rise").performClick()
+        compose.onNodeWithText("Medium").performClick()
+        waitFor("Rise, 8 seconds. Their beats fall together. Their keys go together.")
+        picture("61-transition")
+        compose.onNodeWithText("Hear it").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); compose.activity.model().player.run { state.value.track?.title == a && positionMs > 180_000 } }
+        assertEquals("900", compose.activity.model().player.state.value.queue.from)
+        compose.onNodeWithText("Done").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("From $a to $b: Rise · medium. Change")) }
+        compose.onNodeWithText("My order").performClick()
+        waitFor("Smoothest mix")
+        compose.onNodeWithText("Smoothest mix").performClick()
+        waitFor("Smoothest mix")
+        picture("62-smoothest")
+        onButton("Mix songs into each other, on").performClick()
+        waitFor("My order")
+        assertTrue(!there(hasContentDescription("Change", substring = true)))
     }
 
     /** Drags the first song of a playlist down two places, finds one, picks some, and sorts. */
@@ -1511,6 +1551,18 @@ class SoundPageTest : ScreenTest("closed") {
 class ArrangePlaylistTest : ScreenTest("closed") {
     @Test
     fun aPlaylistIsReorderedFoundInAndPickedFrom() = arrangePlaylist()
+}
+
+@Config(qualifiers = CLOSED)
+class MixClosedTest : ScreenTest("closed") {
+    @Test
+    fun aPlaylistIsMixed() = mixPlaylist()
+}
+
+@Config(qualifiers = OPEN)
+class MixOpenTest : ScreenTest("open") {
+    @Test
+    fun aPlaylistIsMixed() = mixPlaylist()
 }
 
 @Config(qualifiers = CLOSED)

@@ -50,6 +50,7 @@ The [guide](docs/guide.md) explains everything else.
 
 **Listening**
 - Gapless playback, crossfade, or sweet fades that blend one song into the next
+- Mix a playlist like a DJ: beats matched, with a choice of transition between any two songs
 - Volume levelling, so a quiet old album doesn't follow a loud new one at half the volume
 - A 10-band equalizer with presets, and room for your own
 - *Play songs like this*: a whole queue from one song

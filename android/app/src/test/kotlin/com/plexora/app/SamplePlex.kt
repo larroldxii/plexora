@@ -215,6 +215,13 @@ class SamplePlex : AutoCloseable {
             u.encodedPath == "/avatar.png" -> cover("7", 200)
             u.encodedPath == "/photo/:/transcode" -> cover(u.queryParameter("url")!!, u.queryParameter("width")!!.toInt())
             u.encodedPath.startsWith("/music/:/transcode/") && mp3 != null -> MockResponse().setChunkedBody(mp3!!(u.queryParameter("offset")?.toInt() ?: 0), 8000)
+            u.encodedPath.endsWith(".wav") && drums != null -> drums!!(u.encodedPath.removePrefix("/library/parts/").substringBefore('/').toInt()).let { w ->
+                val from = r.getHeader("Range")?.substringAfter('=')?.substringBefore('-')?.toLong() ?: 0
+                val left = w.size - from
+                w.skip(from)
+                MockResponse().setResponseCode(if (from > 0) 206 else 200).setHeader("Accept-Ranges", "bytes")
+                    .apply { if (from > 0) setHeader("Content-Range", "bytes $from-${from + left - 1}/${from + left}") }.setBody(w)
+            }
             u.encodedPath.endsWith(".wav") -> MockResponse().setBody(wav(20))
             "/library/parts/" in u.encodedPath || u.encodedPath.startsWith("/music/:/transcode/") -> MockResponse().setBody(song.clone())
             u.encodedPath == "/lyrics" -> MockResponse().setBody(
@@ -300,6 +307,9 @@ class SamplePlex : AutoCloseable {
     /** Seconds of a low hum, 8 kHz mono. */
     /** (longer than any of the songs says it is) */
     private val song by lazy { wav(320) }
+
+    /** Real songs, by number, in place of the hum. */
+    var drums: ((Int) -> Buffer)? = null
 
     fun wav(seconds: Int): Buffer {
         val size = seconds * 16_000

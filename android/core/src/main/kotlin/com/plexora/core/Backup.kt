@@ -43,6 +43,8 @@ class Backup(
     val version: String = "",
     val from: String = "",
     val made: Instant? = null,
+    /** The playlists that are mixed, and how. */
+    val mixed: Map<String, MixedLists.Mixed>? = null,
 ) {
     fun write(secrets: List<String>): String {
         val page = buildMap<String, String> {
@@ -75,6 +77,7 @@ class Backup(
             pins?.let { keep("mh-pins", json.encodeToJsonElement(it)) }
             favourites?.let { keep("mh-favs", json.encodeToJsonElement(it)) }
             auto?.let { keep("mh-autodl", json.encodeToJsonElement(it)) }
+            mixed?.let { keep("mh-mix", json.encodeToJsonElement(it)) }
             colors?.let { keep("mh-np-colors", json.encodeToJsonElement(it)) }
             shifts?.let { keep("mh-lyr-shift", json.encodeToJsonElement(it)) }
         }
@@ -156,6 +159,13 @@ class Backup(
                     Favourites(list("pl"), list("ar"), list("al"))
                 },
                 auto = (of("mh-autodl") as? JsonObject)?.let { AutoDownload(it["on"].flag, it["quality"].text.takeIf { q -> q == "mp3" } ?: "original") },
+                mixed = (of("mh-mix") as? JsonObject)?.entries?.mapNotNull { (k, l) ->
+                    try {
+                        k to json.decodeFromJsonElement<MixedLists.Mixed>(l)
+                    } catch (e: IllegalArgumentException) {
+                        null
+                    }
+                }?.toMap(),
                 colors = (of("mh-np-colors") as? JsonObject)?.mapValues { it.value.text.lowercase() }?.filterValues { it == "black" || Regex("#[0-9a-f]{6}").matches(it) },
                 shifts = (of("mh-lyr-shift") as? JsonObject)?.mapValues { it.value.number?.toInt() ?: 0 }?.filterValues { it != 0 },
                 wishes = root["wish"].items.filter { it["title"].text.isNotEmpty() }.map {

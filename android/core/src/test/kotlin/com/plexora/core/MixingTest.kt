@@ -1,0 +1,175 @@
+package com.plexora.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MixingTest {
+    /** A made-up song: drums at [bpm] with the first bar at [first] seconds, over a chord. */
+    private fun song(rate: Int, secs: Double, bpm: Double, first: Double, chord: List<Double> = A_MINOR): FloatArray {
+        val dice = Random(7)
+        return FloatArray((secs * rate).toInt()) { i ->
+            val t = i.toDouble() / rate
+            if (t < first) return@FloatArray 0f
+            val b = (t - first) * bpm / 60
+            val beat = floor(b).toLong()
+            val into = (b - beat) * 60 / bpm
+            val hz = 50 + 60 * exp(-into * 40)
+            (chord.sumOf { 0.04 * sin(2 * PI * it * t) } + (if (beat % 4 == 0L) 0.6 else 0.25) * exp(-into * 12) * sin(2 * PI * hz * into) + 0.15 * (dice.nextDouble() * 2 - 1) * exp(-into * 60)).toFloat()
+        }
+    }
+
+    private fun hear(x: FloatArray, rate: Int): MixFacts {
+        val ear = SongEar()
+        for (from in x.indices step 4000) ear.hear(x.copyOfRange(from, min(from + 4000, x.size)), min(4000, x.size - from), rate)
+        return ear.heard().facts()!!
+    }
+
+    private fun off(at: Double, bpm: Double, first: Double, beats: Int): Double {
+        val p = 60 / bpm * beats
+        return (at - first).mod(p).let { min(it, p - it) }
+    }
+
+    @Test
+    fun findsTheTempoTheBeatsAndTheKey() {
+        for ((bpm, first, rate) in listOf(Triple(124.0, 0.73, 44_100), Triple(92.5, 1.4, 48_000), Triple(140.0, 0.2, 96_000))) {
+            val f = hear(song(rate, 100.0, bpm, first), rate)
+            assertEquals(100.0, f.len, 0.01)
+            assertEquals(first, f.start, 0.06)
+            for (b in listOf(f.head, f.tail)) {
+                assertTrue("$f", b.sure && abs(b.bpm / bpm - 1) < 0.002)
+                assertTrue("$bpm: $b", off(b.at, bpm, first, 4) < 0.025)
+            }
+            assertEquals("8A", f.camelot)
+            assertEquals("A minor", f.keyName)
+        }
+    }
+
+    @Test
+    fun theEndCanBeHeardByItself() {
+        val x = song(44_100, 200.0, 124.0, 0.73)
+        val ear = SongEar()
+        ear.hear(x, 46 * 44_100, 44_100)
+        assertTrue(ear.startHeard)
+        ear.jump(150.0)
+        ear.hear(x.copyOfRange(150 * 44_100, x.size), 50 * 44_100, 44_100)
+        val f = ear.heard().facts()!!
+        assertEquals(200.0, f.len, 0.01)
+        assertTrue("$f", off(f.tail.at, 124.0, 0.73, 4) < 0.025 && f.tail.at > 160 && off(f.head.at, 124.0, 0.73, 4) < 0.025)
+    }
+
+    @Test
+    fun isNotSureOfBeatsThatAreNotThere() {
+        val dice = Random(5)
+        val f = hear(FloatArray(44_100 * 60) { dice.nextFloat() * 0.4f - 0.2f }, 44_100)
+        assertFalse("$f", f.head.sure || f.tail.sure)
+        assertEquals(0, f.bpm)
+    }
+
+    @Test
+    fun songsMeetOnTheBeat() {
+        val a = hear(song(44_100, 150.0, 124.0, 0.73), 44_100)
+        val b = hear(song(44_100, 150.0, 121.0, 0.31), 44_100)
+        val h = Handover.between(a, b, MixAsk())!!
+        assertEquals(MixStyle.BLEND, h.style)
+        assertEquals(121.0 / 124, h.rate, 0.003)
+        assertEquals(32 * 60 / 121.0, h.secs, 0.1)
+        assertTrue("$h", h.inTime && off(h.outAt, 124.0, 0.73, 4) < 0.03 && off(h.inAt, 121.0, 0.31, 4) < 0.03)
+        assertTrue("$h", h.outAt + h.secs * h.rate <= a.end + 0.2)
+        // Another tempo altogether: a plain, shorter fade.
+        val c = hear(song(44_100, 150.0, 97.0, 0.0), 44_100)
+        val plain = Handover.between(a, c, MixAsk())!!
+        assertTrue("$plain", plain.style == MixStyle.FADE && plain.rate == 1.0 && plain.secs < 9)
+        assertNull(Handover.between(a, b, MixAsk(MixStyle.OFF)))
+        val cut = Handover.between(a, b, MixAsk(MixStyle.CUT))!!
+        assertTrue("$cut", cut.secs < 0.1 && off(cut.outAt, 124.0, 0.73, 1) < 0.06)
+    }
+
+    @Test
+    fun theWheel() {
+        assertTrue(keysFit(0, 21) && keysFit(0, 7) && keysFit(0, 5))
+        assertFalse(keysFit(0, 6) || keysFit(-1, 0) || keysFit(7, 21))
+    }
+
+    @Test
+    fun goesFromTheOneSongToTheOtherInEveryStyle() {
+        for (s in MixStyle.entries - MixStyle.AUTO - MixStyle.OFF) {
+            val h = Handover(s, 0.0, 0.0, if (s == MixStyle.CUT) 0.03 else 2.0, 0.98)
+            val m = Blend(h, 44_100, 1)
+            val wave = FloatArray(4 * 44_100) { (0.5 * sin(2 * PI * 300 * it / 44_100)).toFloat() }
+            m.feed(wave, wave.size)
+            val n = m.length.toInt()
+            val out = wave.copyOf(n)
+            for (from in 0 until n step 777) {
+                val some = out.copyOfRange(from, min(from + 777, n))
+                m.run(some, some.size)
+                some.copyInto(out, from)
+            }
+            assertTrue(m.over)
+            assertEquals("$s", wave[n - 1], out[n - 1], 0.02f)
+            val step = (1 until n).maxOf { abs(out[it] - out[it - 1]) }
+            assertTrue("$s jumps by $step", step < 0.08f)
+        }
+    }
+
+    @Test
+    fun stretchingKeepsThePitch() {
+        for (speed in listOf(0.95, 1.05)) {
+            val x = FloatArray(5 * 44_100) { (0.5 * sin(2 * PI * 440 * it / 44_100)).toFloat() }
+            val out = Samples()
+            Stretch(44_100, 1, speed).feed(x, x.size, out)
+            val y = FloatArray(out.size) { out[it] }
+            assertEquals(5 / speed, y.size / 44_100.0, 0.1)
+            assertEquals(440.0, (1 until y.size).count { y[it - 1] < 0 && y[it] >= 0 } * 44_100.0 / y.size, 2.0)
+        }
+    }
+
+    @Test
+    fun changesTheRate() {
+        for ((from, to) in listOf(44_100 to 48_000, 96_000 to 44_100, 44_100 to 44_100)) {
+            val x = FloatArray(from * 2 * 2) { (0.5 * sin(2 * PI * (if (it % 2 == 0) 1000 else 300) * (it / 2) / from)).toFloat() }
+            val out = Samples()
+            val r = Rates(from, to, 2)
+            for (at in x.indices step 1000) x.copyOfRange(at, min(at + 1000, x.size)).let { r.feed(it, it.size) { y, n -> out.add(y, n) } }
+            assertEquals(to * 2.0, out.size / 2.0, 60.0)
+            for (i in 2000 until to) for (c in 0..1) assertEquals(0.5 * sin(2 * PI * (if (c == 0) 1000 else 300) * i / to), out[i * 2 + c].toDouble(), 0.002)
+        }
+    }
+
+    @Test
+    fun keepsWhatWasPickedForAList() {
+        val file = File.createTempFile("mixed", ".json")
+        val (a, b, c) = List(3) { Track(key = "$it", title = "Song $it", artist = "") }
+        val store = MixedStore(file)
+        store.save(store.lists.switched("900", true).picked("900", a, b, MixAsk(MixStyle.RISE, 16)))
+        val l = MixedStore(file).lists
+        assertEquals("Rise · medium", l.between("900", a, b)!!.title)
+        assertEquals(MixAsk(), l.between("900", b, c))
+        assertNull(l.between("901", a, b))
+        assertNull(l.switched("900", false).between("900", a, b))
+        assertEquals(MixedLists(), l.picked("900", a, b, MixAsk()).switched("900", false))
+        file.delete()
+    }
+
+    @Test
+    fun ordersSongsBySmoothness() {
+        fun f(bpm: Double, key: Int) = MixFacts(200.0, 0.0, 200.0, Beats(bpm, 0.0, true), Beats(bpm, 0.0, true), key)
+        val songs = List(5) { Track(key = "$it", title = "$it", artist = "") }
+        val facts = mapOf("0" to f(120.0, 0), "1" to f(90.0, 0), "2" to null, "3" to f(122.0, 7), "4" to f(121.0, 6))
+        assertEquals(listOf("0", "3", "4", "1", "2"), smoothest(songs, facts).map { it.key })
+    }
+
+    private companion object {
+        val A_MINOR = listOf(220.0, 261.63, 329.63, 440.0, 523.25)
+    }
+}
