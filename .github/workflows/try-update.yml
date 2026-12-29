@@ -15,6 +15,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: try-update
+          cache-on-failure: true
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -22,6 +23,7 @@ jobs:
         shell: pwsh
         run: |
           foreach ($f in 'app/tauri.conf.json', 'app/Cargo.toml') { (Get-Content $f -Raw).Replace('"1.5.0"', '"1.4.9"') | Set-Content $f -NoNewline }
+          (Get-Content app/tauri.conf.json -Raw).Replace('"label": "main",', '"label": "main", "additionalBrowserArgs": "--remote-debugging-port=9222",') | Set-Content app/tauri.conf.json -NoNewline
           cd app
           npx --yes "@tauri-apps/cli@2" build
       - name: Install, run and update it
@@ -31,9 +33,7 @@ jobs:
           Start-Process $setup.FullName '/S' -Wait
           $exe = "$env:LOCALAPPDATA\Plexora\Plexora.exe"
           "Installed: $((Get-Item $exe).VersionInfo.ProductVersion)"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
           $old = Start-Process $exe -PassThru
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ''
           "Started as $($old.Id); explorer running: $([bool](Get-Process explorer -ErrorAction SilentlyContinue))"
           npm init -y | Out-Null; npm i playwright-core --no-audit --no-fund | Out-Null
           @'
