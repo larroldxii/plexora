@@ -404,7 +404,7 @@ fn songs_to_be_mixed_that_are_unknown_fade_and_off_just_follows() {
         m.max_secs = 0.2;
         m.cur = Some(track(&a, 1, "one", 44_100, 2, Edges::default()));
         let mut next = track(&b, 2, "one", 44_100, 2, Edges::default());
-        next.req.mix = Some(mix::Ask { style, beats: 0 });
+        next.req.mix = Some(mix::Ask { style, ..Default::default() });
         m.next = Some(next);
         m.replan();
         assert_eq!(run(&mut m).0.len() / 2, frames, "{style:?}");

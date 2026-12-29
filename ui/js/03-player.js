@@ -1537,7 +1537,7 @@ function applyPlayback(save = false) {
    Turned on for a playlist on its page. Plexora then picks how each song goes into the next, unless
    it's been chosen for those two. It counts for that playlist's songs in any order, and not while
    they play somewhere else. Kept on this computer: Plex has no place for it. */
-const MIX = { lists: {} }; // playlist key -> { on, own: { 'song>song': { style, beats } } }
+const MIX = { lists: {} }; // playlist key -> { on, own: { 'song>song': { style, beats, out, into, curves } } } (Ask in core/src/mix.rs)
 try { MIX.lists = JSON.parse(localStorage.getItem('mh-mix') || '{}') || {}; } catch { /* none */ }
 const MIX_STYLES = [
   ['auto', 'Auto', 'Plexora picks what suits the two songs.'],
@@ -1545,6 +1545,7 @@ const MIX_STYLES = [
   ['fade', 'Fade', 'The first song fades out while the next fades in.'],
   ['rise', 'Rise', 'The first song thins out upwards, as if it lifts off, while the next comes in under it.'],
   ['melt', 'Melt', 'The first song gets duller and sinks away under the next.'],
+  ['own', 'Own', 'As you draw it below.'],
   ['cut', 'Cut', 'The next song starts at once, on the beat.'],
   ['off', 'No mix', 'The next song starts when this one ends.'],
 ];

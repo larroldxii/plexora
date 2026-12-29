@@ -23,7 +23,7 @@ const GRID: f64 = 26.0;
 const HOP: usize = 128;
 const WIN: usize = 512;
 /// Goes up when songs have to be listened to again.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// Where the beats are, near one end of a song.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -98,9 +98,44 @@ pub enum Style {
     Melt,
     /// The next starts on the beat, at once.
     Cut,
+    /// As it was drawn by hand ([`Curves`]).
+    Own,
     /// They just follow each other.
     #[serde(other)]
     Off,
+}
+
+/// What's heard of a song during a mix, at five moments from its start to its end, as straight lines
+/// between them: its volume, bass and treble (0 to 1), and a filter (-1: only the lowest notes, 0:
+/// everything, 1: only the highest).
+pub type Curve = [[f32; 5]; 4];
+
+/// The same for the song ending (`a`) and the one starting (`b`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Curves {
+    pub a: Curve,
+    pub b: Curve,
+}
+
+impl Curves {
+    /// Without what would be heard as a jump: the mix starts with all of the first song, and ends with
+    /// all of the second and none of the first.
+    pub fn sound(mut self) -> Curves {
+        for c in [&mut self.a, &mut self.b] {
+            for (i, l) in c.iter_mut().enumerate() {
+                for v in l.iter_mut() {
+                    *v = if v.is_finite() { v.clamp(if i == 3 { -1.0 } else { 0.0 }, 1.0) } else { 0.0 };
+                }
+            }
+        }
+        for i in 0..4 {
+            let whole = if i == 3 { 0.0 } else { 1.0 };
+            self.a[i][0] = whole;
+            self.b[i][4] = whole;
+        }
+        self.a[0][4] = 0.0;
+        self
+    }
 }
 
 /// What's asked for between two songs. `beats`: how long, or 0 for what suits them.
@@ -109,6 +144,12 @@ pub enum Style {
 pub struct Ask {
     pub style: Style,
     pub beats: u32,
+    /// When the mix starts in the first song, and from where the next one plays, in seconds, when
+    /// that was chosen. It's the beat nearest to it.
+    pub out: Option<f64>,
+    pub into: Option<f64>,
+    /// For [`Style::Own`].
+    pub curves: Option<Curves>,
 }
 
 /// Where and how a song goes into the next.
@@ -123,11 +164,18 @@ pub struct Handover {
     pub secs: f64,
     /// How fast this song plays meanwhile, so that its beats keep to the next one's.
     pub rate: f64,
+    /// A beat of the mix, in seconds, and the most it can be long, in beats.
+    pub beat: f64,
+    pub most: f64,
+    /// For [`Style::Own`].
+    pub curves: Option<Curves>,
 }
 
 /// Songs aren't sped up or slowed down by more than this to match.
 const MOST_STRETCH: f64 = 0.06;
 const LONGEST: f64 = 20.0;
+/// How far from the end of the first song, and the start of the next, a mix can be put by hand.
+const REACH: f64 = 30.0;
 
 /// How fast a song at `a` beats a minute has to play for its beats to fall on those of one at `b`
 /// (every second one, when one is about twice as fast).
@@ -147,10 +195,23 @@ pub fn handover(a: &Facts, b: &Facts, ask: Ask) -> Option<Handover> {
     let style = match ask.style {
         Style::Auto if matched => Style::Blend,
         Style::Auto => Style::Fade,
+        Style::Own if ask.curves.is_none() => Style::Fade,
         s => s,
     };
     // The next song comes in on its first beat (which can be a little into it).
-    let (in_at, in_bar) = if gb.sure {
+    let (in_at, in_bar) = if let Some(x) = ask.into {
+        let most = (b.start + REACH).min(b.end * 0.6);
+        if gb.sure {
+            let on = |k: f64| gb.at + k * gb.period();
+            let mut k = ((x.clamp(0.0, most.max(0.0)) - gb.at) / gb.period()).round();
+            if on(k) < 0.0 {
+                k += 1.0;
+            }
+            (on(k), (k as i64).rem_euclid(4))
+        } else {
+            (x.clamp(0.0, most.max(0.0)), 0)
+        }
+    } else if gb.sure {
         let k = ((b.start - 0.06 - gb.at) / gb.period()).ceil();
         let at = gb.at + k * gb.period();
         if at < 0.0 { (at + gb.period(), (k as i64 + 1).rem_euclid(4)) } else { (at, (k as i64).rem_euclid(4)) }
@@ -162,10 +223,21 @@ pub fn handover(a: &Facts, b: &Facts, ask: Ask) -> Option<Handover> {
     if most < 0.5 {
         return None;
     }
+    let chosen = ask.out.map(|x| {
+        let x = x.clamp((a.end - REACH).max(a.start + 0.6), (a.len - 0.5).max(a.start + 0.6));
+        if !ga.sure {
+            return x;
+        }
+        let on = |k: f64| ga.at + k * ga.period();
+        let k = ((x - ga.at) / ga.period()).round();
+        on(if on(k) > a.len - 0.3 { k - 1.0 } else if on(k) <= a.start + 0.5 { k + 1.0 } else { k })
+    });
     if style == Style::Cut {
         // On the beat that would have come next.
         let last = a.len - 0.05;
-        let out_at = if ga.sure {
+        let out_at = if let Some(x) = chosen {
+            x
+        } else if ga.sure {
             let on = |k: f64| ga.at + k * ga.period();
             let k = ((a.end - ga.at) / ga.period()).round();
             on(if on(k) > last { k - 1.0 } else { k })
@@ -173,7 +245,7 @@ pub fn handover(a: &Facts, b: &Facts, ask: Ask) -> Option<Handover> {
             a.end
         };
         let out_at = out_at.min(last);
-        return (out_at > a.start).then_some(Handover { style, out_at, in_at, secs: 0.03, rate: 1.0 });
+        return (out_at > a.start).then_some(Handover { style, out_at, in_at, secs: 0.03, rate: 1.0, beat, most: most / beat, curves: None });
     }
     let mut beats = match (ask.beats, matched) {
         (0, true) if keys_fit(a.key, b.key) => 32.0,
@@ -182,12 +254,16 @@ pub fn handover(a: &Facts, b: &Facts, ask: Ask) -> Option<Handover> {
         (0, false) => 12.0,
         (n, _) => n as f64,
     };
+    // (as long as there's something left of the first song)
+    let most = chosen.map_or(most, |x| most.min((a.len - x) / rate));
     while beats * beat > most && beats > 1.0 {
         beats /= 2.0;
     }
     let secs = beats * beat;
     let wanted = a.end - secs * rate;
-    let out_at = if ga.sure {
+    let out_at = if let Some(x) = chosen {
+        x
+    } else if ga.sure {
         // On a beat of its own; when they keep time together, on the same one of the bar.
         let p = ga.period();
         let bars = matched && (gb.bpm / ga.bpm - 1.0).abs() <= MOST_STRETCH;
@@ -196,7 +272,7 @@ pub fn handover(a: &Facts, b: &Facts, ask: Ask) -> Option<Handover> {
     } else {
         wanted
     };
-    (out_at > a.start + 0.5).then_some(Handover { style, out_at, in_at, secs, rate })
+    (out_at > a.start + 0.5).then_some(Handover { style, out_at, in_at, secs, rate, beat, most: most / beat, curves: ask.curves.filter(|_| style == Style::Own).map(Curves::sound) })
 }
 
 // ---------- listening to a song ----------
@@ -418,6 +494,30 @@ fn key_of(parts: &[&[f32]]) -> i32 {
     if best > 0.4 { k } else { -1 }
 }
 
+/// How loud a song is through its first and last [`EDGE`] seconds, to draw it: [`WAVE`] times a
+/// second, 0 to 255.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Wave {
+    pub len: f64,
+    pub head: Vec<u8>,
+    pub tail: Vec<u8>,
+    pub tail_at: f64,
+}
+
+pub const WAVE: f64 = 10.0;
+
+pub fn wave_of(h: &Heard) -> Wave {
+    let n = RATE as f64 / WAVE;
+    let peaks = |x: &[f32]| -> Vec<f32> {
+        let bars = (x.len() as f64 / n) as usize;
+        (0..bars).map(|i| x[(i as f64 * n) as usize..((i + 1) as f64 * n) as usize].iter().fold(0.0, |a: f32, v| a.max(v.abs()))).collect()
+    };
+    let (head, tail) = (peaks(&h.head), peaks(&h.tail));
+    let most = head.iter().chain(&tail).fold(0.01, |a: f32, v| a.max(*v));
+    let drawn = |x: Vec<f32>| x.into_iter().map(|v| (v / most * 255.0).round() as u8).collect();
+    Wave { len: h.len, head: drawn(head), tail: drawn(tail), tail_at: h.tail_at }
+}
+
 // ---------- keeping what was found ----------
 
 #[derive(Serialize, Deserialize, Default)]
@@ -454,6 +554,15 @@ impl Store {
         self.with(|k| k.songs.get(id).copied())
     }
 
+    fn wave_path(&self, id: &str) -> PathBuf {
+        let name: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        self.path.with_file_name("waves").join(format!("{name}.json"))
+    }
+
+    pub fn wave(&self, id: &str) -> Option<Wave> {
+        serde_json::from_slice(&std::fs::read(self.wave_path(id)).ok()?).ok()
+    }
+
     /// What's known, or found out now with `listen`, which takes a few seconds.
     pub fn find(&self, id: &str, listen: impl FnOnce() -> anyhow::Result<Heard>) -> Option<Facts> {
         if let Some(f) = self.get(id) {
@@ -463,7 +572,12 @@ impl Store {
         if let Some(f) = self.get(id) {
             return Some(f);
         }
-        let f = facts_of(&listen().ok()?)?;
+        let heard = listen().ok()?;
+        let f = facts_of(&heard)?;
+        if let Ok(b) = serde_json::to_vec(&wave_of(&heard)) {
+            let _ = std::fs::create_dir_all(self.path.with_file_name("waves"));
+            let _ = write_atomic(&self.wave_path(id), &b);
+        }
         self.with(|k| {
             k.songs.insert(id.to_string(), f);
             if let Ok(b) = serde_json::to_vec(k) {
@@ -504,6 +618,13 @@ pub struct Planned {
     /// When it starts, in seconds into the first song, and how long it takes.
     pub at: f64,
     pub secs: f64,
+    /// Where the next song starts from, and how fast the first plays meanwhile.
+    pub into: f64,
+    pub rate: f64,
+    pub beat: f64,
+    pub most: f64,
+    /// What's heard of each: drawn by hand, or what the style comes to.
+    pub curves: Curves,
     /// The beats of both fall together.
     pub in_time: bool,
     pub keys_fit: bool,
@@ -528,11 +649,17 @@ impl crate::Core {
         keys.iter().filter_map(|k| Some((k.clone(), Shown::from(&self.mixing.get(&self.mix_id(k))?)))).collect()
     }
 
+    /// A song drawn, when it's been listened to.
+    pub fn mix_wave(&self, key: &str) -> Option<Wave> {
+        self.mixing.wave(&self.mix_id(key))
+    }
+
     pub fn mix_plan(&self, a: &str, b: &str, ask: Ask) -> Option<Planned> {
         let (a, b) = (self.mixing.get(&self.mix_id(a))?, self.mixing.get(&self.mix_id(b))?);
         let h = handover(&a, &b, ask)?;
         let in_time = a.tail.sure && b.head.sure && (match_rate(a.tail.bpm, b.head.bpm) - 1.0).abs() <= MOST_STRETCH;
-        Some(Planned { style: h.style, at: h.out_at, secs: h.secs, in_time, keys_fit: keys_fit(a.key, b.key) })
+        let curves = h.curves.unwrap_or_else(|| crate::player::blend::curves_of(h.style));
+        Some(Planned { style: h.style, at: h.out_at, secs: h.secs, into: h.in_at, rate: h.rate, beat: h.beat, most: h.most, curves, in_time, keys_fit: keys_fit(a.key, b.key) })
     }
 }
 
@@ -629,9 +756,41 @@ pub(crate) mod tests {
         let c = facts_of(&heard(&song(RATE, 150.0, 97.0, 0.0, &C_MAJOR))).unwrap();
         let h = handover(&a, &c, Ask::default()).unwrap();
         assert!(h.style == Style::Fade && h.rate == 1.0 && h.secs < 9.0, "{h:?}");
-        assert!(handover(&a, &b, Ask { style: Style::Off, beats: 0 }).is_none());
-        let cut = handover(&a, &b, Ask { style: Style::Cut, beats: 0 }).unwrap();
+        assert!(handover(&a, &b, Ask { style: Style::Off, ..Ask::default() }).is_none());
+        let cut = handover(&a, &b, Ask { style: Style::Cut, ..Ask::default() }).unwrap();
         assert!(cut.secs < 0.1 && off(cut.out_at, 124.0, 0.73, 1.0) < 0.06, "{cut:?}");
+    }
+
+    #[test]
+    fn a_mix_can_be_put_somewhere_else() {
+        let a = facts_of(&heard(&song(RATE, 150.0, 124.0, 0.73, &A_MINOR))).unwrap();
+        let b = facts_of(&heard(&song(RATE, 150.0, 121.0, 0.31, &C_MAJOR))).unwrap();
+        let ask = Ask { beats: 12, out: Some(130.1), into: Some(16.4), ..Ask::default() };
+        let h = handover(&a, &b, ask).unwrap();
+        assert!((h.out_at - 130.1).abs() < 0.25 && off(h.out_at, 124.0, 0.73, 1.0) < 0.03, "{h:?}");
+        assert!((h.in_at - 16.4).abs() < 0.25 && off(h.in_at, 121.0, 0.31, 1.0) < 0.03, "{h:?}");
+        assert!((h.secs - 12.0 * 60.0 / 121.0).abs() < 0.05, "{h:?}");
+        // Not too far, and no longer than the first song lasts.
+        let h = handover(&a, &b, Ask { out: Some(20.0), into: Some(100.0), ..Ask::default() }).unwrap();
+        assert!((h.out_at - (a.end - 30.0)).abs() < 0.3 && (h.in_at - (b.start + 30.0)).abs() < 0.3, "{h:?}");
+        let h = handover(&a, &b, Ask { out: Some(147.0), beats: 32, ..Ask::default() }).unwrap();
+        assert!(h.secs <= 3.3 && h.secs >= 1.4 && h.most * h.beat <= 3.3, "{h:?}");
+        assert!(handover(&a, &b, Ask { out: Some(999.0), into: Some(-5.0), ..Ask::default() }).is_some());
+        let cut = handover(&a, &b, Ask { style: Style::Cut, out: Some(130.1), ..Ask::default() }).unwrap();
+        assert!((cut.out_at - 130.1).abs() < 0.25);
+        // Drawn by hand, as sent by the page; and what's known of older ones still reads.
+        let ask: Ask = serde_json::from_str(r#"{"style":"own","beats":0,"curves":{"a":[[0.5,1,1,1,1],[1,1,1,1,0],[1,1,1,1,1],[0,0,0,0,-3]],"b":[[0,1,1,1,0],[1,1,1,1,1],[1,1,1,1,1],[0,0,0,0,0]]}}"#).unwrap();
+        let c = handover(&a, &b, ask).unwrap().curves.unwrap();
+        assert!(c.a[0] == [1.0, 1.0, 1.0, 1.0, 0.0] && c.a[3][4] == -1.0 && c.b[0][4] == 1.0, "{c:?}");
+        assert_eq!(serde_json::from_str::<Ask>(r#"{"style":"rise","beats":16}"#).unwrap(), Ask { style: Style::Rise, beats: 16, ..Ask::default() });
+        assert_eq!(handover(&a, &b, Ask { style: Style::Own, ..Ask::default() }).unwrap().style, Style::Fade);
+    }
+
+    #[test]
+    fn a_song_is_drawn() {
+        let w = wave_of(&heard(&song(RATE, 100.0, 120.0, 2.0, &A_MINOR)));
+        assert!(w.head.len() == 450 && w.tail.len() == 450 && (w.tail_at - 55.0).abs() < 0.01);
+        assert!(w.head[..19].iter().all(|v| *v == 0) && w.head.iter().max() == Some(&255));
     }
 
     #[test]

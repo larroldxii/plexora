@@ -10,6 +10,7 @@ import com.plexora.core.Handover
 import com.plexora.core.MixAsk
 import com.plexora.core.MixStyle
 import com.plexora.core.MixedLists
+import com.plexora.core.curves
 import com.plexora.core.SoundSettings
 import com.plexora.core.Track
 import com.plexora.core.Transition
@@ -91,7 +92,9 @@ class MixTest {
 
     private val song get() = player.state.value.track?.title
 
-    private fun handover() = Handover.between(player.mixFacts.value["2000"]!!, player.mixFacts.value["2001"]!!, MixAsk())!!
+    private var ask = MixAsk()
+
+    private fun handover() = Handover.between(player.mixFacts.value["2000"]!!, player.mixFacts.value["2001"]!!, ask)!!
 
     /** Plays on until the second song has come in, where it should. */
     private fun mixes() {
@@ -144,6 +147,20 @@ class MixTest {
             (0 until n).maxOf { abs(got[cut + x - from + it] - want[it] * 32768) }
         }
         assertTrue("$off", off < 2)
+    }
+
+    @Test
+    fun aMixPutByHandStartsThere() {
+        heardFirst()
+        // (as far from their ends as it goes)
+        ask = MixAsk(MixStyle.OWN, 8, 30.0, 30.0, MixStyle.RISE.curves())
+        player.mixing(MixedLists().switched("900", true).picked("900", songs[0], songs[1], ask))
+        val how = handover()
+        assertTrue("$how", how.outAt < 31 && how.inAt > 29 && how.curves != null)
+        player.play(songs, from = "900", positionMs = 20_000)
+        mixes()
+        assertTrue("it goes on", play(20) { player.positionMs > (how.inAt + how.secs) * 1000 + 2000 })
+        assertEquals("Song 1", song)
     }
 
     @Test

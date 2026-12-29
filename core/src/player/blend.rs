@@ -5,7 +5,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use crate::mix::{Handover, Style};
+use crate::mix::{Curve, Curves, Handover, Style};
 
 /// What's heard of a song at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -13,15 +13,18 @@ pub struct Heard {
     pub gain: f64,
     /// How much of its bass, 0 to 1.
     pub bass: f64,
+    /// How much of its highest notes, 0 to 1.
+    pub treble: f64,
     /// Only what's above this many Hz (0: everything)...
     pub above: f64,
     /// ...and below this (0: everything).
     pub below: f64,
 }
 
-const WHOLE: Heard = Heard { gain: 1.0, bass: 1.0, above: 0.0, below: 0.0 };
+const WHOLE: Heard = Heard { gain: 1.0, bass: 1.0, treble: 1.0, above: 0.0, below: 0.0 };
 /// What counts as bass, in Hz.
 const BASS: f64 = 180.0;
+const TREBLE: f64 = 3000.0;
 
 /// 0 before `from`, 1 after `to`, smoothly in between.
 fn ease(t: f64, from: f64, to: f64) -> f64 {
@@ -49,6 +52,45 @@ pub fn shape(style: Style, t: f64) -> (Heard, Heard) {
         Style::Melt => (Heard { gain: falling(0.4, 1.0), below: 20_000.0 * 0.01f64.powf(t), ..WHOLE }, Heard { gain: rising(0.1, 0.9), bass: ease(t, 0.5, 0.75), ..WHOLE }),
         _ => (Heard { gain: falling(0.0, 1.0), ..WHOLE }, Heard { gain: rising(0.0, 1.0), ..WHOLE }),
     }
+}
+
+/// The same for a mix drawn by hand.
+fn drawn(c: &Curves, t: f64) -> (Heard, Heard) {
+    let at = t.clamp(0.0, 1.0) * 4.0;
+    let i = (at as usize).min(3);
+    let one = |c: &Curve| {
+        let v = |k: usize| c[k][i] as f64 + (c[k][i + 1] - c[k][i]) as f64 * (at - i as f64);
+        // (both all the time, wherever the line is, so that neither is heard coming on)
+        let filtered = c[3].iter().any(|&x| x != 0.0);
+        let f = v(3);
+        Heard {
+            gain: v(0),
+            bass: v(1),
+            treble: v(2),
+            above: if filtered { 20.0 * 200f64.powf(f.max(0.0)) } else { 0.0 },
+            below: if filtered { 20_000.0 * 0.01f64.powf((-f).max(0.0)) } else { 0.0 },
+        }
+    };
+    (one(&c.a), one(&c.b))
+}
+
+fn heard(h: &Handover, t: f64) -> (Heard, Heard) {
+    h.curves.map_or_else(|| shape(h.style, t), |c| drawn(&c, t))
+}
+
+/// A style as curves, to go on from by hand.
+pub fn curves_of(style: Style) -> Curves {
+    let at = |i: usize| shape(style, i as f64 / 4.0);
+    let one = |f: &dyn Fn(usize) -> Heard| -> Curve {
+        let line = |v: &dyn Fn(Heard) -> f64| std::array::from_fn(|i| v(f(i)) as f32);
+        [
+            line(&|h| h.gain),
+            line(&|h| h.bass),
+            line(&|h| h.treble),
+            line(&|h| if h.above > 0.0 { (h.above / 20.0).log(200.0) } else if h.below > 0.0 { -(h.below / 20_000.0).log(0.01) } else { 0.0 }),
+        ]
+    };
+    Curves { a: one(&|i| at(i).0), b: one(&|i| at(i).1) }.sound()
 }
 
 /// A filter that can be moved while it runs (Andrew Simper's state variable filter), for each channel.
@@ -79,20 +121,27 @@ impl Svf {
     }
 }
 
+/// How much of a filter is heard, by how far it's from letting everything through: it comes on, and
+/// goes off, without a jump.
+fn edge(far: f64) -> f64 {
+    (far.ln() / 0.25).clamp(0.0, 1.0)
+}
+
 /// One song's filters and volume.
 struct Strip {
     rate: f64,
     bass: Svf,
+    treble: Svf,
     above: Svf,
     below: Svf,
     now: Heard,
-    z: Vec<[[f64; 2]; 3]>,
+    z: Vec<[[f64; 2]; 4]>,
 }
 
 impl Strip {
     fn new(rate: u32, ch: usize) -> Strip {
         let r = rate as f64;
-        Strip { rate: r, bass: Svf::at(BASS, r), above: Svf::default(), below: Svf::default(), now: WHOLE, z: vec![[[0.0; 2]; 3]; ch] }
+        Strip { rate: r, bass: Svf::at(BASS, r), treble: Svf::at(TREBLE, r), above: Svf::default(), below: Svf::default(), now: WHOLE, z: vec![[[0.0; 2]; 4]; ch] }
     }
 
     fn set(&mut self, h: Heard) {
@@ -111,11 +160,13 @@ impl Strip {
         // (always run, so that it's ready when it's needed)
         let high = self.bass.run(&mut z[0], y).1;
         y = self.now.bass * y + (1.0 - self.now.bass) * high;
+        let low = self.treble.run(&mut z[3], y).0;
+        y = self.now.treble * y + (1.0 - self.now.treble) * low;
         if self.now.above > 0.0 {
-            y = self.above.run(&mut z[1], y).1;
+            y += edge(self.now.above / 20.0) * (self.above.run(&mut z[1], y).1 - y);
         }
         if self.now.below > 0.0 {
-            y = self.below.run(&mut z[2], y).0;
+            y += edge(20_000.0 / self.now.below) * (self.below.run(&mut z[2], y).0 - y);
         }
         y * gain
     }
@@ -233,7 +284,7 @@ impl Stretch {
 
 /// A mix under way.
 pub struct Blend {
-    style: Style,
+    how: Handover,
     ch: usize,
     /// How many frames it takes, and how many have been.
     pub len: u64,
@@ -253,7 +304,7 @@ const STEP: u64 = 32;
 impl Blend {
     pub fn new(h: &Handover, rate: u32, ch: usize) -> Blend {
         Blend {
-            style: h.style,
+            how: *h,
             ch,
             len: ((h.secs * rate as f64) as u64).max(1),
             done: 0,
@@ -262,7 +313,7 @@ impl Blend {
             used: 0,
             out: Strip::new(rate, ch),
             into: Strip::new(rate, ch),
-            gains: { let (a, b) = shape(h.style, 0.0); (a.gain, b.gain) },
+            gains: { let (a, b) = heard(h, 0.0); (a.gain, b.gain) },
         }
     }
 
@@ -297,10 +348,10 @@ impl Blend {
             if i == 0 {
                 self.gains = (self.out.now.gain, self.into.now.gain);
                 if self.done == 0 {
-                    let (o, n) = shape(self.style, 0.0);
+                    let (o, n) = heard(&self.how, 0.0);
                     self.gains = (o.gain, n.gain);
                 }
-                let (o, n) = shape(self.style, (self.done + STEP) as f64 / self.len as f64);
+                let (o, n) = heard(&self.how, (self.done + STEP) as f64 / self.len as f64);
                 self.out.set(o);
                 self.into.set(n);
             }
@@ -389,9 +440,21 @@ mod tests {
     }
 
     #[test]
+    fn a_style_can_be_gone_on_from_by_hand() {
+        let r = curves_of(Style::Rise);
+        assert!(r.a[0][0] == 1.0 && r.a[0][4] == 0.0 && (r.a[3][2] - 0.5).abs() < 1e-6 && r.b[1][0] == 0.0 && r.b[1][2] > 0.5, "{r:?}");
+        let m = curves_of(Style::Melt);
+        assert!((m.a[3][4] + 1.0).abs() < 1e-6 && m.b[3] == [0.0; 5], "{m:?}");
+        // The same filter as the style's own.
+        let (d, s) = (drawn(&r, 0.5).0, shape(Style::Rise, 0.5).0);
+        assert!((d.above - s.above).abs() < 0.1 && d.gain == s.gain, "{d:?} {s:?}");
+    }
+
+    #[test]
     fn a_mix_starts_and_ends_without_a_jump() {
-        for style in STYLES {
-            let h = Handover { style, out_at: 0.0, in_at: 0.0, secs: if style == Style::Cut { 0.03 } else { 2.0 }, rate: 0.98 };
+        let wild = Curves { a: [[1.0, 0.3, 1.0, 0.8, 0.0], [1.0, 0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0, 1.0], [0.0, 1.0, -1.0, 0.0, 0.5]], b: [[0.0, 1.0, 0.2, 1.0, 1.0], [0.0, 0.0, 1.0, 0.0, 1.0], [0.0, 1.0, 1.0, 0.0, 1.0], [-1.0, 0.0, 1.0, 0.5, 0.0]] };
+        for style in STYLES.into_iter().chain([Style::Own]) {
+            let h = Handover { style, beat: 0.5, most: 40.0, curves: (style == Style::Own).then_some(wild), out_at: 0.0, in_at: 0.0, secs: if style == Style::Cut { 0.03 } else { 2.0 }, rate: 0.98 };
             let mut m = Blend::new(&h, 44_100, 1);
             let a = sine(300.0, 4 * 44_100, 44_100.0);
             // (where the first left off and where the second goes on)

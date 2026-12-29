@@ -146,6 +146,12 @@ async fn mix_listen(state: State<'_, AppState>, req: TrackReq) -> Res<Option<mh:
     work(&state, move |c| Ok(c.mix_facts(&req, true).as_ref().map(mh::mix::Shown::from))).await
 }
 
+/// How loud a song is through its first and last seconds, to draw it; null when it hasn't been listened to.
+#[tauri::command]
+async fn mix_wave(state: State<'_, AppState>, key: String) -> Res<Option<mh::mix::Wave>> {
+    work(&state, move |c| Ok(c.mix_wave(&key))).await
+}
+
 /// What a transition from song `a` to song `b` comes to; null when it isn't known yet.
 #[tauri::command]
 async fn mix_plan(state: State<'_, AppState>, a: String, b: String, ask: mh::mix::Ask) -> Res<Option<mh::mix::Planned>> {
@@ -1446,6 +1452,7 @@ pub fn run() {
             mix_known,
             mix_listen,
             mix_plan,
+            mix_wave,
             player_status,
             player_outputs,
             player_viz,

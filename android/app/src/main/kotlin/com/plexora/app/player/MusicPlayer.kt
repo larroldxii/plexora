@@ -52,6 +52,7 @@ import com.plexora.core.LoudnessFinder
 import com.plexora.core.MissedPlays
 import com.plexora.core.MixFacts
 import com.plexora.core.MixFactsStore
+import com.plexora.core.MixWave
 import com.plexora.core.MixStyle
 import com.plexora.core.MixedLists
 import com.plexora.core.MixedStore
@@ -117,7 +118,7 @@ class MusicPlayer(
     private val guestDj: GuestDj,
     private val casting: Casting,
     private val missed: MissedPlays,
-    mixFacts: MixFactsStore,
+    private val kept: MixFactsStore,
     private val mixed: MixedStore,
     private val sink: (Context, EqualizerProcessor, Boolean) -> AudioSink,
 ) {
@@ -170,7 +171,10 @@ class MusicPlayer(
     private var mix: MixPlan? = null
 
     /** Listens to songs for their tempo and key. */
-    private val ear = MixEar(app, source(ConcurrentHashMap()), mixFacts) { downloads.file(it.key) != null || !network.isActiveNetworkMetered }
+    /** A song drawn, once it's been listened to. Reads a file. */
+    fun mixWave(key: String): MixWave? = kept.wave(key)
+
+    private val ear = MixEar(app, source(ConcurrentHashMap()), kept) { downloads.file(it.key) != null || !network.isActiveNetworkMetered }
 
     /** What's known of songs for mixing them, by key. */
     val mixFacts: StateFlow<Map<String, MixFacts?>> get() = ear.facts
@@ -190,7 +194,7 @@ class MusicPlayer(
         .setAudioAttributes(MUSIC, true)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
-        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, 1_000, 3_000).build())
+        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(MIX_BUFFER_MS, 120_000, 1_000, 3_000).setPrioritizeTimeOverSizeThresholds(true).build())
         .build()
         .apply { audioSessionId = session }
 
@@ -1000,6 +1004,9 @@ class MusicPlayer(
 
         /** How much of the next song has to be here for a mix. */
         const val MIX_AHEAD_S = 2.0
+
+        /** A mix put by hand can start 30 seconds before a song's end, and 30 into the next: both have to be here. */
+        const val MIX_BUFFER_MS = 75_000
         const val ASK_AGAIN_MS = 60_000L
         val MUSIC: AudioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         const val FADE_MS = 15_000

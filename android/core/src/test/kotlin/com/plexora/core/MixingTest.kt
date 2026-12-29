@@ -2,6 +2,7 @@ package com.plexora.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -104,7 +105,7 @@ class MixingTest {
     @Test
     fun goesFromTheOneSongToTheOtherInEveryStyle() {
         for (s in MixStyle.entries - MixStyle.AUTO - MixStyle.OFF) {
-            val h = Handover(s, 0.0, 0.0, if (s == MixStyle.CUT) 0.03 else 2.0, 0.98)
+            val h = Handover(s, 0.0, 0.0, if (s == MixStyle.CUT) 0.03 else 2.0, 0.98, curves = if (s == MixStyle.OWN) WILD else null)
             val m = Blend(h, 44_100, 1)
             val wave = FloatArray(4 * 44_100) { (0.5 * sin(2 * PI * 300 * it / 44_100)).toFloat() }
             m.feed(wave, wave.size)
@@ -169,7 +170,63 @@ class MixingTest {
         assertEquals(listOf("0", "3", "4", "1", "2"), smoothest(songs, facts).map { it.key })
     }
 
+    @Test
+    fun aMixCanBePutSomewhereElse() {
+        val a = hear(song(44_100, 150.0, 124.0, 0.73), 44_100)
+        val b = hear(song(44_100, 150.0, 121.0, 0.31), 44_100)
+        val h = Handover.between(a, b, MixAsk(beats = 12, out = 130.1, into = 16.4))!!
+        assertTrue("$h", abs(h.outAt - 130.1) < 0.25 && off(h.outAt, 124.0, 0.73, 1) < 0.03)
+        assertTrue("$h", abs(h.inAt - 16.4) < 0.25 && off(h.inAt, 121.0, 0.31, 1) < 0.03)
+        assertEquals(12 * 60 / 121.0, h.secs, 0.05)
+        // Not too far, and no longer than the first song lasts.
+        val far = Handover.between(a, b, MixAsk(out = 20.0, into = 100.0))!!
+        assertTrue("$far", abs(far.outAt - (a.end - 30)) < 0.3 && abs(far.inAt - (b.start + 30)) < 0.3)
+        val late = Handover.between(a, b, MixAsk(out = 147.0, beats = 32))!!
+        assertTrue("$late", late.secs in 1.4..3.3 && late.most * late.beat <= 3.3)
+        assertNotNull(Handover.between(a, b, MixAsk(out = 999.0, into = -5.0)))
+        assertEquals(130.1, Handover.between(a, b, MixAsk(MixStyle.CUT, out = 130.1))!!.outAt, 0.25)
+        val own = Handover.between(a, b, MixAsk(MixStyle.OWN, curves = MixCurves(WILD.a.with(0, 0, 0.5f), WILD.b.with(3, 1, -3f))))!!.curves!!
+        assertTrue("$own", own.a.volume.first() == 1f && own.a.volume.last() == 0f && own.b.filter[1] == -1f && own.b.volume.last() == 1f)
+        assertEquals(MixStyle.FADE, Handover.between(a, b, MixAsk(MixStyle.OWN))!!.style)
+    }
+
+    @Test
+    fun whatIsDrawnByHandIsKept() {
+        val ask = MixAsk(MixStyle.OWN, 12, 130.1, 16.4, WILD)
+        val text = json.encodeToString(MixAsk.serializer(), ask)
+        assertTrue(text, text.contains("\"curves\":{\"a\":[[1.0,0.3"))
+        assertEquals(ask, json.decodeFromString(MixAsk.serializer(), text))
+        assertEquals(MixAsk(MixStyle.RISE, 16), json.decodeFromString(MixAsk.serializer(), "{\"style\":\"rise\",\"beats\":16}"))
+        assertEquals("Own · 12 beats · moved", ask.title)
+        // A style's own filter, drawn.
+        val rise = MixStyle.RISE.curves()
+        assertEquals(0.5f, rise.a.filter[2], 1e-5f)
+        val how = Handover(MixStyle.OWN, 0.0, 0.0, 1.0, 1.0, curves = rise)
+        assertEquals(MixStyle.RISE.shape(0.5).first.above, how.shape(0.5).first.above, 0.1)
+        assertEquals(-1f, MixStyle.MELT.curves().a.filter[4], 1e-5f)
+    }
+
+    @Test
+    fun aSongIsDrawn() {
+        val x = song(44_100, 100.0, 120.0, 2.0)
+        val ear = SongEar()
+        ear.hear(x, x.size, 44_100)
+        val dir = File.createTempFile("waves", "").apply { delete(); mkdirs() }
+        val store = MixFactsStore(File(dir, "mixing.json")) { "s/1" }
+        store.keep("20:1", ear.heard().wave())
+        val w = store.wave("20:1")!!
+        assertTrue("$w", w.head.size in 449..450 && w.tail.size in 449..450 && abs(w.tailAt - 55) < 0.01)
+        assertTrue("$w", w.head.take(19).all { it == 0 } && (w.head + w.tail).max() == 255)
+        assertNull(store.wave("21"))
+        dir.deleteRecursively()
+    }
+
     private companion object {
+        /** Everything moves about. */
+        val WILD = MixCurves(
+            SongCurves(listOf(1f, 0.3f, 1f, 0.8f, 0f), listOf(1f, 0f, 1f, 0f, 0f), listOf(1f, 0f, 0f, 1f, 1f), listOf(0f, 1f, -1f, 0f, 0.5f)),
+            SongCurves(listOf(0f, 1f, 0.2f, 1f, 1f), listOf(0f, 0f, 1f, 0f, 1f), listOf(0f, 1f, 1f, 0f, 1f), listOf(-1f, 0f, 1f, 0.5f, 0f)),
+        )
         val A_MINOR = listOf(220.0, 261.63, 329.63, 440.0, 523.25)
     }
 }

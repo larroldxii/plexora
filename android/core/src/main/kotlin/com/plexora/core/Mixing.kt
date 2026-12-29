@@ -1,7 +1,13 @@
 package com.plexora.core
 
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import java.io.File
 import java.io.IOException
 import kotlin.math.PI
@@ -81,15 +87,85 @@ enum class MixStyle(val title: String, val about: String) {
     @SerialName("fade") FADE("Fade", "The first song fades out while the next fades in."),
     @SerialName("rise") RISE("Rise", "The first song thins out upwards, as if it lifts off, while the next comes in under it."),
     @SerialName("melt") MELT("Melt", "The first song gets duller and sinks away under the next."),
+    @SerialName("own") OWN("Own", "As you draw it below."),
     @SerialName("cut") CUT("Cut", "The next song starts at once, on the beat."),
     @SerialName("off") OFF("No mix", "The next song starts when this one ends."),
 }
 
-/** What's asked for between two songs. [beats]: how long, or 0 for what suits them. */
+/**
+ * What's heard of a song during a mix, at five moments from its start to its end, with straight lines
+ * between them: its volume, bass and treble (0 to 1), and a filter (-1: only the lowest notes, 0:
+ * everything, 1: only the highest).
+ */
+@Serializable(with = SongCurves.AsLists::class)
+data class SongCurves(val volume: List<Float>, val bass: List<Float>, val treble: List<Float>, val filter: List<Float>) {
+    val all: List<List<Float>> get() = listOf(volume, bass, treble, filter)
+
+    fun with(line: Int, point: Int, to: Float): SongCurves = of(all.mapIndexed { i, l -> if (i == line) l.mapIndexed { k, v -> if (k == point) to else v } else l })
+
+    /** As the Windows app keeps them: four lists of five. */
+    object AsLists : KSerializer<SongCurves> {
+        private val lists = ListSerializer(ListSerializer(Float.serializer()))
+        override val descriptor = lists.descriptor
+        override fun serialize(encoder: Encoder, value: SongCurves) = encoder.encodeSerializableValue(lists, value.all)
+        override fun deserialize(decoder: Decoder): SongCurves {
+            val l = decoder.decodeSerializableValue(lists)
+            if (l.size != 4 || l.any { it.size != 5 }) throw SerializationException("Not curves: $l")
+            return of(l)
+        }
+    }
+
+    companion object {
+        fun of(l: List<List<Float>>) = SongCurves(l[0], l[1], l[2], l[3])
+    }
+}
+
+/** The same for the song ending ([a]) and the one starting ([b]). */
 @Serializable
-data class MixAsk(val style: MixStyle = MixStyle.AUTO, val beats: Int = 0) {
+data class MixCurves(val a: SongCurves, val b: SongCurves) {
+    /**
+     * Without what would be heard as a jump: the mix starts with all of the first song, and ends with
+     * all of the second and none of the first.
+     */
+    fun sound(): MixCurves {
+        fun one(c: SongCurves, first: Boolean) = SongCurves.of(
+            c.all.mapIndexed { line, l ->
+                l.mapIndexed { i, v ->
+                    if (fixed(first, line, i)) (if (line == 3 || first && i == 4) 0f else 1f)
+                    else if (v.isFinite()) v.coerceIn(if (line == 3) -1f else 0f, 1f) else 0f
+                }
+            },
+        )
+        return MixCurves(one(a, true), one(b, false))
+    }
+
+    companion object {
+        /** Whether a point of a [line] (0: the volume, 3: the filter) stays where it is. */
+        fun fixed(first: Boolean, line: Int, point: Int): Boolean = if (first) point == 0 || line == 0 && point == 4 else point == 4
+    }
+}
+
+/** What's asked for between two songs. */
+@Serializable
+data class MixAsk(
+    val style: MixStyle = MixStyle.AUTO,
+    /** How long, or 0 for what suits them. */
+    val beats: Int = 0,
+    /** When the mix starts in the first song, and from where the next one plays, in seconds, when that was chosen. It's the beat nearest to it. */
+    val out: Double? = null,
+    val into: Double? = null,
+    /** For [MixStyle.OWN]. */
+    val curves: MixCurves? = null,
+) {
     /** Such as "Rise · medium". */
-    val title: String get() = style.title + LENGTHS.find { it.first == beats && beats > 0 && !style.instant }?.let { " · ${it.second.lowercase()}" }.orEmpty()
+    val title: String get() = listOfNotNull(
+        style.title,
+        if (beats > 0 && !style.instant) LENGTHS.find { it.first == beats }?.second?.lowercase() ?: "$beats beats" else null,
+        if (moved) "moved" else null,
+    ).joinToString(" · ")
+
+    /** Its place was chosen by hand. */
+    val moved: Boolean get() = style != MixStyle.OFF && (out != null || into != null)
 
     companion object {
         val LENGTHS = listOf(0 to "Auto", 8 to "Short", 16 to "Medium", 32 to "Long")
@@ -112,11 +188,19 @@ data class Handover(
     val rate: Double,
     /** Their beats fall together. */
     val inTime: Boolean = false,
+    /** A beat of the mix, in seconds, and the most it can be long, in beats. */
+    val beat: Double = 0.5,
+    val most: Double = 0.0,
+    /** For [MixStyle.OWN]. */
+    val curves: MixCurves? = null,
 ) {
     companion object {
         /** Songs aren't sped up or slowed down by more than this to match. */
         private const val MOST_STRETCH = 0.06
         private const val LONGEST = 20.0
+
+        /** How far from the end of the first song, and the start of the next, a mix can be put by hand. */
+        private const val REACH = 30.0
 
         /**
          * How fast a song at [a] beats a minute has to play for its beats to fall on those of one at [b]
@@ -132,11 +216,24 @@ data class Handover(
             val exact = if (ga.sure && gb.sure) matchRate(ga.bpm, gb.bpm) else 0.0
             val matched = abs(exact - 1) <= MOST_STRETCH
             val rate = if (matched) exact else 1.0
-            val style = if (ask.style != MixStyle.AUTO) ask.style else if (matched) MixStyle.BLEND else MixStyle.FADE
+            val style = when {
+                ask.style == MixStyle.OWN && ask.curves == null -> MixStyle.FADE
+                ask.style != MixStyle.AUTO -> ask.style
+                matched -> MixStyle.BLEND
+                else -> MixStyle.FADE
+            }
             // The next song comes in on its first beat (which can be a little into it).
             var inAt = max(b.start - 0.02, 0.0)
             var inBar = 0
-            if (gb.sure) {
+            if (ask.into != null) {
+                inAt = ask.into.coerceIn(0.0, max(min(b.start + REACH, b.end * 0.6), 0.0))
+                if (gb.sure) {
+                    var k = floor((inAt - gb.at) / gb.period + 0.5).toLong()
+                    if (gb.at + k * gb.period < 0) k++
+                    inAt = gb.at + k * gb.period
+                    inBar = k.mod(4)
+                }
+            } else if (gb.sure) {
                 var k = ceil((b.start - 0.06 - gb.at) / gb.period).toLong()
                 if (gb.at + k * gb.period < 0) k++
                 inAt = gb.at + k * gb.period
@@ -145,17 +242,25 @@ data class Handover(
             val beat = if (gb.sure) gb.period else if (ga.sure) ga.period else 0.5
             val most = minOf(LONGEST, (a.end - a.start) * 0.4, (b.end - inAt) * 0.4)
             if (most < 0.5) return null
+            val chosen = ask.out?.let { want ->
+                val x = want.coerceIn(max(a.end - REACH, a.start + 0.6), max(a.len - 0.5, max(a.end - REACH, a.start + 0.6)))
+                if (!ga.sure) return@let x
+                val on = ga.at + floor((x - ga.at) / ga.period + 0.5) * ga.period
+                if (on > a.len - 0.3) on - ga.period else if (on <= a.start + 0.5) on + ga.period else on
+            }
             if (style == MixStyle.CUT) {
                 // On the beat that would have come next.
                 val last = a.len - 0.05
                 var at = a.end
-                if (ga.sure) {
+                if (chosen != null) {
+                    at = chosen
+                } else if (ga.sure) {
                     val k = ((a.end - ga.at) / ga.period).let { floor(it + 0.5) }
                     at = ga.at + k * ga.period
                     if (at > last) at -= ga.period
                 }
                 at = min(at, last)
-                return if (at > a.start) Handover(style, at, inAt, 0.03, 1.0, matched) else null
+                return if (at > a.start) Handover(style, at, inAt, 0.03, 1.0, matched, beat, most / beat) else null
             }
             var beats = when {
                 ask.beats > 0 -> ask.beats.toDouble()
@@ -163,10 +268,14 @@ data class Handover(
                 // (without a beat in common, two songs at once soon sound like two songs at once)
                 else -> 12.0
             }
-            while (beats * beat > most && beats > 1) beats /= 2
+            // (as long as there's something left of the first song)
+            val room = if (chosen != null) min(most, (a.len - chosen) / rate) else most
+            while (beats * beat > room && beats > 1) beats /= 2
             val secs = beats * beat
             var outAt = a.end - secs * rate
-            if (ga.sure) {
+            if (chosen != null) {
+                outAt = chosen
+            } else if (ga.sure) {
                 // On a beat of its own; when they keep time together, on the same one of the bar.
                 val p = ga.period
                 val bars = matched && abs(gb.bpm / ga.bpm - 1) <= MOST_STRETCH
@@ -174,7 +283,7 @@ data class Handover(
                 val first = if (bars) ga.at + inBar * p else ga.at
                 outAt = first + floor((outAt - first) / step + 0.05) * step
             }
-            return if (outAt > a.start + 0.5) Handover(style, outAt, inAt, secs, rate, matched) else null
+            return if (outAt > a.start + 0.5) Handover(style, outAt, inAt, secs, rate, matched, beat, room / beat, ask.curves?.takeIf { style == MixStyle.OWN }?.sound()) else null
         }
     }
 }
@@ -206,6 +315,14 @@ private fun far(a: MixFacts, b: MixFacts): Double {
 
 // ---------- listening to a song ----------
 
+/** How loud a song is through its first and last [HeardSong.EDGE] seconds: [A_SECOND] times a second, 0 to 255. */
+@Serializable
+data class MixWave(val len: Double, val head: List<Int>, val tail: List<Int>, val tailAt: Double) {
+    companion object {
+        const val A_SECOND = 10.0
+    }
+}
+
 /** The first and last [EDGE] seconds of a song (the same, for a short one), at [RATE] samples a second. */
 class HeardSong(
     val len: Double,
@@ -214,6 +331,16 @@ class HeardSong(
     /** When the tail starts, in seconds into the song. */
     val tailAt: Double,
 ) {
+    /** How loud it is, to draw it. */
+    fun wave(): MixWave {
+        val n = RATE / MixWave.A_SECOND
+        fun peaks(x: FloatArray) = FloatArray((x.size / n).toInt()) { i -> ((i * n).toInt() until ((i + 1) * n).toInt()).maxOf { abs(x[it]) } }
+        val h = peaks(head)
+        val t = peaks(tail)
+        val most = max(max(h.maxOrNull() ?: 0f, t.maxOrNull() ?: 0f), 0.01f)
+        return MixWave(len, h.map { (it / most * 255).roundToInt() }, t.map { (it / most * 255).roundToInt() }, tailAt)
+    }
+
     fun facts(): MixFacts? {
         if (head.size < RATE || tail.size < RATE) return null
         val lh = levels(head)
@@ -555,6 +682,28 @@ class MixFactsStore(private val file: File, private val server: () -> String) {
     @Synchronized
     fun of(key: String): MixFacts? = kept()["${server()}/$key"]
 
+    private fun waveOf(key: String) = File(File(file.absoluteFile.parentFile, "waves"), "${server()}-$key".map { if (it.isLetterOrDigit()) it else '-' }.joinToString("") + ".json")
+
+    /** The song drawn, when it's been listened to. Reads a file. */
+    fun wave(key: String): MixWave? = try {
+        json.decodeFromString<MixWave>(waveOf(key).readText())
+    } catch (e: IOException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    fun keep(key: String, wave: MixWave) {
+        try {
+            waveOf(key).run {
+                parentFile?.mkdirs()
+                writeAtomic(this, json.encodeToString(MixWave.serializer(), wave))
+            }
+        } catch (e: IOException) {
+            // It isn't drawn.
+        }
+    }
+
     @Synchronized
     fun keep(key: String, facts: MixFacts) {
         kept()["${server()}/$key"] = facts
@@ -567,7 +716,7 @@ class MixFactsStore(private val file: File, private val server: () -> String) {
 
     private companion object {
         /** Goes up when songs have to be listened to again. */
-        const val VERSION = 1
+        const val VERSION = 2
     }
 }
 

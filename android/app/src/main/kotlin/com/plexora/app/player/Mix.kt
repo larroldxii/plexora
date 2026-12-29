@@ -513,7 +513,9 @@ class MixEar(
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state != Player.STATE_ENDED || on == null) return
-                    done(sink.ear.heard().facts())
+                    val heard = sink.ear.heard()
+                    on?.let { store.keep(it.key, heard.wave()) }
+                    done(heard.facts())
                     next()
                 }
 

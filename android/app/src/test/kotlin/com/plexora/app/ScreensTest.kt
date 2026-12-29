@@ -56,6 +56,7 @@ import com.plexora.app.ui.Visual
 import com.plexora.app.ui.top
 import com.plexora.core.Beats
 import com.plexora.core.MixFacts
+import com.plexora.core.MixStyle
 import com.plexora.core.EqSettings
 import com.plexora.core.Music
 import com.plexora.core.Track
@@ -718,8 +719,11 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
             val b = Beats(tempos[i], 0.2, i != 6)
             "sample/$key" to MixFacts(200.0, 0.1, 199.0, b, b, i * 7 % 24)
         }
+        val wave = List(450) { if (it % 5 == 0) 235 else 80 + it * 37 % 60 }
+        java.io.File(app.filesDir, "waves").mkdirs()
+        for (key in plex.inPlaylist) java.io.File(app.filesDir, "waves/sample-$key.json").writeText("""{"len":200.0,"head":$wave,"tail":$wave,"tailAt":155.0}""")
         java.io.File(app.filesDir, "mixing.json").writeText(
-            """{"version":1,"songs":{${facts.joinToString(",") { (k, f) -> "\"$k\":${kotlinx.serialization.json.Json.encodeToString(MixFacts.serializer(), f)}" }}}}""",
+            """{"version":2,"songs":{${facts.joinToString(",") { (k, f) -> "\"$k\":${kotlinx.serialization.json.Json.encodeToString(MixFacts.serializer(), f)}" }}}}""",
         )
         openPlaylist()
         waitFor("My order")
@@ -733,6 +737,31 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNodeWithText("Medium").performClick()
         waitFor("Rise, 8 seconds. Their beats fall together. Their keys go together.")
         picture("61-transition")
+        // By hand: where they meet, how long, and what's heard. Then all of it left to Plexora again.
+        fun drag(about: String, x: Float, y: Float = 0f) = compose.onNodeWithContentDescription(about, useUnmergedTree = true).performScrollTo().performTouchInput {
+            // (beside the line at the mix's end)
+            down(if (about.startsWith("Where")) center.copy(x = right * 0.8f) else center)
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(x * density / 10, y * density / 10)) }
+            up()
+        }
+        fun own() = compose.runOnIdle { compose.activity.model().mixed.lists.values.single().own.values.single() }
+        drag("Where the mix starts in $a", 40f)
+        drag("Where $b starts from", -30f)
+        assertTrue("${own()}", own().out!! in 180.0..191.0 && own().into!! in 0.8..5.0)
+        drag("How long the mix is", -30f)
+        assertTrue("${own()}", own().beats in 3..15)
+        drag("Volume of $a, halfway", 0f, 40f)
+        assertTrue("${own()}", own().style == MixStyle.OWN && own().curves!!.a.volume[2] < 0.8f && own().curves!!.a.volume[0] == 1f)
+        compose.onNodeWithContentDescription("Draw $b", useUnmergedTree = true).performScrollTo().performClick()
+        compose.onNodeWithText("Filter", useUnmergedTree = true).performScrollTo().performClick()
+        drag("Filter of $b, at the start", 0f, -40f)
+        assertTrue("${own()}", own().curves!!.b.filter[0] > 0.3f)
+        picture("61-transition-drawn")
+        compose.onNodeWithText("Start over", useUnmergedTree = true).performScrollTo().performClick()
+        waitFor("Blend, 16 seconds. Their beats fall together. Their keys go together.")
+        picture("61-transition-top")
+        compose.onNodeWithText("Rise", useUnmergedTree = true).performScrollTo().performClick()
+        compose.onNodeWithText("Medium", useUnmergedTree = true).performScrollTo().performClick()
         compose.onNodeWithText("Hear it").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); compose.activity.model().player.run { state.value.track?.title == a && positionMs > 180_000 } }
         assertEquals("900", compose.activity.model().player.state.value.queue.from)

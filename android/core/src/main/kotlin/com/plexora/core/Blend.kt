@@ -3,6 +3,7 @@ package com.plexora.core
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -23,6 +24,8 @@ data class HeardOf(
     val gain: Double = 1.0,
     /** How much of its bass, 0 to 1. */
     val bass: Double = 1.0,
+    /** How much of its highest notes, 0 to 1. */
+    val treble: Double = 1.0,
     /** Only what's above this many Hz (0: everything)... */
     val above: Double = 0.0,
     /** ...and below this (0: everything). */
@@ -48,12 +51,43 @@ fun MixStyle.shape(at: Double): Pair<HeardOf, HeardOf> {
             // (both at full loudness in the middle would stand out)
             val both = 1 - 0.18 * sin(PI * t)
             val x = ease(t, 0.45, 0.55)
-            HeardOf(falling(0.5, 1.0) * both, 1 - x) to HeardOf(rising(0.0, 0.5) * both, x)
+            HeardOf(falling(0.5, 1.0) * both, bass = 1 - x) to HeardOf(rising(0.0, 0.5) * both, bass = x)
         }
-        MixStyle.RISE -> HeardOf(falling(0.7, 1.0), above = 20 * 200.0.pow(t)) to HeardOf(rising(0.0, 0.6), ease(t, 0.35, 0.55))
-        MixStyle.MELT -> HeardOf(falling(0.4, 1.0), below = 20_000 * 0.01.pow(t)) to HeardOf(rising(0.1, 0.9), ease(t, 0.5, 0.75))
+        MixStyle.RISE -> HeardOf(falling(0.7, 1.0), above = 20 * 200.0.pow(t)) to HeardOf(rising(0.0, 0.6), bass = ease(t, 0.35, 0.55))
+        MixStyle.MELT -> HeardOf(falling(0.4, 1.0), below = 20_000 * 0.01.pow(t)) to HeardOf(rising(0.1, 0.9), bass = ease(t, 0.5, 0.75))
         else -> HeardOf(falling(0.0, 1.0)) to HeardOf(rising(0.0, 1.0))
     }
+}
+
+/** The same for a mix drawn by hand. */
+private fun MixCurves.shape(at: Double): Pair<HeardOf, HeardOf> {
+    val x = at.coerceIn(0.0, 1.0) * 4
+    val i = min(x.toInt(), 3)
+    fun one(c: SongCurves): HeardOf {
+        fun v(l: List<Float>) = l[i] + (l[i + 1] - l[i]).toDouble() * (x - i)
+        // (both all the time, wherever the line is, so that neither is heard coming on)
+        val filtered = c.filter.any { it != 0f }
+        val f = v(c.filter)
+        return HeardOf(
+            v(c.volume), v(c.bass), v(c.treble),
+            above = if (filtered) 20 * 200.0.pow(max(f, 0.0)) else 0.0,
+            below = if (filtered) 20_000 * 0.01.pow(max(-f, 0.0)) else 0.0,
+        )
+    }
+    return one(a) to one(b)
+}
+
+/** What's heard of both, [at] (0 to 1) of the way through. */
+fun Handover.shape(at: Double): Pair<HeardOf, HeardOf> = curves?.shape(at) ?: style.shape(at)
+
+/** A style as curves, to go on from by hand. */
+fun MixStyle.curves(): MixCurves {
+    val steps = List(5) { shape(it / 4.0) }
+    fun one(l: List<HeardOf>) = SongCurves(
+        l.map { it.gain.toFloat() }, l.map { it.bass.toFloat() }, l.map { it.treble.toFloat() },
+        l.map { (if (it.above > 0) ln(it.above / 20) / ln(200.0) else if (it.below > 0) -ln(it.below / 20_000) / ln(0.01) else 0.0).toFloat() },
+    )
+    return MixCurves(one(steps.map { it.first }), one(steps.map { it.second })).sound()
 }
 
 /** A filter that can be moved while it runs (Andrew Simper's state variable filter), for each channel. */
@@ -101,6 +135,7 @@ private class Svf(private val rate: Double, channels: Int) {
 /** One song's filters. */
 private class Strip(rate: Int, channels: Int) {
     private val bass = Svf(rate.toDouble(), channels).apply { at(180.0) }
+    private val treble = Svf(rate.toDouble(), channels).apply { at(3000.0) }
     private val above = Svf(rate.toDouble(), channels)
     private val below = Svf(rate.toDouble(), channels)
     var now = HeardOf()
@@ -115,10 +150,14 @@ private class Strip(rate: Int, channels: Int) {
     fun run(c: Int, x: Double): Double {
         // (always run, so that it's ready when it's needed)
         var y = now.bass * x + (1 - now.bass) * bass.above(c, x)
-        if (now.above > 0) y = above.above(c, y)
-        if (now.below > 0) y = below.below(c, y)
+        y = now.treble * y + (1 - now.treble) * treble.below(c, y)
+        if (now.above > 0) y += edge(now.above / 20) * (above.above(c, y) - y)
+        if (now.below > 0) y += edge(20_000 / now.below) * (below.below(c, y) - y)
         return y
     }
+
+    /** How much of a filter is heard, by how far it's from letting everything through: it comes on, and goes off, without a jump. */
+    private fun edge(far: Double) = (ln(far) / 0.25).coerceIn(0.0, 1.0)
 }
 
 /** Samples that are added at the end and taken from the front. */
@@ -279,10 +318,10 @@ class Blend(private val how: Handover, rate: Int, private val ch: Int) {
             if (over) return
             val i = done % STEP
             if (i == 0L) {
-                val start = how.style.shape(0.0)
+                val start = how.shape(0.0)
                 wasOut = if (done == 0L) start.first.gain else out.now.gain
                 wasInto = if (done == 0L) start.second.gain else into.now.gain
-                val (o, n) = how.style.shape((done + STEP).toDouble() / length)
+                val (o, n) = how.shape((done + STEP).toDouble() / length)
                 out.set(o)
                 into.set(n)
             }

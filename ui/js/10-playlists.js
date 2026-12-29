@@ -119,7 +119,12 @@ function mixTag(k) {
   const parts = f ? [f.bpm ? `<i title="${f.bpm} beats a minute">${f.bpm}</i>` : '', f.key ? `<i title="${esc(f.name)}">${esc(f.key)}</i>` : ''].filter(Boolean) : [];
   return `<span class="pl-mk" data-mixkey="${esc(k || '')}">${parts.join('')}</span>`;
 }
-const mixName = (own) => (own && (own.style !== 'auto' || own.beats) ? [MIX_STYLES.find(([v]) => v === own.style)?.[1], own.style !== 'cut' && own.style !== 'off' && own.beats ? MIX_LENGTHS.find(([v]) => v === own.beats)?.[1].toLowerCase() : ''].filter(Boolean).join(' · ') : 'Auto');
+const mixPlain = (style) => style === 'cut' || style === 'off'; // it has no length
+const mixMoved = (s) => s.style !== 'off' && (s.out != null || s.into != null);
+function mixName(own) {
+  const s = own || { style: 'auto', beats: 0 };
+  return [MIX_STYLES.find(([v]) => v === s.style)?.[1] || 'Auto', s.beats && !mixPlain(s.style) ? MIX_LENGTHS.find(([v]) => v === s.beats)?.[1].toLowerCase() || `${s.beats} beats` : '', mixMoved(s) ? 'moved' : ''].filter(Boolean).join(' · ');
+}
 function mixChip(key, a, b, n) {
   const own = mixOwn(key, a, b);
   return `<div class="pl-tr"><button data-mixat="${n}" class="${own ? 'own' : ''}" aria-label="From ${esc(a.title)} to ${esc(b.title)}: ${esc(mixName(own))}. Change">${ic('mix')}${esc(mixName(own))}</button></div>`;
@@ -147,39 +152,218 @@ function mixOrder(tracks) {
   }
   return [...out, ...tracks.filter((t) => !known(t))];
 }
-// Between two songs: how the one goes into the other. What's picked counts straight away.
+// Between two songs: how the one goes into the other. What's picked counts straight away. The songs
+// are drawn as they're heard, one above the other: dragged sideways, the mix falls somewhere else in
+// them, and its end can be dragged too. Below, what's heard of each during the mix, as lines to draw.
+const MIX_LINES = [['Volume', 'All of it', 'Silent'], ['Bass', 'All of it', 'None'], ['Treble', 'All of it', 'None'], ['Filter', 'Only the high notes', 'Only the low notes']];
+const MIX_VIEW = { before: 6, secs: 30 }; // how much of the songs is drawn, in seconds: from this long before the mix
+// Where these lines start and end, a jump would be heard otherwise (Curves in core/src/mix.rs).
+const mixFixed = (first, line, i) => (first ? i === 0 || (line === 0 && i === 4) : i === 4);
 function mixPanel(key, a, b, changed, hear) {
   const now = () => mixOwn(key, a, b) || { style: 'auto', beats: 0 };
   const song = (t) => `<div class="pl-dup"><span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span><span class="ar-st"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></span>${mixTag(t.key)}</div>`;
   const seg = (name, list, cur, off) => `<div class="seg" role="group" aria-label="${name}">${list.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-mx-${name.toLowerCase()}="${v}" aria-pressed="${cur === v}" ${off ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
-  const m = modal('Transition', `${song(a)}${song(b)}<div id="mxSet"></div>`, '<button class="btn ghost" id="mxHear">Hear it</button><button class="btn primary" data-close>Done</button>');
+  const m = modal('Transition', `${song(a)}${song(b)}
+    <div class="mxt" id="mxTime" hidden>
+      <canvas aria-hidden="true"></canvas><span class="mxt-in" aria-hidden="true"></span>
+      <div class="mxt-w a" data-w="a" tabindex="0" role="slider" aria-label="Where the mix starts in ${esc(a.title)}"><b>${esc(a.title)}</b></div>
+      <div class="mxt-w b" data-w="b" tabindex="0" role="slider" aria-label="Where ${esc(b.title)} starts from"><b>${esc(b.title)}</b></div>
+      <div class="mxt-len" data-w="len" tabindex="0" role="slider" aria-label="How long the mix is"></div>
+    </div>
+    <div class="mxt-say" id="mxSay" hidden><p class="hint">Drag a song sideways to choose where they meet, and the line at the end of the mix for its length.</p><button class="btn ghost sm" id="mxAgain" hidden>Start over</button></div>
+    <div id="mxSet"></div>
+    <div id="mxDraw" hidden>
+      <div class="pl-look-row"><span class="k">What you hear</span><div class="seg" role="group" aria-label="What you hear">${MIX_LINES.map(([l], i) => `<button data-line="${i}">${l}</button>`).join('')}</div>
+        <div class="mxt-who" role="group" aria-label="Song">${[a, b].map((t, i) => `<button class="${i ? 'b' : 'a'}" data-who="${i ? 'b' : 'a'}">${esc(t.title)}</button>`).join('')}</div></div>
+      <div class="mxt-box" id="mxBox"></div>
+    </div>`, '<button class="btn ghost" id="mxHear">Hear it</button><button class="btn primary" data-close>Done</button>', true);
+  const time = $('#mxTime', m);
+  const box = $('#mxBox', m);
   let plan = null;
+  let waves = [null, null];
+  let line = 0;
+  let who = 'a';
+  let held = null; // what's being dragged: { w, dx } on the waves, { curves } in the box
+  const set = (s) => {
+    const auto = s.style === 'auto' && !s.beats && s.out == null && s.into == null;
+    mixSet(key, (l) => { if (auto) delete l.own[mixPair(a, b)]; else l.own[mixPair(a, b)] = s; });
+    changed();
+    return draw();
+  };
+  const loud = (w, from, to) => {
+    if (!w) return from >= 0 ? 0.3 : 0;
+    const [x, at] = from >= w.tail_at ? [w.tail, w.tail_at] : [w.head, 0];
+    let v = 0;
+    for (let i = Math.max(0, Math.floor((from - at) * 10)); i <= (to - at) * 10 && i < x.length; i++) v = Math.max(v, x[i]);
+    return v / 255;
+  };
+  const scale = () => time.clientWidth / MIX_VIEW.secs;
+  const lengthNow = () => (held?.w === 'len' ? Math.min(Math.max(plan.beat, plan.secs + held.dx / scale()), Math.max(1, Math.floor(plan.most)) * plan.beat) : plan.secs);
+  // The waves, as far as they've been dragged.
+  const drawTime = () => {
+    if (!plan || !time.clientWidth) return;
+    const c = $('canvas', time);
+    const [w, h, r] = [time.clientWidth, time.clientHeight, devicePixelRatio || 1];
+    c.width = w * r; c.height = h * r;
+    const g = c.getContext('2d');
+    g.scale(r, r);
+    const css = getComputedStyle(time);
+    const secs = lengthNow();
+    const pps = scale();
+    const off = (x) => (held?.w === x ? held.dx / pps : 0);
+    const x0 = MIX_VIEW.before * pps;
+    [['a', waves[0]], ['b', waves[1]]].forEach(([n, wave], row) => {
+      const mid = h * (row ? 0.75 : 0.25);
+      g.fillStyle = css.getPropertyValue(`--mxt-${n}`);
+      for (let x = 0; x < w; x += 3) {
+        const t = (x - x0) / pps;
+        const at = (u) => (row ? plan.into + u : plan.at + (u > 0 ? u * plan.rate : u)) - off(n);
+        const v = loud(wave, at(t), at(t + 3 / pps));
+        g.globalAlpha = (row ? t >= 0 : t < secs) ? 1 : 0.28;
+        const y = Math.max(1, v * h * 0.2);
+        if (at(t) >= 0) g.fillRect(x, mid - y, 2, y * 2);
+      }
+    });
+    const mark = $('.mxt-in', time);
+    mark.style.left = `${x0}px`;
+    mark.style.width = `${secs * pps}px`;
+    $('.mxt-len', time).style.left = `${x0 + secs * pps}px`;
+  };
+  const drawBox = () => {
+    if (!plan) return;
+    $$('[data-line]', m).forEach((x) => { x.classList.toggle('on', +x.dataset.line === line); x.setAttribute('aria-pressed', +x.dataset.line === line); });
+    $$('[data-who]', m).forEach((x) => { x.classList.toggle('on', x.dataset.who === who); x.setAttribute('aria-pressed', x.dataset.who === who); });
+    const curves = held?.curves || plan.curves;
+    const y = (v) => (line === 3 ? (1 - v) / 2 : 1 - v) * 100;
+    const [name, top, low] = MIX_LINES[line];
+    const was = document.activeElement?.dataset?.pt;
+    box.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${line === 3 ? '<path class="mid" d="M0 50H100"/>' : ''}${[who === 'a' ? 'b' : 'a', who].map((n) => `<polyline class="${n}${n === who ? ' on' : ''}" points="${curves[n][line].map((v, i) => `${i * 25},${y(v)}`).join(' ')}"/>`).join('')}</svg>
+      <i class="t">${top}</i><i class="l">${low}</i>${curves[who][line].map((v, i) => (mixFixed(who === 'a', line, i) ? `<span class="mxt-pt fix ${who}" style="left:${i * 25}%;top:${y(v)}%"></span>`
+        : `<span class="mxt-pt ${who}" data-pt="${i}" tabindex="0" role="slider" aria-orientation="vertical" aria-label="${name} of ${esc((who === 'a' ? a : b).title)}, ${['at the start', 'a quarter in', 'halfway', 'three quarters in', 'at the end'][i]}" aria-valuemin="${line === 3 ? -100 : 0}" aria-valuemax="100" aria-valuenow="${Math.round(v * 100)}" style="left:${i * 25}%;top:${y(v)}%"></span>`)).join('')}`;
+    if (was !== undefined) $(`[data-pt="${was}"]`, box)?.focus();
+  };
   const draw = async () => {
     const s = now();
-    const plain = s.style === 'cut' || s.style === 'off';
+    const plain = mixPlain(s.style);
     $('#mxSet', m).innerHTML = `<div class="pl-look-row" style="margin-top:14px"><span class="k">Style</span>${seg('Style', MIX_STYLES, s.style)}<p class="hint">${MIX_STYLES.find(([v]) => v === s.style)[2]}</p></div>
       <div class="pl-look-row"><span class="k">Length</span>${seg('Length', MIX_LENGTHS, plain ? -1 : s.beats, plain)}<p class="hint" id="mxPlan"></p></div>`;
     $('#mxHear', m).disabled = true;
-    plan = await invoke('mix_plan', { a: a.key, b: b.key, ask: s }).catch(() => null);
+    $('#mxAgain', m).hidden = !mixOwn(key, a, b);
+    const next = await invoke('mix_plan', { a: a.key, b: b.key, ask: s }).catch(() => null);
     const say = $('#mxPlan', m);
     if (!say || JSON.stringify(now()) !== JSON.stringify(s)) return;
+    plan = next;
     const heard = MIX_FACTS.get(a.key) && MIX_FACTS.get(b.key);
     say.textContent = s.style === 'off' ? '' : !plan ? (heard ? 'These songs are too short to mix.' : 'Plexora hasn\'t listened to both songs yet. Until then, one fades into the other.')
       : s.style === 'cut' ? '' : [`${MIX_STYLES.find(([v]) => v === plan.style)[1]}, ${Math.max(1, Math.round(plan.secs))} seconds.`, plan.in_time ? 'Their beats fall together.' : 'Their tempos are too far apart to match the beats.', plan.keys_fit ? 'Their keys go together.' : ''].filter(Boolean).join(' ');
     $('#mxHear', m).disabled = !plan;
+    time.hidden = !plan;
+    $('#mxSay', m).hidden = !plan && !mixOwn(key, a, b);
+    $('#mxDraw', m).hidden = !plan || plain;
+    $('.mxt-len', time).hidden = plain;
+    if (!plan) return;
+    $('[data-w="a"]', time).setAttribute('aria-valuetext', fmtDur(plan.at));
+    $('[data-w="b"]', time).setAttribute('aria-valuetext', fmtDur(plan.into));
+    $('[data-w="len"]', time).setAttribute('aria-valuetext', `${Math.round(plan.secs / plan.beat)} beats`);
+    drawTime();
+    drawBox();
   };
   $('#mxSet', m).onclick = (e) => {
     const x = e.target.closest('[data-mx-style], [data-mx-length]');
     if (!x || x.disabled) return;
     const s = { ...now() };
-    if (x.dataset.mxStyle) s.style = x.dataset.mxStyle; else s.beats = +x.dataset.mxLength;
-    mixSet(key, (l) => { if (s.style === 'auto' && !s.beats) delete l.own[mixPair(a, b)]; else l.own[mixPair(a, b)] = s; });
-    changed();
-    draw();
+    if (x.dataset.mxStyle) {
+      s.style = x.dataset.mxStyle;
+      if (s.style !== 'own') delete s.curves;
+      else if (!s.curves) {
+        if (!plan) return;
+        s.curves = plan.curves; // (what's heard now, to go on from)
+      }
+    } else s.beats = +x.dataset.mxLength;
+    set(s);
   };
+  $('#mxAgain', m).onclick = () => set({ style: 'auto', beats: 0 });
+  // By so many seconds; the core has them meet on the beat nearest to it.
+  const move = (w, secs) => {
+    const s = { ...now() };
+    const to = (v) => Math.max(0, Math.round(v * 1000) / 1000);
+    if (w === 'a') s.out = to(plan.at - secs);
+    else if (w === 'b') s.into = to(plan.into - secs);
+    else s.beats = Math.min(Math.max(1, Math.round((plan.secs + secs) / plan.beat)), Math.max(1, Math.floor(plan.most)));
+    return set(s);
+  };
+  const drag = (el, start, go, end) => {
+    el.onpointerdown = (e) => {
+      if (e.button || held || !plan || !start(e)) return;
+      el.setPointerCapture(e.pointerId);
+      const over = (keep) => { el.onpointermove = el.onpointerup = el.onpointercancel = null; end(keep); };
+      el.onpointermove = go;
+      el.onpointerup = () => over(true);
+      el.onpointercancel = () => over(false);
+      go(e);
+    };
+  };
+  $$('[data-w]', time).forEach((el) => {
+    const w = el.dataset.w;
+    let from = 0;
+    drag(el, (e) => { from = e.clientX; held = { w, dx: 0 }; el.classList.add('held'); return true; }, (e) => { held.dx = e.clientX - from; drawTime(); }, async (keep) => {
+      el.classList.remove('held');
+      const { dx } = held;
+      // (it stays where it was let go until it's known which beat that is)
+      if (keep && Math.abs(dx) > 2) await move(w, dx / scale());
+      held = null;
+      drawTime();
+    });
+    el.onkeydown = (e) => {
+      const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!way || !plan) return;
+      e.preventDefault();
+      move(w, way * plan.beat);
+    };
+  });
+  const point = (i, v) => {
+    const c = held?.curves || plan.curves;
+    const l = c[who].map((x, k) => (k === line ? x.map((o, j) => (j === i ? Math.round(v * 100) / 100 : o)) : x));
+    return { ...c, [who]: l };
+  };
+  const own = (curves) => set({ ...now(), style: 'own', curves });
+  let at = 0;
+  drag(box, (e) => {
+    const r = box.getBoundingClientRect();
+    const near = [0, 1, 2, 3, 4].filter((i) => !mixFixed(who === 'a', line, i)).map((i) => [Math.abs(e.clientX - r.left - (i * r.width) / 4), i]).sort((x, y) => x[0] - y[0])[0];
+    at = near[1];
+    held = { curves: plan.curves };
+    return true;
+  }, (e) => {
+    const r = box.getBoundingClientRect();
+    const v = 1 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    // (easy to find again: the filter's middle lets everything through)
+    held.curves = point(at, line === 3 ? (Math.abs(v - 0.5) < 0.04 ? 0 : v * 2 - 1) : v);
+    drawBox();
+  }, async (keep) => {
+    if (keep) await own(held.curves);
+    held = null;
+    drawBox();
+  });
+  box.onkeydown = (e) => {
+    const way = { ArrowDown: -1, ArrowUp: 1 }[e.key];
+    const i = +(e.target.dataset.pt ?? -1);
+    if (!way || i < 0 || !plan) return;
+    e.preventDefault();
+    own(point(i, Math.min(1, Math.max(line === 3 ? -1 : 0, plan.curves[who][line][i] + way * 0.05))));
+  };
+  $('#mxDraw', m).onclick = (e) => {
+    const x = e.target.closest('[data-line], [data-who]');
+    if (!x) return;
+    if (x.dataset.who) who = x.dataset.who; else line = +x.dataset.line;
+    drawBox();
+  };
+  const sized = new ResizeObserver(() => { if (m.isConnected) drawTime(); else sized.disconnect(); });
+  sized.observe(time);
   // From a few seconds before the next song comes in.
   $('#mxHear', m).onclick = () => { if (plan) hear(Math.max(0, plan.at - 8)); };
   draw();
+  Promise.all([a, b].map((t) => invoke('mix_wave', { key: t.key }).catch(() => null))).then((w) => { waves = w; drawTime(); });
 }
 
 async function viewPlaylist(key) {

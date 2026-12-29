@@ -35,6 +35,7 @@ import com.plexora.core.MixAsk
 import com.plexora.core.MixFacts
 import com.plexora.core.MixStyle
 import com.plexora.core.Track
+import com.plexora.core.curves
 import com.plexora.core.instant
 import com.plexora.core.keysFit
 import kotlin.math.roundToInt
@@ -104,6 +105,8 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
     val fb = facts[b.key]
     val plan = if (fa != null && fb != null) Handover.between(fa, fb, ask) else null
     fun pick(to: MixAsk) = model.mix(model.mixed.picked(list, a, b, to))
+    // (in its own style, it goes on from what's heard now)
+    fun style(s: MixStyle) = if (s != MixStyle.OWN) pick(ask.copy(style = s, curves = null)) else (ask.curves ?: plan?.let { it.curves ?: it.style.curves() })?.let { pick(ask.copy(style = s, curves = it)) }
     Modal("Transition", onClose, foot = {
         // (from a few seconds before the next song comes in)
         Btn("Hear it", icon = Icons.Play, kind = Kind.GHOST, enabled = plan != null) { hear(((plan!!.outAt - 8) * 1000).toLong().coerceAtLeast(0)) }
@@ -117,9 +120,14 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
             }
             MixTags(facts[t.key])
         }
+        if (plan != null) MixTimeline(model, a, b, ask, plan, ::pick)
+        if (plan != null || ask != MixAsk()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Words("Drag a song sideways to choose where they meet, and the line at the end of the mix for its length.", Modifier.weight(1f), 13f, color = Colors.text2)
+            if (ask != MixAsk()) Btn("Start over", kind = Kind.GHOST) { pick(MixAsk()) }
+        }
         Words("Style", Modifier.padding(top = 14.dp, bottom = 9.dp), 13f, color = Colors.text2)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (s in MixStyle.entries) Chip(s.title, ask.style == s) { pick(ask.copy(style = s)) }
+            for (s in MixStyle.entries) Chip(s.title, ask.style == s) { style(s) }
         }
         Words(ask.style.about, Modifier.padding(top = 9.dp), 13f, color = Colors.text2)
         if (!ask.style.instant) {
@@ -140,5 +148,6 @@ internal fun MixSheet(model: AppModel, list: String, a: Track, b: Track, facts: 
             ).filter { it.isNotEmpty() }.joinToString(" ")
         }
         if (say.isNotEmpty()) Words(say, Modifier.padding(top = 9.dp), 13f, color = Colors.text2)
+        if (plan != null && !ask.style.instant) MixLines(a, b, plan) { pick(ask.copy(style = MixStyle.OWN, curves = it)) }
     }
 }
