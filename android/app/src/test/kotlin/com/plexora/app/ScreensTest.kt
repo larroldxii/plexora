@@ -120,7 +120,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         repeat(8) { Thread.sleep(80); compose.waitForIdle() } // (the covers load meanwhile)
         val image = compose.onAllNodes(isRoot()).onFirst().captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, true)
         // (a sheet or a dialog has a window of its own, over a dimmed screen)
-        ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.let { d ->
+        ShadowDialog.getShownDialogs().lastOrNull { it.isShowing }?.let { d ->
             compose.runOnIdle {
                 Canvas(image).apply { drawColor(0x66000000) }.let { d.window!!.decorView.draw(it) }
             }
