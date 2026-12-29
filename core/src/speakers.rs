@@ -8,7 +8,7 @@
 //!   This app walks through the queue: it has to keep running, unlike with a Plex player.
 //! - They don't tell the Plex server what they play either: that's done from here (nowplaying.rs).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -523,6 +523,8 @@ pub(crate) struct Speaker {
     play: Mutex<Play>,
     /// One command at a time.
     busy: Mutex<()>,
+    /// Whether each entry of the queue handed over went as Plex's MP3.
+    made: Mutex<HashMap<String, bool>>,
 }
 
 impl Speaker {
@@ -535,7 +537,7 @@ impl Speaker {
             Box::new(Upnp::open(&core, dev))
         };
         let (from, to) = core.plex_address_for_speakers();
-        let me = Speaker { core, name: p.name.clone(), line, from, to, queue_id: queue.id.clone(), play: Mutex::new(Play::default()), busy: Mutex::new(()) };
+        let me = Speaker { core, name: p.name.clone(), line, from, to, queue_id: queue.id.clone(), play: Mutex::new(Play::default()), busy: Mutex::new(()), made: Mutex::default() };
         {
             let mut g = me.lock();
             g.tracks = queue.tracks.clone();
@@ -572,6 +574,7 @@ impl Speaker {
         let fits = t.channels <= 2 && t.bit_depth <= 24 && (mp3 || self.rate(t) <= self.line.max_rate());
         let original = !mp3 && !t.stream_url.is_empty() && fits && (known || (self.line.formats().is_empty() && matches!(c, "flac" | "aac")));
         let (link, kind) = if original { (&t.stream_url, kind) } else { (&t.transcode_url, MP3) };
+        crate::util::lock(&self.made).insert(t.queue_item_id.clone(), !original);
         // (A conversion of its own for each song, so lining one up doesn't end the one playing.)
         let own = if original { String::new() } else { format!("&session=plexora-{}", t.queue_item_id) };
         Handed { track: t, url: format!("{}{own}&{MARK}={}", self.reach(link), t.queue_item_id), kind, cover: self.reach(&t.art_url) }
@@ -946,7 +949,9 @@ impl Speaker {
 
     fn timeline(&self, g: &Play) -> Timeline {
         let t = g.tracks.get(g.at).cloned().unwrap_or_default();
+        let converted = crate::util::lock(&self.made).get(&t.queue_item_id).copied();
         Timeline {
+            converted,
             state: g.state.to_string(),
             time: g.now(),
             duration: t.duration * 1000,
@@ -1113,6 +1118,7 @@ mod tests {
         // Playing: it goes to where the song was, then lines up the next (as MP3: it doesn't take Opus).
         let t = look(&s);
         assert_eq!((t.state.as_str(), t.item_id.as_str(), t.volume), ("playing", "901", Some(30)));
+        assert_eq!(t.converted, Some(false));
         assert!(f.lock().unwrap().log.contains(&"Seek 00:01:01".to_string()));
         look(&s);
         assert!(f.lock().unwrap().next.starts_with("http://192.168.1.2:32400/mp3/2?"), "{}", f.lock().unwrap().next);

@@ -948,14 +948,10 @@ onAudio('loadedmetadata', () => {
   if (conv && !P.audio.s.kbps) convertedWhy(P.audio.s.converted_why || '');
 });
 // Playing Plex's MP3 conversion instead of the original: say why (once a session for each reason,
-// and again on a tap on the format), with the server address in use, so it can be put right.
+// and in the signal path any time), with the server address in use, so it can be put right.
 const CONV_TOLD = new Set();
-function convertedWhy(why, always = false) {
-  if (P.audio.s.kbps) {
-    toast(`Streaming as MP3 ${P.audio.s.kbps} to use less data, as set in Settings.`, 'info', 6000, { label: 'Change', run: () => go('settings:playback') });
-    return;
-  }
-  if (!always && CONV_TOLD.has(why)) return;
+function convertedWhy(why) {
+  if (CONV_TOLD.has(why)) return;
   CONV_TOLD.add(why);
   const url = S.settings?.plex?.server_url || '';
   if (S.settings?.plex?.server_via === 'relay' || /\.plex\.direct:8443$/.test(url)) {
@@ -966,6 +962,93 @@ function convertedWhy(why, always = false) {
     return;
   }
   toast(`Playing Plex's MP3 conversion: the original file couldn't be played.${why ? ` ${why}.` : ''}${url ? ` (Server: ${url})` : ''}`, 'warn', 12000);
+}
+/* ---------- signal path: how the song playing gets to the speakers ----------
+   Each step from its file, and whether that step changes the sound: 'same', 'changed', 'lossy' or
+   'unknown'. What the engine does comes with its status (signal, in core/src/player/mod.rs). The
+   Android app's is in android/core/…/SignalPath.kt. */
+const khz = (hz) => `${+(hz / 1000).toFixed(1)} kHz`;
+const isExact = (codec) => /^(flac|alac|wav|aiff|pcm.*)$/i.test(codec || '');
+function signalPath() {
+  const t = curTrack();
+  if (!t) return null;
+  const steps = [];
+  const add = (part, title, about, effect, fix) => steps.push({ part, title, about, effect, fix });
+  const s = P.audio.s, g = s.signal || {};
+  const file = (about) => add('file', fmtFormat(t), about, t.codec ? isExact(t.codec) ? 'same' : 'lossy' : 'unknown');
+  if (CAST.on) {
+    const { name, platform } = CAST.player;
+    file('On your Plex server');
+    if (s.converted === true) add('plex', 'Made into MP3 320 by Plex', `${name} doesn't take the original file.`, 'lossy');
+    if (s.converted === false) add('plex', 'Sent as it is', `${name} gets the original file.`, 'same');
+    add('output', name, ['speaker', 'chromecast'].includes(platform) ? 'It plays the song by itself. Plexora can\'t see what it does with the sound.'
+      : 'It gets the song from your Plex server by itself, and may have it converted. Plexora can\'t see that.', 'unknown');
+    return signalSum(steps);
+  }
+  const ready = s.id === P.curId && !!g.rate;
+  const plex = S.settings?.plex || {};
+  // A download can be the smaller MP3 Plex made of it.
+  const small = ready && g.local && isExact(t.codec) && !isExact(g.codec);
+  file(ready && g.local && !small ? 'Downloaded to this computer' : 'On your Plex server');
+  if (!ready) {
+    add('output', s.output || HERE, 'The rest shows once the song has loaded.', 'unknown');
+    return signalSum(steps);
+  }
+  if (small) add('plex', 'Made into MP3 320 by Plex', 'That\'s how it was downloaded to this computer.', 'lossy');
+  else if (s.converted) {
+    const relay = plex.server_via === 'relay' || /\.plex\.direct:8443$/.test(plex.server_url || '');
+    const why = (s.converted_why || '').replace(/\.$/, '');
+    add('plex', `Made into MP3 ${s.kbps || 320} by Plex`, s.kbps ? 'To use less data, as set in Settings.' : relay ? 'Your server is reached through Plex\'s relay, which won\'t send the original file.'
+      : `The original file can't be played here.${why ? ` ${why}.` : ''}`, 'lossy', s.kbps ? 'settings:playback' : relay ? 'plex' : '');
+  } else if (!g.local) add('plex', 'Sent as it is', plex.server_via === 'outside' ? 'The original file, from outside your home.' : plex.server_via === 'home' ? 'The original file, over your home network.' : 'The original file.', 'same');
+  if (g.rate !== s.out_rate) add('app', `${khz(g.rate)} to ${khz(s.out_rate)}`, 'Your output is set to that rate in Windows, so Plexora converts the song to it.', 'changed');
+  if (g.channels > s.out_channels) add('app', `${layoutName(g.channels) || (g.channels === 2 ? 'Stereo' : `${g.channels} channels`)} to ${s.out_channels === 1 ? 'mono' : layoutName(s.out_channels) || 'stereo'}`, 'Your output has fewer speakers, so the channels are mixed together.', 'changed');
+  const db = g.level > 0 ? 20 * Math.log10(g.level) : 0;
+  if (Math.abs(db) >= 0.05) add('level', `Volume levelling: ${db > 0 ? '+' : '−'}${Math.abs(db).toFixed(1)} dB`, 'So that songs play about equally loud.', 'changed', 'settings:playback');
+  if (g.eq) add('eq', `Equalizer: ${eqName()}`, 'It\'s on, as you set it.', 'changed', 'eq');
+  if (P.audio.volume < 0.995) add('volume', `Volume: ${Math.round(P.audio.volume * 100)}%`, 'Plexora turns the sound down itself. At 100% it leaves it as it is.', 'changed');
+  const fewer = g.bits > g.out_bits;
+  add('output', s.output || HERE, fewer ? `It takes ${g.out_bits}-bit sound, and the song has ${g.bits}-bit.` : `Windows plays at ${khz(s.out_rate)}. What the device does after that can't be seen, such as Bluetooth compressing it.`, fewer ? 'changed' : 'same');
+  return signalSum(steps);
+}
+function signalSum(steps) {
+  const first = steps[0].effect;
+  const after = (e) => steps.slice(1).some((x) => x.effect === e);
+  const [effect, title, about] = after('lossy') ? ['lossy', 'Compressed on the way', 'Some detail is lost where it says Compressed.']
+    : after('changed') ? ['changed', 'Changed on the way', first === 'lossy' ? 'The sound is adjusted where it says Changed. The file itself is compressed too.' : 'Nothing is compressed, but the sound is adjusted where it says Changed.']
+      : after('unknown') || first === 'unknown' ? ['unknown', 'Can\'t see all of it', 'Plexora changes nothing, but it can\'t see what happens at the end.']
+        : first === 'lossy' ? ['lossy', 'As good as the file', 'Nothing is changed between the file and Windows. The file itself is compressed.'] : ['same', 'Lossless', 'Nothing is changed between the file and Windows.'];
+  return { effect, title, about, steps };
+}
+const SIG_ICON = { file: 'tracks', plex: 'plex', app: 'pulse', level: 'levels', eq: 'eq', volume: 'volume', output: 'speaker' };
+function signalHtml(p) {
+  const word = (x) => ({ same: x.part === 'file' ? 'Lossless' : 'Unchanged', changed: 'Changed', lossy: 'Compressed', unknown: 'Can\'t tell' })[x.effect];
+  return `<div class="sig-sum ${p.effect}"><b>${esc(p.title)}</b><span>${esc(p.about)}</span></div><ol class="sig-steps">${p.steps.map((x) => `<li class="${x.effect}"><i class="sig-ic">${ic(SIG_ICON[x.part])}</i>
+    <div><small>${word(x)}</small><b>${esc(x.title)}</b><span>${esc(x.about)}</span>${x.fix ? `<button class="sig-fix" data-fix="${x.fix}">Change</button>` : ''}</div></li>`).join('')}</ol>`;
+}
+function signalPanel() {
+  const first = signalPath();
+  if (!first) return;
+  const m = modal('Signal path', '<div id="sigBody"></div>');
+  m.classList.add('sig-panel');
+  const body = $('#sigBody', m);
+  let shown = '';
+  const draw = () => {
+    const p = signalPath();
+    if (!p) { closeModal(); return; }
+    const html = signalHtml(p);
+    if (html !== shown) body.innerHTML = shown = html;
+  };
+  draw();
+  // (the next song, another output, the equalizer…)
+  const timer = setInterval(() => { if (S.modal?.[1] === m) draw(); else clearInterval(timer); }, 500);
+  body.onclick = (e) => {
+    const to = e.target.closest('[data-fix]')?.dataset.fix;
+    if (!to) return;
+    closeModal();
+    if (NP.open) closeNowPlaying();
+    go(to);
+  };
 }
 onAudio('error', () => {
   const t = curTrack();

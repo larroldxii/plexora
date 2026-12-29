@@ -68,6 +68,9 @@ pub struct Timeline {
     pub volume: Option<u32>,
     pub shuffle: bool,
     pub repeat: u8,
+    /// A speaker was sent Plex's MP3 of the song, not the file itself. None: not known (a Plex
+    /// player gets its songs by itself).
+    pub converted: Option<bool>,
 }
 
 /// The music timeline in a /player/timeline/poll answer; None when there's none.
@@ -104,6 +107,7 @@ pub fn parse_timeline(xml: &str) -> Option<Timeline> {
         volume: a("volume").parse::<f64>().ok().map(|v| v.clamp(0.0, 100.0).round() as u32),
         shuffle: a("shuffle") == "1",
         repeat: a("repeat").parse().unwrap_or(0),
+        converted: None,
     })
 }
 

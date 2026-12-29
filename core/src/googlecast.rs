@@ -896,6 +896,7 @@ mod tests {
         let (sp, _sb) = open(&n, four());
         sp.start(0).unwrap();
         assert_eq!(n.lock().unwrap().log[1..], ["LOAD 0.0 audio/flac", "LOAD 0.0 audio/mpeg"]);
+        assert_eq!(look(&sp).converted, Some(true));
         // Not even that: it can't reach the server, say.
         n.lock().unwrap().refuses = "audio/mpeg".into();
         let e = sp.command("skipTo", &[("playQueueItemID".into(), "904".into())]).unwrap_err();

@@ -207,6 +207,52 @@ for (const name of ['desktop', 'wide', 'phone']) {
     });
     for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, moving lyrics: ${e}`);
   }
+  // The signal path: each step of the song playing, and what it comes to.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      const was = [P.queue, P.idx, P.curId, P.audio.s, S.settings.plex, P.audio.vol];
+      P.queue = [{ key: '78', title: 'Song', artist: 'Artist', stream_url: 'http://x/78', codec: 'flac', sample_rate: 96000, bit_depth: 24, channels: 2, duration: 200 }];
+      P.idx = 0; P.curId = 78; P.audio.vol = 1;
+      S.settings.plex = { server_via: 'home' };
+      const signal = { codec: 'FLAC', rate: 96000, bits: 24, channels: 2, local: false, level: 1, eq: false, out_bits: 24 };
+      const path = (s, g) => { P.audio.s = { id: 78, state: 'paused', pos: 0, dur: 200, output: 'Speakers', out_rate: 96000, out_channels: 2, ...s, signal: { ...signal, ...g } }; return signalPath(); };
+      const is = (what, p, title, steps) => { const has = `${p.title}: ${p.steps.map((x) => `${x.title}=${x.effect}`).join(', ')}`; if (has !== `${title}: ${steps}`) out.push(`${what}: ${has}`); };
+      is('as it is', path(), 'Lossless', 'FLAC 96/24=same, Sent as it is=same, Speakers=same');
+      is('a download', path({}, { local: true }), 'Lossless', 'FLAC 96/24=same, Speakers=same');
+      is('a small download', path({}, { local: true, codec: 'MP3', bits: 0 }), 'Compressed on the way', 'FLAC 96/24=same, Made into MP3 320 by Plex=lossy, Speakers=same');
+      is('changes', path({ out_rate: 48000 }, { channels: 6, level: 0.5, eq: true, out_bits: 16 }), 'Changed on the way', `FLAC 96/24=same, Sent as it is=same, 96 kHz to 48 kHz=changed, 5.1 to stereo=changed, Volume levelling: −6.0 dB=changed, Equalizer: ${eqName()}=changed, Speakers=changed`);
+      is('less data', path({ converted: true, kbps: 192 }, { codec: 'MP3', bits: 0 }), 'Compressed on the way', 'FLAC 96/24=same, Made into MP3 192 by Plex=lossy, Speakers=same');
+      P.queue[0].codec = 'mp3'; P.queue[0].bitrate = 320;
+      is('an MP3', path({}, { codec: 'MP3', bits: 0 }), 'As good as the file', 'MP3 320 kbps=lossy, Sent as it is=same, Speakers=same');
+      P.audio.vol = 0.5;
+      is('turned down', path({}, { codec: 'MP3', bits: 0 }), 'Changed on the way', 'MP3 320 kbps=lossy, Sent as it is=same, Volume: 50%=changed, Speakers=same');
+      P.audio.vol = 1;
+      const cast = [CAST.on, CAST.player];
+      CAST.on = true;
+      CAST.player = { id: 'x', name: 'Kitchen', platform: 'chromecast' };
+      is('casting', path({ converted: false }), "Can't see all of it", 'MP3 320 kbps=lossy, Sent as it is=same, Kitchen=unknown');
+      [CAST.on, CAST.player] = cast;
+      path({}, { level: 0.5 });
+      renderDock();
+      openNowPlaying();
+      await wait();
+      document.querySelector('#npFmt').click();
+      await wait();
+      if (document.querySelectorAll('.sig-panel .sig-steps li').length !== 4) out.push('the format does not open it');
+      document.querySelector('.sig-panel [data-fix]').click();
+      await wait();
+      if (S.modal || NP.open || S.route !== 'settings:playback') out.push('Change does not go to the setting');
+      closeNowPlaying();
+      [P.queue, P.idx, P.curId, P.audio.s, S.settings.plex, P.audio.vol] = was;
+      renderDock();
+      await wait();
+      return out;
+    }).catch((e) => [e.message]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, signal path: ${e}`);
+  }
   // Searching: accents and signs don't matter, words can be of several names, and typos count only when nothing else does.
   {
     const before = errs.length;

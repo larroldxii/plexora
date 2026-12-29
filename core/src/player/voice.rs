@@ -246,7 +246,8 @@ pub struct Voice {
     decoder: Box<dyn Decoder>,
     track_id: u32,
     time_base: Option<TimeBase>,
-    in_rate: u32,
+    /// The file's sample rate.
+    pub in_rate: u32,
     out_rate: u32,
     out_ch: usize,
     in_ch: usize,
@@ -275,6 +276,10 @@ pub struct Voice {
     pub desc: String,
     /// The file's channel count.
     pub channels: usize,
+    /// Its bit depth; 0 when it has none (MP3 and the like).
+    pub bits: u32,
+    /// "FLAC", "MP3"…
+    pub codec: String,
 }
 
 fn codec_name(params: &symphonia::core::codecs::CodecParameters) -> String {
@@ -379,6 +384,8 @@ impl Voice {
             failed: None,
             desc,
             channels,
+            bits,
+            codec,
         };
         if seek_to > 0.05 {
             v.seek(seek_to)?;
@@ -388,6 +395,12 @@ impl Voice {
 
     pub fn rate(&self) -> u32 {
         self.out_rate
+    }
+
+    /// Its samples go on as they are in the file: no other rate, no channels added together that
+    /// could come out over full scale, and none that's there already (as decoding MP3 can give).
+    pub fn untouched(&self) -> bool {
+        self.bits > 0 && self.in_rate == self.out_rate && self.in_ch > 0 && self.matrix.chunks(self.in_ch).all(|m| m.iter().map(|g| g.abs()).sum::<f32>() <= 1.0)
     }
 
     /// Finished: decoded to the end and everything handed out.

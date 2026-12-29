@@ -641,7 +641,7 @@ private fun SpotButton(id: String, model: AppModel, state: PlayerState, t: Track
 private fun FormatPill(model: AppModel, state: PlayerState, t: Track, fit: Fit, tone: PlayerTone) {
     val text = format(t, state)
     val why = state.conversion
-    if (text.isNotEmpty()) Pod(fit, tone, false, "Why it's converted", Modifier.padding(horizontal = 14.dp), if (why == null) null else ({ model.sayWhy(why) })) {
+    if (text.isNotEmpty()) Pod(fit, tone, false, "Signal path", Modifier.padding(horizontal = 14.dp), { model.pathOpen = true }) {
         Words(text, size = if (fit.tall) (1.6f * fit.vw).coerceIn(12f, 16f) else (0.85f * fit.vw).coerceIn(12f, 14f), weight = 600, color = if (why == null && t.hires) Color(0xFFCFE0FF) else Color.White.copy(alpha = 0.85f), lines = 1)
     }
 }
@@ -678,7 +678,7 @@ private fun Progress(model: AppModel, state: PlayerState, t: Track, fit: Fit, to
     val figures = TextStyle(fontFeatureSettings = "tnum")
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Words(time(dragged ?: at), Modifier.weight(1f), size, color = Color.White.copy(alpha = 0.7f), lines = 1, style = figures)
-        if ("format" in model.look.spots("bar") && format(t).isNotEmpty()) Words(format(t, state), Modifier.clip(CircleShape).background(back(tone, false)).padding(horizontal = 10.dp, vertical = 2.dp), size, 600, Color.White.copy(alpha = 0.85f), 1)
+        if ("format" in model.look.spots("bar") && format(t).isNotEmpty()) Words(format(t, state), Modifier.clip(CircleShape).background(back(tone, false)).clickable(onClickLabel = "Signal path") { model.pathOpen = true }.padding(horizontal = 10.dp, vertical = 2.dp), size, 600, Color.White.copy(alpha = 0.85f), 1)
         Words(time(model.player.durationMs.takeIf { it > 0 } ?: t.durationMs), Modifier.weight(1f), size, color = Color.White.copy(alpha = 0.7f), lines = 1, align = androidx.compose.ui.text.style.TextAlign.End, style = figures)
     }
 }
@@ -789,7 +789,7 @@ private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () 
     val items = buildList {
         for (id in placed) when (id) {
             "like" -> if (!model.stars) add(MenuItem(if (rating >= 9) Icons.HeartFull else Icons.Heart, if (rating >= 9) "Unlike" else "Like") { model.rate(t, if (rating >= 9) 0 else 10) })
-            "format" -> add(MenuItem(Icons.Tracks, "Format", about = format(t, state)) { state.conversion?.let(model::sayWhy) })
+            "format" -> {} // (it's with the signal path)
             else -> add(
                 MenuItem(
                     spotIcon(id), spotTitle(id), stays = id == "dj", about = when (id) { "dj" -> state.dj.mode?.title ?: "Off"; "lyrics" -> if (model.lyricsOn) "On" else "Off"; "cast" -> state.cast?.let { "Playing on ${it.name}" }.orEmpty(); else -> "" },
@@ -802,6 +802,7 @@ private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () 
         if (timed) add(MenuItem(Icons.Lyrics, "Lyrics timing", about = shiftWords(model.lyricShifts[t.key] ?: 0)) { model.showLyrics(true); model.timing = t.key })
         add(MenuItem(Icons.Moon, "Sleep timer", stays = true, about = if (!state.sleeping) "Off" else if (state.sleepAtEnd) "At the end of this song" else "Pauses in ${sleepWords(state)}") { press("sleep") })
         add(MenuItem(Icons.Equalizer, "Equalizer", about = if (model.player.sound.eq.on) "On" else "Off") { model.open(Page.Equalizer) })
+        add(MenuItem(Icons.Pulse, "Signal path", about = format(t, state)) { model.pathOpen = true })
         add(MenuItem(Icons.Share, "Share") { model.share(t) })
         add(MenuLine)
         if (t.albumKey.isNotEmpty()) add(MenuItem(Icons.Album, "Go to album") { model.open(Page.AlbumPage(Album(t.albumKey, t.album, t.artist, t.artistKey, t.year, thumb = t.thumb))) })

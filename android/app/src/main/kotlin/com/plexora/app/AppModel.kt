@@ -690,6 +690,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Picking what the music plays on. */
     var casting by mutableStateOf(false)
 
+    /** How the song playing gets to the speakers is shown. */
+    var pathOpen by mutableStateOf(false)
+
     /** Waiting for Plex's page to add this phone as a player. */
     var addingPlayer by mutableStateOf(false)
         private set
@@ -911,14 +914,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private val explained = HashSet<String>()
 
-    /** Why Plex's MP3 plays and not the song's own file; [always], or once for each reason. */
-    fun sayWhy(c: Conversion, always: Boolean = true) {
-        if (!c.needed) {
-            if (always) say("Streaming as MP3 ${c.kbps} to use less data, as set in Settings.", "Change") { playerOpen = false; openMain(Page.Settings()); open(Page.Settings("playback")) }
-            return
-        }
+    /** Why Plex's MP3 plays and not the song's own file, once for each reason. (The signal path says it any time.) */
+    fun sayWhy(c: Conversion) {
+        if (!c.needed) return
         val relay = parts.settings.plex.serverVia == "relay"
-        if (!explained.add(if (relay) "relay" else c.why) && !always) return
+        if (!explained.add(if (relay) "relay" else c.why)) return
         if (relay) {
             val kept = !remoteOnly && !homeNetworkAllowed()
             val more = if (kept) " Android is keeping it off your home network: allow local network access." else if (remoteOnly) " Your server's remote address isn't answering: check Remote Access in Plex." else " At home it switches to the home address once that answers."
@@ -1596,7 +1596,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (setup == Setup.DONE) refreshLibrary(asked = false)
         parts.controlled.start()
         player.onMessage = ::say
-        viewModelScope.launch { player.state.map { it.conversion }.distinctUntilChanged().collect { if (it?.needed == true) sayWhy(it, always = false) } }
+        viewModelScope.launch { player.state.map { it.conversion }.distinctUntilChanged().collect { if (it?.needed == true) sayWhy(it) } }
         viewModelScope.launch {
             var going = downloads.value.items.filter { it.pending }.map { it.id }
             downloads.collect { s ->

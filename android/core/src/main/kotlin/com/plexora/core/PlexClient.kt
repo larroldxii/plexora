@@ -556,6 +556,7 @@ class PlexClient(
         }
     }
 
+    val atHome: Boolean get() = settings.plex.currentVia == Via.HOME
     val overRelay: Boolean get() = settings.plex.currentVia == Via.RELAY
 
     // ---------- telling Plex what's played ----------

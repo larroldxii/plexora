@@ -2,9 +2,11 @@ package com.plexora.app.player
 
 import android.app.Application
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -56,6 +58,8 @@ import com.plexora.core.Queue
 import com.plexora.core.QueueItem
 import com.plexora.core.Repeat
 import com.plexora.core.SavedQueue
+import com.plexora.core.SoundFacts
+import com.plexora.core.SoundOutput
 import com.plexora.core.SoundSettings
 import com.plexora.core.SoundStore
 import com.plexora.core.Track
@@ -650,6 +654,50 @@ class MusicPlayer(
         val t = queue.current?.track?.takeIf { out === exo } ?: return null
         val kbps = opened[t.key]?.takeIf { it > 0 } ?: return null
         return Conversion(kbps, t.key in converted || !t.playable || plex.overRelay, faults[t.key].orEmpty())
+    }
+
+    /** What's known of how the song playing gets to the speakers; [format] names its file's. */
+    fun facts(format: (Track) -> String): SoundFacts? {
+        val item = queue.current ?: return null
+        val t = item.track
+        val c = (out as? CastPlayer)?.link
+        if (c != null) return SoundFacts(t, format(t), cast = c.target, castConverted = c.converted(item.id))
+        val file = downloads.file(t.key)?.takeIf { opened[t.key] == FROM_HERE || opened[t.key] == null && t.key !in converted }
+        val small = file != null && downloads.isSmall(file)
+        val conv = conversion()
+        return SoundFacts(
+            t, format(t), file != null, if (small) 320 else conv?.kbps ?: 0, conv?.needed == true, conv?.why.orEmpty(), plex.overRelay, plex.atHome,
+            exo.audioFormat?.sampleRate?.takeIf { it > 0 } ?: 0, levels.wanted, sound.eq.active, output(),
+        )
+    }
+
+    private fun output(): SoundOutput? {
+        val audio = app.getSystemService(AudioManager::class.java)
+        val d = if (Build.VERSION.SDK_INT >= 33) audio.getAudioDevicesForAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build()).firstOrNull()
+        // (before Android 13 it doesn't say which: what's plugged in or connected goes before the speaker)
+        else audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { kind(it.type) != SoundOutput.Kind.OTHER }.maxByOrNull { kind(it.type).ordinal }
+        if (d == null) return null
+        val kind = kind(d.type)
+        val name = d.productName?.toString().orEmpty()
+        return SoundOutput(
+            kind,
+            when (kind) {
+                SoundOutput.Kind.SPEAKER -> "This phone's speaker"
+                SoundOutput.Kind.WIRED -> "Headphones"
+                SoundOutput.Kind.USB -> name.ifEmpty { "USB" }
+                SoundOutput.Kind.BLUETOOTH -> name.ifEmpty { "Bluetooth" }
+                SoundOutput.Kind.OTHER -> name.ifEmpty { "Another output" }
+            },
+            audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 0,
+        )
+    }
+
+    private fun kind(type: Int) = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> SoundOutput.Kind.SPEAKER
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> SoundOutput.Kind.WIRED
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY -> SoundOutput.Kind.USB
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST, AudioDeviceInfo.TYPE_HEARING_AID -> SoundOutput.Kind.BLUETOOTH
+        else -> SoundOutput.Kind.OTHER
     }
 
     /** The server stopped answering, and nothing has come from it since. */

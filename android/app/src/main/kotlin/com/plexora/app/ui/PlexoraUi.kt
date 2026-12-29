@@ -186,6 +186,7 @@ private fun Whole(model: AppModel) {
         model.downloading?.let { PickQuality(model, it) }
         model.sharing?.let { ShareSheet(model, it) { model.sharing = null } }
         if (model.casting) CastSheet(model) { model.casting = false }
+        if (model.pathOpen) SignalPathSheet(model) { model.pathOpen = false }
         HomeNetworkAsk(model)
         model.giving?.let { GiveSheet(model, it) }
         model.copying?.let { CopyingDialog(it, model::stopCopying) }

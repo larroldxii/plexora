@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Looper
 import android.view.View
 import android.widget.TextView
@@ -47,9 +50,11 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.common.collect.ImmutableList
 import com.plexora.app.player.PlaybackService
 import com.plexora.app.ui.Visual
 import com.plexora.app.ui.top
+import com.plexora.core.EqSettings
 import com.plexora.core.Music
 import com.plexora.core.Track
 import org.junit.Assert.assertEquals
@@ -64,6 +69,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
@@ -217,6 +223,34 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("As they came")
         tap("Done")
         compose.waitUntil(5000) { model.timing.isEmpty() && model.lyricShifts.isEmpty() }
+    }
+
+    /** The format opens how the song gets to the speakers, and what changes it there can be gone to. */
+    protected fun signalPath() {
+        atHome()
+        val audio = ApplicationProvider.getApplicationContext<Context>().getSystemService(AudioManager::class.java)
+        val music = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+        fun on(type: Int) = shadowOf(audio).setAudioDevicesForAttributes(music, ImmutableList.of(AudioDeviceInfoBuilder.newBuilder().setType(type).build()))
+        on(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val model = compose.activity.model()
+        compose.runOnIdle {
+            model.player.sound = model.player.sound.copy(eq = EqSettings(on = true, preamp = -2f))
+            model.player.play(listOf(Track("1061", "Paper Boats", "Juno Field", "Harbour Lights", durationMs = 200_000, part = "/library/parts/1061/a.flac", codec = "flac", sampleRate = 96_000, bitDepth = 24, thumb = "/cover/6")))
+            model.playerOpen = true
+        }
+        waitFor("FLAC 96/24")
+        // (on the open screen it's also in the bar behind the player)
+        compose.onAllNodes(hasText("FLAC 96/24") and hasClickAction()).onLast().performClick()
+        waitFor("Changed on the way")
+        waitFor("24-bit to 16-bit")
+        waitFor("This phone's speaker")
+        picture("41-signal-path")
+        // Headphones are connected meanwhile.
+        on(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        compose.mainClock.advanceTimeBy(1500)
+        waitFor("Compressed on the way")
+        compose.onNode(hasText("Equalizer") and hasClickAction()).performClick()
+        compose.waitUntil(5000) { compose.waitForIdle(); !model.pathOpen && !model.playerOpen && model.page == Page.Equalizer }
     }
 
     protected fun state() = ApplicationProvider.getApplicationContext<TestApp>().parts.player.state.value
@@ -1357,7 +1391,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("MP3 128")
         picture("52-smaller")
         press("MP3 128")
-        waitFor("Streaming as MP3 128 to use less data, as set in Settings.")
+        waitFor("To use less data, as set in Settings.")
         press("Change")
         compose.waitUntil(5_000) { compose.waitForIdle(); model.page == Page.Settings("playback") }
     }
@@ -1391,6 +1425,18 @@ class SheetClosedTest : ScreenTest("closed", before = { it.parts.looks.set(it.pa
 class SheetOpenTest : ScreenTest("open") {
     @Test
     fun thePlayerFoldsIntoTheBar() = sheet()
+}
+
+@Config(qualifiers = CLOSED)
+class SignalPathClosedTest : ScreenTest("closed") {
+    @Test
+    fun theFormatShowsTheSignalPath() = signalPath()
+}
+
+@Config(qualifiers = OPEN)
+class SignalPathOpenTest : ScreenTest("open") {
+    @Test
+    fun theFormatShowsTheSignalPath() = signalPath()
 }
 
 @Config(qualifiers = CLOSED)
