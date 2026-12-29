@@ -9,6 +9,7 @@
 //! One thread (the engine) decodes and mixes into a short queue (about a third of a second) that
 //! the sound card's callback plays from. Status goes to the UI as "player" events.
 
+pub mod blend;
 pub mod eq;
 pub mod fade;
 pub mod level;
@@ -26,11 +27,14 @@ use realfft::{RealFftPlanner, RealToComplex};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
+use blend::Blend;
 use fade::{Edges, Mode, Plan};
 use level::{Level, LevelMode, Loudness};
 use output::{Output, OutputInfo, VIZ_LEN};
 use source::HttpSource;
 use voice::Voice;
+
+use crate::mix::{self, Facts, Handover};
 
 /// A song to play, as the UI describes it.
 #[derive(Deserialize, Serialize, Clone, Debug, Default)]
@@ -58,6 +62,8 @@ pub struct TrackReq {
     pub artist: String,
     pub album: String,
     pub art_url: String,
+    /// The song before it goes into this one like this: they play from a playlist that's mixed.
+    pub mix: Option<mix::Ask>,
 }
 
 /// What's playing, for the UI and the system media controls.
@@ -120,6 +126,9 @@ pub struct Signal {
 /// Plex's loudness analysis for a ratingKey: the ramps that shape sweet fades, and the levels
 /// for volume levelling.
 pub type RampFetch = Arc<dyn Fn(&str) -> Option<Loudness> + Send + Sync>;
+/// What's known of a song for mixing it (see mix.rs). When it's asked to, it listens to a song that
+/// isn't known yet, which takes a few seconds.
+pub type FactsFetch = Arc<dyn Fn(&TrackReq, bool) -> Option<Facts> + Send + Sync>;
 pub type EmitFn = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +143,8 @@ struct Opened {
     level: Level,
     /// Some(why the original wasn't played) when this is Plex's MP3 conversion.
     converted: Option<String>,
+    /// How the song before it goes into this one, which then has been opened where it comes in.
+    handover: Option<Handover>,
 }
 
 enum Msg {
@@ -206,11 +217,13 @@ struct Track {
     /// one when the setting changes.
     gain_now: f32,
     info: Arc<Info>,
+    /// How the song before goes into this one.
+    handover: Option<Handover>,
 }
 
 impl Track {
     fn new(req: TrackReq, voice: Voice, edges: Edges, level: Level, info: Arc<Info>) -> Track {
-        Track { req, voice, edges, level, gain_now: f32::NAN, info }
+        Track { req, voice, edges, level, gain_now: f32::NAN, info, handover: None }
     }
 
     /// Applies its volume level to samples just read from it.
@@ -228,6 +241,8 @@ impl Track {
 struct Fade {
     plan: Plan,
     done: u64,
+    /// The songs are mixed, rather than faded as planned.
+    blend: Option<Box<Blend>>,
 }
 
 /// Plays the current song and hands over to the next: gaplessly, or overlapping per the plan.
@@ -318,7 +333,23 @@ impl Mixer {
         let r = self.rate as f64;
         let same_album = !cur.req.album_key.is_empty() && cur.req.album_key == next.req.album_key;
         let next_len = next.voice.len.map_or(next.req.duration, |l| l as f64 / r);
-        let p = fade::plan(self.mode, self.max_secs, &cur.edges, &next.edges, same_album, len as f64 / r, next_len);
+        if let Some(h) = next.handover {
+            let start = (h.out_at * r) as u64;
+            if cur.voice.pos < start && start < len {
+                self.fade_start = Some(start);
+                if let Some(c) = self.cur.as_mut() {
+                    c.voice.hold_tail = false;
+                }
+            }
+            return;
+        }
+        // To be mixed, but nothing is known of the songs (yet): one fades into the other.
+        let (mode, same_album) = match next.req.mix {
+            Some(m) if m.style == mix::Style::Off => (Mode::Gapless, same_album),
+            Some(_) => (Mode::Crossfade, false),
+            None => (self.mode, same_album),
+        };
+        let p = fade::plan(mode, self.max_secs, &cur.edges, &next.edges, same_album, len as f64 / r, next_len);
         if p.overlap <= 0.0 {
             return;
         }
@@ -331,6 +362,39 @@ impl Mixer {
         if let Some(c) = self.cur.as_mut() {
             c.voice.hold_tail = false;
         }
+    }
+
+    /// Plays up to `n` frames of a mix into `out`, and says how many. The last of them hands over
+    /// to the next song.
+    fn blend(&mut self, n: usize, out: &mut [f32]) -> usize {
+        let (ch, lm) = (self.ch, self.level_mode);
+        let (Some(cur), Some(next), Some(b)) = (self.cur.as_mut(), self.next.as_mut(), self.fade.as_mut().and_then(|f| f.blend.as_mut())) else {
+            self.fade = None;
+            return 0;
+        };
+        let k = n.min((b.len - b.done) as usize);
+        self.tmp_a.resize(self.tmp_a.len().max(CHUNK * ch), 0.0);
+        while b.short_of(k) {
+            let got = cur.voice.read(&mut self.tmp_a[..CHUNK * ch]);
+            cur.apply_level(lm, &mut self.tmp_a[..got * ch], ch);
+            b.feed(&self.tmp_a[..got * ch]);
+            if got < CHUNK {
+                b.end();
+            }
+        }
+        let out = &mut out[..k * ch];
+        out.fill(0.0);
+        // (a song shorter than the mix has silence after it)
+        let got = next.voice.read(out);
+        next.apply_level(lm, &mut out[..got * ch], ch);
+        b.run(out);
+        if b.over() {
+            self.fade = None;
+            self.cur = self.next.take();
+            self.fade_start = None;
+            self.plan = Plan::GAPLESS;
+        }
+        k
     }
 
     /// Mixes up to `n` frames into `out`; `pushed` is where they'll sit in the output stream.
@@ -346,6 +410,11 @@ impl Mixer {
         while filled < n {
             if self.cur.is_none() {
                 break;
+            }
+            if self.fade.as_ref().is_some_and(|f| f.blend.is_some()) {
+                hot = true;
+                filled += self.blend(n - filled, &mut out[filled * ch..]);
+                continue;
             }
             if self.fade.is_some() {
                 hot = true;
@@ -403,8 +472,9 @@ impl Mixer {
                 let at = pushed + filled as u64;
                 let nx = self.next.take().expect("next song");
                 self.mark_song(at, &nx);
+                let blend = nx.handover.map(|h| Box::new(Blend::new(&h, self.rate, ch)));
                 self.next = Some(nx);
-                self.fade = Some(Fade { plan: self.plan, done: 0 });
+                self.fade = Some(Fade { plan: self.plan, done: 0, blend });
                 self.fade_start = None;
                 continue;
             }
@@ -519,6 +589,7 @@ struct Engine {
     tx: Sender<Msg>,
     client: Client,
     ramps: RampFetch,
+    facts: FactsFetch,
     emit: EmitFn,
     status: Arc<Mutex<Status>>,
     out_slot: Arc<Mutex<Option<Arc<Mutex<output::Shared>>>>>,
@@ -618,21 +689,75 @@ fn open_track(client: &Client, req: &TrackReq, start: f64, rate: u32, ch: usize)
     Err(if err.is_empty() { "Nothing to play".into() } else { err })
 }
 
+/// Hears the start and the end of a song, for mixing it (see mix.rs).
+pub fn listen(client: &Client, req: &TrackReq) -> anyhow::Result<mix::Heard> {
+    let (mut v, _) = open_track(client, req, 0.0, mix::RATE, 1).map_err(|e| anyhow::anyhow!(e))?;
+    let edge = (mix::EDGE * mix::RATE as f64) as usize;
+    let mut head = vec![0.0f32; edge];
+    let n = v.read(&mut head);
+    head.truncate(n);
+    let mut tail = VecDeque::from(head.clone());
+    if n == edge {
+        // The rest can be skipped where jumping is exact: not in MP3s and the like.
+        if let Some(len) = v.len.filter(|&l| v.bits > 0 && l > 3 * edge as u64) {
+            if v.seek((len - edge as u64) as f64 / mix::RATE as f64).is_ok() {
+                tail.clear();
+            }
+        }
+        let mut buf = vec![0.0f32; 8192];
+        loop {
+            let got = v.read(&mut buf);
+            tail.extend(&buf[..got]);
+            tail.drain(..tail.len().saturating_sub(edge));
+            if got < buf.len() {
+                break;
+            }
+        }
+    }
+    if let Some(e) = v.failed.take() {
+        anyhow::bail!(e);
+    }
+    let r = mix::RATE as f64;
+    let len = v.pos as f64 / r;
+    Ok(mix::Heard { len, tail_at: len - tail.len() as f64 / r, head, tail: tail.into() })
+}
+
 impl Engine {
     fn spawn_open(&self, slot: Slot, gen: u64, req: TrackReq, start: f64) {
-        let (Some(out), tx, client, ramps) = (self.out.as_ref(), self.tx.clone(), self.client.clone(), self.ramps.clone()) else {
+        let (Some(out), tx, client, ramps, facts) = (self.out.as_ref(), self.tx.clone(), self.client.clone(), self.ramps.clone(), self.facts.clone()) else {
             return;
         };
         let (rate, ch) = (out.rate, out.channels);
+        // The song it's mixed with, when it's to be.
+        let before = req.mix.filter(|m| slot == Slot::Next && m.style != mix::Style::Off).and_then(|m| Some((self.before_next()?, m)));
         let _ = std::thread::Builder::new().name("player-open".into()).spawn(move || {
-            let res = open_track(&client, &req, start, rate, ch).map(|(voice, converted)| {
-                let a = if req.key.is_empty() { None } else { ramps(&req.key) };
-                let edges = a.as_ref().map(|a| Edges::from_plex(&a.start_ramp, &a.end_ramp)).unwrap_or_default();
-                let level = a.as_ref().map(Level::from).unwrap_or_default();
-                Opened { voice, edges, level, converted }
-            });
-            let _ = tx.send(Msg::Loaded { gen, slot, req, res });
+            let handover = |listen: bool| {
+                let (a, m) = before.as_ref()?;
+                mix::handover(&facts(a, listen)?, &facts(&req, listen)?, *m)
+            };
+            let open = |h: Option<Handover>| {
+                let res = open_track(&client, &req, h.map_or(start, |h| h.in_at), rate, ch).map(|(voice, converted)| {
+                    let a = if req.key.is_empty() { None } else { ramps(&req.key) };
+                    let edges = a.as_ref().map(|a| Edges::from_plex(&a.start_ramp, &a.end_ramp)).unwrap_or_default();
+                    let level = a.as_ref().map(Level::from).unwrap_or_default();
+                    Opened { voice, edges, level, converted, handover: h }
+                });
+                let _ = tx.send(Msg::Loaded { gen, slot, req: req.clone(), res });
+            };
+            let known = handover(false);
+            open(known);
+            // The songs still have to be listened to: it's opened again once they can be mixed.
+            if before.is_some() && known.is_none() {
+                if let Some(h) = handover(true) {
+                    open(Some(h));
+                }
+            }
         });
+    }
+
+    /// The song that the next one will follow.
+    fn before_next(&self) -> Option<TrackReq> {
+        self.loading.as_ref().map(|l| l.0.clone()).or_else(|| self.mix.cur.as_ref().map(|c| c.req.clone()))
     }
 
     /// What the output plays at: the user's volume, lower while ducked.
@@ -776,11 +901,18 @@ impl Engine {
                 if gen != self.next_gen {
                     return;
                 }
+                // (opened again to be mixed, but it plays already)
+                let late = self.mix.fade.is_some() || !self.next_req.as_ref().is_some_and(|n| n.id == req.id);
+                if late && !self.mix.next_pending {
+                    return;
+                }
                 self.mix.next_pending = false;
                 if let Ok(o) = res {
                     let len_secs = o.voice.len.map_or(req.duration, |l| l as f64 / o.voice.rate() as f64);
                     let info = Arc::new(Info::new(&req, &o.voice, o.level, o.converted, len_secs));
-                    self.mix.next = Some(Track::new(req, o.voice, o.edges, o.level, info));
+                    let mut t = Track::new(req, o.voice, o.edges, o.level, info);
+                    t.handover = o.handover;
+                    self.mix.next = Some(t);
                     self.mix.replan();
                 }
                 // A next song that won't open: this one just ends, and the UI moves on (and
@@ -1086,8 +1218,8 @@ pub struct Player {
 
 impl Player {
     /// Starts the engine thread. `ramps` looks up Plex's loudness analysis for a song; `emit`
-    /// sends status events to the UI.
-    pub fn start(client: Client, ramps: RampFetch, emit: EmitFn) -> Player {
+    /// sends status events to the UI. `facts` is for mixing.
+    pub fn start(client: Client, ramps: RampFetch, facts: FactsFetch, emit: EmitFn) -> Player {
         let (tx, rx) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status { state: "idle".into(), ..Default::default() }));
         let out = Arc::new(Mutex::new(None));
@@ -1098,6 +1230,7 @@ impl Player {
             tx: tx2,
             client,
             ramps,
+            facts,
             emit,
             status: status2,
             out_slot: out2,

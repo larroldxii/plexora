@@ -225,7 +225,7 @@ function computeNext() {
     P.next = null;
     return { changed: had, req: null };
   }
-  const key = `${P.idx}|${P.queue.length}|${P.shuffle}|${P.repeat}|${P.fwd.length}|${P.curId}|${streamQ()}`;
+  const key = `${P.idx}|${P.queue.length}|${P.shuffle}|${P.repeat}|${P.fwd.length}|${P.curId}|${streamQ()}|${JSON.stringify(mixInto(P.queue[upcoming(true)?.idx]))}`;
   if (P.next && P.next.key === key && (!P.next.track || P.queue[P.next.idx] === P.next.track)) return { changed: false, req: null };
   const u = upcoming(true);
   const t = u ? P.queue[u.idx] : null;
@@ -234,7 +234,7 @@ function computeNext() {
     return { changed: had, req: null };
   }
   P.next = { ...u, key, track: t, id: ++P.seq };
-  return { changed: true, req: trackReq(t, P.next.id) };
+  return { changed: true, req: { ...trackReq(t, P.next.id), mix: mixInto(t) } };
 }
 function planNext() {
   if (CAST.on) return; // the other player knows its queue
@@ -695,7 +695,7 @@ function saveQueue() {
     // The shuffle order as queue positions (the songs themselves are in `queue`).
     const at = P.shuffle ? orderTidy() : null;
     const order = at ? P.order.map((t) => at.get(t)) : [];
-    localStorage.setItem('mh-queue', JSON.stringify({ server: S.settings?.plex?.server_url || '', queue: P.queue, order }));
+    localStorage.setItem('mh-queue', JSON.stringify({ server: S.settings?.plex?.server_url || '', queue: P.queue, order, from: P.from || '' }));
   } catch { /* storage full or unavailable: it just won't resume */ }
   savePos();
   // The queue changed (or the song did): make sure the engine knows what comes next.
@@ -815,6 +815,7 @@ function restorePlayer() {
   const first = saved.queue[0];
   if (token && !`${first.stream_url || ''} ${first.transcode_url || ''}`.includes(token)) return;
   P.queue = saved.queue;
+  P.from = saved.from || '';
   P.idx = Math.min(Math.max(0, pos.idx | 0), P.queue.length - 1);
   P.shuffle = !!pos.shuffle;
   P.repeat = ['off', 'all', 'one'].includes(pos.repeat) ? pos.repeat : 'off';
@@ -1531,6 +1532,42 @@ function applyPlayback(save = false) {
     try { localStorage.setItem('mh-playback', JSON.stringify(PLAYBACK)); } catch { /* ignore */ }
   }
 }
+
+/* ---------- mixing a playlist's songs into each other (core/src/mix.rs) ----------
+   Turned on for a playlist on its page. Plexora then picks how each song goes into the next, unless
+   it's been chosen for those two. It counts for that playlist's songs in any order, and not while
+   they play somewhere else. Kept on this computer: Plex has no place for it. */
+const MIX = { lists: {} }; // playlist key -> { on, own: { 'song>song': { style, beats } } }
+try { MIX.lists = JSON.parse(localStorage.getItem('mh-mix') || '{}') || {}; } catch { /* none */ }
+const MIX_STYLES = [
+  ['auto', 'Auto', 'Plexora picks what suits the two songs.'],
+  ['blend', 'Blend', 'Both songs play together, and the bass passes from one to the other halfway.'],
+  ['fade', 'Fade', 'The first song fades out while the next fades in.'],
+  ['rise', 'Rise', 'The first song thins out upwards, as if it lifts off, while the next comes in under it.'],
+  ['melt', 'Melt', 'The first song gets duller and sinks away under the next.'],
+  ['cut', 'Cut', 'The next song starts at once, on the beat.'],
+  ['off', 'No mix', 'The next song starts when this one ends.'],
+];
+const MIX_LENGTHS = [[0, 'Auto'], [8, 'Short'], [16, 'Medium'], [32, 'Long']];
+const mixOn = (key) => !!MIX.lists[key]?.on;
+const mixPair = (a, b) => `${a?.key}>${b?.key}`;
+const mixOwn = (key, a, b) => MIX.lists[key]?.own?.[mixPair(a, b)];
+function mixSet(key, fn) {
+  const l = (MIX.lists[key] ||= { on: false, own: {} });
+  l.own ||= {};
+  fn(l);
+  if (!l.on && !Object.keys(l.own).length) delete MIX.lists[key];
+  try { localStorage.setItem('mh-mix', JSON.stringify(MIX.lists)); } catch { /* this session only */ }
+  if (curTrack() && !P.idle) planNext();
+}
+// How the song playing goes into `next`; null when they aren't mixed.
+function mixInto(next) {
+  const list = (P.from || '').startsWith('pl:') ? P.from.slice(3) : '';
+  const cur = curTrack();
+  if (!list || !mixOn(list) || !next?.key || !cur?.key || cur === next) return null;
+  return mixOwn(list, cur, next) || { style: 'auto', beats: 0 };
+}
+
 async function outputMenu(anchor) {
   await listOutputs();
   const r = anchor.getBoundingClientRect();

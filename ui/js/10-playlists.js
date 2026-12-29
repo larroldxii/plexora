@@ -109,6 +109,79 @@ const plSortFn = (by) => {
 };
 const plPlain = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+/* ---------- mixing, on a playlist's page ----------
+   What playing them mixed needs is in 03-player.js; how it's worked out and sounds is in the app
+   (core/src/mix.rs, core/src/player/blend.rs). */
+const MIX_FACTS = new Map(); // Plex key -> { bpm, key, name }, or null when it couldn't be heard
+const plSorts = (key) => (mixOn(key) ? [...PL_SORTS, ['mix', 'Smoothest mix', 'mix']] : PL_SORTS);
+function mixTag(k) {
+  const f = MIX_FACTS.get(k);
+  const parts = f ? [f.bpm ? `<i title="${f.bpm} beats a minute">${f.bpm}</i>` : '', f.key ? `<i title="${esc(f.name)}">${esc(f.key)}</i>` : ''].filter(Boolean) : [];
+  return `<span class="pl-mk" data-mixkey="${esc(k || '')}">${parts.join('')}</span>`;
+}
+const mixName = (own) => (own && (own.style !== 'auto' || own.beats) ? [MIX_STYLES.find(([v]) => v === own.style)?.[1], own.style !== 'cut' && own.style !== 'off' && own.beats ? MIX_LENGTHS.find(([v]) => v === own.beats)?.[1].toLowerCase() : ''].filter(Boolean).join(' · ') : 'Auto');
+function mixChip(key, a, b, n) {
+  const own = mixOwn(key, a, b);
+  return `<div class="pl-tr"><button data-mixat="${n}" class="${own ? 'own' : ''}" aria-label="From ${esc(a.title)} to ${esc(b.title)}: ${esc(mixName(own))}. Change">${ic('mix')}${esc(mixName(own))}</button></div>`;
+}
+// The songs in the order in which each goes best into the next, from the first on: a tempo close by
+// (half or double counts as the same), and a key beside it on the Camelot wheel. Songs without
+// either come last, in their own order. (Mixing.kt has the same.)
+function mixFar(a, b) {
+  const r = [1, 2, 0.5].map((k) => Math.abs(Math.log2((b.bpm * k) / a.bpm))).sort((x, y) => x - y)[0];
+  const na = parseInt(a.key, 10);
+  const nb = parseInt(b.key, 10);
+  if (!na || !nb) return r * 12 + 1.5;
+  const d = Math.abs(na - nb);
+  return r * 12 + Math.min(d, 12 - d) * 0.5 + (a.key.slice(-1) === b.key.slice(-1) ? 0 : 0.5);
+}
+function mixOrder(tracks) {
+  const known = (t) => MIX_FACTS.get(t.key)?.bpm;
+  const left = tracks.filter(known);
+  const out = left.splice(0, 1);
+  while (left.length) {
+    const from = MIX_FACTS.get(out.at(-1).key);
+    let best = 0;
+    left.forEach((t, i) => { if (mixFar(from, MIX_FACTS.get(t.key)) < mixFar(from, MIX_FACTS.get(left[best].key))) best = i; });
+    out.push(...left.splice(best, 1));
+  }
+  return [...out, ...tracks.filter((t) => !known(t))];
+}
+// Between two songs: how the one goes into the other. What's picked counts straight away.
+function mixPanel(key, a, b, changed, hear) {
+  const now = () => mixOwn(key, a, b) || { style: 'auto', beats: 0 };
+  const song = (t) => `<div class="pl-dup"><span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span><span class="ar-st"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></span>${mixTag(t.key)}</div>`;
+  const seg = (name, list, cur, off) => `<div class="seg" role="group" aria-label="${name}">${list.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-mx-${name.toLowerCase()}="${v}" aria-pressed="${cur === v}" ${off ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
+  const m = modal('Transition', `${song(a)}${song(b)}<div id="mxSet"></div>`, '<button class="btn ghost" id="mxHear">Hear it</button><button class="btn primary" data-close>Done</button>');
+  let plan = null;
+  const draw = async () => {
+    const s = now();
+    const plain = s.style === 'cut' || s.style === 'off';
+    $('#mxSet', m).innerHTML = `<div class="pl-look-row" style="margin-top:14px"><span class="k">Style</span>${seg('Style', MIX_STYLES, s.style)}<p class="hint">${MIX_STYLES.find(([v]) => v === s.style)[2]}</p></div>
+      <div class="pl-look-row"><span class="k">Length</span>${seg('Length', MIX_LENGTHS, plain ? -1 : s.beats, plain)}<p class="hint" id="mxPlan"></p></div>`;
+    $('#mxHear', m).disabled = true;
+    plan = await invoke('mix_plan', { a: a.key, b: b.key, ask: s }).catch(() => null);
+    const say = $('#mxPlan', m);
+    if (!say || JSON.stringify(now()) !== JSON.stringify(s)) return;
+    const heard = MIX_FACTS.get(a.key) && MIX_FACTS.get(b.key);
+    say.textContent = s.style === 'off' ? '' : !plan ? (heard ? 'These songs are too short to mix.' : 'Plexora hasn\'t listened to both songs yet. Until then, one fades into the other.')
+      : s.style === 'cut' ? '' : [`${MIX_STYLES.find(([v]) => v === plan.style)[1]}, ${Math.max(1, Math.round(plan.secs))} seconds.`, plan.in_time ? 'Their beats fall together.' : 'Their tempos are too far apart to match the beats.', plan.keys_fit ? 'Their keys go together.' : ''].filter(Boolean).join(' ');
+    $('#mxHear', m).disabled = !plan;
+  };
+  $('#mxSet', m).onclick = (e) => {
+    const x = e.target.closest('[data-mx-style], [data-mx-length]');
+    if (!x || x.disabled) return;
+    const s = { ...now() };
+    if (x.dataset.mxStyle) s.style = x.dataset.mxStyle; else s.beats = +x.dataset.mxLength;
+    mixSet(key, (l) => { if (s.style === 'auto' && !s.beats) delete l.own[mixPair(a, b)]; else l.own[mixPair(a, b)] = s; });
+    changed();
+    draw();
+  };
+  // From a few seconds before the next song comes in.
+  $('#mxHear', m).onclick = () => { if (plan) hear(Math.max(0, plan.at - 8)); };
+  draw();
+}
+
 async function viewPlaylist(key) {
   key = realKey(key);
   const draft = isDraft(key);
@@ -131,6 +204,7 @@ async function viewPlaylist(key) {
       </div>
     </section>
     <div class="pl-btns">
+      <button class="pl-gbtn pl-mix" id="plMix" hidden></button>
       <button class="pl-gbtn" id="plShuf" title="Shuffle" aria-label="Shuffle ${esc(p.title)}" disabled>${ic('shuffle')}</button>
       <button class="ar-play pl-play" id="plPlay" aria-label="Play ${esc(p.title)}" disabled>${ic('play')}Play</button>
       <button class="pl-gbtn pl-fav" id="plFav"></button>
@@ -238,12 +312,18 @@ async function viewPlaylist(key) {
   let sel = null; // the songs picked, while picking
   const sortBy = () => PL_SORT.get(key) || '';
   const plain = () => !sortBy() && !find.trim(); // (only then can they be moved)
-  const sorted = () => (sortBy() ? [...tracks].sort(plSortFn(sortBy())) : tracks);
+  const sorted = () => (sortBy() === 'mix' ? smooth() : sortBy() ? [...tracks].sort(plSortFn(sortBy())) : tracks);
+  // Mixing: the order in which the songs go together best stays as it is while more are listened to.
+  let smoothed = null;
+  const smooth = () => {
+    if (smoothed?.of !== tracks || smoothed.n !== tracks.length) smoothed = { of: tracks, n: tracks.length, list: mixOrder(tracks) };
+    return smoothed.list;
+  };
   const shown = () => {
     const words = plPlain(find).split(/\s+/).filter(Boolean);
     return words.length ? sorted().filter((t) => { const s = plPlain(`${t.title} ${t.artist} ${t.album}`); return words.every((w) => s.includes(w)); }) : sorted();
   };
-  const playFrom = (t) => { const l = sorted(); playTracks(l, l.indexOf(t), false); };
+  const playFrom = (t) => { const l = sorted(); playTracks(l, l.indexOf(t), false, { from: `pl:${key}` }); };
   let chain = Promise.resolve();
   const send = (fn) => (chain = chain.then(fn, fn));
   const refreshMeta = () => loadPlaylists().then(renderNav).catch(() => {});
@@ -261,26 +341,79 @@ async function viewPlaylist(key) {
     $('#plKind').textContent = offline ? 'Downloaded playlist' : p.smart ? 'Smart playlist' : 'Playlist';
     play.disabled = shuf.disabled = !tracks.length;
     $('#plTools').hidden = tracks.length < 2;
-    $('#plSort').innerHTML = `${ic('down')}<span>${PL_SORTS.find(([v]) => v === sortBy())[1]}</span>`;
+    $('#plSort').innerHTML = `${ic('down')}<span>${plSorts(key).find(([v]) => v === sortBy())[1]}</span>`;
     const missing = local ? tracks.filter((t) => !t.in_library).length : 0;
     const hint = offline ? 'Offline: the downloaded songs, played from this device.'
       : p.smart ? 'Plex picks a smart playlist\'s songs, so they can\'t be moved or removed here.' : !editable || tracks.length < 2 || !plain() || sel ? '' : drag ? 'Drag songs to reorder them.' : 'Hold a song, then drag it up or down to move it.';
-    $('#plNotes').innerHTML = `${hint ? `<p class="pl-hint">${hint}</p>` : ''}${missing ? `<div class="note">${missing === 1 ? "1 song isn't in your scanned library, so it won't sync to devices (it still plays)" : `${missing.toLocaleString()} songs aren't in your scanned library, so they won't sync to devices (they still play)`}. Rescan the library, or check the path mapping on the Plex page.</div>` : ''}`;
+    const mixing = mixOn(key) && !sel;
+    const listed = shown();
+    $('#plNotes').innerHTML = `${mixing ? '<p class="pl-hint" id="plMixHint"></p>' : ''}${hint ? `<p class="pl-hint">${hint}</p>` : ''}${missing ? `<div class="note">${missing === 1 ? "1 song isn't in your scanned library, so it won't sync to devices (it still plays)" : `${missing.toLocaleString()} songs aren't in your scanned library, so they won't sync to devices (they still play)`}. Rescan the library, or check the path mapping on the Plex page.</div>` : ''}`;
     box.classList.toggle('picking', !!sel);
     const at = new Map(tracks.map((t, i) => [t, i]));
-    box.innerHTML = shown().slice(0, 3000).map((t) => {
+    box.innerHTML = listed.slice(0, 3000).map((t, n) => {
       const i = at.get(t);
       const gone = local && !t.in_library;
       return `<div class="ar-song pl-song${gone ? ' missing' : ''}" data-i="${i}" data-key="${esc(t.key)}" tabindex="0"${sel ? ` role="checkbox" aria-checked="${sel.has(t)}"` : ''}${drag && plain() && !sel ? ' draggable="true"' : ''}${gone ? ' title="Not in your scanned library, so it won\'t sync. It can still play."' : ''}>
         ${sel ? `<span class="pl-ck">${ic('check')}</span>` : ''}<span class="ar-sart">${t.art_url ? `<img src="${esc(t.art_url)}" alt="" loading="lazy" decoding="async" draggable="false">` : ic('tracks')}</span>
         <span class="ar-st"><b>${dlMark(t.key)}${esc(t.title)}</b><small class="pl-sub"><span>${esc(t.artist)}</span>${stars && t.key && ratingOf(t) ? starsHtml(t.key, ratingOf(t), true) : ''}</small></span>
         <span class="ar-al">${esc(t.album || '')}</span>
-        <span class="d">${fmtDur(t.duration)}</span>
-        <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>`;
+        ${mixing ? mixTag(t.key) : ''}<span class="d">${fmtDur(t.duration)}</span>
+        <button class="iconbtn ar-dots" data-more="${i}" title="More" aria-label="More for ${esc(t.title)}">${ic('moreV')}</button></div>${mixing && !find.trim() && listed[n + 1] ? mixChip(key, t, listed[n + 1], n) : ''}`;
     }).join('') || (tracks.length ? `<p class="muted pl-none">No songs here match "${esc(find.trim())}".</p>` : `<div class="pl-empty"><p class="muted">This playlist has no songs${editable ? ' yet' : ''}.</p>${editable ? `<button class="btn primary" id="plAddSongs">${ic('plus')}Add songs</button>${draft ? '<p class="muted small">Your other Plex apps show it once it has a song.</p>' : ''}` : ''}</div>`);
+    paintMix();
     if ($('#plAddSongs', box)) $('#plAddSongs', box).onclick = () => addSongs(p);
     markPlaying();
     pickBar();
+  };
+  /* Mixing: its button, and what's known of each song. The ones that aren't yet are listened to one
+     after another while this page is open. */
+  const paintMix = () => {
+    const b = $('#plMix');
+    const on = mixOn(key);
+    b.hidden = tracks.length < 2;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.title = on ? 'Songs mix into each other. Turn off' : 'Mix songs into each other';
+    b.innerHTML = `${ic('mix')}<span>Mix</span>`;
+    const h = $('#plMixHint');
+    if (!h) return;
+    const all = new Set(tracks.map((t) => t.key).filter(Boolean));
+    const done = [...all].filter((k) => MIX_FACTS.has(k)).length;
+    h.textContent = CAST.on ? 'Songs only mix when they play on this computer.'
+      : done >= all.size ? 'Songs mix into each other. Click between two songs to choose how.'
+      : onMobile() ? 'Songs mix into each other. The rest are listened to for their tempo and key once you\'re on Wi-Fi.'
+      : `Listening for each song's tempo and key: ${done.toLocaleString()} of ${all.size.toLocaleString()}. You can play it meanwhile.`;
+  };
+  let listening = false;
+  const listenAll = async () => {
+    if (listening) return;
+    listening = true;
+    const missing = () => tracks.find((t) => t.key && !MIX_FACTS.has(t.key));
+    const go = () => stillHere() && mixOn(key);
+    let more = false;
+    try {
+      const known = await invoke('mix_known', { keys: [...new Set(tracks.map((t) => t.key).filter(Boolean))] }).catch(() => null);
+      for (const [k, f] of Object.entries(known || {})) MIX_FACTS.set(k, f);
+      if (go()) { smoothed = null; draw(); }
+      while (go() && !onMobile() && missing()) {
+        const t = missing();
+        MIX_FACTS.set(t.key, await invoke('mix_listen', { req: trackReq(t, 0) }).catch(() => null));
+        more = true;
+        if (!go()) break;
+        $$('[data-mixkey]', box).forEach((e) => { if (e.dataset.mixkey === t.key) e.outerHTML = mixTag(t.key); });
+        paintMix();
+      }
+    } finally { listening = false; }
+    if (more && go() && sortBy() === 'mix' && !sel) { smoothed = null; draw(); }
+  };
+  $('#plMix').onclick = () => {
+    mixSet(key, (l) => { l.on = !l.on; });
+    if (!mixOn(key) && sortBy() === 'mix') PL_SORT.set(key, '');
+    draw();
+    if (mixOn(key)) {
+      if (P.shuffle || P.from !== `pl:${key}`) toast('Mix is on. Press Play to hear it.', 'ok');
+      listenAll();
+    }
   };
   // The songs again, as Plex has them now.
   const reload = async () => {
@@ -372,7 +505,7 @@ async function viewPlaylist(key) {
   const finder = $('#plFind');
   finder.oninput = () => { find = finder.value; draw(); };
   finder.onkeydown = (e) => { if (e.key === 'Enter') finder.blur(); };
-  $('#plSort').onclick = (e) => npMenuAt(e.currentTarget, [{ head: 'Sort by' }, ...PL_SORTS.map(([v, label, icon]) => ({ icon, label, current: v === sortBy(), run: () => { PL_SORT.set(key, v); draw(); } }))]);
+  $('#plSort').onclick = (e) => npMenuAt(e.currentTarget, [{ head: 'Sort by' }, ...plSorts(key).map(([v, label, icon]) => ({ icon, label, current: v === sortBy(), run: () => { PL_SORT.set(key, v); draw(); } }))]);
   const moveTo = (from, to) => {
     if (from === to || to < 0 || to >= tracks.length) return;
     const [t] = tracks.splice(from, 1);
@@ -428,6 +561,13 @@ async function viewPlaylist(key) {
   box.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
   box.onclick = (e) => {
     if (e.target.closest('.stars')) return;
+    const chip = e.target.closest('[data-mixat]');
+    if (chip) {
+      const l = shown();
+      const n = +chip.dataset.mixat;
+      mixPanel(key, l[n], l[n + 1], () => { if (stillHere()) draw(); }, (at) => playTracks(sorted(), sorted().indexOf(l[n]), false, { from: `pl:${key}`, offset: at }));
+      return;
+    }
     const dots = e.target.closest('[data-more]');
     if (dots) { songMenu(+dots.dataset.more, dots); return; }
     const row = e.target.closest('.pl-song[data-i]');
@@ -484,6 +624,7 @@ async function viewPlaylist(key) {
   if (editable) plTouchDrag(box, moveTo, (i, row) => songMenu(i, $('[data-more]', row)), playNext, plain);
   else songDrag(box, '.pl-songs:not(.picking) > .pl-song[data-i]', (row) => playNext(+row.dataset.i), (row) => songMenu(+row.dataset.i, $('[data-more]', row)));
   draw();
+  if (mixOn(key)) listenAll();
 }
 
 /* Moving a playlist's songs by touch: hold one (it lifts), then drag it up or down; the others step

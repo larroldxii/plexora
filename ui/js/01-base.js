@@ -733,6 +733,7 @@ const ICONS = {
   right: '<path d="m9 5 7 7-7 7"/>',
   levels: '<path d="M5 20v-6M10 20V6M15 20v-9M20 20V9"/>',
   dj: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="7" rx="1.5"/><rect x="16.5" y="14" width="4.5" height="7" rx="1.5"/>',
+  mix: '<path d="M3 7c5 0 5.5 10 9 10s4-10 9-10"/><path d="M3 17c5 0 5.5-10 9-10s4 10 9 10"/>',
   queue: '<path d="M4 6h12M4 11h12M4 16h7"/><path d="M15 14.5v6l4.5-3z"/>',
   output: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   cast: '<path d="M3 8.5V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4"/><path d="M3.2 19.8h.1"/>',

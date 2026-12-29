@@ -964,6 +964,20 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .pl-song.lifted { position: relative; z-index: 3; background: var(--surface-2); box-shadow: 0 14px 32px -10px #000d, 0 0 0 1px rgb(255 255 255 / .12); }
 .pl-song.drop-above { box-shadow: inset 0 2px 0 var(--blue-hi); }
 .pl-song.drop-below { box-shadow: inset 0 -2px 0 var(--blue-hi); }
+/* Mixing: its button, a song's tempo and key, and between two songs how the one goes into the other. */
+.pl-gbtn.pl-mix { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: auto; padding: 0 17px 0 14px; border-radius: 999px; font-size: 14px; font-weight: 600; }
+.pl-gbtn.pl-mix[hidden] { display: none; }
+.pl-gbtn.pl-mix.on { background: #fff; color: #111; border-color: #fff; }
+.pl-mk { flex: none; display: inline-flex; gap: 6px; }
+.pl-mk i { min-width: 26px; padding: 2px 7px; border-radius: 7px; background: rgb(255 255 255 / .1); color: #ffffffd0; font: 600 12px/1.4 var(--font-display); font-variant-numeric: tabular-nums; text-align: center; }
+.pl-tr { display: flex; align-items: center; height: 26px; padding-left: 28px; border-left: 0; }
+.pl-tr button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 11px 0 8px; margin-left: -12px; border-radius: 999px; cursor: pointer; color: #ffffffa6; font-size: 12px; font-weight: 600; }
+.pl-tr button svg.i { width: 15px; height: 15px; }
+.pl-tr button.own { background: rgb(255 255 255 / .14); color: #fff; }
+@media (hover: hover) { .pl-tr button:hover { background: rgb(255 255 255 / .2); color: #fff; } }
+.pl-tr button:focus-visible { outline: 2px solid #fff; }
+.seg button:disabled { opacity: .45; cursor: default; }
+@media (max-width: 440px) { .pl-mk ~ .d { display: none; } .pl-gbtn.pl-mix span { display: none; } .pl-gbtn.pl-mix { width: 46px; padding: 0; } }
 /* ⋮ › Background and glass (plLookPanel): beside the page, as the full-screen player's colour panel. */
 .pl-look-row { margin-bottom: 16px; }
 .pl-look-row .k { display: block; margin-bottom: 8px; font-size: 13px; color: var(--text-2); }
