@@ -18,6 +18,7 @@ import androidx.media3.session.SessionToken
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import kotlinx.coroutines.launch
 import com.google.common.util.concurrent.ListenableFuture
 import com.plexora.app.player.PlaybackService
@@ -64,7 +65,18 @@ class MainActivity : ComponentActivity() {
             DOWNLOADS -> model.openMain(Page.Downloads)
             SEARCH -> model.openMain(Page.Search)
             WISHLIST -> model.openMain(Page.Wishlist)
+            PLAY -> lifecycleScope.launch { withResumed { playOn() } }
             SHUFFLE -> if (model.setup == Setup.DONE) model.shuffleAll()
+        }
+    }
+
+    /** On with the queue there is, or without one, the library shuffled. */
+    private fun playOn() {
+        val state = model.player.state.value
+        if (state.track == null) {
+            if (model.setup == Setup.DONE) model.shuffleAll()
+        } else if (!state.playing) {
+            model.player.toggle()
         }
     }
 
@@ -83,12 +95,15 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         controller?.let(MediaController::releaseFuture)
         controller = null
+        // (it may have been connected to Plex meanwhile)
+        PlayingTile.refresh(this)
         super.onStop()
     }
 
     companion object {
         const val PAGE = "page"
         const val DOWNLOADS = "downloads"
+        const val PLAY = "play"
         const val SEARCH = "search"
         const val SHUFFLE = "shuffle"
         const val WISHLIST = "wishlist"

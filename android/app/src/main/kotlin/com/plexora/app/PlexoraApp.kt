@@ -62,6 +62,9 @@ class Parts(
     val old = OldApp(app)
     val settings = SettingsStore(old.settings(), box).also { if (it.plex.serverId.isEmpty()) old.leaveDownloads() }
     val plex = PlexClient(settings, BuildConfig.VERSION_NAME, plexTv = plexTv)
+
+    /** Whether there's a library to play from. */
+    val connected get() = settings.plex.run { base.isNotEmpty() && sectionKey.isNotEmpty() }
     val library = Library(plex, File(app.filesDir, "albums.json"))
     val playlists = Playlists(plex)
     val duplicates = Duplicates(plex, library, playlists)
@@ -109,6 +112,7 @@ class Parts(
                     }
                 }
                 PlayingWidget.follow(app, it)
+                PlayingTile.follow(app, it)
             }
     }
     val controlled by lazy { Controlled(app, plex, player, plexTv.replace("plex.tv", "pubsub.plex.tv")) }
