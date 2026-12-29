@@ -44,6 +44,13 @@ class SignalPathTest {
     }
 
     @Test
+    fun moreThan16BitsStay() {
+        val f = plain.copy(track = flac.copy(bitDepth = 24), full = true, delayMs = 240)
+        assertEquals(listOf("DECODER : 24-bit int › 32-bit float: SAME", "MIXER : : SAME", "OUTPUT Phone speaker: 48 kHz / Stereo · 240 ms: UNKNOWN"), f.steps().drop(1))
+        assertEquals("HIGH: This device · Untouched up to Android", f.sum())
+    }
+
+    @Test
     fun conversionsSayWhy() {
         fun plex(f: SoundFacts) = signalPath(f).steps.single { it.part == Part.PLEX }
         val f = plain.copy(track = flac.copy(bitDepth = 24), kbps = 192)

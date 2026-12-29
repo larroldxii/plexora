@@ -243,7 +243,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onAllNodes(hasText("FLAC 96/24") and hasClickAction()).onLast().performClick()
         waitFor("High Quality")
         waitFor("This device · Adjusted by Plexora")
-        waitFor("24-bit int › 16-bit int")
+        waitFor("24-bit int › 16-bit int") // (the pretend server sends 16-bit sound)
         waitFor("Phone speaker")
         picture("41-signal-path")
         // Headphones are connected meanwhile.

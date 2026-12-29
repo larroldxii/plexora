@@ -1,6 +1,7 @@
 package com.plexora.app.player
 
 import android.content.Context
+import android.media.MediaFormat
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.Looper
@@ -17,9 +18,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import com.plexora.core.EqSettings
 import com.plexora.core.Equalizer
 import com.plexora.core.Fade
@@ -28,15 +33,115 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.log10
+import kotlin.math.roundToInt
 
-/** Where a player's sound goes: through the equalizer, to the phone's speaker or headphones. */
+/**
+ * Where a player's sound goes: through the equalizer, to the phone's speaker or headphones.
+ * [full]: songs with more than 16 bits keep them. Such sound can't be played faster or slower,
+ * which the second player of a fade has to be ([Fader]).
+ */
 @OptIn(UnstableApi::class)
-fun phoneSink(context: Context, eq: EqualizerProcessor): AudioSink = DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(eq)).build()
+fun phoneSink(context: Context, eq: EqualizerProcessor, full: Boolean): AudioSink {
+    val sink = DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(eq)).setEnableFloatOutput(full).build()
+    return if (full) FullSink(sink, eq) else sink
+}
 
 /** ExoPlayer's own renderers, with the sound going to [sink]. */
 @OptIn(UnstableApi::class)
 class Renderers(context: Context, private val sink: (Context) -> AudioSink) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean) = sink(context)
+
+    override fun buildAudioRenderers(
+        context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean, audioSink: AudioSink,
+        eventHandler: Handler, eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
+    ) {
+        out += object : MediaCodecAudioRenderer(context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink) {
+            override fun getMediaFormat(format: Format, codecMimeType: String, codecMaxInputSize: Int, codecOperatingRate: Float) =
+                super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate).also { decodeAs(it, format) }
+        }
+    }
+}
+
+/** Where the sink takes floats, every song would be decoded to them. Those without more than 16 bits stay as they are. */
+@OptIn(UnstableApi::class)
+internal fun decodeAs(asked: MediaFormat, song: Format) {
+    if (asked.containsKey(MediaFormat.KEY_PCM_ENCODING) && !Util.isEncodingHighResolutionPcm(song.pcmEncoding)) asked.setInteger(MediaFormat.KEY_PCM_ENCODING, C.ENCODING_PCM_16BIT)
+}
+
+/** The samples in [b], one at a time from -1 to 1, or null for a kind of sound that isn't known here. */
+@OptIn(UnstableApi::class)
+private fun samples(b: ByteBuffer, encoding: Int): (() -> Float)? = when (encoding) {
+    C.ENCODING_PCM_16BIT -> ({ b.short / 32768f })
+    C.ENCODING_PCM_FLOAT -> ({ b.float })
+    C.ENCODING_PCM_32BIT -> ({ b.int / 2147483648f })
+    C.ENCODING_PCM_24BIT -> ({ ((b.short.toInt() and 0xFFFF) or (b.get().toInt() shl 16)) / 8388608f })
+    else -> null
+}
+
+/**
+ * Sends sound of more than 16 bits on as floats, which hold 24 bits exactly. ExoPlayer leaves
+ * its audio processors out for those, so the equalizer is run here.
+ */
+@OptIn(UnstableApi::class)
+class FullSink(sink: AudioSink, private val processor: EqualizerProcessor) : ForwardingAudioSink(sink) {
+    /** The format coming in, when it's one for here. */
+    private var format: Format? = null
+    private var eq: Equalizer? = null
+    private var used: EqSettings? = null
+    private var scratch: ByteBuffer = ByteBuffer.allocateDirect(0)
+
+    /** Made of the buffer that came in, and not all taken yet: the same one comes again until it is. */
+    private var waiting: ByteBuffer? = null
+
+    override fun configure(config: AudioSink.AudioSinkConfig) {
+        val f = config.format
+        val was = format
+        format = f.takeIf { it.sampleMimeType == MimeTypes.AUDIO_RAW && it.pcmEncoding != C.ENCODING_PCM_16BIT && samples(scratch, it.pcmEncoding) != null }
+        if (format == null) return super.configure(config)
+        if (eq == null || was?.sampleRate != f.sampleRate || was.channelCount != f.channelCount) {
+            eq = Equalizer(f.sampleRate, f.channelCount)
+            used = null
+        }
+        val b = AudioSink.AudioSinkConfig.Builder(f.buildUpon().setPcmEncoding(C.ENCODING_PCM_FLOAT).build()).setOutputChannelMapping(config.outputChannelMapping).setTimeline(config.timeline)
+        config.mediaPeriodId?.let { b.setMediaPeriodId(it) }
+        super.configure(b.build())
+    }
+
+    override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+        val f = format ?: return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        val out = waiting ?: floats(buffer, f).also { waiting = it }
+        if (!super.handleBuffer(out, presentationTimeUs, encodedAccessUnitCount)) return false
+        waiting = null
+        buffer.position(buffer.limit())
+        return true
+    }
+
+    private fun floats(buffer: ByteBuffer, f: Format): ByteBuffer {
+        val n = buffer.remaining() / Util.getByteDepth(f.pcmEncoding)
+        if (scratch.capacity() < n * 4) scratch = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder())
+        val out = scratch
+        out.clear()
+        val next = samples(buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN), f.pcmEncoding)!!
+        val now = processor.settings
+        if (now !== used) {
+            eq?.set(now)
+            used = now
+        }
+        val eq = eq?.takeIf { it.active }
+        for (i in 0 until n) out.putFloat(if (eq == null) next() else eq.run(i % f.channelCount, next().toDouble()).coerceIn(-1.0, 1.0).toFloat())
+        out.flip()
+        return out
+    }
+
+    override fun flush() {
+        waiting = null
+        super.flush()
+    }
+
+    override fun reset() {
+        waiting = null
+        super.reset()
+    }
 }
 
 /**
@@ -48,6 +153,16 @@ class Listener {
 
     @Volatile
     var on = false
+
+    /** The song's bits reach Android as they are, as floats. Null before there's any sound. */
+    @Volatile
+    var full: Boolean? = null
+        private set
+
+    /** How long sound takes from the player to the ear, in milliseconds, or 0 while that isn't known. */
+    @Volatile
+    var delayMs = 0
+        private set
 
     private class At(val us: Long, val since: Long)
 
@@ -73,10 +188,13 @@ class Listener {
     fun tap(sink: AudioSink): AudioSink = object : ForwardingAudioSink(sink) {
         private var format: Format? = null
         private var last = C.TIME_UNSET
+        private var end = 0L
+        private var delay = 0.0
         private var samples = FloatArray(0)
 
         override fun configure(config: AudioSink.AudioSinkConfig) {
             format = config.format
+            full = Util.isEncodingHighResolutionPcm(config.format.pcmEncoding)
             super.configure(config)
         }
 
@@ -87,20 +205,28 @@ class Listener {
         override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
             // (a buffer that didn't fit comes again, partly read)
             if (on && presentationTimeUs != last) format?.let { copy(buffer, presentationTimeUs, it) }
+            if (presentationTimeUs != last) format?.let { end = presentationTimeUs + length(buffer, it) }
             last = presentationTimeUs
-            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also { if (it) measure() }
+        }
+
+        private fun length(buffer: ByteBuffer, f: Format) =
+            if (f.sampleMimeType != MimeTypes.AUDIO_RAW || f.channelCount < 1 || f.sampleRate < 1) 0 else buffer.remaining() / (Util.getByteDepth(f.pcmEncoding) * f.channelCount) * 1_000_000L / f.sampleRate
+
+        /** From what was just sent to what is heard now. It goes up and down with each buffer, so it's evened out. */
+        private fun measure() {
+            val a = at
+            if (a == null || !moving) return
+            val now = (end - a.us - (SystemClock.elapsedRealtimeNanos() - a.since) / 1000) / 1000.0
+            if (now !in 0.0..5000.0) return
+            delay = if (delay == 0.0) now else delay + (now - delay) * 0.05
+            delayMs = (delay / 10).roundToInt() * 10
         }
 
         private fun copy(buffer: ByteBuffer, timeUs: Long, f: Format) {
             if (f.sampleMimeType != MimeTypes.AUDIO_RAW || f.channelCount < 1) return
             val b = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-            val next: () -> Float = when (f.pcmEncoding) {
-                C.ENCODING_PCM_16BIT -> ({ b.short / 32768f })
-                C.ENCODING_PCM_FLOAT -> ({ b.float })
-                C.ENCODING_PCM_32BIT -> ({ b.int / 2147483648f })
-                C.ENCODING_PCM_24BIT -> ({ ((b.short.toInt() and 0xFFFF) or (b.get().toInt() shl 16)) / 8388608f })
-                else -> return
-            }
+            val next = samples(b, f.pcmEncoding) ?: return
             val n = b.remaining() / (Util.getByteDepth(f.pcmEncoding) * f.channelCount)
             if (samples.size < n) samples = FloatArray(n)
             for (i in 0 until n) {
@@ -135,6 +261,8 @@ class Listener {
             tape.clear()
             last = C.TIME_UNSET
             at = null
+            delay = 0.0
+            delayMs = 0
         }
     }
 }

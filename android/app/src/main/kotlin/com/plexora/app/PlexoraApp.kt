@@ -55,7 +55,7 @@ class Parts(
     app: Application,
     box: SecretBox,
     plexTv: String = "https://plex.tv",
-    sink: (Context, EqualizerProcessor) -> AudioSink = ::phoneSink,
+    sink: (Context, EqualizerProcessor, Boolean) -> AudioSink = ::phoneSink,
     /** Where other sites are, for tests. */
     sites: (String) -> String = { it },
 ) {
