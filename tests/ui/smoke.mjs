@@ -223,10 +223,10 @@ for (const name of ['desktop', 'wide', 'phone']) {
       is('as it is', path(), 'lossless', 'source=same, decoder=same, mixer=same, output=same');
       is('a download', path({}, { local: true }), 'lossless', 'source=same, decoder=same, mixer=same, output=same');
       is('a small download', path({}, { local: true, codec: 'MP3', bits: 0 }), 'high', 'source=same, plex=lossy, decoder=same, mixer=same, output=same');
-      const all = path({ out_rate: 48000 }, { channels: 6, level: 0.5, eq: true, out_bits: 16 });
+      const all = path({ out_rate: 48000 }, { channels: 6, level: 0.5, eq: true, out_bits: 16, delay: 360 });
       is('changes', all, 'high', 'source=same, decoder=same, level=changed, eq=changed, mixer=changed, output=changed');
       const words = all.steps.map((x) => x.about).join('; ');
-      if (words !== '2.9 Mbps · 96 kHz / 24-bit int / Stereo; 24-bit int › 32-bit float; -6.0 dB; On, as you set it; 96 kHz › 48 kHz · 5.1 › Stereo; 48 kHz / 16-bit / Stereo') out.push(`words: ${words}`);
+      if (words !== '2.9 Mbps · 96 kHz / 24-bit int / Stereo; 24-bit int › 32-bit float; -6.0 dB; On, as you set it; 96 kHz › 48 kHz · 5.1 › Stereo; 48 kHz / 16-bit / Stereo · 360 ms') out.push(`words: ${words}`);
       is('less data', path({ converted: true, kbps: 192 }, { codec: 'MP3', bits: 0 }), 'standard', 'source=same, plex=low, decoder=same, mixer=same, output=same');
       P.queue[0].codec = 'mp3'; P.queue[0].bitrate = 320;
       is('an MP3', path({}, { codec: 'MP3', bits: 0 }), 'high', 'source=lossy, decoder=same, mixer=same, output=same');

@@ -67,6 +67,24 @@
                 android:resource="@xml/widget_now_playing_info" />
         </receiver>
 
+        <!-- Play and pause in Quick Settings. Android asks it what to show only when it says so. -->
+        <service
+            android:name=".PlayingTile"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_plexora"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
         <!-- The first start under the new id, on a phone that has the old one. -->
         <activity
             android:name=".MoveActivity"

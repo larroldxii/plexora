@@ -42,6 +42,10 @@ data class SoundFacts(
     val cast: CastTarget? = null,
     /** Whether what it's cast to gets Plex's conversion, when that's known. */
     val castConverted: Boolean? = null,
+    /** More than 16 bits stay as they are, as floats. */
+    val full: Boolean = false,
+    /** How long the sound takes to get out, or 0. */
+    val delayMs: Int = 0,
 )
 
 enum class Quality(val title: String) { LOSSLESS("Lossless"), HIGH("High Quality"), STANDARD("Standard Quality"), UNKNOWN("Can't Tell") }
@@ -100,9 +104,9 @@ fun signalPath(f: SoundFacts): SignalPath {
         return SignalPath(quality, list(" · ", cast.name, converted.ifEmpty { if (f.castConverted == false) "Gets the original file" else "What it does with the sound can't be seen" }), steps)
     }
 
-    // (Media3 decodes to 16 bits)
+    val deep = kbps == 0 && exact && t.bitDepth > 16
     val bits = if (kbps > 0) "MP3" else if (!exact) type else if (t.bitDepth > 0 && t.bitDepth != 16) "${t.bitDepth}-bit int" else ""
-    add(Part.DECODER, "", list(" › ", bits, "16-bit int"), if (kbps == 0 && exact && t.bitDepth > 16) Effect.CHANGED else Effect.SAME)
+    add(Part.DECODER, "", list(" › ", bits, if (deep && f.full) "32-bit float" else "16-bit int"), if (deep && !f.full) Effect.CHANGED else Effect.SAME)
     if (f.equalizer) add(Part.EQUALIZER, "", "On, as you set it", Effect.CHANGED, fix = Fix.EQUALIZER)
     val db = if (f.level > 0) 20 * log10(f.level) else 0f
     if (abs(db) >= 0.05f) add(Part.LEVEL, "", "${if (db > 0) "+" else "-"}${"%.1f".format(Locale.ROOT, abs(db))} dB", Effect.CHANGED, fix = Fix.PLAYBACK)
@@ -114,8 +118,9 @@ fun signalPath(f: SoundFacts): SignalPath {
     val resampled = rate > 0 && f.rate > 0 && rate != f.rate
     add(Part.MIXER, "", if (resampled) "${khz(f.rate)} › ${khz(rate)}" else "", if (resampled) Effect.CHANGED else Effect.SAME)
     add(
-        Part.OUTPUT, o?.name ?: "Android Audio", list(" / ", khz(if (rate > 0) rate else f.rate), layout(f.channels)),
-        if (bluetooth) Effect.LOSSY else if (rate <= 0 || f.rate <= 0) Effect.UNKNOWN else Effect.SAME,
+        Part.OUTPUT, o?.name ?: "Android Audio", list(" · ", list(" / ", khz(if (rate > 0) rate else f.rate), layout(f.channels)), if (f.delayMs > 0) "${f.delayMs} ms" else ""),
+        // (Android doesn't say how many bits it plays)
+        if (bluetooth) Effect.LOSSY else if (rate <= 0 || f.rate <= 0 || deep && f.full) Effect.UNKNOWN else Effect.SAME,
     )
 
     val after = steps.drop(1).map { it.effect }

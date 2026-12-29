@@ -1015,7 +1015,7 @@ function signalPath() {
   if (P.audio.volume < 0.995) add('volume', '', `${Math.round(P.audio.volume * 100)}%`, 'changed');
   const mixed = sigList(' · ', g.rate !== s.out_rate && `${khz(g.rate)} › ${khz(s.out_rate)}`, g.channels > s.out_channels && `${sigLayout(g.channels)} › ${sigLayout(s.out_channels)}`);
   add('mixer', '', mixed, mixed ? 'changed' : 'same');
-  add('output', s.output || HERE, sigList(' / ', khz(s.out_rate), g.out_bits && `${g.out_bits}-bit`, sigLayout(s.out_channels)), g.bits > g.out_bits ? 'changed' : 'same');
+  add('output', s.output || HERE, sigList(' · ', sigList(' / ', khz(s.out_rate), g.out_bits && `${g.out_bits}-bit`, sigLayout(s.out_channels)), g.delay && `${g.delay} ms`), g.bits > g.out_bits ? 'changed' : 'same');
   const quality = has('low') ? 'standard' : !t.codec && !converted ? 'unknown' : steps.every((x) => x.effect === 'same') ? 'lossless' : 'high';
   // (what the device does after Windows, such as Bluetooth compressing it, can't be seen)
   return { quality, about: `This device · ${converted ? 'Converted by Plex' : has('changed') ? 'Adjusted by Plexora' : 'Untouched up to Windows'}`, steps };

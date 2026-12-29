@@ -83,7 +83,7 @@ The [guide](docs/guide.md) explains everything else.
 |---|---|
 | Lock screen, notification and headset controls | Tag and cover editing, with MusicBrainz |
 | Android Auto: your playlists, albums, artists and downloads on the car's screen | Import: names and files new albums into your library |
-| Now playing widget | Cleanup: missing tags, missing art and duplicates |
+| Now playing widget, and a play and pause tile in Quick Settings | Cleanup: missing tags, missing art and duplicates |
 | Open links and playlists from Spotify, Apple Music, Deezer and others in your own library | Sync to iPods with Rockbox, Walkmans, PSPs and other players |
 | Different streaming quality on Wi-Fi and mobile data | Wide layout with movable panels, and a choice of audio output |
 
