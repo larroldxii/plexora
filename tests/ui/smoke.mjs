@@ -448,9 +448,25 @@ for (const name of ['desktop', 'wide', 'phone']) {
         window.__done(); await wait();
         if (!said().includes('Installing Plexora 9.9.9')) out.push(`not installing: ${said()}`);
         if (asked.join() !== 'update_install') out.push(`asked for ${asked}`);
-        updAt.remove(); updAt = null; asked.length = 0; fail = true;
+        updAt.remove(); updAt = null; asked.length = 0;
+        // The next start is still the old version (0.0.0-test): the installer is offered by hand, once.
+        if (JSON.parse(localStorage.getItem('mh-update')).tried?.version !== '9.9.9') out.push('the try is not kept');
+        $('#toasts').replaceChildren();
+        await updCheckTried();
+        if (!said().includes("9.9.9 wasn't installed")) out.push(`a failed update isn't told: ${said()}`);
+        $('.toast-act').click(); await wait();
+        if (asked.join() !== 'https://d/setup.exe') out.push(`by hand asked for ${asked}`);
+        $('#toasts').replaceChildren(); asked.length = 0;
+        await updCheckTried();
+        if (said()) out.push(`told again: ${said()}`);
+        // The new version is in: nothing to say.
+        UPD.tried = { version: '0.0.0-test', url: 'x' };
+        await updCheckTried();
+        if (said() || UPD.tried) out.push(`told after an update that worked: ${said()}`);
+        fail = true;
         (await look()).click(); await wait();
         if (!said().includes('still being downloaded')) out.push(`the failure isn't shown: ${said()}`);
+        if (UPD.tried) out.push('a try that failed here is kept for the next start');
         $$('.toast-act').at(-1).click(); await wait();
         if (asked.join() !== 'update_install,https://d/setup.exe') out.push(`then asked for ${asked}`);
         installs = false; asked.length = 0;

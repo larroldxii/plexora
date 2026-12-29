@@ -16,10 +16,10 @@ function patternExample(pattern) {
    Looked for once a day (unless turned off in Settings → Updates); a newer version shows a notice
    with Install, which downloads it, closes Plexora, installs and opens it again. Where Plexora can't
    do that itself it's Download instead, which opens the file in the browser. */
-const UPD = { auto: true, last: 0 };
+const UPD = { auto: true, last: 0, tried: null }; // (tried: the update being installed, { version, url }, until the next start)
 try { Object.assign(UPD, JSON.parse(localStorage.getItem('mh-update') || '{}')); } catch { /* defaults */ }
 function updSave() {
-  try { localStorage.setItem('mh-update', JSON.stringify({ auto: UPD.auto, last: UPD.last })); } catch { /* this session */ }
+  try { localStorage.setItem('mh-update', JSON.stringify({ auto: UPD.auto, last: UPD.last, tried: UPD.tried })); } catch { /* this session */ }
 }
 const updLabel = (u) => (u.installs ? 'Install and restart' : 'Download');
 let updAt = null; // the notice of how far it is, while an update is being installed
@@ -29,14 +29,29 @@ async function updInstall(u) {
   updAt.className = 'toast info';
   updAt.textContent = `Downloading Plexora ${u.latest}…`;
   $('#toasts').append(updAt);
+  UPD.tried = { version: u.latest, url: u.download_url || u.page_url };
+  updSave();
   try {
     await invoke('update_install');
     updAt.textContent = `Installing Plexora ${u.latest}. It opens again by itself.`;
   } catch (e) {
     updAt.remove();
     updAt = null;
+    UPD.tried = null;
+    updSave();
     toast(String(e), 'error', 15000, { label: 'Download it instead', run: () => updGet({ ...u, installs: false }) });
   }
+}
+/* At the next start: when it's still another version, the update didn't go in, so the installer is
+   offered to run by hand. (Closed halfway through the download counts too.) */
+async function updCheckTried() {
+  const t = UPD.tried;
+  if (!t) return;
+  const v = (await invoke('app_info').catch(() => null))?.version;
+  if (!v) return;
+  UPD.tried = null;
+  updSave();
+  if (v !== t.version) toast(`Plexora ${t.version} wasn't installed. This is still ${v}.`, 'error', 30000, { label: 'Download it instead', run: () => updGet({ latest: t.version, download_url: t.url }) });
 }
 function updShow(e) {
   if (updAt) updAt.textContent = e.payload.percent < 100 ? `Downloading Plexora ${e.payload.version}: ${e.payload.percent}%` : `Installing Plexora ${e.payload.version}. It opens again by itself.`;

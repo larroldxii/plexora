@@ -458,7 +458,14 @@ async fn update_install(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
     work(&state, move |c| {
         c.update_install(APP_VERSION, "-setup.exe", &emit, |file| {
             // Tauri's installer: /P only shows progress, /UPDATE keeps shortcuts as they are, /R opens the app after.
-            std::process::Command::new(file).args(["/P", "/R", "/UPDATE"]).spawn()?;
+            let mut setup = std::process::Command::new(file).args(["/P", "/R", "/UPDATE"]).spawn()?;
+            // One that gives up at once (blocked, say) leaves Plexora open to tell so.
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(50));
+                if let Some(end) = setup.try_wait()? {
+                    anyhow::bail!("It closed right away ({end})");
+                }
+            }
             app.exit(0);
             Ok(())
         })
