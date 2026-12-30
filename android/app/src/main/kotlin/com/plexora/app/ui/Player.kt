@@ -836,8 +836,8 @@ private fun BuildTop(b: SongBySong, t: Track, tucked: Boolean, fit: Fit, end: Dp
         }
         Crossfade(tucked, Modifier, tween(400), label = "names") { song ->
             Column(if (song) Modifier else Modifier.clearAndSetSemantics { contentDescription = "${b.what} ${b.title}" }) {
-                Words(if (song) t.artist else b.what, size = 12.5f, color = Color.White.copy(alpha = 0.85f), lines = 1, line = 1.35f, style = dark)
                 Words(if (song) t.title else b.title, size = 15.5f, weight = 600, color = Color.White, lines = 1, line = 1.35f, style = dark)
+                Words(if (song) t.artist else b.what, size = 12.5f, color = Color.White.copy(alpha = 0.85f), lines = 1, line = 1.35f, style = dark)
             }
         }
     }
