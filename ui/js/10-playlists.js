@@ -1446,14 +1446,14 @@ function buildStart(seed, title, to = null, have = [seed]) {
   const count = () => (key ? `${plural(added.length, 'song')} in the playlist` : `Starts with “${seed.title}”`);
   const saying = () => problem || (over ? `Plex has no more songs like ${added.length > 1 ? 'these' : `“${seed.title}”`}.` : !now || busy && !saving ? 'Finding a song like it…' : '');
   // In the full-screen player: its buttons are in the place of those there (renderNowPlaying).
-  // The songs added so far, and the play button on a track: slid to the right it adds the song, to the
+  // The play button on a track: slid to the right it adds the song, to the
   // left it skips it. The cover goes along, and can be swiped too (npSwipe).
-  me.html = () => `<div class="sb-np"><div class="sb-kept" id="sbnKept" aria-hidden="true"></div><span id="sbnSay" role="status"></span><button class="np-pill" id="sbnDone">Done</button></div>
-    <div class="np-btns sb-btns" id="sbnTrack"><button class="sb-side" id="sbnNo"></button><div class="main"><i></i>
+  me.html = () => `<div class="np-btns sb-btns" id="sbnTrack"><button class="sb-side" id="sbnNo"></button><div class="main"><i></i>
       <button class="round" id="npPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button><i></i></div>
       <button class="sb-side" id="sbnYes" title="Add" aria-label="Add">${ic('plus')}<em>Add</em></button></div>`;
-  // At the top of it, which playlist it is.
-  me.top = () => `<div class="np-for"><span id="sbnWhat">${key ? 'Adding to' : 'New playlist'}</span><b>${esc(title)}</b></div>`;
+  // At the top left, over the cover: which playlist it is, the songs added so far, and Done.
+  me.top = () => `<div class="np-for"><span id="sbnWhat">${key ? 'Adding to' : 'New playlist'}</span><b>${esc(title)}</b></div>
+    <div class="sb-np"><div class="sb-kept" id="sbnKept" aria-hidden="true"></div><span id="sbnSay" role="status"></span><button class="np-pill" id="sbnDone">Done</button></div>`;
   const canAdd = () => !busy && !!now && !over && !problem;
   const canSkip = () => !busy && !over;
   let pick = 0; // from skipped (-1) to added (1): where the cover and the play button are

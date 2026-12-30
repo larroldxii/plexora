@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -449,23 +450,14 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
         val shade = if (fit.lay == Lay.SIDE) Color.Transparent.let { Brush.verticalGradient(listOf(it, it)) } else if (visual != null) Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))
         else Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.65f), 0.55f to Color.Black.copy(alpha = 0.3f), 1f to Color.Transparent)
         val corner = model.spots("top")
-        val high = fit.top + if (visual != null) 14.dp else if (fit.low) 70.dp else 92.dp
+        val high = fit.top + if (visual != null) 14.dp else if (fit.low) 70.dp else 92.dp + if (model.building != null) buildRow else 0.dp
         if (fit.lay != Lay.SIDE) Box(Modifier.sheetFades(true).fillMaxWidth().height(high).background(shade))
+        model.building?.let { BuildTop(it, t, tucked, fit, if (fit.tall) (44 * corner.size.coerceAtMost(3)).dp else 0.dp) }
         Box(Modifier.sheetFades(true).fillMaxWidth().padding(top = fit.top + if (fit.w <= 760.dp) 10.dp else 18.dp, start = if (fit.w <= 760.dp) 8.dp else 24.dp, end = if (fit.w <= 760.dp) 8.dp else 24.dp)) {
-            AnimatedVisibility(tucked, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(600, 300)), exit = fadeOut(tween(400))) {
+            if (model.building == null) AnimatedVisibility(tucked, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(600, 300)), exit = fadeOut(tween(400))) {
                 Column(Modifier.padding(horizontal = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Words(t.title, size = 15.5f, weight = 600, color = Color.White, lines = 1, line = 1.35f)
                     Words(t.artist, size = 13.5f, color = Color.White.copy(alpha = 0.7f), lines = 1, line = 1.35f)
-                }
-            }
-            // Building a playlist, which one it is.
-            model.building?.let { b ->
-                AnimatedVisibility(!tucked, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(600, 300)), exit = fadeOut(tween(400))) {
-                    val dark = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 2f), 14f))
-                    Column(Modifier.padding(horizontal = (44 * corner.size.coerceIn(1, 3) + 12).dp).clearAndSetSemantics { contentDescription = "${b.what} ${b.title}" }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Words(b.what, size = 12.5f, color = Color.White.copy(alpha = 0.85f), lines = 1, line = 1.35f, style = dark)
-                        Words(b.title, size = 15.5f, weight = 600, color = Color.White, lines = 1, line = 1.35f, style = dark)
-                    }
                 }
             }
             if (corner.isNotEmpty()) FlowRow(Modifier.align(Alignment.TopEnd).padding(start = 96.dp), Arrangement.spacedBy(4.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -809,29 +801,50 @@ private fun Buttons(model: AppModel, state: PlayerState, fit: Fit, tone: PlayerT
  * It's slid to the right to add the song or to the left to skip it, and the cover goes along ([Swipe.pick]).
  */
 @Composable
-private fun BuildButtons(b: SongBySong, model: AppModel, state: PlayerState, fit: Fit, tone: PlayerTone, swipe: Swipe) = Column(verticalArrangement = Arrangement.spacedBy(if (fit.low) 4.dp else 16.dp)) {
+private fun BuildButtons(b: SongBySong, model: AppModel, state: PlayerState, fit: Fit, tone: PlayerTone, swipe: Swipe) = Box(Modifier.fillMaxWidth(), Alignment.Center) {
     val round = if (fit.low) 48.dp else if (fit.tall) fit.by(64f, 11 * fit.vw, 110f) else fit.by(62f, 5.6f * fit.vw, 96f)
-    val says = b.says
-    val done = @Composable {
-        Words("Done", Modifier.sheetFades().clip(CircleShape).background(back(tone, false)).clickable(role = Role.Button, onClick = b::finish).padding(horizontal = 18.dp, vertical = 9.dp), 14f, 650, Color.White, 1)
-    }
-    if (!fit.low) Row(Modifier.fillMaxWidth().height(46.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        if (says.isEmpty()) Kept(b, Modifier.weight(1f)) else Words(says, Modifier.weight(1f), 14f, color = faint, lines = 2)
-        done()
-    } else if (says.isNotEmpty()) Words(says, size = 13f, color = faint, lines = 1)
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-        Column(Modifier.weight(1f, fill = false).widthIn(max = 440.dp).fillMaxWidth()) {
-            PickTrack(b, model, state, tone, swipe, round, Modifier.fillMaxWidth())
-            // (their names; where there's no room, only the signs)
-            if (!fit.low) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).sheetFades().clearAndSetSemantics {}, Arrangement.SpaceBetween) {
-                for (name in listOf(b.skips, "Add")) Box(Modifier.width(round), Alignment.Center) {
-                    Words(name, Modifier.wrapContentWidth(unbounded = true), 13f, 600, Color.White.copy(alpha = 0.8f), 1)
-                }
+    Column(Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
+        PickTrack(b, model, state, tone, swipe, round, Modifier.fillMaxWidth())
+        // (their names; where there's no room, only the signs)
+        if (!fit.low) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).sheetFades().clearAndSetSemantics {}, Arrangement.SpaceBetween) {
+            for (name in listOf(b.skips, "Add")) Box(Modifier.width(round), Alignment.Center) {
+                Words(name, Modifier.wrapContentWidth(unbounded = true), 13f, 600, Color.White.copy(alpha = 0.8f), 1)
             }
         }
-        if (fit.low) done()
     }
 }
+
+/** How much further down the row of covers at the top goes than the names there. */
+internal val buildRow = 56.dp
+
+/**
+ * Building a playlist, at the top left over the cover: which one it is ([t]'s name while the title
+ * below is folded away), and under it the songs added so far and Done. [end] is kept free beside the name.
+ */
+@Composable
+private fun BuildTop(b: SongBySong, t: Track, tucked: Boolean, fit: Fit, end: Dp) {
+    val dark = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 2f), 14f))
+    val side = if (fit.tall) fit.w * 0.07f else 24.dp
+    Column(
+        Modifier.sheetFades(true).padding(start = side, top = fit.top + if (fit.w <= 760.dp) 10.dp else 18.dp).width(if (fit.tall) fit.w - side * 2 else fit.art - side * 2),
+        Arrangement.spacedBy(10.dp),
+    ) {
+        Crossfade(tucked, Modifier.padding(end = end), tween(400), label = "names") { song ->
+            Column(if (song) Modifier else Modifier.clearAndSetSemantics { contentDescription = "${b.what} ${b.title}" }) {
+                Words(if (song) t.artist else b.what, size = 12.5f, color = Color.White.copy(alpha = 0.85f), lines = 1, line = 1.35f, style = dark)
+                Words(if (song) t.title else b.title, size = 15.5f, weight = 600, color = Color.White, lines = 1, line = 1.35f, style = dark)
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(46.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            val says = b.says
+            if (says.isEmpty()) Kept(b, Modifier.weight(1f)) else Words(says, Modifier.weight(1f), 14f, color = Color.White, lines = 2, style = dark)
+            Words("Done", Modifier.clip(CircleShape).background(onCover).clickable(role = Role.Button, onClick = b::finish).padding(horizontal = 18.dp, vertical = 9.dp), 14f, 650, Color.White, 1)
+        }
+    }
+}
+
+/** Behind what's over the cover, to stay readable on any. */
+private val onCover = Color.Black.copy(alpha = 0.5f)
 
 @Composable
 private fun PickTrack(b: SongBySong, model: AppModel, state: PlayerState, tone: PlayerTone, swipe: Swipe, round: Dp, modifier: Modifier) {
@@ -870,12 +883,12 @@ private fun PickTrack(b: SongBySong, model: AppModel, state: PlayerState, tone: 
 
 /** The covers of the songs in the playlist so far, the last ones where they don't all fit, and an empty place for the next. */
 @Composable
-private fun Kept(b: SongBySong, modifier: Modifier) = BoxWithConstraints(modifier.sheetFades().semantics { contentDescription = b.count }) {
+private fun Kept(b: SongBySong, modifier: Modifier) = BoxWithConstraints(modifier.semantics { contentDescription = b.count }) {
     val fits = ((maxWidth + 8.dp) / 54.dp).toInt() - 1
     val shown = if (b.kept.size <= fits) b.kept else b.kept.takeLast((fits - 1).coerceAtLeast(0))
     val tile = Modifier.size(46.dp)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (shown.size < b.kept.size) Box(tile.clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = 0.16f)), Alignment.Center) {
+        if (shown.size < b.kept.size) Box(tile.clip(RoundedCornerShape(9.dp)).background(onCover), Alignment.Center) {
             Words("+${b.kept.size - shown.size}", size = 14f, weight = 650, color = Color.White, lines = 1)
         }
         for (t in shown) key(t.key) {
@@ -883,7 +896,7 @@ private fun Kept(b: SongBySong, modifier: Modifier) = BoxWithConstraints(modifie
             LaunchedEffect(Unit) { grown.animateTo(1f, tween(320, easing = CubicBezierEasing(0.3f, 1.5f, 0.5f, 1f))) }
             CoverImage(t.thumb, 200, tile.graphicsLayer { scaleX = grown.value; scaleY = grown.value }, 9.dp)
         }
-        Box(tile.drawBehind {
+        Box(tile.clip(RoundedCornerShape(9.dp)).background(Color.Black.copy(alpha = 0.25f)).drawBehind {
             val line = 1.5.dp.toPx()
             drawRoundRect(Color.White.copy(alpha = 0.6f), Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(9.dp.toPx()), Stroke(line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))))
         }, Alignment.Center) { Icon(Icons.Plus, null, Modifier.size(18.dp), Color.White.copy(alpha = 0.8f)) }
