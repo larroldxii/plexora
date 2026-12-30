@@ -814,12 +814,12 @@ private fun BuildButtons(b: SongBySong, model: AppModel, state: PlayerState, fit
     }
 }
 
-/** How much further down the row of covers at the top goes than the names there. */
+/** How much further down the names at the top go, under the row of covers. */
 internal val buildRow = 56.dp
 
 /**
- * Building a playlist, at the top left over the cover: which one it is ([t]'s name while the title
- * below is folded away), and under it the songs added so far and Done. [end] is kept free beside the name.
+ * Building a playlist, at the top left over the cover: the songs added so far and Done, and under them which
+ * one it is ([t]'s name while the title below is folded away). [end] is kept free beside the covers.
  */
 @Composable
 private fun BuildTop(b: SongBySong, t: Track, tucked: Boolean, fit: Fit, end: Dp) {
@@ -829,16 +829,16 @@ private fun BuildTop(b: SongBySong, t: Track, tucked: Boolean, fit: Fit, end: Dp
         Modifier.sheetFades(true).padding(start = side, top = fit.top + if (fit.w <= 760.dp) 10.dp else 18.dp).width(if (fit.tall) fit.w - side * 2 else fit.art - side * 2),
         Arrangement.spacedBy(10.dp),
     ) {
-        Crossfade(tucked, Modifier.padding(end = end), tween(400), label = "names") { song ->
+        Row(Modifier.fillMaxWidth().padding(end = end).height(46.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            val says = b.says
+            if (says.isEmpty()) Kept(b, Modifier.weight(1f)) else Words(says, Modifier.weight(1f), 14f, color = Color.White, lines = 2, style = dark)
+            Words("Done", Modifier.clip(CircleShape).background(onCover).clickable(role = Role.Button, onClick = b::finish).padding(horizontal = 18.dp, vertical = 9.dp), 14f, 650, Color.White, 1)
+        }
+        Crossfade(tucked, Modifier, tween(400), label = "names") { song ->
             Column(if (song) Modifier else Modifier.clearAndSetSemantics { contentDescription = "${b.what} ${b.title}" }) {
                 Words(if (song) t.artist else b.what, size = 12.5f, color = Color.White.copy(alpha = 0.85f), lines = 1, line = 1.35f, style = dark)
                 Words(if (song) t.title else b.title, size = 15.5f, weight = 600, color = Color.White, lines = 1, line = 1.35f, style = dark)
             }
-        }
-        Row(Modifier.fillMaxWidth().height(46.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            val says = b.says
-            if (says.isEmpty()) Kept(b, Modifier.weight(1f)) else Words(says, Modifier.weight(1f), 14f, color = Color.White, lines = 2, style = dark)
-            Words("Done", Modifier.clip(CircleShape).background(onCover).clickable(role = Role.Button, onClick = b::finish).padding(horizontal = 18.dp, vertical = 9.dp), 14f, 650, Color.White, 1)
         }
     }
 }

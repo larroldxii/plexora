@@ -659,12 +659,14 @@ td.num input { text-align: right; }
 .np-for > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
 .np-for b { font-size: 15.5px; font-weight: 600; }
 .np-for span { font-size: 12.5px; color: #ffffffd9; }
-/* (at the left, over the cover, with the songs added so far under it: --sb is how much lower that goes) */
+/* (at the left, over the cover, under the songs added so far: --sb is how much lower that goes) */
 .np-build { --sb: 56px; }
 .np-build .np-top { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 12px; }
-.np-build .np-where, .np-for { grid-area: 1 / 2; text-align: left; }
+.np-build .np-where, .np-for { grid-area: 2 / 1 / auto / -1; text-align: left; }
 .android .np-build #npClose { display: none; }
 .android .np-build .np-top { column-gap: 0; }
+.android .np-build .sb-np { max-width: calc(min(100vh, 52vw) - 48px); }
+.np-build .np-top > .np-spacer { display: none; }
 .np-build .np-top > .np-corner, .np-build .np-top > .np-spacer { grid-area: 1 / 3; }
 /* The cover, fading into the background colour towards the controls. */
 .np-art { position: absolute; left: 0; top: 0; bottom: 0; width: min(100vh, 52vw); background: hsl(var(--np-h) var(--np-s) calc(20% * var(--np-k))) center / cover; display: grid; place-items: center; color: #ffffff59; -webkit-mask-image: linear-gradient(to right, #000 58%, transparent); mask-image: linear-gradient(to right, #000 58%, transparent); }
@@ -1031,7 +1033,7 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 /* In the full-screen player: the songs added so far, and the play button on a track, to slide. */
 .np-build .np-tabs, .np-build .np-queue { display: none; }
 .np.np-build.notabs .np-main { padding-bottom: calc(clamp(24px, 3vh, 40px) + var(--sab)); }
-.sb-np { grid-area: 2 / 1 / auto / -1; box-sizing: border-box; width: 100%; max-width: calc(min(100vh, 52vw) - 48px); display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 46px; color: #fff; font-size: 14px; }
+.sb-np { grid-area: 1 / 2; box-sizing: border-box; width: 100%; max-width: calc(min(100vh, 52vw) - 102px); display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 46px; color: #fff; font-size: 14px; }
 .sb-np > span { min-width: 0; text-shadow: 0 1px 6px #000c, 0 0 2px #000a; }
 .sb-np .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .np .sb-np .np-pill { padding: 0 18px; flex: none; background: #00000080; }
@@ -1456,7 +1458,7 @@ button.lnk-t:hover { background: var(--hover); }
   /* Going: they fade out first, and the room closes as they do. */
   .np.tuck .np-fold { grid-template-rows: 0fr; margin-bottom: calc(-1 * clamp(16px, 2.6vh, 40px)); opacity: 0; visibility: hidden; transition: opacity .45s ease, grid-template-rows .65s cubic-bezier(.4, 0, .2, 1) .12s, margin .65s cubic-bezier(.4, 0, .2, 1) .12s, visibility 0s .8s; }
   .np-build .np-top { padding-left: calc(7vw + var(--sal)); padding-right: calc(7vw + var(--sar)); }
-  .np-build .sb-np { max-width: none; }
+  .np.np-build .sb-np { max-width: none; }
   .np.tuck .np-for { opacity: 0; transition: opacity .4s ease; }
   .np.tuck .np-where { opacity: 1; visibility: visible; transition: opacity .6s ease .3s, visibility 0s; }
   .np-lyr { padding: calc(var(--sat) + var(--sb, 0px) + 84px) calc(7vw + var(--sar)) 45vh calc(7vw + var(--sal)); -webkit-mask-image: linear-gradient(transparent calc(var(--sat) + var(--sb, 0px) + 52px), #000 calc(var(--sat) + var(--sb, 0px) + 116px)); mask-image: linear-gradient(transparent calc(var(--sat) + var(--sb, 0px) + 52px), #000 calc(var(--sat) + var(--sb, 0px) + 116px)); }

@@ -1451,7 +1451,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
   me.html = () => `<div class="np-btns sb-btns" id="sbnTrack"><button class="sb-side" id="sbnNo"></button><div class="main"><i></i>
       <button class="round" id="npPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button><i></i></div>
       <button class="sb-side" id="sbnYes" title="Add" aria-label="Add">${ic('plus')}<em>Add</em></button></div>`;
-  // At the top left, over the cover: which playlist it is, the songs added so far, and Done.
+  // At the top left, over the cover: the songs added so far and Done, and under them which playlist it is.
   me.top = () => `<div class="np-for"><span id="sbnWhat">${key ? 'Adding to' : 'New playlist'}</span><b>${esc(title)}</b></div>
     <div class="sb-np"><div class="sb-kept" id="sbnKept" aria-hidden="true"></div><span id="sbnSay" role="status"></span><button class="np-pill" id="sbnDone">Done</button></div>`;
   const canAdd = () => !busy && !!now && !over && !problem;
