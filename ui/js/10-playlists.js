@@ -1442,20 +1442,120 @@ function buildStart(seed, title) {
   const count = () => (key ? `${plural(added.length, 'song')} in the playlist` : `Starts with “${seed.title}”`);
   const saying = () => problem || (over ? `Plex has no more songs like ${added.length > 1 ? 'these' : `“${seed.title}”`}.` : !now || busy && !saving ? 'Finding a song like it…' : '');
   // In the full-screen player: its buttons are in the place of those there (renderNowPlaying).
-  me.html = () => `<div class="sb-np"><span id="sbnSay" role="status"></span><button class="np-pill" id="sbnDone">Done</button></div>
-    <div class="np-btns sb-btns"><button class="np-pill" id="sbnNo"></button><div class="main"><i></i>
+  // The songs added so far, and the play button on a track: slid to the right it adds the song, to the
+  // left it skips it. The cover goes along, and can be swiped too (npSwipe).
+  me.html = () => `<div class="sb-np"><div class="sb-kept" id="sbnKept" aria-hidden="true"></div><span id="sbnSay" role="status"></span><button class="np-pill" id="sbnDone">Done</button></div>
+    <div class="np-btns sb-btns" id="sbnTrack"><button class="sb-side" id="sbnNo"></button><div class="main"><i></i>
       <button class="round" id="npPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button><i></i></div>
-      <button class="np-pill sb-yes" id="sbnYes">${ic('plus')}Add</button></div>`;
+      <button class="sb-side" id="sbnYes">Add${ic('plus')}</button></div>`;
+  const canAdd = () => !busy && !!now && !over && !problem;
+  const canSkip = () => !busy && !over;
+  let pick = 0; // from skipped (-1) to added (1): where the cover and the play button are
+  let choosing = false;
+  let shown = 0;
+  const place = (f, ms = 0) => {
+    pick = f;
+    const el = $('#np');
+    const main = $('.sb-btns .main', el);
+    if (!main) return;
+    const wide = innerWidth / innerHeight > 0.8; // (beside the controls the cover fades out on its way under them)
+    const move = (x, css, fade = 1) => { if (x) Object.assign(x.style, { transition: ms ? `transform ${ms}ms cubic-bezier(.2, .8, .2, 1), opacity ${ms}ms ease` : 'none', transform: f ? css : '', opacity: f ? String(fade) : '' }); };
+    move(main, `translateX(${(f * (main.parentElement.clientWidth - main.offsetWidth - 12)) / 2}px)`);
+    const art = $('.np-art', el);
+    art.style.transformOrigin = '50% 130%';
+    move(VIZ.mode === 'off' ? art : null, `translateX(${f * (wide ? 60 : 115)}%) rotate(${f * 9}deg)`, wide ? 1 - Math.abs(f) * 0.9 : 1);
+    move($('.np-meta', el), `translateX(${f * 25}%)`, 1 - Math.abs(f));
+    for (const [id, to] of [['#sbnNo', -1], ['#sbnYes', 1]]) $(id, el).style.setProperty('--gone', Math.min(0.85, Math.abs(f) * 1.5));
+    $$('.sb-tag', el).forEach((x) => { x.style.opacity = Math.max(0, Math.min(1, (f * +x.dataset.to - 0.06) / 0.2)); });
+  };
+  me.follow = (f) => {
+    if (choosing) return;
+    place((f > 0 ? canAdd() : canSkip()) ? Math.max(-1, Math.min(1, f)) : Math.max(-0.2, Math.min(0.2, f * 0.2)));
+  };
+  // Let go of: past `far`, or flicked that way (v: of the whole way, per ms), it's chosen.
+  me.letGo = (v, far) => {
+    if (choosing) return;
+    const to = Math.sign(pick);
+    if (to && v * to > -0.001 && (Math.abs(pick) > far || (Math.abs(pick) > 0.15 && v * to > 0.0025))) { navigator.vibrate?.(8); choose(to); } else place(0, 260);
+  };
+  const choose = async (to) => {
+    if (choosing || !(to > 0 ? canAdd() : canSkip())) return;
+    choosing = true;
+    const tried = now?.key;
+    place(to, 240);
+    await new Promise((r) => { setTimeout(r, 240); });
+    if (on()) await (to > 0 ? add() : next());
+    choosing = false;
+    if (!on()) return;
+    if (!now || now.key === tried) { place(0, 260); return; }
+    place(0);
+    $('#np .np-art')?.animate([{ opacity: 0 }, { opacity: 1 }], 320);
+  };
+  // A mouse or a finger drags it: `span` is the whole way.
+  const slide = (e, span, far) => {
+    const el = $('#np');
+    const x0 = e.clientX;
+    const track = [];
+    let moved = false;
+    const mv = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      const dx = ev.clientX - x0;
+      if (!moved && Math.abs(dx) < 7) return;
+      if (!moved) { moved = true; try { el.setPointerCapture(e.pointerId); } catch { /* it's gone */ } }
+      track.push([ev.timeStamp, ev.clientX]);
+      if (track.length > 5) track.shift();
+      me.follow(dx / span);
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      removeEventListener('pointermove', mv);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+      if (!moved) return;
+      // (it's not a click on what's under it)
+      const not = (c) => { c.stopPropagation(); c.preventDefault(); };
+      addEventListener('click', not, { capture: true, once: true });
+      setTimeout(() => removeEventListener('click', not, true), 60);
+      const [[t1, x1], [t2, x2]] = [track[0], track.at(-1)];
+      if (ev.type === 'pointercancel') place(0, 260); else me.letGo(t2 > t1 ? (x2 - x1) / (t2 - t1) / span : 0, far);
+    };
+    addEventListener('pointermove', mv);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  };
   me.paint = () => {
     const no = $('#sbnNo');
     if (!no || !on()) return;
-    $('#sbnSay').textContent = saying() || count();
-    no.innerHTML = problem ? 'Try again' : `${ic('next')}Not this one`;
-    no.disabled = busy || over;
-    $('#sbnYes').disabled = busy || !now || !!problem;
-    no.onclick = next;
-    $('#sbnYes').onclick = add;
+    const say = saying();
+    $('#sbnSay').textContent = say || count();
+    $('#sbnSay').classList.toggle('sr', !say);
+    // The last ones, where they don't all fit, and an empty place for the next.
+    const kept = $('#sbnKept');
+    kept.hidden = !!say;
+    const fits = Math.floor((kept.clientWidth + 8) / 54) - 1;
+    const some = added.length <= fits ? added : added.slice(-Math.max(1, fits - 1));
+    kept.innerHTML = `${some.length < added.length ? `<b>+${added.length - some.length}</b>` : ''}${some.map((t) => `<span>${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span>`).join('')}<i>${ic('plus')}</i>`;
+    if (shown && added.length > shown) $('span:last-of-type', kept)?.animate([{ transform: 'scale(.4)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.3, 1.5, .5, 1)' });
+    shown = added.length;
+    no.innerHTML = problem ? 'Try again' : `${ic('x')}Not this one`;
+    no.disabled = !canSkip();
+    $('#sbnYes').disabled = !canAdd();
+    no.onclick = () => choose(-1);
+    $('#sbnYes').onclick = () => choose(1);
     $('#sbnDone').onclick = me.end;
+    const bar = $('#sbnTrack');
+    bar.onpointerdown = (e) => { if (!e.button) slide(e, (bar.clientWidth - $('.main', bar).offsetWidth - 12) / 2, 0.5); };
+    const el = $('#np');
+    const art = $('.np-art', el);
+    // (fingers on the cover: npSwipe)
+    el.onpointerdown = (e) => { if (on() && e.pointerType === 'mouse' && !e.button && VIZ.mode === 'off' && !LYR.on && npOnCover(e)) slide(e, art.clientWidth, 0.3); };
+    let tags = $('.sb-tags', el);
+    if (!tags) {
+      art.insertAdjacentHTML('afterend', `<div class="sb-tags" aria-hidden="true"><b class="sb-tag" data-to="1">${ic('plus')}Add</b><b class="sb-tag no" data-to="-1">${ic('x')}Not this one</b></div>`);
+      tags = $('.sb-tags', el);
+    }
+    Object.assign(tags.style, { left: `${art.offsetLeft}px`, top: `${art.offsetTop}px`, width: `${art.offsetWidth}px`, height: `${art.offsetHeight}px` });
+    if (!choosing || !pick) place(pick);
   };
   // The full-screen player is opened over the window, which waits out of sight, or closed again.
   let away = false;
@@ -1541,7 +1641,7 @@ function buildStart(seed, title) {
       return;
     }
     saving = null;
-    if (on()) next();
+    if (on()) await next();
   };
   $('#sbYes', m).onclick = add;
   $('#sbNo', m).onclick = next;
@@ -1553,6 +1653,7 @@ function buildStart(seed, title) {
   async function ended() {
     const tried = me.now && curTrack()?.key === me.now.key;
     BUILD.on = null;
+    if ($('#np')) $('#np').onpointerdown = null;
     if (!tried) {
       if (me.now && P.repeat === 'one') { P.repeat = was.repeat; renderDock(); saveQueue(); }
     } else if (CAST.on) {
@@ -1568,6 +1669,7 @@ function buildStart(seed, title) {
       SAVED.time = was.time;
       loadTrack(false, was.time);
     }
+    if (NP.open) renderNowPlaying();
     await saving?.catch(() => {});
     if (!key) { toast('No songs were added, so no playlist was made.'); return; }
     await Promise.resolve(); // (the last one added is counted)
@@ -1582,6 +1684,7 @@ function buildStart(seed, title) {
   next();
 }
 for (const e of ['play', 'timeupdate']) onAudio(e, () => BUILD.on?.check());
+addEventListener('resize', () => { if (NP.open) BUILD.on?.paint(); });
 /* ---------- a new smart playlist ----------
    Rules, with how many songs fit them as they're set (core/src/smart.rs). Plex keeps the playlist
    filled by itself, in every Plex app. */

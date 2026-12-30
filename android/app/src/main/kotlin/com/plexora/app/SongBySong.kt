@@ -1,7 +1,6 @@
 package com.plexora.app
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.plexora.core.SongPicker
@@ -21,9 +20,12 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
     var now by mutableStateOf<Track?>(null)
         private set
 
-    /** How many songs are in the playlist: none until it's made. */
-    var songs by mutableIntStateOf(0)
+    /** The songs in the playlist, as they were added: only [seed] until it's made. */
+    var kept by mutableStateOf(listOf(seed))
         private set
+
+    /** How many songs are in the playlist: none until it's made. */
+    val songs get() = if (kept.size > 1) kept.size else 0
     var busy by mutableStateOf(true)
         private set
 
@@ -39,6 +41,9 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
 
     /** Whether there's a song to add or skip now. */
     val can get() = !busy && now != null && !over && problem.isEmpty()
+
+    /** Whether another one can be asked for. */
+    val canSkip get() = !busy && !over
 
     val count get() = if (songs == 0) "Starts with “${seed.title}”" else "$songs songs in the playlist"
 
@@ -102,7 +107,7 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
                 throw e
             }
             picker.added(t)
-            songs = if (songs == 0) 2 else songs + 1
+            kept = kept + t
             if (!ended) next()
         }
     }

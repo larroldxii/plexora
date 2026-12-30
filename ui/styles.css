@@ -1033,15 +1033,30 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .sb-end { display: flex; align-items: center; gap: 6px; }
 .sb-art { cursor: pointer; }
 .modal[hidden], .modal-scrim[hidden] { display: none; }
-/* (the same in the full-screen player) */
-.sb-np { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; color: #ffffffb8; font-size: 14px; }
-.sb-np span { min-width: 0; }
-.sb-btns { gap: 12px; }
-.sb-btns .main { gap: 0; }
-.sb-btns .main i { width: 1px; height: 1px; }
-.sb-btns .np-pill { flex: 1 1 0; min-width: 0; justify-content: center; white-space: nowrap; font-weight: 650; }
-.sb-btns .np-pill:disabled { opacity: .45; }
-.np .sb-btns .sb-yes { background: #fff; color: #111; }
+/* In the full-screen player: the songs added so far, and the play button on a track, to slide. */
+.np-build .np-tabs, .np-build .np-queue { display: none; }
+.sb-np { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 46px; margin-bottom: 18px; color: #ffffffb8; font-size: 14px; }
+.sb-np > span { min-width: 0; }
+.sb-np .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.np .sb-np .np-pill { padding: 0 18px; flex: none; }
+.sb-kept { display: flex; gap: 8px; flex: 1 1 0; min-width: 0; overflow: hidden; }
+.sb-kept[hidden] { display: none; }
+.sb-kept > * { flex: none; box-sizing: border-box; width: 46px; height: 46px; border-radius: 9px; overflow: hidden; display: grid; place-items: center; background: #ffffff29; color: #fff; }
+.sb-kept > i { background: none; border: 1.5px dashed #ffffff99; }
+.sb-kept img { width: 100%; height: 100%; object-fit: cover; }
+.sb-kept svg.i { width: 18px; height: 18px; }
+.np .sb-btns { position: relative; justify-content: center; padding: 6px; border-radius: 999px; background: linear-gradient(90deg, #0000, #ffffff26), #00000047; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.np.np-dark .sb-btns { background: linear-gradient(90deg, #0000, #ffffff26), #ffffff17; }
+.sb-btns .main { gap: 0; position: relative; z-index: 1; }
+.sb-btns .main i { display: none; }
+.sb-side { all: unset; box-sizing: border-box; position: absolute; top: 0; bottom: 0; left: 0; width: 50%; padding: 0 34px 0 8px; display: flex; align-items: center; justify-content: center; gap: 7px; color: #fff; font-size: 15px; font-weight: 650; white-space: nowrap; cursor: pointer; opacity: calc(1 - var(--gone, 0)); }
+#sbnYes { left: auto; right: 0; padding: 0 8px 0 34px; }
+.sb-side svg.i { width: 19px; height: 19px; }
+.sb-side:disabled { opacity: .45; cursor: default; }
+.sb-side:focus-visible { outline: 2px solid #fff; outline-offset: -4px; border-radius: 999px; }
+.sb-tags { position: absolute; display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; padding: 0 26px; pointer-events: none; }
+.sb-tag { opacity: 0; display: flex; align-items: center; gap: 8px; padding: 12px 22px 12px 16px; border-radius: 999px; background: #fff; color: #151515; font-size: 18px; font-weight: 700; box-shadow: 0 8px 30px #0006; }
+.sb-tag.no { background: #1a1a1c; color: #fff; }
 .sb-say p { color: var(--text-2); }
 .sb-modal .modal-foot .btn { flex: 1; min-width: 0; padding-inline: 10px; }
 #mxDraw { margin-top: 14px; }

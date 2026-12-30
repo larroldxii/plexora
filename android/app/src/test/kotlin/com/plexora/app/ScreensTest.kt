@@ -904,9 +904,34 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNode(hasText("Not this one") and hasClickAction()).performClick()
         val f = trying(e)
         compose.onNode(hasText("Add") and hasClickAction()).performClick()
-        trying(f)
-        waitFor("4 songs in the playlist")
+        val g = trying(f)
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("4 songs in the playlist")) }
         assertTrue(compose.runOnIdle { model.playerOpen })
+        assertFalse(there(hasText("RELATED")) || there(hasText("Related")))
+        // The cover swiped to the right adds it, not far enough does nothing, and to the left skips it.
+        val screen = compose.onAllNodes(isRoot()).onFirst()
+        fun drag(from: Offset, by: Float, shot: String = "") {
+            screen.performTouchInput { down(from) }
+            repeat(10) { screen.performTouchInput { moveBy(Offset(by / 10, 0f), 40) } }
+            if (shot.isNotEmpty()) picture(shot)
+            screen.performTouchInput { advanceEventTime(300); up() }
+        }
+        val cover = compose.onNode(hasAnyLongClick()).fetchSemanticsNode().boundsInRoot
+        drag(cover.center, cover.width * 0.2f)
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(g, building()!!.now!!.key)
+        drag(cover.center, cover.width * 0.4f, "76-build-swipe")
+        val h = trying(g)
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("5 songs in the playlist")) }
+        drag(cover.center, -cover.width * 0.4f, "77-build-swipe-away")
+        val i = trying(h)
+        // And the play button slid along its track.
+        compose.mainClock.advanceTimeBy(1000)
+        val round = compose.onAllNodes(hasContentDescription("Pause")).onLast().fetchSemanticsNode().boundsInRoot
+        val add = compose.onNode(hasText("Add") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        drag(round.center, (add.center.x - round.center.x) * 1.3f, "78-build-slide")
+        trying(i)
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("6 songs in the playlist")) }
         compose.runOnIdle { model.showLyrics(true) }
         compose.mainClock.advanceTimeBy(1500)
         picture("75-build-lyrics")

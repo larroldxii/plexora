@@ -103,6 +103,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -127,6 +137,7 @@ import com.plexora.core.with
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -223,7 +234,7 @@ internal fun PlayerScreen(model: AppModel, sheet: PlayerSheet) {
         val edges = WindowInsets.safeDrawing.asPaddingValues()
         val shape = maxWidth / maxHeight
         val fit = Fit(
-            if (shape <= 0.8f) Lay.TALL else if (shape <= 1.5f && maxHeight >= 521.dp && !model.lyricsOn && visual == null) Lay.SIDE else Lay.FLAT,
+            if (shape <= 0.8f) Lay.TALL else if (shape <= 1.5f && maxHeight >= 521.dp && !model.lyricsOn && visual == null && model.building == null) Lay.SIDE else Lay.FLAT,
             maxWidth, maxHeight, edges.calculateTopPadding(), edges.calculateBottomPadding(),
         )
         val full = with(LocalDensity.current) { maxHeight.toPx() }
@@ -365,7 +376,8 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
     val tucked = fit.tall && lyrics && look.lyrTuck && peek == 0L && words !is Sung.None
     var place by remember { mutableStateOf<Rect?>(null) }
     val swipe = remember { Swipe() }
-    val tabs = if (look.npTabs) look.spots("tab") else emptyList()
+    // (building a playlist, there's nothing up next, so nothing below)
+    val tabs = if (look.npTabs && model.building == null) look.spots("tab") else emptyList()
     val over = visual != null || lyrics
 
     Box(modifier.pointerInput(Unit) { detectTapGestures { peek = SystemClock.uptimeMillis() } }) {
@@ -389,7 +401,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
                     }
                 }
                 val b = model.building
-                if (b == null) Buttons(model, state, fit, tone) else BuildButtons(model, b, state, fit, tone)
+                if (b == null) Buttons(model, state, fit, tone) else BuildButtons(b, model, state, fit, tone, swipe)
             }
         }
         when (fit.lay) {
@@ -425,7 +437,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
             }
             Lay.SIDE -> {
                 val pad = fit.w * 0.045f
-                val side = minOf(fit.w / 2 - pad * 2, fit.h - fit.top - fit.foot - if (model.building == null) 390.dp else 434.dp).coerceAtLeast(140.dp)
+                val side = minOf(fit.w / 2 - pad * 2, fit.h - fit.top - fit.foot - 390.dp).coerceAtLeast(140.dp)
                 art(Modifier.padding(start = pad, top = fit.top + 24.dp).size(side))
                 info(Modifier.padding(start = pad, end = fit.w * 0.03f, top = fit.top + 46.dp + side, bottom = fit.foot + 20.dp).fillMaxWidth())
             }
@@ -447,7 +459,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
                 for (id in corner) Corner(id, model, state, t, fit) { press(id) }
             }
         }
-        if (fit.lay != Lay.SIDE) Tabs(
+        if (fit.lay != Lay.SIDE && model.building == null) Tabs(
             tabs, fit, lyrics, state,
             Modifier.align(Alignment.BottomStart).sheetFades().then(if (fit.lay == Lay.FLAT) Modifier.offset(x = fit.art - fit.w * 0.02f).size(fit.w - fit.art - fit.by(24f, 5 * fit.vw, 120f) + fit.w * 0.02f, fit.foot + if (fit.low) 48.dp else 74.dp) else Modifier.fillMaxWidth()), press,
         ) { scope.launch { onPull() } }
@@ -465,6 +477,49 @@ private class Swipe {
 
     /** Which way the visualizers go round. */
     var turn by mutableIntStateOf(1)
+
+    /** The song tried for a playlist, on its way to be added (1) or skipped (-1): the cover and the play button follow it. */
+    val pick = Animatable(0f)
+
+    /** How far its cover is faded in. */
+    val fresh = Animatable(1f)
+    private var choosing = false
+
+    suspend fun drag(b: SongBySong, by: Float) {
+        if (choosing) return
+        val to = pick.value + by
+        // (where it can't go, it only gives a little)
+        pick.snapTo(if (if (to > 0) b.can else b.canSkip) to.coerceIn(-1f, 1f) else (pick.value + by * 0.2f).coerceIn(-0.2f, 0.2f))
+    }
+
+    /** Let go of: past [far], or flicked that way, it's chosen. */
+    suspend fun letGo(b: SongBySong, model: AppModel, far: Float, speed: Float, chosen: () -> Unit) {
+        if (choosing) return
+        val at = pick.value
+        val to = sign(at).toInt()
+        if (to != 0 && (if (to > 0) b.can else b.canSkip) && speed * to > -1f && (abs(at) > far || abs(at) > 0.15f && speed * to > 2.5f)) {
+            chosen()
+            choose(b, model, to)
+        } else pick.animateTo(0f, tween(260))
+    }
+
+    suspend fun choose(b: SongBySong, model: AppModel, to: Int) {
+        if (choosing || !(if (to > 0) b.can else b.canSkip)) return
+        choosing = true
+        try {
+            val was = b.now
+            pick.animateTo(to.toFloat(), tween(240, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
+            if (to > 0) b.add() else b.next()
+            snapshotFlow { b.busy }.first { !it }
+            if (b.now?.key == was?.key) return pick.animateTo(0f, tween(260)).let {}
+            model.player.state.first { it.track?.key == b.now?.key }
+            fresh.snapTo(0f)
+            pick.snapTo(0f)
+            fresh.animateTo(1f, tween(320))
+        } finally {
+            choosing = false
+        }
+    }
 }
 
 private fun <T> fold(after: Int = 0) = tween<T>(650, after, CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
@@ -484,6 +539,7 @@ private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: Play
     val holding by rememberUpdatedState { if (visual == null && state.cast == null && !model.lyricsOn) model.show(model.lastVisual) else onList() }
     var slides by remember { mutableStateOf(false) }
     val at = swipe.cover
+    val build by rememberUpdatedState(model.building.takeIf { visual == null })
     val ease = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
     LaunchedEffect(q.current?.id) {
         val from = swipe.came
@@ -503,17 +559,24 @@ private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: Play
         }.pointerInput(Unit) {
             var moved = 0f
             var began = 0L
+            val speeds = VelocityTracker()
             detectHorizontalDragGestures(
                 onDragStart = {
                     moved = 0f
                     began = SystemClock.uptimeMillis()
-                    slides = true
+                    slides = build == null
+                    speeds.resetTracking()
                 },
                 onDragCancel = {
+                    scope.launch { build?.let { swipe.letGo(it, model, 2f, 0f) {} } }
                     scope.launch { swipe.drawn.animateTo(0f, tween(260)) }
                     scope.launch { at.animateTo(0f, tween(260)); slides = false }
                 },
                 onDragEnd = {
+                    build?.let { b ->
+                        scope.launch { swipe.letGo(b, model, 0.3f, speeds.calculateVelocity().x / size.width) { haptic.performHapticFeedback(HapticFeedbackType.ContextClick) } }
+                        return@detectHorizontalDragGestures
+                    }
                     val (back, on, drawn) = now
                     val fast = abs(moved) / (SystemClock.uptimeMillis() - began).coerceAtLeast(1) > 0.5f * density && abs(moved) > 40.dp.toPx()
                     val far = abs(moved) > size.width * 0.3f || fast
@@ -536,6 +599,11 @@ private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: Play
             ) { c, by ->
                 c.consume()
                 moved += by
+                build?.let { b ->
+                    speeds.addPosition(c.uptimeMillis, c.position)
+                    scope.launch { swipe.drag(b, by / size.width) }
+                    return@detectHorizontalDragGestures
+                }
                 val (back, on, drawn) = now
                 val some = drawn == null && (if (moved < 0) on else back) != null
                 scope.launch { if (drawn != null) swipe.drawn.snapTo(moved) else at.snapTo(if (some) moved.coerceIn(-size.width.toFloat(), size.width.toFloat()) else moved * 0.25f) }
@@ -547,9 +615,27 @@ private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: Play
                 before?.let { Picture(it.track, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value - size.width - gap }) }
                 next?.let { Picture(it.track, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value + size.width + gap }) }
             } else next?.let { AsyncImage(Cover(it.track.thumb, 1200), null, Modifier.size(1.dp).graphicsLayer { alpha = 0f }) }
-            Picture(t, tone, fit, model.lyricsOn, Modifier.graphicsLayer { translationX = at.value })
+            Picture(t, tone, fit, model.lyricsOn, Modifier.graphicsLayer {
+                // (beside the controls it fades out on its way under them)
+                translationX = at.value + swipe.pick.value * size.width * if (fit.tall) 1.15f else 0.6f
+                rotationZ = swipe.pick.value * 9
+                transformOrigin = TransformOrigin(0.5f, 1.3f)
+                alpha = swipe.fresh.value * if (fit.tall) 1f else 1 - abs(swipe.pick.value) * 0.9f
+            })
         }
         over()
+        if (model.building != null) for (to in listOf(-1, 1)) Row(
+            Modifier.align(if (to > 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 26.dp).graphicsLayer {
+                alpha = ((swipe.pick.value * to - 0.06f) / 0.2f).coerceIn(0f, 1f)
+                scaleX = 0.8f + 0.2f * alpha
+                scaleY = scaleX
+            }.clip(CircleShape).background(if (to > 0) Color.White else Color(0xFF1A1A1C)).padding(start = 16.dp, end = 22.dp, top = 12.dp, bottom = 12.dp).clearAndSetSemantics {},
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
+            val ink = if (to > 0) Color(0xFF151515) else Color.White
+            Icon(if (to > 0) Icons.Plus else Icons.Close, null, Modifier.size(24.dp), ink)
+            Words(if (to > 0) "Add" else "Not this one", size = 18f, weight = 700, color = ink, lines = 1)
+        }
     }
 }
 
@@ -579,8 +665,8 @@ private fun Named(model: AppModel, state: PlayerState, t: Track, fit: Fit, tone:
     val half = with(LocalDensity.current) { fit.w.toPx() } / 2
     Column(Modifier.graphicsLayer {
         // (after a skip the new one slides in from the side it came from)
-        translationX = swipe.cover.value * 0.35f + swipe.name.value * 40.dp.toPx()
-        alpha = ((1 - abs(swipe.cover.value) / half) * (1 - abs(swipe.name.value))).coerceIn(0f, 1f)
+        translationX = swipe.cover.value * 0.35f + swipe.name.value * 40.dp.toPx() + swipe.pick.value * half * 0.5f
+        alpha = ((1 - abs(swipe.cover.value) / half) * (1 - abs(swipe.name.value)) * (1 - abs(swipe.pick.value)) * swipe.fresh.value).coerceIn(0f, 1f)
     }) {
         val size = if (fit.low) 26f else if (fit.tall) (6 * fit.vw).coerceIn(28f, 80f) else (3.4f * fit.vw).coerceIn(30f, 72f)
         val small = if (fit.low) 15f else if (fit.tall) (3 * fit.vw).coerceIn(17f, 38f) else (1.5f * fit.vw).coerceIn(17f, 28f)
@@ -705,35 +791,90 @@ private fun Buttons(model: AppModel, state: PlayerState, fit: Fit, tone: PlayerT
     Box(Modifier.flies("repeat", "play")) { Lit(if (q.repeat == Repeat.ONE) Icons.RepeatOne else Icons.Repeat, repeatName(q.repeat), q.repeat != Repeat.OFF, size, of, model.player::cycleRepeat) }
 }
 
-/** The same while a playlist is built song by song: the song is added or skipped here. */
+/**
+ * The same while a playlist is built song by song: the songs in it so far, and the play button on a track.
+ * It's slid to the right to add the song or to the left to skip it, and the cover goes along ([Swipe.pick]).
+ */
 @Composable
-private fun BuildButtons(model: AppModel, b: SongBySong, state: PlayerState, fit: Fit, tone: PlayerTone) = Column {
-    val round = if (fit.low) 52.dp else if (fit.tall) fit.by(64f, 11 * fit.vw, 110f) else fit.by(62f, 5.6f * fit.vw, 96f)
+private fun BuildButtons(b: SongBySong, model: AppModel, state: PlayerState, fit: Fit, tone: PlayerTone, swipe: Swipe) = Column(verticalArrangement = Arrangement.spacedBy(if (fit.low) 4.dp else 16.dp)) {
+    val round = if (fit.low) 48.dp else if (fit.tall) fit.by(64f, 11 * fit.vw, 110f) else fit.by(62f, 5.6f * fit.vw, 96f)
     val says = b.says
-    Row(Modifier.fillMaxWidth().padding(bottom = if (fit.low) 4.dp else 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Words(says.ifEmpty { b.count }, Modifier.weight(1f), 14f, color = faint, lines = 2)
-        BuildPill("Done", null, Modifier, small = true, onClick = b::finish)
+    val done = @Composable {
+        Words("Done", Modifier.sheetFades().clip(CircleShape).background(back(tone, false)).clickable(role = Role.Button, onClick = b::finish).padding(horizontal = 18.dp, vertical = 9.dp), 14f, 650, Color.White, 1)
     }
+    if (!fit.low) Row(Modifier.fillMaxWidth().height(46.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        if (says.isEmpty()) Kept(b, Modifier.weight(1f)) else Words(says, Modifier.weight(1f), 14f, color = faint, lines = 2)
+        done()
+    } else if (says.isNotEmpty()) Words(says, size = 13f, color = faint, lines = 1)
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        if (b.problem.isEmpty()) BuildPill("Not this one", Icons.Next, Modifier.weight(1f), enabled = b.can, onClick = b::next)
-        else BuildPill("Try again", null, Modifier.weight(1f), enabled = !b.busy, onClick = b::next)
-        Box(Modifier.flies("play").shadow(10.dp, CircleShape)) {
-            PlayRound(state, round, round * 0.36f, back = Color.hsl(tone.hue.h, tone.hue.s * 0.7f, 0.92f), front = tone.hue.at(0.28f), onClick = model.player::toggle)
-        }
-        BuildPill("Add", Icons.Plus, Modifier.weight(1f), light = true, enabled = b.can, onClick = b::add)
+        PickTrack(b, model, state, tone, swipe, round, Modifier.weight(1f))
+        if (fit.low) done()
     }
 }
 
 @Composable
-private fun BuildPill(text: String, icon: ImageVector?, modifier: Modifier, small: Boolean = false, light: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val ink = if (light) Color(0xFF111111) else Color.White
-    Row(
-        modifier.sheetFades().alpha(if (enabled) 1f else 0.45f).clip(CircleShape).background(if (light) Color.White else Color.White.copy(alpha = 0.16f)).clickable(enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = if (small) 16.dp else 6.dp, vertical = if (small) 6.dp else 13.dp),
-        Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+private fun PickTrack(b: SongBySong, model: AppModel, state: PlayerState, tone: PlayerTone, swipe: Swipe, round: Dp, modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val rim = 6.dp
+    var width by remember { mutableIntStateOf(0) }
+    val travel = ((width - with(LocalDensity.current) { (round + rim * 2).toPx() }) / 2).coerceAtLeast(1f)
+    val way = back(tone, false)
+    Box(
+        modifier.height(round + rim * 2).onSizeChanged { width = it.width }.clip(CircleShape).drawBehind {
+            drawRect(way)
+            val p = swipe.pick.value.coerceIn(-1f, 1f)
+            val lit = Color.White.copy(alpha = 0.1f + 0.4f * p.coerceAtLeast(0f))
+            drawRect(Brush.horizontalGradient(0.4f to Color.Transparent, 1f to lit))
+            if (p < 0) drawRect(Brush.horizontalGradient(0f to Color.Black.copy(alpha = -0.4f * p), 0.6f to Color.Transparent))
+        }.draggable(rememberDraggableState { by -> scope.launch { swipe.drag(b, by / travel) } }, Orientation.Horizontal, onDragStopped = { speed ->
+            scope.launch { swipe.letGo(b, model, 0.5f, speed / travel) { haptic.performHapticFeedback(HapticFeedbackType.ContextClick) } }
+        }),
+        Alignment.Center,
     ) {
-        if (icon != null) Icon(icon, null, Modifier.size(17.dp), ink)
-        Words(text, size = if (small) 13.5f else 15f, weight = 650, color = ink, lines = 1)
+        Row(Modifier.fillMaxSize()) {
+            val side: @Composable (Modifier, Int, Boolean, @Composable () -> Unit) -> Unit = { m, to, can, words ->
+                Row(
+                    m.fillMaxHeight().sheetFades().graphicsLayer { alpha = if (can) (1 - abs(swipe.pick.value) * 1.5f).coerceIn(0.15f, 1f) else 0.45f }
+                        .clickable(can, role = Role.Button) { scope.launch { swipe.choose(b, model, to) } }
+                        .padding(start = if (to < 0) 16.dp else round / 2, end = if (to < 0) round / 2 else 16.dp),
+                    Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+                ) { words() }
+            }
+            side(Modifier.weight(1f), -1, b.canSkip) {
+                if (b.problem.isEmpty()) Icon(Icons.Close, null, Modifier.size(18.dp), Color.White)
+                Words(if (b.problem.isEmpty()) "Not this one" else "Try again", size = 14.5f, weight = 650, color = Color.White, lines = 1)
+            }
+            side(Modifier.weight(1f), 1, b.can) {
+                Words("Add", size = 14.5f, weight = 650, color = Color.White, lines = 1)
+                Icon(Icons.Plus, null, Modifier.size(20.dp), Color.White)
+            }
+        }
+        Box(Modifier.offset { IntOffset((swipe.pick.value.coerceIn(-1f, 1f) * travel).toInt(), 0) }.flies("play").shadow(10.dp, CircleShape)) {
+            PlayRound(state, round, round * 0.36f, back = Color.hsl(tone.hue.h, tone.hue.s * 0.7f, 0.92f), front = tone.hue.at(0.28f), onClick = model.player::toggle)
+        }
+    }
+}
+
+/** The covers of the songs in the playlist so far, the last ones where they don't all fit, and an empty place for the next. */
+@Composable
+private fun Kept(b: SongBySong, modifier: Modifier) = BoxWithConstraints(modifier.sheetFades().semantics { contentDescription = b.count }) {
+    val fits = ((maxWidth + 8.dp) / 54.dp).toInt() - 1
+    val shown = if (b.kept.size <= fits) b.kept else b.kept.takeLast((fits - 1).coerceAtLeast(0))
+    val tile = Modifier.size(46.dp)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (shown.size < b.kept.size) Box(tile.clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = 0.16f)), Alignment.Center) {
+            Words("+${b.kept.size - shown.size}", size = 14f, weight = 650, color = Color.White, lines = 1)
+        }
+        for (t in shown) key(t.key) {
+            val grown = remember { Animatable(0.5f) }
+            LaunchedEffect(Unit) { grown.animateTo(1f, tween(320, easing = CubicBezierEasing(0.3f, 1.5f, 0.5f, 1f))) }
+            CoverImage(t.thumb, 200, tile.graphicsLayer { scaleX = grown.value; scaleY = grown.value }, 9.dp)
+        }
+        Box(tile.drawBehind {
+            val line = 1.5.dp.toPx()
+            drawRoundRect(Color.White.copy(alpha = 0.6f), Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(9.dp.toPx()), Stroke(line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))))
+        }, Alignment.Center) { Icon(Icons.Plus, null, Modifier.size(18.dp), Color.White.copy(alpha = 0.8f)) }
     }
 }
 
@@ -831,6 +972,8 @@ private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () 
                 ) { press(id) },
             )
         }
+        // (its tab isn't there then)
+        if (model.building != null && "lyrics" !in placed) add(MenuItem(Icons.Lyrics, "Lyrics", about = if (model.lyricsOn) "On" else "Off") { press("lyrics") })
         if (isNotEmpty()) add(MenuLine)
         add(MenuItem(Icons.Related, "Play songs like this") { model.playLike(t) })
         add(MenuItem(Icons.Mix, "Find songs that mix well…") { model.findMixing(listOf(t)) })

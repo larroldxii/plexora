@@ -601,10 +601,26 @@ for (const name of ['desktop', 'wide', 'phone']) {
         closeNowPlaying(); await wait();
         is('the window is back', !!BUILD.on && !$('.sb-modal').hidden && S.modal?.[1] === $('.sb-modal'));
         openNowPlaying(); await wait();
-        $('#sbnYes').click(); await wait();
+        is('nothing below the player', getComputedStyle($('#npQ')).display === 'none' && !$('.np-tabs')?.offsetHeight);
+        is('the two added', $$('#sbnKept span').length === 2);
+        // The cover follows a drag: too short is nothing, to the right adds the song.
+        const drag = async (el, by) => {
+          const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 3;
+          const send = (type, dx) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: x + dx, clientY: y }));
+          send('pointerdown', 0);
+          for (let i = 1; i <= 5; i++) { send('pointermove', (by * i) / 5); await wait(20); }
+          await wait(120);
+          send('pointermove', by);
+          send('pointerup', by);
+          await wait(400);
+        };
+        await drag($('#np .np-art'), $('#np .np-art').clientWidth * 0.2);
+        is('a short drag did nothing', curTrack().key === third && !$('#np .np-art').style.transform);
+        await drag($('#np .np-art'), $('#np .np-art').clientWidth * 0.5);
         is('added', asked.findLast((x) => x[0] === 'plex_playlist_add')[1].trackKey === third && $('#sbCount').textContent === '3 songs in the playlist');
         is('then songs like those added', curTrack().key === '5' && !!$('.sb-how'));
-        $('#sbnNo').click(); await wait();
+        // And the play button, slid to the left, skips it.
+        await drag($('#npPlay'), -$('#sbnTrack').clientWidth * 0.35);
         is('until there are none', $('#sbSong').textContent.includes('no more songs') && $('#sbYes').disabled);
         is('and it says so', $('#sbnSay').textContent.includes('no more songs') && $('#sbnNo').disabled);
         $('#sbnDone').click(); await wait(200);

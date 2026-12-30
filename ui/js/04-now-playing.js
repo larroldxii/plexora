@@ -656,7 +656,7 @@ function closeNowPlaying(from) {
 // A nearly square screen on its side (a Fold open in landscape), with the cover showing (no lyrics
 // over it, no visualizer): Up next sits in a panel beside the player instead of below it.
 const NP_SIDE_MQ = matchMedia('(min-aspect-ratio: 4/5) and (max-aspect-ratio: 3/2) and (min-height: 521px)');
-const npSide = () => NP_SIDE_MQ.matches && !LYR.on && VIZ.mode === 'off';
+const npSide = () => NP_SIDE_MQ.matches && !LYR.on && VIZ.mode === 'off' && !BUILD.on;
 NP_SIDE_MQ.addEventListener('change', () => { if (NP.open && $('#np')) renderNowPlaying(); });
 // What scrolls the queue: its own panel beside the player, or the page it's at the foot of.
 const npQueueScroller = () => ($('#np.np-side') ? $('#npQ') : $('#npScroll'));
@@ -1311,7 +1311,7 @@ function npSwipe(el) {
   el.addEventListener('touchstart', (e) => {
     g = null;
     const p = e.touches[0];
-    if (e.touches.length !== 1 || e.target.closest('.seek, input, .np-tabs')) return;
+    if (e.touches.length !== 1 || e.target.closest('.seek, input, .np-tabs, .sb-btns')) return;
     g = { x0: p.clientX, y0: p.clientY, dx: 0, dy: 0, on: false, side: false, track: [], down: !scrolled(e.target), cover: npOnCover({ target: e.target, clientX: p.clientX, clientY: p.clientY }) };
   }, { passive: true });
   el.addEventListener('touchmove', (e) => {
@@ -1331,7 +1331,8 @@ function npSwipe(el) {
       }
       g.track.push([e.timeStamp, p.clientX]);
       if (g.track.length > 5) g.track.shift();
-      carouselMove(el, g, dx);
+      if (BUILD.on) BUILD.on.follow(dx / $('.np-art', el).clientWidth); // (it's added or skipped)
+      else carouselMove(el, g, dx);
       return;
     }
     if (!g.on) {
@@ -1359,6 +1360,10 @@ function npSwipe(el) {
     if (d?.side) { if (d.viz) {
       if (Math.abs(d.dx) > 50) vizStep(d.dx < 0 ? 1 : -1);
       else { const cv = $('#npViz', el); if (cv) { cv.style.transition = 'transform .24s ease, opacity .24s ease'; cv.style.transform = ''; cv.style.opacity = ''; } }
+    } else if (BUILD.on) {
+      const [t1, x1] = d.track[0] || [0, 0];
+      const [t2, x2] = d.track.at(-1) || [0, 0];
+      BUILD.on.letGo(t2 > t1 ? (x2 - x1) / (t2 - t1) / $('.np-art', el).clientWidth : 0, 0.3);
     } else carouselEnd(el, d); return; }
     if (!d?.on) return;
     const [t1, y1] = d.track[0] || [0, 0];
@@ -1975,6 +1980,7 @@ function npMoreMenu(anchor) {
   const sleep = !sleepOn() ? 'Off' : SLEEP.end ? 'At the end of this song' : `Pauses in ${fmtDur(sleepLeft())}`;
   const album = albumIdOf(t) || (t.album_key ? `plex:${t.album_key}` : '');
   const placed = npPlaced('menu').filter((id) => id !== 'format').map((id) => npMenuItem(id, t, anchor));
+  if (BUILD.on && !npPlaced('menu').includes('lyrics')) placed.push(npMenuItem('lyrics', t, anchor)); // (its tab isn't there then)
   npMenuAt(anchor, [
     ...(placed.length ? [...placed, '-'] : []),
     ...likeItem(t),
@@ -2912,10 +2918,12 @@ function renderNowPlaying() {
   carouselPreload(); // (the covers a swipe would bring in)
   const row = npPlaced('row');
   // Tabs turned off on the Customize page: the player moves down into their room.
-  const tabs = CUSTOM.npTabs ? npPlaced('tab') : [];
+  // (Building a playlist song by song there's nothing up next, so nothing below.)
+  const tabs = CUSTOM.npTabs && !BUILD.on ? npPlaced('tab') : [];
   const mid = npPlaced('bar').map((id) => npChipHtml(id, t)).join('');
   const corner = npPlaced('top').map((id) => npTopHtml(id, t)).join('');
   el.classList.toggle('notabs', !tabs.length);
+  el.classList.toggle('np-build', !!BUILD.on);
   npTint(t);
   const panel = S.modal?.[1];
   if (panel?.classList.contains('np-colpanel') && panel.dataset.album !== npAlbumKey(t)) npColorPanel();
