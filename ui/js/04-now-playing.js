@@ -2949,7 +2949,7 @@ function renderNowPlaying() {
         <div class="np-fold np-head"><div>
           <div class="np-meta">
             <h1 class="np-title" title="${esc(t.title)}">${esc(t.title)}</h1>
-            <div class="np-artist">${esc(t.artist)}</div>
+            ${BUILD.on ? `<div class="np-by"><div class="np-artist">${esc(t.artist)}</div>${BUILD.on.kept()}</div>` : `<div class="np-artist">${esc(t.artist)}</div>`}
           </div>
           <div class="np-actions"><div class="np-items">${row.map((id) => npChipHtml(id, t)).join('')}${sleepOn()
             ? `<button class="np-pill np-sleep" id="npSleep" title="Sleep timer" aria-label="Sleep timer">${ic('moon')}<span id="npSleepLeft">${sleepLabel()}</span></button>` : ''}</div>

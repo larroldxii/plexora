@@ -1444,6 +1444,12 @@ function buildStart(seed, title, to = null, have = [seed]) {
   const me = BUILD.on = {};
   const on = () => BUILD.on === me;
   const count = () => (key ? `${plural(added.length, 'song')} in the playlist` : `Starts with “${seed.title}”`);
+  // Its cover: Plex makes a new one's from its first songs. (Until then it's the first song's.)
+  let pic = to?.art_url || have.find((t) => t.art_url)?.art_url || '';
+  const repic = async () => {
+    const p = (await invoke('plex_playlists').catch(() => null))?.find((x) => x.key === key);
+    if (p?.art_url && on()) { pic = p.art_url; if (NP.open) me.paint(); }
+  };
   const saying = () => problem || (over ? `Plex has no more songs like ${added.length > 1 ? 'these' : `“${seed.title}”`}.` : !now || busy && !saving ? 'Finding a song like it…' : '');
   // In the full-screen player: its buttons are in the place of those there (renderNowPlaying).
   // The play button on a track: slid to the right it adds the song, to the
@@ -1451,9 +1457,11 @@ function buildStart(seed, title, to = null, have = [seed]) {
   me.html = () => `<div class="np-btns sb-btns" id="sbnTrack"><button class="sb-side" id="sbnNo"></button><div class="main"><i></i>
       <button class="round" id="npPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button><i></i></div>
       <button class="sb-side" id="sbnYes" title="Add" aria-label="Add">${ic('plus')}<em>Add</em></button></div>`;
-  // At the top left, over the cover: the songs added so far and Done, and under them which playlist it is.
-  me.top = () => `<div class="np-for"><b>${esc(title)}</b><span id="sbnWhat">${key ? 'Adding to' : 'New playlist'}</span></div>
-    <div class="sb-np"><div class="sb-kept" id="sbnKept" aria-hidden="true"></div><span id="sbnSay" role="status"></span><button class="np-pill" id="sbnDone">Done</button></div>`;
+  // At the top left, over the cover: which playlist it is, with its cover, and Done. The songs added so far are beside
+  // the artist's name (me.kept).
+  me.top = () => `<div class="sb-np"><div class="np-for"><i class="sb-pic" id="sbnPic" aria-hidden="true"></i><div><b>${esc(title)}</b><span id="sbnWhat">${key ? 'Adding to' : 'New playlist'}</span></div></div>
+    <span id="sbnSay" class="sr" role="status"></span><button class="np-pill" id="sbnDone">Done</button></div>`;
+  me.kept = () => '<div class="sb-kept" id="sbnKept" aria-hidden="true"></div>';
   const canAdd = () => !busy && !!now && !over && !problem;
   const canSkip = () => !busy && !over;
   let pick = 0; // from skipped (-1) to added (1): where the cover and the play button are
@@ -1470,7 +1478,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
     const art = $('.np-art', el);
     art.style.transformOrigin = '50% 130%';
     move(VIZ.mode === 'off' ? art : null, `translateX(${f * (wide ? 60 : 115)}%) rotate(${f * 9}deg)`, wide ? 1 - Math.abs(f) * 0.9 : 1);
-    move($('.np-meta', el), `translateX(${f * 25}%)`, 1 - Math.abs(f));
+    for (const c of ['.np-title', '.np-artist']) move($(c, el), `translateX(${f * $('.np-meta', el).clientWidth * 0.25}px)`, 1 - Math.abs(f));
     // (the play button slides onto them: the one it's on its way to grows, the other fades)
     for (const [id, to] of [['#sbnNo', -1], ['#sbnYes', 1]]) {
       $(id, el).style.setProperty('--gone', Math.max(0, Math.min(0.85, -f * to * 1.5)));
@@ -1538,11 +1546,10 @@ function buildStart(seed, title, to = null, have = [seed]) {
     if (!no || !on()) return;
     const say = saying();
     $('#sbnSay').textContent = say || count();
-    $('#sbnSay').classList.toggle('sr', !say);
+    if ($('#sbnPic').dataset.pic !== pic) { $('#sbnPic').dataset.pic = pic; $('#sbnPic').innerHTML = pic ? `<img src="${esc(pic)}" alt="">` : ic('playlist'); }
     // The last ones, where they don't all fit, and an empty place for the next.
     const kept = $('#sbnKept');
-    kept.hidden = !!say;
-    const fits = Math.floor((kept.clientWidth + 8) / 54) - 1;
+    const fits = Math.floor((Math.min(280, $('#np .np-meta').clientWidth * 0.55) + 6) / 36) - 1;
     const some = added.length <= fits ? added : added.slice(-Math.max(1, fits - 1));
     kept.innerHTML = `${some.length < added.length ? `<b>+${added.length - some.length}</b>` : ''}${some.map((t) => `<span>${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span>`).join('')}<i>${ic('plus')}</i>`;
     if (shown && added.length > shown) $('span:last-of-type', kept)?.animate([{ transform: 'scale(.4)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.3, 1.5, .5, 1)' });
@@ -1550,7 +1557,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
     no.title = problem ? 'Try again' : 'Skip';
     no.innerHTML = `${ic(problem ? 'repeat' : 'x')}<em>${no.title}</em>`;
     no.setAttribute('aria-label', no.title);
-    $('#sbnWhat').textContent = key ? 'Adding to' : 'New playlist';
+    $('#sbnWhat').textContent = say || (key ? 'Adding to' : 'New playlist');
     no.disabled = !canSkip();
     $('#sbnYes').disabled = !canAdd();
     no.onclick = () => choose(-1);
@@ -1635,6 +1642,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
       await saving;
       added.push(t);
       tries.push(t);
+      if (!to && added.length < 6) repic();
     } catch { // (it's said; the song plays on, to try again)
       saving = null;
       busy = false;

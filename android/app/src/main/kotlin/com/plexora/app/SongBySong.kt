@@ -29,6 +29,10 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
     var kept by mutableStateOf(have.ifEmpty { listOf(seed) })
         private set
 
+    /** The playlist's cover: Plex makes a new one's from its first songs. (Until then it's the first song's.) */
+    var cover by mutableStateOf(to?.thumb.orEmpty().ifEmpty { have.firstOrNull()?.thumb ?: seed.thumb })
+        private set
+
     /** How many songs are in the playlist: none until it's made. */
     val songs get() = if (to != null || kept.size > 1) kept.size else 0
     var busy by mutableStateOf(true)
@@ -126,7 +130,19 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
             }
             picker.added(t)
             kept = kept + t
+            if (to == null && kept.size < 6) recover()
             if (!ended) next()
+        }
+    }
+
+    private fun recover() {
+        model.act {
+            val made = try {
+                model.io { model.parts.playlists.all() }.find { it.key == key }
+            } catch (_: IOException) {
+                null // (the one there stays)
+            }
+            if (!made?.thumb.isNullOrEmpty()) cover = made!!.thumb
         }
     }
 

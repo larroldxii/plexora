@@ -623,9 +623,10 @@ for (const name of ['desktop', 'wide', 'phone']) {
         is('what was playing is back', P.queue.map((t) => t.key).join() === '20,21' && P.idx === 1 && P.repeat === 'off' && P.idle && !BUILD.on);
         // More for a playlist that's there already: like its songs, and none of those.
         asked.length = 0;
-        buildStart(song(1), 'Mine', { key: '88', title: 'Mine' }, [song(1), song(2), song(9)]); await wait();
+        buildStart(song(1), 'Mine', { key: '88', title: 'Mine', art_url: 'data:,mine' }, [song(1), song(2), song(9)]); await wait();
         const more = curTrack().key;
         is('its own songs are not tried', ['3', '4', '5'].includes(more) && $('#sbnSay').textContent === '3 songs in the playlist');
+        is('with its cover', $('#sbnPic img')?.getAttribute('src') === 'data:,mine');
         is('that one named at the top', $('#np .np-for').textContent === 'MineAdding to');
         is('likes of all of them', asked.filter((x) => x[0] === 'plex_songs_like').map((x) => x[1].key).sort().join() === '1,2,9');
         $('#sbnYes').click(); await wait(400);

@@ -334,10 +334,9 @@ internal fun LyricsOver(model: AppModel, state: PlayerState, s: Sung, tone: Play
             else Modifier.background(Brush.horizontalGradient((if (fit.low) 0.88f else 0.8f) to dim, 1f to dim.copy(alpha = 0f))),
         ),
     )
-    val top = fit.top + if (model.building != null) buildRow else 0.dp // (the covers of the songs added are there)
-    val fadeFrom = top + if (fit.tall) 52.dp else 64.dp
-    val pad = if (fit.tall) PaddingValues(start = fit.w * 0.07f, end = fit.w * 0.07f, top = top + 84.dp, bottom = fit.h * 0.45f)
-    else PaddingValues(start = fit.art * 0.07f, end = fit.art * if (fit.low) 0.1f else 0.22f, top = top + if (fit.low) 70.dp else 110.dp, bottom = fit.h * 0.5f)
+    val fadeFrom = fit.top + if (fit.tall) 52.dp else 64.dp
+    val pad = if (fit.tall) PaddingValues(start = fit.w * 0.07f, end = fit.w * 0.07f, top = fit.top + 84.dp, bottom = fit.h * 0.45f)
+    else PaddingValues(start = fit.art * 0.07f, end = fit.art * if (fit.low) 0.1f else 0.22f, top = fit.top + if (fit.low) 70.dp else 110.dp, bottom = fit.h * 0.5f)
     Box(Modifier.fillMaxSize().fades(top = if (fit.tall) 64.dp else 86.dp, bottom = if (fit.tall) 72.dp else 0.dp, from = fadeFrom)) {
         LyricsLines(model, state, s, if (fit.low) 22f else if (fit.tall) (5 * fit.vw).coerceIn(22f, 46f) else (2.1f * fit.vw).coerceIn(22f, 40f), if (fit.tall) 0.5f else 0.42f, pad)
     }
