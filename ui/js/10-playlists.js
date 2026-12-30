@@ -715,6 +715,7 @@ async function viewPlaylist(key) {
   // CSVs go to a file and devices are synced from Windows: Windows only.
   $('#plMore').onclick = (e) => npMenuAt(e.currentTarget, [
     ...(tracks && !p.smart && !offline ? [{ icon: 'plus', label: 'Add songs…', run: () => addSongs(p) }] : []),
+    ...(tracks?.some((t) => t.key) && !p.smart && !offline ? [{ icon: 'related', label: 'Add song by song…', hint: 'Add or skip songs like these as they play', run: () => { const l = tracks.filter((t) => t.key); buildStart(l[Math.floor(Math.random() * l.length)], p.title, p, l); } }] : []),
     ...(tracks?.length ? [
       { icon: 'next', label: 'Play next', run: () => enqueue(tracks.map((t) => ({ ...t })), true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue(tracks.map((t) => ({ ...t }))) },
@@ -1322,12 +1323,12 @@ function plainNew() {
   $('#pnGo', m).onclick = create;
   input.onkeydown = (e) => { if (e.key === 'Enter') create(); };
 }
-// Songs from the library, looked for and ticked, put at the end of a playlist.
-function addSongs(p) {
+// Songs from the library, looked for and ticked, put at the end of a playlist. Or just one, for `one`.
+function addSongs(p, one = null) {
   const picked = new Map();
-  const m = modal('Add songs', `<label class="pl-find">${ic('search')}<input type="search" id="asFind" placeholder="Songs, artists, albums" aria-label="Find songs" autocomplete="off" enterkeyhint="search"></label>
+  const m = modal(one ? 'Pick a song to start from' : 'Add songs', `<label class="pl-find">${ic('search')}<input type="search" id="asFind" placeholder="Songs, artists, albums" aria-label="Find songs" autocomplete="off" enterkeyhint="search"></label>
     <p class="muted small as-head" id="asHead"></p><div class="sr-songs as-list" id="asList"></div>`,
-  '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="asGo" disabled>Add songs</button>');
+  `<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="asGo" disabled ${one ? 'hidden' : ''}>Add songs</button>`);
   m.classList.add('as-modal');
   const list = $('#asList', m);
   const go_ = $('#asGo', m);
@@ -1346,11 +1347,12 @@ function addSongs(p) {
       const url = t.album_id && S.art.get(t.album_id);
       if (!url && t.album_id) wantArt(t.album_id);
       const on = picked.has(id(t));
-      return `<div class="sr-song as-song${on ? ' on' : ''}" data-as="${i}" tabindex="0" role="checkbox" aria-checked="${on}"><span class="cover"${t.album_id ? ` data-art="${esc(t.album_id)}"` : ''}>${url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${ic('tracks')}</div>`}</span><span class="sr-t"><b class="ellipsis">${esc(t.title)}</b><small class="ellipsis">${esc([t.artist, t.album].filter(Boolean).join(' • '))}</small></span><span class="as-ck">${ic(on ? 'check' : 'plus')}</span></div>`;
+      return `<div class="sr-song as-song${on ? ' on' : ''}" data-as="${i}" tabindex="0" ${one ? 'role="button"' : `role="checkbox" aria-checked="${on}"`}><span class="cover"${t.album_id ? ` data-art="${esc(t.album_id)}"` : ''}>${url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${ic('tracks')}</div>`}</span><span class="sr-t"><b class="ellipsis">${esc(t.title)}</b><small class="ellipsis">${esc([t.artist, t.album].filter(Boolean).join(' • '))}</small></span>${one ? '' : `<span class="as-ck">${ic(on ? 'check' : 'plus')}</span>`}</div>`;
     }).join('');
   };
   const toggle = (row) => {
     const t = shown[+row.dataset.as];
+    if (one) { closeModal(); one(t); return; }
     const on = !picked.has(id(t));
     if (on) picked.set(id(t), t); else picked.delete(id(t));
     row.classList.toggle('on', on);
@@ -1395,6 +1397,306 @@ function addSongs(p) {
   $('#asFind', m).focus();
   if (!S.tracks) call('library_tracks').then((l) => { S.tracks = l; }).catch(() => { S.tracks = []; }).then(() => { if (m.isConnected) draw(); });
 }
+/* ---------- a playlist built song by song ----------
+   From a song: others like it play one at a time, in no particular order, each over and over until
+   it's added or skipped. The playlist is made in Plex with the first one added (the song it began
+   with goes in too). What was playing before comes back, paused, at the end. (SongBySong.kt and
+   SongPicker.kt in the Android app have the same.) */
+const BUILD = { on: null };
+// Asks which song to start from.
+function buildPick() {
+  if (needPlex()) return;
+  addSongs(null, buildAsk);
+}
+async function buildAsk(t) {
+  if (needPlex()) return;
+  const key = await inPlexAs(t);
+  if (!key) { toast(`“${t.title}” isn't in your Plex library.`, 'warn'); return; }
+  const m = modal('Build a playlist song by song', `<label class="fld">Name<input type="text" id="sbName" value="${esc(`Songs like ${t.title}`)}" maxlength="100" autocomplete="off" style="width:100%"></label>
+    <p class="muted small" style="margin-bottom:0">“${esc(t.title)}” goes in first. Then songs like it play one at a time. Each one repeats until you add it or skip it.</p>`,
+  '<button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="sbGo">Start</button>');
+  const input = $('#sbName', m);
+  input.focus();
+  input.select();
+  const start = () => {
+    const title = input.value.trim();
+    if (title) buildStart({ ...t, key }, title); else input.focus();
+  };
+  $('#sbGo', m).onclick = start;
+  input.onkeydown = (e) => { if (e.key === 'Enter') start(); };
+}
+// `to`: a playlist that's there already, and `have` its songs. Then more are found like all of those.
+function buildStart(seed, title, to = null, have = [seed]) {
+  BUILD.on?.end(false); // (one still going in the player bar)
+  const nameOf = (t) => plPlain(`${t.artist}|${t.title}`);
+  const seen = new Set(have.map((t) => t.key));
+  const names = new Set(have.map(nameOf));
+  const added = [...have];
+  const tries = to ? [...have].sort(() => Math.random() - 0.5) : [seed]; // whose likes are looked for, the last first
+  const together = to ? 4 : 1; // (several of a playlist's songs, or it would be all like one of them)
+  const asked = new Set(); // the songs whose likes were looked for
+  let pool = [], now = null, key = to?.key || '', busy = true, over = false, problem = '', saving = null;
+  const was = { queue: P.queue, idx: P.idx, back: P.back, fwd: P.fwd, order: P.order, shuffle: P.shuffle, repeat: P.repeat, from: P.from, time: P.idle ? SAVED.time : P.audio.currentTime || 0 };
+  // It's all in the full-screen player, opened with the first song. Put away, it goes on in the player
+  // bar until End. (Before the first song a small window says it's looking.)
+  let mine = null;
+  let opened = NP.open;
+  const me = BUILD.on = {};
+  const on = () => BUILD.on === me;
+  const count = () => (key ? `${plural(added.length, 'song')} in the playlist` : `Starts with “${seed.title}”`);
+  // Its cover: Plex makes a new one's from its first songs. (Until then it's the first song's.)
+  let pic = to?.art_url || have.find((t) => t.art_url)?.art_url || '';
+  const repic = async () => {
+    const p = (await invoke('plex_playlists').catch(() => null))?.find((x) => x.key === key);
+    if (p?.art_url && on()) { pic = p.art_url; if (NP.open) me.paint(); }
+  };
+  const saying = () => problem || (over ? `Plex has no more songs like ${added.length > 1 ? 'these' : `“${seed.title}”`}.` : !now || busy && !saving ? 'Finding a song like it…' : '');
+  // In the full-screen player: its buttons are in the place of those there (renderNowPlaying).
+  // The play button on a track: slid to the right it adds the song, to the
+  // left it skips it. The cover goes along, and can be swiped too (npSwipe).
+  me.html = () => `<div class="np-btns sb-btns" id="sbnTrack"><button class="sb-side" id="sbnNo"></button><div class="main"><i></i>
+      <button class="round" id="npPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button><i></i></div>
+      <button class="sb-side" id="sbnYes" title="Add" aria-label="Add">${ic('plus')}<em>Add</em></button></div>`;
+  // At the top left, over the cover: which playlist it is, with its cover, and End. The songs added so far are beside
+  // the artist's name (me.kept).
+  me.top = () => `<div class="sb-np"><div class="np-for"><i class="sb-pic" id="sbnPic" aria-hidden="true"></i><div><b>${esc(title)}</b><span id="sbnWhat">${key ? 'Adding to' : 'New playlist'}</span></div></div>
+    <span id="sbnSay" class="sr" role="status"></span><button class="np-pill" id="sbnDone">End</button></div>`;
+  me.kept = () => '<div class="sb-kept" id="sbnKept" aria-hidden="true"></div>';
+  const canAdd = () => !busy && !!now && !over && !problem;
+  const canSkip = () => !busy && !over;
+  let pick = 0; // from skipped (-1) to added (1): where the cover and the play button are
+  let choosing = false;
+  let shown = 0;
+  const place = (f, ms = 0) => {
+    pick = f;
+    const el = $('#np');
+    const main = $('.sb-btns .main', el);
+    if (!main) return;
+    const wide = innerWidth / innerHeight > 0.8; // (beside the controls the cover fades out on its way under them)
+    const move = (x, css, fade = 1) => { if (x) Object.assign(x.style, { transition: ms ? `transform ${ms}ms cubic-bezier(.2, .8, .2, 1), opacity ${ms}ms ease` : 'none', transform: f ? css : '', opacity: f ? String(fade) : '' }); };
+    move(main, `translateX(${(f * (main.parentElement.clientWidth - main.offsetWidth - 12)) / 2}px)`);
+    const art = $('.np-art', el);
+    art.style.transformOrigin = '50% 130%';
+    move(VIZ.mode === 'off' ? art : null, `translateX(${f * (wide ? 60 : 115)}%) rotate(${f * 9}deg)`, wide ? 1 - Math.abs(f) * 0.9 : 1);
+    for (const c of ['.np-title', '.np-artist']) move($(c, el), `translateX(${f * $('.np-meta', el).clientWidth * 0.25}px)`, 1 - Math.abs(f));
+    // (the play button slides onto them: the one it's on its way to grows, the other fades)
+    for (const [id, to] of [['#sbnNo', -1], ['#sbnYes', 1]]) {
+      $(id, el).style.setProperty('--gone', Math.max(0, Math.min(0.85, -f * to * 1.5)));
+      $(id, el).style.setProperty('--near', Math.max(0, f * to));
+    }
+    $$('.sb-tag', el).forEach((x) => { x.style.opacity = Math.max(0, Math.min(1, (f * +x.dataset.to - 0.06) / 0.2)); });
+  };
+  me.follow = (f) => {
+    if (choosing) return;
+    place((f > 0 ? canAdd() : canSkip()) ? Math.max(-1, Math.min(1, f)) : Math.max(-0.2, Math.min(0.2, f * 0.2)));
+  };
+  // Let go of: past `far`, or flicked that way (v: of the whole way, per ms), it's chosen.
+  me.letGo = (v, far) => {
+    if (choosing) return;
+    const to = Math.sign(pick);
+    if (to && v * to > -0.001 && (Math.abs(pick) > far || (Math.abs(pick) > 0.15 && v * to > 0.0025))) { navigator.vibrate?.(8); choose(to); } else place(0, 260);
+  };
+  const choose = async (to) => {
+    if (choosing || !(to > 0 ? canAdd() : canSkip())) return;
+    choosing = true;
+    const tried = now?.key;
+    place(to, 240);
+    await new Promise((r) => { setTimeout(r, 240); });
+    if (on()) await (to > 0 ? add() : next());
+    choosing = false;
+    if (!on()) return;
+    if (!now || now.key === tried) { place(0, 260); return; }
+    place(0);
+    $('#np .np-art')?.animate([{ opacity: 0 }, { opacity: 1 }], 320);
+  };
+  // A mouse or a finger drags it: `span` is the whole way.
+  const slide = (e, span, far) => {
+    const el = $('#np');
+    const x0 = e.clientX;
+    const track = [];
+    let moved = false;
+    const mv = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      const dx = ev.clientX - x0;
+      if (!moved && Math.abs(dx) < 7) return;
+      if (!moved) { moved = true; try { el.setPointerCapture(e.pointerId); } catch { /* it's gone */ } }
+      track.push([ev.timeStamp, ev.clientX]);
+      if (track.length > 5) track.shift();
+      me.follow(dx / span);
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      removeEventListener('pointermove', mv);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+      if (!moved) return;
+      // (it's not a click on what's under it)
+      const not = (c) => { c.stopPropagation(); c.preventDefault(); };
+      addEventListener('click', not, { capture: true, once: true });
+      setTimeout(() => removeEventListener('click', not, true), 60);
+      const [[t1, x1], [t2, x2]] = [track[0], track.at(-1)];
+      if (ev.type === 'pointercancel') place(0, 260); else me.letGo(t2 > t1 ? (x2 - x1) / (t2 - t1) / span : 0, far);
+    };
+    addEventListener('pointermove', mv);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  };
+  me.paint = () => {
+    const no = $('#sbnNo');
+    if (!no || !on()) return;
+    const say = saying();
+    $('#sbnSay').textContent = say || count();
+    if ($('#sbnPic').dataset.pic !== pic) { $('#sbnPic').dataset.pic = pic; $('#sbnPic').innerHTML = pic ? `<img src="${esc(pic)}" alt="">` : ic('playlist'); }
+    // The last ones, where they don't all fit, and an empty place for the next.
+    const kept = $('#sbnKept');
+    const fits = Math.floor((Math.min(280, $('#np .np-meta').clientWidth * 0.55) + 6) / 36) - 1;
+    const some = added.length <= Math.min(fits, 3) ? added : added.slice(-Math.max(1, Math.min(3, fits - 1))); // (three at most)
+    kept.innerHTML = `${some.length < added.length ? `<b>+${added.length - some.length}</b>` : ''}${some.map((t) => `<span>${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span>`).join('')}<i>${ic('plus')}</i>`;
+    if (shown && added.length > shown) $('span:last-of-type', kept)?.animate([{ transform: 'scale(.4)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.3, 1.5, .5, 1)' });
+    shown = added.length;
+    no.title = problem ? 'Try again' : 'Skip';
+    no.innerHTML = `${ic(problem ? 'repeat' : 'x')}<em>${no.title}</em>`;
+    no.setAttribute('aria-label', no.title);
+    $('#sbnWhat').textContent = say || (key ? 'Adding to' : 'New playlist');
+    no.disabled = !canSkip();
+    $('#sbnYes').disabled = !canAdd();
+    no.onclick = () => choose(-1);
+    $('#sbnYes').onclick = () => choose(1);
+    $('#sbnDone').onclick = () => me.end(true);
+    const bar = $('#sbnTrack');
+    bar.onpointerdown = (e) => { if (!e.button) slide(e, (bar.clientWidth - $('.main', bar).offsetWidth - 12) / 2, 0.5); };
+    const el = $('#np');
+    const art = $('.np-art', el);
+    // (fingers on the cover: npSwipe)
+    el.onpointerdown = (e) => { if (on() && e.pointerType === 'mouse' && !e.button && VIZ.mode === 'off' && !LYR.on && npOnCover(e)) slide(e, art.clientWidth, 0.3); };
+    let tags = $('.sb-tags', el);
+    if (!tags) {
+      art.insertAdjacentHTML('afterend', `<div class="sb-tags" aria-hidden="true"><b class="sb-tag" data-to="1">${ic('plus')}Add</b><b class="sb-tag no" data-to="-1">${ic('x')}Skip</b></div>`);
+      tags = $('.sb-tags', el);
+    }
+    Object.assign(tags.style, { left: `${art.offsetLeft}px`, top: `${art.offsetTop}px`, width: `${art.offsetWidth}px`, height: `${art.offsetHeight}px` });
+    if (!choosing || !pick) place(pick);
+  };
+  me.end = (done) => { if (mine && S.modal === mine) closeModal(); else ended(done); };
+  const draw = () => {
+    if (!on()) return;
+    if (NP.open) me.paint();
+    if (opened) return;
+    if (now) {
+      if (mine) S.onModalClose = null;
+      if (mine && S.modal === mine) closeModal();
+      mine = null;
+      opened = true;
+      openNowPlaying();
+      return;
+    }
+    const box = $('.sb-say', mine[1]);
+    box.innerHTML = `${!problem && !over ? '<div class="spinner"></div>' : ''}<p>${esc(saying())}</p>${problem ? '<button class="btn">Try again</button>' : ''}`;
+    if (problem) $('button', box).onclick = next;
+  };
+  // More songs like the ones added last, whose likes weren't looked for yet, or like the first one.
+  const refill = async () => {
+    const from = [...new Map(tries.filter((t) => !asked.has(t.key)).reverse().map((t) => [t.key, t])).values()].slice(0, 4 * together);
+    if (asked.has(seed.key)) from.push(seed);
+    for (let i = 0; i < from.length; i += together) {
+      const some = from.slice(i, i + together);
+      const rs = await Promise.all(some.map((s) => invoke('plex_songs_like', { key: s.key, not: [...seen] })));
+      if (!on()) return;
+      some.forEach((s) => asked.add(s.key));
+      const found = new Map(rs.flatMap((r) => (r?.songs || []).slice(1)).map((t) => [t.key, t]));
+      pool = [...found.values()].filter((t) => (t.stream_url || t.transcode_url) && !seen.has(t.key) && !names.has(nameOf(t)));
+      if (pool.length) return;
+    }
+  };
+  async function next() {
+    busy = true;
+    problem = '';
+    if (!pool.length) {
+      draw();
+      try { await refill(); } catch (e) { problem = String(e); }
+      if (!on()) return;
+    }
+    busy = false;
+    if (!pool.length) {
+      over = !problem;
+      now = null;
+      if (me.now) P.audio.pause();
+      draw();
+      return;
+    }
+    now = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+    seen.add(now.key);
+    names.add(nameOf(now));
+    pool = pool.filter((t) => !names.has(nameOf(t)));
+    P.repeat = 'one';
+    me.now = now;
+    playTracks([now], 0, false);
+    draw();
+  }
+  const add = async () => {
+    const t = now;
+    busy = true;
+    me.paint();
+    try {
+      saving = key ? call('plex_playlist_add', { key, trackKey: t.key }) : call('plex_playlist_from', { title, keys: [seed.key, t.key] }).then((k) => { if (!k) throw 0; key = k; });
+      await saving;
+      added.push(t);
+      tries.push(t);
+      if (!to && added.length < 6) repic();
+    } catch { // (it's said; the song plays on, to try again)
+      saving = null;
+      busy = false;
+      draw();
+      return;
+    }
+    saving = null;
+    if (on()) await next();
+  };
+  // A song that won't play is skipped.
+  me.skip = (t) => { if (on() && !busy && t.key === now?.key) next(); };
+  // Something else was played meanwhile, from Plexamp for one: that goes on.
+  me.check = () => { if (me.now && curTrack()?.key !== me.now.key) me.end(false); };
+  // `done`: End was pressed, so the playlist opens; if not, other music goes on, wherever they are.
+  async function ended(done) {
+    if (!on()) return;
+    const tried = me.now && curTrack()?.key === me.now.key;
+    BUILD.on = null;
+    if ($('#np')) $('#np').onpointerdown = null;
+    if (!tried) {
+      if (me.now && P.repeat === 'one') { P.repeat = was.repeat; renderDock(); saveQueue(); }
+    } else if (CAST.on) {
+      P.audio.pause();
+      P.repeat = was.repeat;
+      castCmd('setParameters', { repeat: String(castRepeat()) });
+      renderDock(); saveQueue();
+    } else if (!was.queue.length) {
+      P.repeat = was.repeat;
+      stopAll();
+    } else {
+      Object.assign(P, { queue: was.queue, idx: was.idx, back: was.back, fwd: was.fwd, order: was.order, shuffle: was.shuffle, repeat: was.repeat, from: was.from, idle: true });
+      SAVED.time = was.time;
+      loadTrack(false, was.time);
+    }
+    if (NP.open && done) closeNowPlaying(); else if (NP.open) renderNowPlaying();
+    await saving?.catch(() => {});
+    if (to && added.length === have.length) return;
+    if (!key) { toast('No songs were added, so no playlist was made.'); return; }
+    await Promise.resolve(); // (the last one added is counted)
+    await loadPlaylists();
+    renderNav();
+    if (done || S.route === `playlist:${key}`) go(`playlist:${key}`, S.route !== `playlist:${key}`);
+    toast(to ? `Added ${plural(added.length - have.length, 'song')} to ${title}.` : `Saved "${title}" with ${plural(added.length, 'song')}.`, 'ok');
+    if (to && isFav('pl', key)) autoDlTick();
+  }
+  if (NP.open) { closeModal(); renderNowPlaying(); } else {
+    modal(title, '<div class="sb-say" role="status"></div>');
+    mine = S.modal;
+    S.onModalClose = () => ended(false);
+  }
+  next();
+}
+for (const e of ['play', 'timeupdate']) onAudio(e, () => BUILD.on?.check());
+addEventListener('resize', () => { if (NP.open) BUILD.on?.paint(); });
 /* ---------- a new smart playlist ----------
    Rules, with how many songs fit them as they're set (core/src/smart.rs). Plex keeps the playlist
    filled by itself, in every Plex app. */

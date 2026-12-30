@@ -117,6 +117,7 @@ async function playLike(t) {
 const likeItem = (t, list) => (t?.title && (t.key || t.path || t.local_path) && S.settings?.plex?.section_key ? [
   { icon: 'related', label: 'Play songs like this', run: () => playLike(t) },
   { icon: 'mix', label: 'Find songs that mix well…', run: () => mixFindFor(t, list) },
+  { icon: 'playlist', label: 'Build a playlist from this…', run: () => buildAsk(t) },
 ] : []);
 // The song is being played as part of its album: not shuffled, with a song from the same album
 // before or after it in the queue. Volume levelling's Auto then keeps the album's own balance
@@ -593,8 +594,9 @@ function nextTrack(auto) {
   if (CAST.on) { if (!auto) { CAST.want = null; castCmd('skipNext'); } return; }
   const planned = P.next?.track && P.queue[P.next.idx] === P.next.track && (auto || P.repeat !== 'one') ? P.next : null;
   const u = planned || upcoming(auto);
-  // The end of the queue: back to the start of this song, paused.
-  if (!u) { loadTrack(false); return; }
+  // The end of the queue: back to the start of this song, paused. (Not while a playlist is being
+  // built: the song plays until it's added or skipped.)
+  if (!u) { loadTrack(!!BUILD.on); return; }
   if (u.fwd !== undefined) P.fwd.length = u.fwd;
   goTo(u.idx);
 }
@@ -698,7 +700,8 @@ function markPlaying() {
    (paused): the queue whenever it changes, the position every few seconds and on pause. */
 const SAVED = { at: 0, time: 0 };
 function saveQueue() {
-  try {
+  // (Songs tried while building a playlist aren't kept: the queue from before comes back.)
+  if (!BUILD.on) try {
     // The shuffle order as queue positions (the songs themselves are in `queue`).
     const at = P.shuffle ? orderTidy() : null;
     const order = at ? P.order.map((t) => at.get(t)) : [];
@@ -714,7 +717,7 @@ function savePos() {
   const time = P.idle ? SAVED.time : Math.floor(P.audio.currentTime || 0);
   // The play history, as queue positions (the queue is saved alongside).
   const at = (list) => list.slice(-50).map((t) => P.queue.indexOf(t)).filter((i) => i >= 0);
-  try {
+  if (!BUILD.on) try {
     localStorage.setItem('mh-pos', JSON.stringify({ idx: P.idx, time, shuffle: P.shuffle, repeat: P.repeat, back: at(P.back), fwd: at(P.fwd) }));
   } catch { /* ignore */ }
   syncRemote();
@@ -1064,7 +1067,7 @@ onAudio('error', () => {
   if (P.idle) return; // tried when Play is pressed, with the message then
   const why = P.audio.error?.message ? ` ${P.audio.error.message}.` : ' Is the Plex server reachable?';
   toast(`Couldn't play "${t.title}".${why}`, 'error', 8000);
-  setTimeout(() => nextTrack(false), 1000);
+  setTimeout(() => (BUILD.on ? BUILD.on.skip(t) : nextTrack(false)), 1000);
 });
 /* ---------- remote control: Plexamp and the Plex apps drive Plexora (core/src/remote.rs) ----------
    Their commands arrive as "remote" events; what they show (the song, where it is, shuffle and

@@ -61,6 +61,7 @@ import com.plexora.core.MixStyle
 import com.plexora.core.curves
 import com.plexora.core.EqSettings
 import com.plexora.core.Music
+import com.plexora.core.Repeat
 import com.plexora.core.Track
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -847,6 +848,156 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Added ", substring = true)) }
         compose.onNodeWithText("Done").performClick()
         compose.waitForIdle()
+    }
+
+    /** Songs like one play over and over until each is added or skipped; then what was playing is back. */
+    protected fun buildSongBySong() {
+        atHome()
+        val model = compose.activity.model()
+        fun song(k: Int) = Track("$k", plex.titleOf(k), "Juno Field", part = "/library/parts/$k/1/file.flac", container = "flac", codec = "flac")
+        compose.runOnIdle { model.player.play(listOf(song(1061), song(1062)), 1, positionMs = 30_000); model.openMain(Page.Playlists) }
+        waitFor("New playlist")
+        tap("New playlist")
+        waitFor("Song by song…")
+        picture("70-build-menu")
+        compose.onNodeWithText("Song by song…").performClick()
+        waitFor("Pick a song to start from")
+        compose.onNode(hasSetTextAction()).performTextInput("small hours blue hour")
+        compose.waitUntil(8_000) { compose.waitForIdle(); compose.onAllNodes(hasText("Blue Hour") and hasClickAction()).fetchSemanticsNodes().size == 1 }
+        tap("Blue Hour")
+        waitFor("Build a playlist song by song")
+        picture("71-build-name")
+        compose.onNodeWithText("Start").performClick()
+        fun building() = compose.runOnIdle { model.building }
+        fun trying(not: String? = null): String {
+            compose.waitUntil(8_000) { compose.waitForIdle(); building()!!.let { !it.busy && it.now != null && it.now!!.key != not } }
+            return building()!!.now!!.key.also {
+                assertEquals(it, state().track?.key)
+                assertEquals(1 to Repeat.ONE, state().queue.run { items.size to repeat })
+            }
+        }
+        fun kept(n: Int) = compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("$n songs in the playlist")) }
+        val a = trying()
+        // It's all in the full-screen player.
+        compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen && there(hasContentDescription("Starts with “Blue Hour”")) }
+        assertTrue(there(hasContentDescription("New playlist Songs like Blue Hour")))
+        compose.mainClock.advanceTimeBy(1500)
+        picture("72-build")
+        // Next, as on headphones, doesn't get past it.
+        compose.runOnIdle { model.player.next() }
+        assertEquals(a, state().track?.key)
+        compose.onNodeWithContentDescription("Skip").performClick()
+        val b = trying(a)
+        assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
+        compose.onNodeWithContentDescription("Add").performClick()
+        val c = trying(b)
+        kept(2)
+        // (the pretend server has one list of songs for every playlist, which could have this one already)
+        plex.inPlaylist.clear()
+        assertTrue(plex.asked.any { it.startsWith("POST /playlists") && "1066%2C$b" in it.replace(",", "%2C") })
+        compose.onNodeWithContentDescription("Add").performClick()
+        trying(c)
+        kept(3)
+        assertTrue(there(hasContentDescription("Adding to Songs like Blue Hour")))
+        assertEquals(c, "${plex.inPlaylist.last()}")
+        val djs = compose.onAllNodes(hasContentDescription("Guest DJ")).fetchSemanticsNodes().size
+        assertTrue("$djs", djs == 0 || djs == 1 && there(hasContentDescription("Full screen"))) // (in the bar behind)
+        compose.mainClock.advanceTimeBy(1500)
+        picture("74-build-full")
+        val e = building()!!.now!!.key
+        compose.onNode(hasContentDescription("Skip") and hasClickAction()).performClick()
+        val f = trying(e)
+        compose.onNode(hasContentDescription("Add") and hasClickAction()).performClick()
+        val g = trying(f)
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("4 songs in the playlist")) }
+        assertTrue(compose.runOnIdle { model.playerOpen })
+        assertFalse(there(hasText("RELATED")) || there(hasText("Related")))
+        // The cover swiped to the right adds it, not far enough does nothing, and to the left skips it.
+        val screen = compose.onAllNodes(isRoot()).onFirst()
+        fun drag(from: Offset, by: Float, shot: String = "") {
+            screen.performTouchInput { down(from) }
+            repeat(10) { screen.performTouchInput { moveBy(Offset(by / 10, 0f), 40) } }
+            if (shot.isNotEmpty()) picture(shot)
+            screen.performTouchInput { advanceEventTime(300); up() }
+        }
+        val cover = compose.onNode(hasAnyLongClick()).fetchSemanticsNode().boundsInRoot
+        drag(cover.center, cover.width * 0.2f)
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(g, building()!!.now!!.key)
+        drag(cover.center, cover.width * 0.4f, "76-build-swipe")
+        val h = trying(g)
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("5 songs in the playlist")) }
+        drag(cover.center, -cover.width * 0.4f, "77-build-swipe-away")
+        val i = trying(h)
+        // And the play button slid along its track.
+        compose.mainClock.advanceTimeBy(1000)
+        val round = compose.onAllNodes(hasContentDescription("Pause")).onLast().fetchSemanticsNode().boundsInRoot
+        val add = compose.onNode(hasContentDescription("Add") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        drag(round.center, (add.center.x - round.center.x) * 1.3f, "78-build-slide")
+        trying(i)
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("6 songs in the playlist")) }
+        compose.runOnIdle { model.showLyrics(true) }
+        compose.mainClock.advanceTimeBy(1500)
+        picture("75-build-lyrics")
+        compose.runOnIdle { model.showLyrics(false) }
+        compose.onNodeWithText("End").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); (model.page as? Page.PlaylistPage)?.playlist?.title == "Songs like Blue Hour" }
+        assertEquals(null, building())
+        assertEquals(listOf("1061", "1062"), state().queue.items.map { it.track.key })
+        assertEquals("1062" to Repeat.OFF, state().run { track?.key to queue.repeat })
+        assertFalse(state().playing)
+        assertTrue("${compose.runOnIdle { model.player.positionMs }}", compose.runOnIdle { model.player.positionMs } >= 30_000)
+        // Other music played meanwhile goes on, and nothing added is no playlist.
+        compose.runOnIdle { model.building = SongBySong(model, song(1066), "None") }
+        trying()
+        compose.runOnIdle { model.player.play(listOf(song(1010), song(1011))) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); building() == null }
+        assertEquals("1010" to Repeat.OFF, state().run { track?.key to queue.repeat })
+        // The player put away, it goes on in the bar, and is there again when the player is.
+        compose.runOnIdle { model.playerOpen = false; model.build(song(1066), "None") }
+        val j = trying()
+        compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen }
+        compose.runOnIdle { model.playerOpen = false }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        compose.runOnIdle { model.player.cycleRepeat(); model.openMain(Page.Home) }
+        assertEquals(j, trying())
+        picture("79-build-bar")
+        compose.runOnIdle { model.playerOpen = true }
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Skip") and hasClickAction()) }
+        compose.onNodeWithText("End").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); building() == null && !model.playerOpen }
+        assertEquals(listOf("1010", "1011"), state().queue.items.map { it.track.key })
+        assertTrue(plex.asked.none { "title=None" in it })
+    }
+
+    /** More songs for a playlist that's there already, like its own. */
+    protected fun addSongBySong() {
+        openPlaylist()
+        waitFor("My order")
+        val model = compose.activity.model()
+        val had = plex.inPlaylist.map { "$it" }
+        compose.onAllNodes(hasContentDescription("More")).onFirst().performClick()
+        waitFor("Add song by song…")
+        picture("79-build-more-menu")
+        compose.onNodeWithText("Add song by song…").performClick()
+        fun trying(not: String? = null): String {
+            compose.waitUntil(8_000) { compose.waitForIdle(); compose.runOnIdle { model.building }!!.let { !it.busy && it.now != null && it.now!!.key != not } }
+            return compose.runOnIdle { model.building }!!.now!!.key
+        }
+        val a = trying()
+        assertFalse(a in had)
+        compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen && there(hasContentDescription("${had.size} songs in the playlist")) }
+        compose.mainClock.advanceTimeBy(1500)
+        picture("79-build-more")
+        assertTrue(there(hasContentDescription("Adding to Late drive")))
+        compose.onNode(hasContentDescription("Add") and hasClickAction()).performClick()
+        trying(a)
+        assertEquals(had + a, plex.inPlaylist.map { "$it" })
+        assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
+        compose.onNodeWithText("End").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); !model.playerOpen && (model.page as? Page.PlaylistPage)?.playlist?.title == "Late drive" }
+        waitFor("Added 1 song to Late drive.")
     }
 
     /** Drags the first song of a playlist down two places, finds one, picks some, and sorts. */
@@ -1803,6 +1954,30 @@ class HostTest : ScreenTest("closed") {
 class FollowTest : ScreenTest("open") {
     @Test
     fun aFriendsMusicPlaysHere() = followAFriend()
+}
+
+@Config(qualifiers = CLOSED)
+class SongBySongTest : ScreenTest("closed") {
+    @Test
+    fun aPlaylistIsBuiltSongBySong() = buildSongBySong()
+}
+
+@Config(qualifiers = OPEN)
+class SongBySongOpenTest : ScreenTest("open") {
+    @Test
+    fun aPlaylistIsBuiltSongBySong() = buildSongBySong()
+}
+
+@Config(qualifiers = CLOSED)
+class SongBySongMoreTest : ScreenTest("closed") {
+    @Test
+    fun aPlaylistGetsMoreSongBySong() = addSongBySong()
+}
+
+@Config(qualifiers = OPEN)
+class SongBySongMoreOpenTest : ScreenTest("open") {
+    @Test
+    fun aPlaylistGetsMoreSongBySong() = addSongBySong()
 }
 
 @Config(qualifiers = CLOSED)

@@ -573,7 +573,7 @@ function openNowPlaying(opts = {}) {
   el.onwheel = npWake;
   // A tap brings back the title and buttons tucked away for the lyrics (npTuck); not a tap on a
   // lyric line (it plays from there), nor on what stays in view (play controls, tabs, top bar).
-  el.addEventListener('click', (e) => { if (!e.target.closest('#npLyr [data-li], .np-btns button, .np-tabs, .np-top button')) npTuck(true); }, true);
+  el.addEventListener('click', (e) => { if (!e.target.closest('#npLyr [data-li], .np-btns button, .sb-np button, .np-tabs, .np-top button')) npTuck(true); }, true);
   el.addEventListener('keydown', () => npTuck(true));
   npSwipe(el);
   // The cover. On a phone: hold it for a visualizer in its place, hold that for the list of them
@@ -613,7 +613,7 @@ function openNowPlaying(opts = {}) {
   NP.barRaf = requestAnimationFrame(npDrawBar);
   // Once: where the visualizers are now (they used to have a button).
   try {
-    if (!localStorage.getItem('mh-viz-tip')) {
+    if (!BUILD.on && !localStorage.getItem('mh-viz-tip')) {
       localStorage.setItem('mh-viz-tip', '1');
       setTimeout(() => toast(IS_ANDROID ? 'Tip: swipe the cover sideways to skip a song. Hold it for a visualizer: then a swipe picks another one, and holding it again lists them.'
         : 'Tip: click the cover for a visualizer, press V (Shift+V) for another, or right-click it for the list.', 'info', 7000), 900);
@@ -654,7 +654,7 @@ function closeNowPlaying(from) {
 // A nearly square screen on its side (a Fold open in landscape), with the cover showing (no lyrics
 // over it, no visualizer): Up next sits in a panel beside the player instead of below it.
 const NP_SIDE_MQ = matchMedia('(min-aspect-ratio: 4/5) and (max-aspect-ratio: 3/2) and (min-height: 521px)');
-const npSide = () => NP_SIDE_MQ.matches && !LYR.on && VIZ.mode === 'off';
+const npSide = () => NP_SIDE_MQ.matches && !LYR.on && VIZ.mode === 'off' && !BUILD.on;
 NP_SIDE_MQ.addEventListener('change', () => { if (NP.open && $('#np')) renderNowPlaying(); });
 // What scrolls the queue: its own panel beside the player, or the page it's at the foot of.
 const npQueueScroller = () => ($('#np.np-side') ? $('#npQ') : $('#npScroll'));
@@ -1309,7 +1309,7 @@ function npSwipe(el) {
   el.addEventListener('touchstart', (e) => {
     g = null;
     const p = e.touches[0];
-    if (e.touches.length !== 1 || e.target.closest('.seek, input, .np-tabs')) return;
+    if (e.touches.length !== 1 || e.target.closest('.seek, input, .np-tabs, .sb-btns')) return;
     g = { x0: p.clientX, y0: p.clientY, dx: 0, dy: 0, on: false, side: false, track: [], down: !scrolled(e.target), cover: npOnCover({ target: e.target, clientX: p.clientX, clientY: p.clientY }) };
   }, { passive: true });
   el.addEventListener('touchmove', (e) => {
@@ -1329,7 +1329,8 @@ function npSwipe(el) {
       }
       g.track.push([e.timeStamp, p.clientX]);
       if (g.track.length > 5) g.track.shift();
-      carouselMove(el, g, dx);
+      if (BUILD.on) BUILD.on.follow(dx / $('.np-art', el).clientWidth); // (it's added or skipped)
+      else carouselMove(el, g, dx);
       return;
     }
     if (!g.on) {
@@ -1357,6 +1358,10 @@ function npSwipe(el) {
     if (d?.side) { if (d.viz) {
       if (Math.abs(d.dx) > 50) vizStep(d.dx < 0 ? 1 : -1);
       else { const cv = $('#npViz', el); if (cv) { cv.style.transition = 'transform .24s ease, opacity .24s ease'; cv.style.transform = ''; cv.style.opacity = ''; } }
+    } else if (BUILD.on) {
+      const [t1, x1] = d.track[0] || [0, 0];
+      const [t2, x2] = d.track.at(-1) || [0, 0];
+      BUILD.on.letGo(t2 > t1 ? (x2 - x1) / (t2 - t1) / $('.np-art', el).clientWidth : 0, 0.3);
     } else carouselEnd(el, d); return; }
     if (!d?.on) return;
     const [t1, y1] = d.track[0] || [0, 0];
@@ -1973,6 +1978,7 @@ function npMoreMenu(anchor) {
   const sleep = !sleepOn() ? 'Off' : SLEEP.end ? 'At the end of this song' : `Pauses in ${fmtDur(sleepLeft())}`;
   const album = albumIdOf(t) || (t.album_key ? `plex:${t.album_key}` : '');
   const placed = npPlaced('menu').filter((id) => id !== 'format').map((id) => npMenuItem(id, t, anchor));
+  if (BUILD.on && !npPlaced('menu').includes('lyrics')) placed.push(npMenuItem('lyrics', t, anchor)); // (its tab isn't there then)
   npMenuAt(anchor, [
     ...(placed.length ? [...placed, '-'] : []),
     ...likeItem(t),
@@ -2876,7 +2882,7 @@ const NP_ITEMS = {
 // the top right corner ('top') or in the ⋮ menu ('menu'), in the chosen order.
 const npPlaced = (at) => CUSTOM.np.filter((x) => {
   const it = NP_ITEMS[x.id];
-  return x.at === at && it && !(IS_ANDROID && it.desktop) && (at === 'menu' ? !it.noMenu : at === 'row' || at === 'top' || it[at]);
+  return x.at === at && it && !(BUILD.on && x.id === 'dj') && !(IS_ANDROID && it.desktop) && (at === 'menu' ? !it.noMenu : at === 'row' || at === 'top' || it[at]);
 }).map((x) => x.id);
 function npChipHtml(id, t) {
   const it = NP_ITEMS[id];
@@ -2910,10 +2916,12 @@ function renderNowPlaying() {
   carouselPreload(); // (the covers a swipe would bring in)
   const row = npPlaced('row');
   // Tabs turned off on the Customize page: the player moves down into their room.
-  const tabs = CUSTOM.npTabs ? npPlaced('tab') : [];
+  // (Building a playlist song by song there's nothing up next, so nothing below.)
+  const tabs = CUSTOM.npTabs && !BUILD.on ? npPlaced('tab') : [];
   const mid = npPlaced('bar').map((id) => npChipHtml(id, t)).join('');
   const corner = npPlaced('top').map((id) => npTopHtml(id, t)).join('');
   el.classList.toggle('notabs', !tabs.length);
+  el.classList.toggle('np-build', !!BUILD.on);
   npTint(t);
   const panel = S.modal?.[1];
   if (panel?.classList.contains('np-colpanel') && panel.dataset.album !== npAlbumKey(t)) npColorPanel();
@@ -2933,7 +2941,7 @@ function renderNowPlaying() {
     <div class="np-art">${t.art_url || viz ? '' : ic('tracks')}${LYR.on ? '<div class="np-lyr" id="npLyr"></div>' : ''}</div>
     <div class="np-top">
       <button class="ctl" id="npClose" title="Exit full screen (Esc)" aria-label="Exit full screen">${ic('collapse')}</button>
-      <div class="np-where"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>
+      <div class="np-where"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>${BUILD.on ? BUILD.on.top() : ''}
       ${corner ? `<div class="np-corner">${corner}</div>` : '<span class="ctl np-spacer" aria-hidden="true"></span>'}
     </div>
     <div class="np-main">
@@ -2941,7 +2949,7 @@ function renderNowPlaying() {
         <div class="np-fold np-head"><div>
           <div class="np-meta">
             <h1 class="np-title" title="${esc(t.title)}">${esc(t.title)}</h1>
-            <div class="np-artist">${esc(t.artist)}</div>
+            ${BUILD.on ? `<div class="np-by"><div class="np-artist">${esc(t.artist)}</div>${BUILD.on.kept()}</div>` : `<div class="np-artist">${esc(t.artist)}</div>`}
           </div>
           <div class="np-actions"><div class="np-items">${row.map((id) => npChipHtml(id, t)).join('')}${sleepOn()
             ? `<button class="np-pill np-sleep" id="npSleep" title="Sleep timer" aria-label="Sleep timer">${ic('moon')}<span id="npSleepLeft">${sleepLabel()}</span></button>` : ''}</div>
@@ -2952,7 +2960,7 @@ function renderNowPlaying() {
           <div class="track seek" id="npSeek"><div id="npFill"></div><canvas id="npBar" aria-hidden="true"></canvas></div>
           <div class="np-times ${mid ? 'mid' : ''}"><span id="npCur">${fmtDur(P.audio.currentTime)}</span>${mid ? `<span class="np-mid">${mid}</span>` : ''}<span id="npDur">${fmtDur(trackDuration())}</span></div>
         </div></div></div>
-        <div class="np-btns">
+        ${BUILD.on ? BUILD.on.html() : `<div class="np-btns">
           <button class="ctl dim ${shuffleOn() ? 'on' : ''}" id="npShuf" title="Shuffle" aria-label="Shuffle">${ic('shuffle')}</button>
           <div class="main">
             <button class="ctl solid" id="npPrev" title="Previous" aria-label="Previous">${ic('prev')}</button>
@@ -2960,7 +2968,7 @@ function renderNowPlaying() {
             <button class="ctl solid" id="npNext" title="Next" aria-label="Next">${ic('next')}</button>
           </div>
           <button class="ctl dim ${P.repeat !== 'off' ? 'on' : ''}" id="npRep" title="Repeat: ${P.repeat}" aria-label="Repeat">${ic(P.repeat === 'one' ? 'repeat1' : 'repeat')}</button>
-        </div>
+        </div>`}
       </div>
     </div>
     ${tabs.length ? `<nav class="np-tabs" aria-label="More">
@@ -2989,10 +2997,13 @@ function renderNowPlaying() {
   };
   npQueueGestures($('#npQ', el));
   $('#npPlay', el).onclick = togglePlay;
-  holdSeek($('#npPrev', el), -1, () => prevTrack());
-  holdSeek($('#npNext', el), 1, () => nextTrack(false));
-  $('#npShuf', el).onclick = toggleShuffle;
-  $('#npRep', el).onclick = cycleRepeat;
+  if (BUILD.on) BUILD.on.paint();
+  else {
+    holdSeek($('#npPrev', el), -1, () => prevTrack());
+    holdSeek($('#npNext', el), 1, () => nextTrack(false));
+    $('#npShuf', el).onclick = toggleShuffle;
+    $('#npRep', el).onclick = cycleRepeat;
+  }
   if ($('#npLike', el)) $('#npLike', el).onclick = toggleLike;
   if ($('#npFmt', el)) $('#npFmt', el).onclick = signalPanel;
   if ($('#npVol', el)) $('#npVol', el).oninput = (e) => setVolume(e.target.value);

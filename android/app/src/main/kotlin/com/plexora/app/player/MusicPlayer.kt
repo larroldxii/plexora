@@ -309,6 +309,33 @@ class MusicPlayer(
         out.pause()
     }
 
+    /** What was playing before songs were tried out, and where in it. It's what is kept meanwhile. */
+    private var before: Pair<Queue, Long>? = null
+    private var tried = ""
+
+    /** Plays a song over and over, to be added to a playlist or not. */
+    fun tryOut(t: Track) {
+        if (before == null) before = queue to positionMs
+        tried = t.key
+        play(listOf(t))
+        repeat(Repeat.ONE)
+    }
+
+    /** No more of that: what was playing before is back, paused, unless something else was played meanwhile. */
+    fun triedOut() {
+        val (was, at) = before ?: return
+        before = null
+        if (queue.current?.track?.key != tried) {
+            if (queue.repeat == Repeat.ONE) repeat(was.repeat) else save()
+            return
+        }
+        fader.drop()
+        out.pause()
+        val q = queue.backTo(was)
+        show(q)
+        load(q, at)
+    }
+
     /** Plays the first of these and then the rest. When it's on already, it isn't started again. */
     fun playOnFrom(tracks: List<Track>) {
         // (listening along with a friend, music of one's own ends that)
@@ -403,7 +430,11 @@ class MusicPlayer(
     fun shuffled(on: Boolean) = show(queue.marked(on))
     fun rated(key: String, rating: Int) = show(queue.rated(key, rating))
 
-    fun cycleRepeat() = repeat(Repeat.entries[(queue.repeat.ordinal + 1) % Repeat.entries.size])
+    fun cycleRepeat() {
+        // (one that's tried out goes on until it's added or skipped)
+        if (before != null && queue.current?.track?.key == tried) return
+        repeat(Repeat.entries[(queue.repeat.ordinal + 1) % Repeat.entries.size])
+    }
 
     fun repeat(r: Repeat) {
         show(queue.copy(repeat = r))
@@ -761,6 +792,7 @@ class MusicPlayer(
     }
 
     private fun save() {
+        if (before != null) return
         val q = queue
         savedAt = SystemClock.elapsedRealtime()
         val position = if (out.mediaItemCount == 0) 0 else positionMs

@@ -118,6 +118,8 @@ internal fun Lower(model: AppModel, state: PlayerState, t: Track, tone: PlayerTo
     val row = Modifier.background(if (beside) Color.Transparent else ground).padding(horizontal = side)
     LazyColumn(Modifier.fillMaxSize(), list, overscrollEffect = null, contentPadding = PaddingValues(bottom = if (beside) 16.dp else 0.dp)) {
         if (stage != null) item(key = "stage") { stage(Modifier.fillParentMaxWidth().fillParentMaxHeight()) }
+        // (building a playlist, each song plays by itself: there's nothing to list)
+        if (stage != null && model.building != null) return@LazyColumn
         stickyHeader(key = "tabs") {
             Row(
                 Modifier.fillMaxWidth().then(if (beside) Modifier.background(ground) else Modifier.drawBehind { drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.12f to ground, 1f to ground)) })

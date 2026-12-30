@@ -992,10 +992,10 @@ async fn plex_similar(state: State<'_, AppState>, keys: Vec<String>, per: u32) -
     work(&state, move |c| c.plex_similar(&keys, per)).await
 }
 
-/// A queue of songs that sound like this one, after it.
+/// A queue of songs that sound like this one, after it, without those in `not`.
 #[tauri::command]
-async fn plex_songs_like(state: State<'_, AppState>, key: String) -> Res<mh::listening::Likes> {
-    work(&state, move |c| c.plex_songs_like(&key)).await
+async fn plex_songs_like(state: State<'_, AppState>, key: String, not: Option<Vec<String>>) -> Res<mh::listening::Likes> {
+    work(&state, move |c| c.plex_songs_like(&key, &not.unwrap_or_default())).await
 }
 
 /// A new playlist of these songs; its key.

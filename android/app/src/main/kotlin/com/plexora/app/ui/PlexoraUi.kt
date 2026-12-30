@@ -182,6 +182,15 @@ private fun Whole(model: AppModel) {
             Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { AlreadyNote(model, x, Modifier.safeDrawingPadding().padding(bottom = if (model.playerOpen) 16.dp else if (model.look.navStyle == "bar") 164.dp else 120.dp)) { model.already = null } }
         }
         model.mixSearch?.let { f -> key(f) { MixFindSheet(model, f) { model.mixSearch = null } } }
+        if (model.buildPick) AddSongs(model, "Pick a song to start from", { model.buildPick = false }, one = true) { model.buildFrom = it[0] }
+        model.buildFrom?.let { t ->
+            NameDialog(
+                "Build a playlist song by song", "Songs like ${t.title}", "Start", { model.buildFrom = null },
+                about = "“${t.title}” goes in first. Then songs like it play one at a time. Each one repeats until you add it or skip it.",
+            ) { model.build(t, it.trim()) }
+        }
+        // (with the first song it goes on in the full-screen player)
+        model.building?.let { if (!model.playerOpen && it.now == null) BuildWait(it) }
         model.adding?.let { AddToPlaylist(model, it) }
         model.artOf?.let { ArtPicker(model, it) { model.artOf = null } }
         if (model.smartNew) SmartRulesDialog(model) { model.smartNew = false }
@@ -274,9 +283,10 @@ private fun Everything(model: AppModel) {
         if (up) CompositionLocalProvider(LocalSheet provides sheet) { Shaded(remember(look) { Shades.player(look) }) { PlayerScreen(model, sheet) } }
         TogetherChip(model, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 10.dp).widthIn(max = maxWidth * 0.56f))
         val barHeight = if (!mini) 120.dp else (if (playing.track != null) 72.dp else 0.dp) + (if (bar.isNotEmpty()) 84.dp else 0.dp) + 12.dp
+        // (over the open player at the top, but not over End there while a playlist is built)
         Toasts(
             model,
-            if (narrow) Modifier.align(if (model.playerOpen) Alignment.TopCenter else Alignment.BottomCenter).then(if (model.playerOpen) Modifier.statusBarsPadding().padding(top = 12.dp) else Modifier.padding(bottom = if (typing) 10.dp else barHeight + foot)).padding(horizontal = 10.dp)
+            if (narrow) Modifier.align(if (model.playerOpen) Alignment.TopCenter else Alignment.BottomCenter).then(if (model.playerOpen) Modifier.statusBarsPadding().padding(top = if (model.building != null) 66.dp else 12.dp) else Modifier.padding(bottom = if (typing) 10.dp else barHeight + foot)).padding(horizontal = 10.dp)
             else Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp),
         )
     }
