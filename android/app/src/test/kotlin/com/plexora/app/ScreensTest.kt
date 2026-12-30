@@ -876,7 +876,11 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
                 assertEquals(1 to Repeat.ONE, state().queue.run { items.size to repeat })
             }
         }
+        fun kept(n: Int) = compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("$n songs in the playlist")) }
         val a = trying()
+        // It's all in the full-screen player.
+        compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen && there(hasContentDescription("Starts with “Blue Hour”")) }
+        compose.mainClock.advanceTimeBy(1500)
         picture("72-build")
         // Next, as on headphones, doesn't get past it.
         compose.runOnIdle { model.player.next() }
@@ -886,19 +890,16 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
         compose.onNodeWithText("Add").performClick()
         val c = trying(b)
-        waitFor("2 songs in the playlist")
+        kept(2)
         // (the pretend server has one list of songs for every playlist, which could have this one already)
         plex.inPlaylist.clear()
         assertTrue(plex.asked.any { it.startsWith("POST /playlists") && "1066%2C$b" in it.replace(",", "%2C") })
         compose.onNodeWithText("Add").performClick()
         trying(c)
-        waitFor("3 songs in the playlist")
+        kept(3)
         assertEquals(c, "${plex.inPlaylist.last()}")
-        picture("73-build-added")
-        // The same in the full-screen player.
-        val djs = compose.onAllNodes(hasContentDescription("Guest DJ")).fetchSemanticsNodes().size // (in the bar behind)
-        compose.onAllNodes(hasContentDescription("Full screen")).onLast().performClick() // (the bar behind has one too)
-        compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen && !there(hasText("Songs like Blue Hour")) }
+        val djs = compose.onAllNodes(hasContentDescription("Guest DJ")).fetchSemanticsNodes().size
+        assertTrue("$djs", djs == 0 || djs == 1 && there(hasContentDescription("Full screen"))) // (in the bar behind)
         compose.mainClock.advanceTimeBy(1500)
         picture("74-build-full")
         val e = building()!!.now!!.key
@@ -909,7 +910,6 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("4 songs in the playlist")) }
         assertTrue(compose.runOnIdle { model.playerOpen })
         assertFalse(there(hasText("RELATED")) || there(hasText("Related")))
-        assertEquals(djs, compose.onAllNodes(hasContentDescription("Guest DJ")).fetchSemanticsNodes().size)
         // The cover swiped to the right adds it, not far enough does nothing, and to the left skips it.
         val screen = compose.onAllNodes(isRoot()).onFirst()
         fun drag(from: Offset, by: Float, shot: String = "") {
@@ -937,10 +937,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.runOnIdle { model.showLyrics(true) }
         compose.mainClock.advanceTimeBy(1500)
         picture("75-build-lyrics")
-        compose.runOnIdle { model.showLyrics(false); model.playerOpen = false }
-        waitFor("Songs like Blue Hour")
-        compose.runOnIdle { model.playerOpen = true }
-        compose.waitUntil(8_000) { compose.waitForIdle(); !there(hasText("Songs like Blue Hour")) }
+        compose.runOnIdle { model.showLyrics(false) }
         compose.onNodeWithText("Done").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); (model.page as? Page.PlaylistPage)?.playlist?.title == "Songs like Blue Hour" }
         assertEquals(null, building())
@@ -954,6 +951,13 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.runOnIdle { model.player.play(listOf(song(1010), song(1011))) }
         compose.waitUntil(8_000) { compose.waitForIdle(); building() == null }
         assertEquals("1010" to Repeat.OFF, state().run { track?.key to queue.repeat })
+        // Nor does closing the player make one: it ends it.
+        compose.runOnIdle { model.building = SongBySong(model, song(1066), "None") }
+        trying()
+        compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen }
+        compose.runOnIdle { model.playerOpen = false }
+        compose.waitUntil(8_000) { compose.waitForIdle(); building() == null }
+        assertEquals(listOf("1010", "1011"), state().queue.items.map { it.track.key })
         assertTrue(plex.asked.none { "title=None" in it })
     }
 
@@ -973,8 +977,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         }
         val a = trying()
         assertFalse(a in had)
-        waitFor("${had.size} songs in the playlist")
-        compose.runOnIdle { model.playerOpen = true }
+        compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen && there(hasContentDescription("${had.size} songs in the playlist")) }
         compose.mainClock.advanceTimeBy(1500)
         picture("79-build-more")
         compose.onNode(hasText("Add") and hasClickAction()).performClick()

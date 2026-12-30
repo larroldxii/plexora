@@ -1434,13 +1434,13 @@ function buildStart(seed, title, to = null, have = [seed]) {
   const tries = to ? [...have].sort(() => Math.random() - 0.5) : [seed]; // whose likes are looked for, the last first
   const together = to ? 4 : 1; // (several of a playlist's songs, or it would be all like one of them)
   const asked = new Set(); // the songs whose likes were looked for
-  let pool = [], now = null, key = to?.key || '', busy = true, over = false, problem = '', alike = true, saving = null;
+  let pool = [], now = null, key = to?.key || '', busy = true, over = false, problem = '', saving = null;
   const was = { queue: P.queue, idx: P.idx, back: P.back, fwd: P.fwd, order: P.order, shuffle: P.shuffle, repeat: P.repeat, from: P.from, time: P.idle ? SAVED.time : P.audio.currentTime || 0 };
-  const m = modal(title, `<div class="sb-top"><span class="muted small" id="sbCount" role="status"></span><span class="sb-end"><button class="iconbtn" id="sbFull" title="Full screen" aria-label="Full screen">${ic('expand')}</button><button class="btn sm" data-close>Done</button></span></div><div id="sbSong"></div>`,
-    `<button class="btn lg" id="sbNo">${ic('next')}Not this one</button><button class="btn lg primary" id="sbYes">${ic('plus')}Add to playlist</button>`);
-  m.classList.add('sb-modal');
-  const mine = S.modal;
-  mine[0].onclick = null; // (a click beside it isn't the end of it)
+  const route = S.route;
+  // It's all in the full-screen player: opened with the first song, and closing it ends it. (Until then
+  // a small window says it's looking.)
+  let mine = null;
+  let opened = false;
   const me = BUILD.on = {};
   const on = () => BUILD.on === me;
   const count = () => (key ? `${plural(added.length, 'song')} in the playlist` : `Starts with “${seed.title}”`);
@@ -1561,36 +1561,21 @@ function buildStart(seed, title, to = null, have = [seed]) {
     Object.assign(tags.style, { left: `${art.offsetLeft}px`, top: `${art.offsetTop}px`, width: `${art.offsetWidth}px`, height: `${art.offsetHeight}px` });
     if (!choosing || !pick) place(pick);
   };
-  // The full-screen player is opened over the window, which waits out of sight, or closed again.
-  let away = false;
-  me.full = (is) => {
-    if (away === is) return;
-    away = is;
-    if (is) { S.modal = null; S.onModalClose = null; } else { closeModal(); S.modal = mine; S.onModalClose = ended; }
-    mine.forEach((e) => { e.hidden = is; });
-  };
-  me.end = () => { me.full(false); closeModal(); };
+  me.end = () => { if (mine && S.modal === mine) closeModal(); else ended(); };
   const draw = () => {
     if (!on()) return;
-    me.paint();
-    $('#sbCount', m).textContent = count();
-    $('#sbNo', m).disabled = $('#sbYes', m).disabled = busy || !now;
-    $('#sbFull', m).disabled = !now;
-    const box = $('#sbSong', m);
-    const say = saying();
-    if (!now || over || problem) {
-      box.innerHTML = `<div class="sb-say">${!problem && !over ? '<div class="spinner"></div>' : ''}<p>${esc(say)}</p>${problem ? '<button class="btn" id="sbAgain">Try again</button>' : ''}</div>`;
-      if (problem) $('#sbAgain', m).onclick = next;
+    if (NP.open) { me.paint(); return; }
+    if (now) {
+      if (mine) S.onModalClose = null;
+      if (mine && S.modal === mine) closeModal();
+      mine = null;
+      opened = true;
+      openNowPlaying();
       return;
     }
-    box.innerHTML = `<div class="sb-art">${now.art_url ? `<img src="${esc(now.art_url)}" alt="">` : ic('tracks')}</div>
-      <b class="sb-t">${esc(now.title)}</b><span class="sb-a">${esc([now.artist, now.album].filter(Boolean).join(' • '))}</span>
-      <div class="sb-prog"><button class="iconbtn" id="sbPlay" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button><span id="sbCur">${fmtDur(0)}</span><div class="track seek" id="sbSeek"><div id="sbFill"></div></div><span id="sbDur">${fmtDur(now.duration)}</span></div>
-      ${alike ? '' : '<p class="muted small sb-how">Plex hasn\'t analysed how this music sounds, so these songs share its artist or genre.</p>'}`;
-    $('#sbPlay', m).onclick = togglePlay;
-    bindSeek($('#sbSeek', m));
-    $('.sb-art', m).onclick = () => openNowPlaying();
-    updateProgress();
+    const box = $('.sb-say', mine[1]);
+    box.innerHTML = `${!problem && !over ? '<div class="spinner"></div>' : ''}<p>${esc(saying())}</p>${problem ? '<button class="btn">Try again</button>' : ''}`;
+    if (problem) $('button', box).onclick = next;
   };
   // More songs like the ones added last, whose likes weren't looked for yet, or like the first one.
   const refill = async () => {
@@ -1603,7 +1588,6 @@ function buildStart(seed, title, to = null, have = [seed]) {
       some.forEach((s) => asked.add(s.key));
       const found = new Map(rs.flatMap((r) => (r?.songs || []).slice(1)).map((t) => [t.key, t]));
       pool = [...found.values()].filter((t) => (t.stream_url || t.transcode_url) && !seen.has(t.key) && !names.has(nameOf(t)));
-      alike = rs.some((r) => r?.alike !== false);
       if (pool.length) return;
     }
   };
@@ -1635,7 +1619,6 @@ function buildStart(seed, title, to = null, have = [seed]) {
   const add = async () => {
     const t = now;
     busy = true;
-    $('#sbNo', m).disabled = $('#sbYes', m).disabled = true;
     me.paint();
     try {
       saving = key ? call('plex_playlist_add', { key, trackKey: t.key }) : call('plex_playlist_from', { title, keys: [seed.key, t.key] }).then((k) => { if (!k) throw 0; key = k; });
@@ -1651,14 +1634,12 @@ function buildStart(seed, title, to = null, have = [seed]) {
     saving = null;
     if (on()) await next();
   };
-  $('#sbYes', m).onclick = add;
-  $('#sbNo', m).onclick = next;
-  $('#sbFull', m).onclick = () => openNowPlaying();
   // A song that won't play is skipped.
   me.skip = (t) => { if (on() && !busy && t.key === now?.key) next(); };
   // Something else was played meanwhile, from Plexamp for one: that goes on.
-  me.check = () => { if (me.now && curTrack()?.key !== me.now.key) me.end(); };
+  me.check = () => { if (me.now && curTrack()?.key !== me.now.key) { opened = false; me.end(); } };
   async function ended() {
+    if (!on()) return;
     const tried = me.now && curTrack()?.key === me.now.key;
     BUILD.on = null;
     if ($('#np')) $('#np').onpointerdown = null;
@@ -1677,20 +1658,26 @@ function buildStart(seed, title, to = null, have = [seed]) {
       SAVED.time = was.time;
       loadTrack(false, was.time);
     }
-    if (NP.open) renderNowPlaying();
+    if (NP.open && opened) closeNowPlaying(); else if (NP.open) renderNowPlaying();
     await saving?.catch(() => {});
     if (to && added.length === have.length) return;
     if (!key) { toast('No songs were added, so no playlist was made.'); return; }
     await Promise.resolve(); // (the last one added is counted)
     await loadPlaylists();
     renderNav();
-    if (NP.open) closeNowPlaying();
-    go(`playlist:${key}`);
+    // (not over a page that was opened from the player)
+    if (S.route === route) {
+      if (NP.open) closeNowPlaying();
+      go(`playlist:${key}`, !to);
+    }
     toast(to ? `Added ${plural(added.length - have.length, 'song')} to ${title}.` : `Saved "${title}" with ${plural(added.length, 'song')}.`, 'ok');
     if (to && isFav('pl', key)) autoDlTick();
   }
-  S.onModalClose = ended;
-  if (NP.open) { me.full(true); renderNowPlaying(); }
+  if (NP.open) { closeModal(); renderNowPlaying(); } else {
+    modal(title, '<div class="sb-say" role="status"></div>');
+    mine = S.modal;
+    S.onModalClose = ended;
+  }
   next();
 }
 for (const e of ['play', 'timeupdate']) onAudio(e, () => BUILD.on?.check());

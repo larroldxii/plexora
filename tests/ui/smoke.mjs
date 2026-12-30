@@ -577,30 +577,24 @@ for (const name of ['desktop', 'wide', 'phone']) {
         $('#sbGo').click(); await wait();
         const first = curTrack().key;
         is('a song like it repeats', ['2', '3', '4'].includes(first) && P.repeat === 'one' && P.queue.length === 1);
+        is('in the full-screen player', NP.open && !S.modal && $('#sbnSay').textContent === 'Starts with “Song 1”');
         is('the queue from before is still the one kept', localStorage.getItem('mh-queue') === kept);
         const id = P.curId;
         nextTrack(false); await wait();
         is('Next only starts it again', curTrack().key === first && P.curId !== id);
-        $('.modal-scrim').click();
-        is('a click beside it ends it', !!BUILD.on);
-        $('#sbNo').click(); await wait();
+        $('#sbnNo').click(); await wait(400);
         const second = curTrack().key;
         is('skipped, and nothing made yet', second !== first && !asked.some((x) => x[0] === 'plex_playlist_from'));
         fail = true;
-        $('#sbYes').click(); await wait();
-        is('one that could not be added stays', curTrack().key === second && !$('#sbYes').disabled);
+        $('#sbnYes').click(); await wait(400);
+        is('one that could not be added stays', curTrack().key === second && !$('#sbnYes').disabled);
         fail = false;
-        $('#sbYes').click(); await wait();
-        is('made with both songs', asked.findLast((x) => x[0] === 'plex_playlist_from')[1].keys.join() === `1,${second}`);
+        $('#sbnYes').click(); await wait(400);
+        is('made with both songs', asked.findLast((x) => x[0] === 'plex_playlist_from')[1].keys.join() === `1,${second}` && $('#sbnSay').textContent === '2 songs in the playlist');
         const third = curTrack().key;
         is('the third is another', ![first, second].includes(third));
-        // The same in the full-screen player, which doesn't end it when it's closed, nor does a window over it.
-        $('#sbFull').click(); await wait();
-        is('the window makes room', NP.open && !S.modal && $('.sb-modal').hidden && $('#sbnSay').textContent === '2 songs in the playlist');
         modal('Another', ''); closeModal();
-        closeNowPlaying(); await wait();
-        is('the window is back', !!BUILD.on && !$('.sb-modal').hidden && S.modal?.[1] === $('.sb-modal'));
-        openNowPlaying(); await wait();
+        is('a window over it does not end it', !!BUILD.on);
         is('nothing below the player', getComputedStyle($('#npQ')).display === 'none' && !$('.np-tabs')?.offsetHeight);
         is('no Guest DJ', !$('#npDj') && !$('#np [data-np="dj"]'));
         is('the two added', $$('#sbnKept span').length === 2);
@@ -618,24 +612,23 @@ for (const name of ['desktop', 'wide', 'phone']) {
         await drag($('#np .np-art'), $('#np .np-art').clientWidth * 0.2);
         is('a short drag did nothing', curTrack().key === third && !$('#np .np-art').style.transform);
         await drag($('#np .np-art'), $('#np .np-art').clientWidth * 0.5);
-        is('added', asked.findLast((x) => x[0] === 'plex_playlist_add')[1].trackKey === third && $('#sbCount').textContent === '3 songs in the playlist');
-        is('then songs like those added', curTrack().key === '5' && !!$('.sb-how'));
+        is('added', asked.findLast((x) => x[0] === 'plex_playlist_add')[1].trackKey === third && $('#sbnSay').textContent === '3 songs in the playlist');
+        is('then songs like those added', curTrack().key === '5');
         // And the play button, slid to the left, skips it.
         await drag($('#npPlay'), -$('#sbnTrack').clientWidth * 0.35);
-        is('until there are none', $('#sbSong').textContent.includes('no more songs') && $('#sbYes').disabled);
-        is('and it says so', $('#sbnSay').textContent.includes('no more songs') && $('#sbnNo').disabled);
+        is('until there are none', $('#sbnSay').textContent.includes('no more songs') && $('#sbnNo').disabled && $('#sbnYes').disabled);
         $('#sbnDone').click(); await wait(200);
-        is('its page opens', S.route === 'playlist:77' && !NP.open && !$('.sb-modal'));
+        is('its page opens', S.route === 'playlist:77' && !NP.open);
         is('what was playing is back', P.queue.map((t) => t.key).join() === '20,21' && P.idx === 1 && P.repeat === 'off' && P.idle && !BUILD.on);
         // More for a playlist that's there already: like its songs, and none of those.
         asked.length = 0;
         buildStart(song(1), 'Mine', { key: '88', title: 'Mine' }, [song(1), song(2), song(9)]); await wait();
         const more = curTrack().key;
-        is('its own songs are not tried', ['3', '4', '5'].includes(more) && $('#sbCount').textContent === '3 songs in the playlist');
+        is('its own songs are not tried', ['3', '4', '5'].includes(more) && $('#sbnSay').textContent === '3 songs in the playlist');
         is('likes of all of them', asked.filter((x) => x[0] === 'plex_songs_like').map((x) => x[1].key).sort().join() === '1,2,9');
-        $('#sbYes').click(); await wait();
-        is('added to that one', !asked.some((x) => x[0] === 'plex_playlist_from') && asked.findLast((x) => x[0] === 'plex_playlist_add')[1].key === '88' && $('#sbCount').textContent === '4 songs in the playlist');
-        $('.sb-top [data-close]').click(); await wait(200);
+        $('#sbnYes').click(); await wait(400);
+        is('added to that one', !asked.some((x) => x[0] === 'plex_playlist_from') && asked.findLast((x) => x[0] === 'plex_playlist_add')[1].key === '88' && $('#sbnSay').textContent === '4 songs in the playlist');
+        closeNowPlaying(); await wait(200); // (closing the player ends it too)
         is('and its page opens', S.route === 'playlist:88' && $('#toasts').textContent.includes('Added 1 song to Mine'));
         // Something else played meanwhile goes on, and nothing added is no playlist.
         asked.length = 0;

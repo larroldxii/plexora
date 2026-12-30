@@ -211,6 +211,7 @@ internal fun PlayerScreen(model: AppModel, sheet: PlayerSheet) {
     }
     val context = LocalContext.current
     LaunchedEffect(Unit) {
+        if (model.building != null) return@LaunchedEffect
         val hints = context.getSharedPreferences("hints", Context.MODE_PRIVATE)
         if (hints.getBoolean("visuals", false)) return@LaunchedEffect
         delay(900)

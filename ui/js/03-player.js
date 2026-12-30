@@ -661,7 +661,7 @@ function holdSeek(btn, dir, tap) {
 function updateProgress() {
   const d = trackDuration();
   const c = P.holdAt ?? (P.audio.currentTime || 0); // (where a held Next or Previous has got to)
-  for (const id of ['p', 'np', 'sb']) { // dock, full-screen view, building a playlist
+  for (const id of ['p', 'np']) { // dock, full-screen view
     const fill = $(`#${id}Fill`);
     if (!fill) continue;
     if (!P.dragging) fill.style.width = `${d ? Math.min(100, (100 * c) / d) : 0}%`;
@@ -845,8 +845,8 @@ function onAudio(type, fn) {
   for (const a of [ENGINE_AUDIO, CAST.audio]) a.addEventListener(type, (e) => { if (P.audio === a) fn(e); });
 }
 onAudio('timeupdate', updateProgress);
-onAudio('play', () => { P.idle = false; planNext(); dupMark(); $$('#pPlay, #npPlay, #sbPlay').forEach((b) => { b.innerHTML = ic('pause'); }); histNote(); if (NP.open) npTuck(); });
-onAudio('pause', () => { dupMark(); $$('#pPlay, #npPlay, #sbPlay').forEach((b) => { b.innerHTML = ic('play'); }); savePos(); if (NP.open) npTuck(); });
+onAudio('play', () => { P.idle = false; planNext(); dupMark(); $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('pause'); }); histNote(); if (NP.open) npTuck(); });
+onAudio('pause', () => { dupMark(); $$('#pPlay, #npPlay').forEach((b) => { b.innerHTML = ic('play'); }); savePos(); if (NP.open) npTuck(); });
 onAudio('ended', () => { if (SLEEP.end && !CAST.on) sleepSongEnded(); else nextTrack(true); });
 onAudio('advance', advanced);
 // Listening together: the host's changes go to the listeners at once; a listener pausing here stops

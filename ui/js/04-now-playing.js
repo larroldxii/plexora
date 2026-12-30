@@ -557,7 +557,6 @@ dockDrag($('#dock'));
 function openNowPlaying(opts = {}) {
   if (NP.open || !curTrack()) return null;
   NP.open = true;
-  BUILD.on?.full(true);
   bannerPlay(false);
   closeMenu();
   $$('.np-closing').forEach((x) => { sheetHold(x); x.remove(); }); // one still going back into the bar
@@ -614,7 +613,7 @@ function openNowPlaying(opts = {}) {
   NP.barRaf = requestAnimationFrame(npDrawBar);
   // Once: where the visualizers are now (they used to have a button).
   try {
-    if (!localStorage.getItem('mh-viz-tip')) {
+    if (!BUILD.on && !localStorage.getItem('mh-viz-tip')) {
       localStorage.setItem('mh-viz-tip', '1');
       setTimeout(() => toast(IS_ANDROID ? 'Tip: swipe the cover sideways to skip a song. Hold it for a visualizer: then a swipe picks another one, and holding it again lists them.'
         : 'Tip: click the cover for a visualizer, press V (Shift+V) for another, or right-click it for the list.', 'info', 7000), 900);
@@ -626,7 +625,7 @@ function openNowPlaying(opts = {}) {
 function closeNowPlaying(from) {
   if (!NP.open) return;
   NP.open = false;
-  BUILD.on?.full(false);
+  if (BUILD.on) queueMicrotask(() => BUILD.on?.end()); // (once it's on its way)
   clearTimeout(NP.idleTimer);
   clearTimeout(NP.tuckTimer);
   cancelAnimationFrame(NP.barRaf);
