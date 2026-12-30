@@ -1660,7 +1660,7 @@ function npTint(t) {
   const found = npFound(t.art_url, (f) => { if (curTrack()?.art_url === t.art_url && !NP_PICK.has(npAlbumKey(t))) npSetTint(npDefaultTint(f)); });
   if (found) npSetTint(npDefaultTint(found));
 }
-/* Bars in the song's colours (Customize › Navigation › Bar colour): the player bar, or every bar (top
+/* Bars in the song's colours (Customize › Colours › Cover's colour on): the player bar, or every bar (top
    bar, menu, player bar and bottom bar), takes a colour from the cover of the song playing (the
    album's own colour, if it was given one in the full-screen player), and changes with the songs,
    gently. Glass is tinted with it; solid bars take a dark shade of it. The colour the cover fades

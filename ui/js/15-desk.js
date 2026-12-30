@@ -308,7 +308,7 @@ const DK_SIDES = [['left', 'Left'], ['right', 'Right'], ['off', 'Hidden']];
 function dkLayoutRows() {
   const d = CUSTOM.desk;
   const row = (label, body) => `<div class="dk-row"><span>${label}</span>${body}</div>`;
-  // The player bar: the cover's colours (or plain, as Navigation has the bars), black, or a colour of your own.
+  // The player bar: the cover's colours (or plain, as Colours has the bars), black, or a colour of your own.
   const own = CUSTOM.colors.dock;
   const bars = [['art', CUSTOM.glass === 'off' && CUSTOM.glassTint === 'off' ? 'Plain' : 'Album colours'], ['black', 'Black'], ...(own ? [['own', 'Yours']] : [])];
   return row('Menu', dkSeg('side', DK_SIDES, d.side)) + row('Playing panel', dkSeg('panel', DK_SIDES, d.panel))
@@ -509,17 +509,15 @@ function dkClick(e) {
   else return false;
   return true;
 }
-// Customize › Layout and saved looks.
+// Customize › Wide layout.
 function dkCustomizeHtml(grp) {
   const wide = DESK_MQ.matches;
-  if (IS_ANDROID) return grp('Saved looks', 'Keep how everything looks now under a name, and switch between them.', dkLooksHtml());
   return `
-    ${grp('Wide layout', 'For a wide window on this PC: the menu with your playlists down the side, the song playing and what\'s next in a panel, and the page across everything between.', `
+    ${grp('', 'For a wide window: your playlists down one side, the song playing down the other, and the page between.', `
       <div class="prow"><span class="k">Wide windows</span><div><label class="check"><input type="checkbox" id="dkUse" ${CUSTOM.desk.on ? 'checked' : ''}> Use the wide layout</label>
         <div class="hint">${wide ? 'Off: the sidebar or the bottom bar, as in a smaller window.' : 'This window is narrow now: make it wider (or maximize it) to see it.'}</div></div></div>
       ${CUSTOM.desk.on ? `<div class="prow"><span class="k">Move things</span><div><button class="btn" data-dk="edit" ${wide ? '' : 'disabled'}>${ic('layout')}Edit layout</button><div class="hint">On Home: drag the menu, the panel, the player and Home's sections where you want them.</div></div></div>
-      <div class="dk-rows">${dkLayoutRows()}</div>` : ''}`)}
-    ${grp('Saved looks', 'Keep how everything looks now under a name, and switch between them.', dkLooksHtml())}`;
+      <div class="dk-rows">${dkLayoutRows()}</div>` : ''}`)}`;
 }
 
 /* ---------- taking hold of things ---------- */

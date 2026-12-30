@@ -201,7 +201,7 @@ function libPicMenu(id, anchor) {
     ...(id === 'hero' ? [] : [{ icon: 'up', label: 'Move it', hint: 'Hold it, then drag it where you want it', run: () => toast('Hold a tile, then drag it where you want it.', 'info') }]),
     { icon: 'x', label: id === 'hero' ? 'Hide the banner' : 'Hide this tile', run: hide },
     '-',
-    { icon: 'palette', label: 'Show, hide and order them', hint: 'Customize › Library', run: () => go('customize:library') },
+    { icon: 'palette', label: 'Show, hide and order them', hint: 'Customize › Library and artists', run: () => go('customize:library') },
   ]);
 }
 /* Holding a tile: it lifts. Let go without moving and its menu opens; drag it and the others step

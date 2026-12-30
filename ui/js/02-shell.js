@@ -191,7 +191,7 @@ RAIL_MQ.addEventListener('change', () => railShow(R.rail[R.cur] || ''));
 /* ---------- a page in sections (Settings, Customize) ----------
    A list of them, and each on a page of its own (settings:<id>, customize:<id>) that Back leaves for
    the list. On a wide screen the list stays on the left, with the section beside it. A list is
-   [id, icon, name, what's in it, Windows only]; an id starting with @ is another page. */
+   [id, icon, name, what's in it, Windows only, its heading]; an id starting with @ is another page. */
 const SEC_WIDE = matchMedia('(min-width: 900px)');
 const SEC_PAGES = ['settings', 'customize'];
 const secShown = (list) => list.filter((x) => !(IS_ANDROID && x[4]));
@@ -201,9 +201,15 @@ function secNow(base, list) {
   const id = (S.route || '').slice(base.length + 1);
   return ids.includes(id) ? id : SEC_WIDE.matches ? ids[0] : '';
 }
-// The page: the list, the section (`body`), or both.
-function secHtml(label, list, cur, body) {
-  const nav = () => `<nav class="sec-nav" aria-label="${esc(label)}">${secShown(list).map(([id, icon, name, sub]) => `<button class="sec-item ${id === cur ? 'on' : ''}" data-sec="${id}"${id === cur ? ' aria-current="page"' : ''}>${ic(icon)}<span><b>${name}</b><small>${sub}</small></span>${ic('fwd')}</button>`).join('')}</nav>`;
+// The page: the list, the section (`body`), or both. A list whose entries name a heading (after Windows
+// only) goes under those headings. `now(id)`: how it's set, beside its name. `find`: a box above the
+// list, #secFind, and room for what it finds, #cuFound.
+function secHtml(label, list, cur, body, { now, find } = {}) {
+  const shown = secShown(list);
+  const item = ([id, icon, name, sub]) => `<button class="sec-item ${id === cur ? 'on' : ''}" data-sec="${id}"${id === cur ? ' aria-current="page"' : ''}>${ic(icon)}<span><b>${name}</b><small>${sub}</small></span>${now?.(id) ? `<em>${now(id)}</em>` : ''}${ic('fwd')}</button>`;
+  const heads = [...new Set(shown.map((x) => x[5]).filter(Boolean))];
+  const items = heads.length ? heads.map((h) => `<div class="sec-set"><h3>${h}</h3><div>${shown.filter((x) => x[5] === h).map(item).join('')}</div></div>`).join('') : shown.map(item).join('');
+  const nav = () => `<div class="sec-side">${find ? `<label class="wf-box sec-find">${ic('search')}<input type="search" id="secFind" placeholder="${find}" aria-label="${find}" autocomplete="off" enterkeyhint="search"></label><div class="sec-nav" id="cuFound" hidden></div>` : ''}<nav class="sec-nav ${heads.length ? 'sets' : ''}" aria-label="${esc(label)}">${items}</nav></div>`;
   return `<div class="sec-wrap ${SEC_WIDE.matches ? 'two' : ''}">${SEC_WIDE.matches || !cur ? nav() : ''}${cur ? `<div class="sec-body">${body}</div>` : ''}</div>`;
 }
 // Open one. From one section to another (the list beside it): in place of the last, so Back goes to

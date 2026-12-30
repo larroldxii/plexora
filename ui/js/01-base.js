@@ -325,7 +325,7 @@ function applyColors(bgNow) {
   const r = document.documentElement;
   const black = deskOn() && CUSTOM.desk.bar === 'black'; // the wide layout's player bar
   const own = { ...CUSTOM.colors, ...(black ? { dock: '#000000' } : {}) };
-  // Bar colour (Customize › Navigation) on: the cover's colour, not a colour of your own, on the bars
+  // Cover's colour on (Customize › Colours): the cover's colour, not a colour of your own, on the bars
   // it covers (the wide layout's player bar has its own choice, in Edit layout).
   if (!deskOn() && CUSTOM.glassTint !== 'off') {
     delete own.dock;

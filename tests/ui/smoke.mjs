@@ -54,7 +54,7 @@ const stub = `
 // Pages that open without an album, artist, playlist or device to show.
 const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings',
   ...['playback', 'songs', 'remote', 'spotify', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
-  ...['layout', 'colours', 'player', 'buttons', 'navigation', 'bars', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'wishlist', 'duplicates', 'stats', 'recap', 'eq', ...['recent', 'most', 'rated'].map((x) => `browse:${x}`)];
+  ...['colours', 'looks', 'popups', 'layout', 'navigation', 'mini', 'player', 'buttons', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'wishlist', 'duplicates', 'stats', 'recap', 'eq', ...['recent', 'most', 'rated'].map((x) => `browse:${x}`)];
 const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -478,6 +478,32 @@ for (const name of ['desktop', 'wide', 'phone']) {
       return out;
     }).catch((e) => [e.message.split('\n')[0]]);
     for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, installing an update: ${e}`);
+  }
+  // Customize › Find a setting: every setting leads to its place, and Reset this section puts back only that section.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const out = [], was = structuredClone(CUSTOM);
+      go('customize');
+      if (!cuFind('accent').length) return ['accent finds nothing'];
+      const box = document.querySelector('#secFind');
+      box.value = 'share icons';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#cuFound [data-found]')?.click();
+      await wait(200);
+      if (S.route !== 'customize:popups' || document.querySelector('.cu-here .k')?.textContent !== 'Share icons') out.push(`share icons led to ${S.route}, ${document.querySelector('.cu-here')?.textContent}`);
+      if (cuAll().some((x) => !x.name)) out.push('a setting has no name');
+      if (cuFind('no such setting').length) out.push('something was found for nothing');
+      setCustom((x) => { x.accent = '#22c55e'; x.popSize = 'l'; });
+      document.querySelector('#cuSecReset')?.click();
+      if (CUSTOM.popSize !== 'm' || CUSTOM.accent !== '#22c55e') out.push('Reset this section put back the wrong things');
+      if (document.querySelector('#cuSecReset')) out.push('Reset this section stays with nothing to put back');
+      setCustom(() => { CUSTOM = was; });
+      document.querySelector('#toasts').replaceChildren();
+      return out;
+    }).catch((e) => [e.message.split('\n')[0]]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, finding a setting: ${e}`);
   }
   // Customize › Home banner: which part shows is a slider, and the three places it was before still count.
   {

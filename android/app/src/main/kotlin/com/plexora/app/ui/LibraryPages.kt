@@ -429,7 +429,7 @@ private fun TileMenu(model: AppModel, id: String, onClose: () -> Unit) {
                 show(false)
                 model.say("$name is hidden. Customize › Library brings ${if (id == "hero") "it" else "tiles"} back.") { show(true) }
             })
-            add(MenuItem(Icons.Palette, "Show, hide and order them", about = "Customize › Library") { model.open(Page.Customize("library")) })
+            add(MenuItem(Icons.Palette, "Show, hide and order them", about = "Customize › Library and artists") { model.open(Page.Customize("library")) })
         },
         onClose,
     )
