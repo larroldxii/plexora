@@ -252,7 +252,7 @@ private fun Line(model: AppModel, t: Track, modifier: Modifier, end: String = ti
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Words(t.artist, Modifier.weight(1f, false), 13f, color = faint, lines = 1)
-            if (model.stars && rating > 0) StarMarks(rating, size = 12.dp)
+            if (model.stars && rating > 0) ListStars(rating)
         }
     }
     Words(end, size = 13f, color = faint, lines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
