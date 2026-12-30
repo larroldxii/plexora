@@ -1639,6 +1639,7 @@ button.lnk-t:hover { background: var(--hover); }
   /* In the full-screen player that spot holds play/pause and the other controls: messages come
      from the top there instead. */
   body:has(#np) .toasts { top: calc(12px + var(--sat)); bottom: auto; }
+  body:has(#np.np-build) .toasts { top: calc(120px + var(--sat)); }
 
   /* Top-bar buttons that are rarely needed (Refresh on Albums) lose their word, leaving the
      search box the room. Their title still says what they do. */
