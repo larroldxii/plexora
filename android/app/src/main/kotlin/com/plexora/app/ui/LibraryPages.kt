@@ -866,7 +866,7 @@ private fun TrackLine(model: AppModel, t: Track, modifier: Modifier, onClick: ()
             Words(t.title, size = 15f, weight = 600, color = if (player.track?.key == t.key) Colors.accentText else Colors.text, lines = 1, line = 1.35f)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Words(t.artist, Modifier.weight(1f, false), 12.5f, color = Colors.text2, lines = 1)
-                if (model.stars && rating > 0) StarMarks(rating, size = 12.dp)
+                if (model.stars && rating > 0) ListStars(rating)
             }
         }
         Words(time(t.durationMs), size = 12.5f, color = Colors.text2, lines = 1)

@@ -218,6 +218,10 @@ internal fun StarMarks(rating: Int, modifier: Modifier = Modifier, size: Dp = 15
     }
 }
 
+/** A song's rating in a list: small and faint, so the names stand out. An unrated song's is fainter still. */
+@Composable
+internal fun ListStars(rating: Int, modifier: Modifier = Modifier, size: Dp = 10.dp) = StarMarks(rating, modifier.alpha(if (rating == 0) 0.45f else 0.6f), size)
+
 /** The heart: a Like is five stars in Plex. */
 @Composable
 internal fun LikeButton(model: AppModel, t: Track, size: Dp = 26.dp, of: Dp = 18.dp, tint: Color = Colors.text2, on: Color = Colors.text) {

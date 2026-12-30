@@ -468,7 +468,7 @@ private fun SongCard(model: AppModel, c: Card, l: HomeLook, width: Dp) {
                 Words(c.title, size = 15f, weight = 600, color = if (player.track?.key == t.key) Colors.accentText else Colors.text, lines = 1)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(c.about, Modifier.weight(1f, false), 13f, color = Colors.text2, lines = 1)
-                    if (c.stars > 0) StarMarks(c.stars, size = 12.dp)
+                    if (c.stars > 0) ListStars(c.stars)
                 }
             }
             IconBtn(Icons.MoreV, "More about ${c.title}") { hold?.invoke() }

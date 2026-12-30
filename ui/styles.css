@@ -586,9 +586,14 @@ td.num input { text-align: right; }
 .dock .now .dk-sub .fmt { margin-top: 0; flex: 0 1 auto; min-width: 0; }
 .dock .now .dk-sub .stars { flex: none; }
 .trow .rt { display: flex; align-items: center; }
+/* In a list of songs they're small and faint, so the names stand out. */
+.pl-sub .stars, .tr-t .stars, .hs-st small .stars, .np-qrow .stars, .al-stars .stars { opacity: .6; }
+.pl-sub .stars i, .tr-t .stars i, .hs-st small .stars i, .np-qrow .stars i { width: 10px; height: 10px; }
+.al-stars .stars i { width: 12px; height: 12px; }
 /* Unrated songs in a list keep their stars faint until hovered, so rated ones stand out. */
 .trow .stars[data-r="0"], .np-qrow .stars[data-r="0"] { opacity: .45; }
-.trow:hover .stars[data-r="0"], .np-qrow:hover .stars[data-r="0"] { opacity: 1; }
+.trow:hover .stars[data-r="0"] { opacity: 1; }
+.np-qrow:hover .stars[data-r="0"] { opacity: .6; }
 .vol { display: flex; align-items: center; gap: 8px; color: var(--text-2); margin-left: 4px; }
 .vol input[type=range] { width: 150px; accent-color: var(--text); }
 .album .play-btn { position: absolute; left: 10px; bottom: 10px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--text); color: var(--on-text); display: grid; place-items: center; cursor: pointer; opacity: 0; transform: translateY(4px); transition: opacity .15s, transform .15s; box-shadow: 0 8px 18px #000a; z-index: 2; }
@@ -970,7 +975,6 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .ar-st small.pl-sub { display: flex; align-items: center; gap: 8px; }
 .pl-sub > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-sub .stars { flex: none; gap: 1px; }
-.pl-sub .stars i { width: 12px; height: 12px; }
 .pl-song .stars[data-r="0"] { opacity: .45; }
 .ar-sart img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pl-song.missing { opacity: .5; }
@@ -1135,7 +1139,6 @@ body.ar-on.ar-solid .topbar .tb-round, body.ar-on.ar-solid .topbar #tbBack { bac
 .tr-t small { min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
 .tr-t small > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-t .stars { flex: none; gap: 1px; }
-.tr-t .stars i { width: 12px; height: 12px; }
 .tr-row.playing .tr-t b { color: var(--blue-text); }
 .tr-d { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .tr-more { width: 32px; height: 44px; border-radius: 8px; color: var(--text-2); }
@@ -2109,7 +2112,6 @@ body.hb-on:not(.hb-solid) .topbar .hb-tool { color: #fff; filter: drop-shadow(0 
 .hs-st small { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--text-2); }
 .hs-st small > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hs-st small .stars { flex: none; }
-.hs-st small .stars i { width: 12px; height: 12px; }
 .hs-song.playing .hs-st b, .hs-sc.playing .t { color: var(--blue-text); }
 .hs-dots { width: 34px; height: 34px; color: var(--text-2); }
 .hs-wait { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 14px; padding: 8px 0; }

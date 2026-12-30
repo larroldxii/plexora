@@ -349,11 +349,11 @@ internal fun SongLine(
                     if (narrow) tags?.invoke()
                     Words(sub, Modifier.weight(1f, false), 13f, color = white(0.55f), lines = 1)
                     if (new) Words("New to you", Modifier.background(look.glass.button, RoundedCornerShape(9.dp)).padding(horizontal = 7.dp, vertical = 1.dp), 11f, 700, Color(0xFFDBE6FF), 1)
-                    if (stars) StarMarks(rating, size = 12.dp)
+                    if (stars) ListStars(rating)
                 }
             }
             val stars = kind == RowKind.ALBUM && model.stars && picked == null
-            if (stars) StarMarks(rating, Modifier.alpha(if (rating == 0) 0.45f else 1f), if (narrow) 13.dp else 15.dp)
+            if (stars) ListStars(rating, size = if (narrow) 11.dp else 12.dp)
             if (!narrow) tags?.invoke()
             if (!(kind == RowKind.ARTIST && narrow) && !(stars && narrow) && !(tags != null && narrow)) Words(time(t.durationMs), size = 13f, color = white(if (kind == RowKind.PLAYLIST) 0.62f else 0.5f), lines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
             if (picked == null) IconBtn(Icons.MoreV, "More about ${t.title}", size = if (narrow && kind == RowKind.ARTIST) 32.dp else 36.dp, tint = white(0.7f)) { menu = true }
