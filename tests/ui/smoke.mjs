@@ -628,7 +628,14 @@ for (const name of ['desktop', 'wide', 'phone']) {
         is('likes of all of them', asked.filter((x) => x[0] === 'plex_songs_like').map((x) => x[1].key).sort().join() === '1,2,9');
         $('#sbnYes').click(); await wait(400);
         is('added to that one', !asked.some((x) => x[0] === 'plex_playlist_from') && asked.findLast((x) => x[0] === 'plex_playlist_add')[1].key === '88' && $('#sbnSay').textContent === '4 songs in the playlist');
-        closeNowPlaying(); await wait(200); // (closing the player ends it too)
+        // Put away, it goes on in the player bar, and it's there again when the player is.
+        const last = curTrack().key;
+        closeNowPlaying(); await wait(400);
+        go('playlists'); await wait();
+        is('it goes on in the bar', !!BUILD.on && !NP.open && curTrack().key === last && P.repeat === 'one');
+        openNowPlaying(); await wait();
+        is('and is back with the player', $('#sbnSay').textContent === '4 songs in the playlist' && !$('#sbnYes').disabled);
+        $('#sbnDone').click(); await wait(200);
         is('and its page opens', S.route === 'playlist:88' && $('#toasts').textContent.includes('Added 1 song to Mine'));
         // Something else played meanwhile goes on, and nothing added is no playlist.
         asked.length = 0;

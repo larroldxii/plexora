@@ -625,7 +625,6 @@ function openNowPlaying(opts = {}) {
 function closeNowPlaying(from) {
   if (!NP.open) return;
   NP.open = false;
-  if (BUILD.on) queueMicrotask(() => BUILD.on?.end()); // (once it's on its way)
   clearTimeout(NP.idleTimer);
   clearTimeout(NP.tuckTimer);
   cancelAnimationFrame(NP.barRaf);

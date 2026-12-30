@@ -1171,6 +1171,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var buildFrom by mutableStateOf<Track?>(null)
     var building by mutableStateOf<SongBySong?>(null)
 
+    /** Starts [building] one, after the end of one that's still going in the player bar. */
+    fun build(seed: Track, title: String, to: Playlist? = null, have: List<Track> = emptyList()) {
+        building?.finish(done = false)
+        building = SongBySong(this, seed, title, to, have)
+    }
+
     /** The songs waiting for a playlist to be picked, while that's asked. */
     var adding by mutableStateOf<List<Track>?>(null)
 

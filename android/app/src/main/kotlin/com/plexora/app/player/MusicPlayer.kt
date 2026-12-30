@@ -430,7 +430,11 @@ class MusicPlayer(
     fun shuffled(on: Boolean) = show(queue.marked(on))
     fun rated(key: String, rating: Int) = show(queue.rated(key, rating))
 
-    fun cycleRepeat() = repeat(Repeat.entries[(queue.repeat.ordinal + 1) % Repeat.entries.size])
+    fun cycleRepeat() {
+        // (one that's tried out goes on until it's added or skipped)
+        if (before != null && queue.current?.track?.key == tried) return
+        repeat(Repeat.entries[(queue.repeat.ordinal + 1) % Repeat.entries.size])
+    }
 
     fun repeat(r: Repeat) {
         show(queue.copy(repeat = r))

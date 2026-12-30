@@ -100,7 +100,6 @@ import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.Setup
 import com.plexora.app.Sharing
-import com.plexora.app.SongBySong
 import com.plexora.app.mainPage
 import com.plexora.core.Album
 import com.plexora.core.Download
@@ -188,7 +187,7 @@ private fun Whole(model: AppModel) {
             NameDialog(
                 "Build a playlist song by song", "Songs like ${t.title}", "Start", { model.buildFrom = null },
                 about = "“${t.title}” goes in first. Then songs like it play one at a time. Each one repeats until you add it or skip it.",
-            ) { model.building = SongBySong(model, t, it.trim()) }
+            ) { model.build(t, it.trim()) }
         }
         // (with the first song it goes on in the full-screen player)
         model.building?.let { if (!model.playerOpen && it.now == null) BuildWait(it) }

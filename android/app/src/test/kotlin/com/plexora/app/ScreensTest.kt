@@ -951,12 +951,20 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.runOnIdle { model.player.play(listOf(song(1010), song(1011))) }
         compose.waitUntil(8_000) { compose.waitForIdle(); building() == null }
         assertEquals("1010" to Repeat.OFF, state().run { track?.key to queue.repeat })
-        // Nor does closing the player make one: it ends it.
-        compose.runOnIdle { model.building = SongBySong(model, song(1066), "None") }
-        trying()
+        // The player put away, it goes on in the bar, and is there again when the player is.
+        compose.runOnIdle { model.playerOpen = false; model.build(song(1066), "None") }
+        val j = trying()
         compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen }
         compose.runOnIdle { model.playerOpen = false }
-        compose.waitUntil(8_000) { compose.waitForIdle(); building() == null }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        compose.runOnIdle { model.player.cycleRepeat(); model.openMain(Page.Home) }
+        assertEquals(j, trying())
+        picture("79-build-bar")
+        compose.runOnIdle { model.playerOpen = true }
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasText("Not this one") and hasClickAction()) }
+        compose.onNodeWithText("Done").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); building() == null && !model.playerOpen }
         assertEquals(listOf("1010", "1011"), state().queue.items.map { it.track.key })
         assertTrue(plex.asked.none { "title=None" in it })
     }
