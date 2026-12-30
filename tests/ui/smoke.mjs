@@ -602,6 +602,7 @@ for (const name of ['desktop', 'wide', 'phone']) {
         is('the window is back', !!BUILD.on && !$('.sb-modal').hidden && S.modal?.[1] === $('.sb-modal'));
         openNowPlaying(); await wait();
         is('nothing below the player', getComputedStyle($('#npQ')).display === 'none' && !$('.np-tabs')?.offsetHeight);
+        is('no Guest DJ', !$('#npDj') && !$('#np [data-np="dj"]'));
         is('the two added', $$('#sbnKept span').length === 2);
         // The cover follows a drag: too short is nothing, to the right adds the song.
         const drag = async (el, by) => {
@@ -626,6 +627,16 @@ for (const name of ['desktop', 'wide', 'phone']) {
         $('#sbnDone').click(); await wait(200);
         is('its page opens', S.route === 'playlist:77' && !NP.open && !$('.sb-modal'));
         is('what was playing is back', P.queue.map((t) => t.key).join() === '20,21' && P.idx === 1 && P.repeat === 'off' && P.idle && !BUILD.on);
+        // More for a playlist that's there already: like its songs, and none of those.
+        asked.length = 0;
+        buildStart(song(1), 'Mine', { key: '88', title: 'Mine' }, [song(1), song(2), song(9)]); await wait();
+        const more = curTrack().key;
+        is('its own songs are not tried', ['3', '4', '5'].includes(more) && $('#sbCount').textContent === '3 songs in the playlist');
+        is('likes of all of them', asked.filter((x) => x[0] === 'plex_songs_like').map((x) => x[1].key).sort().join() === '1,2,9');
+        $('#sbYes').click(); await wait();
+        is('added to that one', !asked.some((x) => x[0] === 'plex_playlist_from') && asked.findLast((x) => x[0] === 'plex_playlist_add')[1].key === '88' && $('#sbCount').textContent === '4 songs in the playlist');
+        $('.sb-top [data-close]').click(); await wait(200);
+        is('and its page opens', S.route === 'playlist:88' && $('#toasts').textContent.includes('Added 1 song to Mine'));
         // Something else played meanwhile goes on, and nothing added is no playlist.
         asked.length = 0;
         buildStart(song(1), 'None'); await wait();

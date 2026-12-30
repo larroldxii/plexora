@@ -378,6 +378,8 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
     val swipe = remember { Swipe() }
     // (building a playlist, there's nothing up next, so nothing below)
     val tabs = if (look.npTabs && model.building == null) look.spots("tab") else emptyList()
+    // Where the tabs would be, the controls go down to.
+    val low = if (model.building != null) if (fit.low) 14.dp else fit.by(24f, 3 * fit.vh, 40f) else null
     val over = visual != null || lyrics
 
     Box(modifier.pointerInput(Unit) { detectTapGestures { peek = SystemClock.uptimeMillis() } }) {
@@ -406,7 +408,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
         }
         when (fit.lay) {
             Lay.TALL -> {
-                val pad = PaddingValues(start = fit.w * 0.07f, end = fit.w * 0.07f, bottom = (if (tabs.isEmpty()) fit.by(62f, 7 * fit.vh, 88f) else fit.by(96f, 9 * fit.vh, 150f)) + fit.foot)
+                val pad = PaddingValues(start = fit.w * 0.07f, end = fit.w * 0.07f, bottom = (low ?: if (tabs.isEmpty()) fit.by(62f, 7 * fit.vh, 88f) else fit.by(96f, 9 * fit.vh, 150f)) + fit.foot)
                 Layout({
                     art(Modifier)
                     info(Modifier.padding(pad).fillMaxWidth())
@@ -430,7 +432,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
                 Box(
                     Modifier.fillMaxSize().padding(
                         start = fit.art - fit.w * 0.02f, end = fit.by(24f, 5 * fit.vw, 120f), top = if (fit.low) 52.dp + fit.top else 0.dp,
-                        bottom = fit.foot + if (fit.low) if (tabs.isEmpty()) 42.dp else 50.dp else if (tabs.isEmpty()) fit.by(58f, 7 * fit.vh, 76f) else fit.by(76f, 10 * fit.vh, 120f),
+                        bottom = fit.foot + (low ?: if (fit.low) if (tabs.isEmpty()) 42.dp else 50.dp else if (tabs.isEmpty()) fit.by(58f, 7 * fit.vh, 76f) else fit.by(76f, 10 * fit.vh, 120f)),
                     ),
                     Alignment.CenterStart,
                 ) { info(Modifier.widthIn(max = 760.dp).fillMaxWidth()) }
@@ -445,7 +447,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
         // The top bar: a soft shade so it stays visible on light covers, and the song's name while the title below is folded away.
         val shade = if (fit.lay == Lay.SIDE) Color.Transparent.let { Brush.verticalGradient(listOf(it, it)) } else if (visual != null) Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))
         else Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.65f), 0.55f to Color.Black.copy(alpha = 0.3f), 1f to Color.Transparent)
-        val corner = look.spots("top")
+        val corner = model.spots("top")
         val high = fit.top + if (visual != null) 14.dp else if (fit.low) 70.dp else 92.dp
         if (fit.lay != Lay.SIDE) Box(Modifier.sheetFades(true).fillMaxWidth().height(high).background(shade))
         Box(Modifier.sheetFades(true).fillMaxWidth().padding(top = fit.top + if (fit.w <= 760.dp) 10.dp else 18.dp, start = if (fit.w <= 760.dp) 8.dp else 24.dp, end = if (fit.w <= 760.dp) 8.dp else 24.dp)) {
@@ -674,7 +676,7 @@ private fun Named(model: AppModel, state: PlayerState, t: Track, fit: Fit, tone:
         Words(t.artist, Modifier.padding(top = if (fit.low) 2.dp else (small * 0.3f).dp).flies("artist", size = small), small, color = Color.White.copy(alpha = 0.75f), lines = 1)
     }
     Box(Modifier.height(fit.gap))
-    val row = model.look.spots("row")
+    val row = model.spots("row")
     Row(Modifier.flies("actions", "title"), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = if (fit.lay == Lay.SIDE) Alignment.CenterVertically else Alignment.Top) {
         FlowRow(Modifier.weight(1f), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             for (id in row) SpotButton(id, model, state, t, fit, tone) { press(id) }
@@ -909,6 +911,9 @@ private fun Tabs(ids: List<String>, fit: Fit, lyrics: Boolean, state: PlayerStat
     }
 }
 
+/** The buttons placed there. (Building a playlist, the songs are found by that, so no Guest DJ.) */
+private fun AppModel.spots(at: String) = look.spots(at).filter { it != "dj" || building == null }
+
 /** The names of the player's buttons, and their icons. */
 internal fun spotTitle(id: String): String = when (id) {
     "like" -> "Like or rating"
@@ -959,7 +964,7 @@ internal fun sleepWords(state: PlayerState): String {
 private fun MoreMenu(model: AppModel, state: PlayerState, t: Track, onClose: () -> Unit, press: (String) -> Unit) {
     val ratings by model.ratings.collectAsState()
     val rating = ratings[t.key] ?: t.rating
-    val placed = model.look.spots("menu")
+    val placed = model.spots("menu")
     val rate = "like" in placed && model.stars
     val timed = (rememberLyrics(model, t, model.lyricsOn) as? Sung.Words)?.l?.synced == true
     val items = buildList {

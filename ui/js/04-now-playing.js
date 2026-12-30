@@ -2884,7 +2884,7 @@ const NP_ITEMS = {
 // the top right corner ('top') or in the ⋮ menu ('menu'), in the chosen order.
 const npPlaced = (at) => CUSTOM.np.filter((x) => {
   const it = NP_ITEMS[x.id];
-  return x.at === at && it && !(IS_ANDROID && it.desktop) && (at === 'menu' ? !it.noMenu : at === 'row' || at === 'top' || it[at]);
+  return x.at === at && it && !(BUILD.on && x.id === 'dj') && !(IS_ANDROID && it.desktop) && (at === 'menu' ? !it.noMenu : at === 'row' || at === 'top' || it[at]);
 }).map((x) => x.id);
 function npChipHtml(id, t) {
   const it = NP_ITEMS[id];

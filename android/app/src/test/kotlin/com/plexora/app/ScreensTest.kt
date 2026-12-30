@@ -896,6 +896,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertEquals(c, "${plex.inPlaylist.last()}")
         picture("73-build-added")
         // The same in the full-screen player.
+        val djs = compose.onAllNodes(hasContentDescription("Guest DJ")).fetchSemanticsNodes().size // (in the bar behind)
         compose.onAllNodes(hasContentDescription("Full screen")).onLast().performClick() // (the bar behind has one too)
         compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen && !there(hasText("Songs like Blue Hour")) }
         compose.mainClock.advanceTimeBy(1500)
@@ -908,6 +909,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("4 songs in the playlist")) }
         assertTrue(compose.runOnIdle { model.playerOpen })
         assertFalse(there(hasText("RELATED")) || there(hasText("Related")))
+        assertEquals(djs, compose.onAllNodes(hasContentDescription("Guest DJ")).fetchSemanticsNodes().size)
         // The cover swiped to the right adds it, not far enough does nothing, and to the left skips it.
         val screen = compose.onAllNodes(isRoot()).onFirst()
         fun drag(from: Offset, by: Float, shot: String = "") {
@@ -953,6 +955,35 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.waitUntil(8_000) { compose.waitForIdle(); building() == null }
         assertEquals("1010" to Repeat.OFF, state().run { track?.key to queue.repeat })
         assertTrue(plex.asked.none { "title=None" in it })
+    }
+
+    /** More songs for a playlist that's there already, like its own. */
+    protected fun addSongBySong() {
+        openPlaylist()
+        waitFor("My order")
+        val model = compose.activity.model()
+        val had = plex.inPlaylist.map { "$it" }
+        compose.onAllNodes(hasContentDescription("More")).onFirst().performClick()
+        waitFor("Add song by song…")
+        picture("79-build-more-menu")
+        compose.onNodeWithText("Add song by song…").performClick()
+        fun trying(not: String? = null): String {
+            compose.waitUntil(8_000) { compose.waitForIdle(); compose.runOnIdle { model.building }!!.let { !it.busy && it.now != null && it.now!!.key != not } }
+            return compose.runOnIdle { model.building }!!.now!!.key
+        }
+        val a = trying()
+        assertFalse(a in had)
+        waitFor("${had.size} songs in the playlist")
+        compose.runOnIdle { model.playerOpen = true }
+        compose.mainClock.advanceTimeBy(1500)
+        picture("79-build-more")
+        compose.onNode(hasText("Add") and hasClickAction()).performClick()
+        trying(a)
+        assertEquals(had + a, plex.inPlaylist.map { "$it" })
+        assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
+        compose.onNodeWithText("Done").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); !model.playerOpen && (model.page as? Page.PlaylistPage)?.playlist?.title == "Late drive" }
+        waitFor("Added 1 song to Late drive.")
     }
 
     /** Drags the first song of a playlist down two places, finds one, picks some, and sorts. */
@@ -1921,6 +1952,18 @@ class SongBySongTest : ScreenTest("closed") {
 class SongBySongOpenTest : ScreenTest("open") {
     @Test
     fun aPlaylistIsBuiltSongBySong() = buildSongBySong()
+}
+
+@Config(qualifiers = CLOSED)
+class SongBySongMoreTest : ScreenTest("closed") {
+    @Test
+    fun aPlaylistGetsMoreSongBySong() = addSongBySong()
+}
+
+@Config(qualifiers = OPEN)
+class SongBySongMoreOpenTest : ScreenTest("open") {
+    @Test
+    fun aPlaylistGetsMoreSongBySong() = addSongBySong()
 }
 
 @Config(qualifiers = CLOSED)

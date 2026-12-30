@@ -3,6 +3,7 @@ package com.plexora.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.plexora.core.Playlist
 import com.plexora.core.SongPicker
 import com.plexora.core.Track
 import kotlinx.coroutines.Job
@@ -11,21 +12,22 @@ import java.io.IOException
 /**
  * A playlist built song by song from [seed]: others like it play one at a time, each over and over until
  * it's added or skipped. It's made in Plex with the first one added, and [seed] goes in too.
+ * Or more songs for a playlist that's there already, [to], which [have] these: then others like those.
  * (buildStart in ui/js/10-playlists.js has the same.)
  */
-class SongBySong(private val model: AppModel, val seed: Track, val title: String) {
-    private val picker = SongPicker(model.parts.songsLike, seed)
+class SongBySong(private val model: AppModel, val seed: Track, val title: String, private val to: Playlist? = null, private val have: List<Track> = emptyList()) {
+    private val picker = SongPicker(model.parts.songsLike, seed, have = have)
 
     /** The song to add or skip. */
     var now by mutableStateOf<Track?>(null)
         private set
 
     /** The songs in the playlist, as they were added: only [seed] until it's made. */
-    var kept by mutableStateOf(listOf(seed))
+    var kept by mutableStateOf(have.ifEmpty { listOf(seed) })
         private set
 
     /** How many songs are in the playlist: none until it's made. */
-    val songs get() = if (kept.size > 1) kept.size else 0
+    val songs get() = if (to != null || kept.size > 1) kept.size else 0
     var busy by mutableStateOf(true)
         private set
 
@@ -45,7 +47,7 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
     /** Whether another one can be asked for. */
     val canSkip get() = !busy && !over
 
-    val count get() = if (songs == 0) "Starts with “${seed.title}”" else "$songs songs in the playlist"
+    val count get() = if (songs == 0) "Starts with “${seed.title}”" else "${"%,d".format(songs)} ${if (songs == 1) "song" else "songs"} in the playlist"
 
     /** Why there's no song to add or skip, or nothing. */
     val says
@@ -56,7 +58,7 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
             else -> ""
         }
 
-    private var key = ""
+    private var key = to?.key.orEmpty()
     private var ended = false
     private var adding: Job? = null
     private val watch = model.act {
@@ -121,6 +123,15 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
         model.act {
             adding?.join()
             watch.cancel()
+            if (to != null) {
+                val n = kept.size - have.size
+                if (n > 0) {
+                    model.say("Added $n ${if (n == 1) "song" else "songs"} to ${to.title}.", null)
+                    model.playlistChanged(key)
+                    model.open(Page.PlaylistPage(to.copy(songs = kept.size)))
+                }
+                return@act
+            }
             if (key.isEmpty()) return@act model.say("No songs were added, so no playlist was made.", null)
             model.say("Saved \"$title\" with $songs songs.", null)
             model.reloadPlaylists()

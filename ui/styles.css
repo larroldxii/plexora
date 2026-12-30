@@ -1035,6 +1035,7 @@ body.ar-on .app { background: linear-gradient(hsl(var(--ar-h) var(--ar-s) 20%) v
 .modal[hidden], .modal-scrim[hidden] { display: none; }
 /* In the full-screen player: the songs added so far, and the play button on a track, to slide. */
 .np-build .np-tabs, .np-build .np-queue { display: none; }
+.np.np-build.notabs .np-main { padding-bottom: calc(clamp(24px, 3vh, 40px) + var(--sab)); }
 .sb-np { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 46px; margin-bottom: 18px; color: #ffffffb8; font-size: 14px; }
 .sb-np > span { min-width: 0; }
 .sb-np .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

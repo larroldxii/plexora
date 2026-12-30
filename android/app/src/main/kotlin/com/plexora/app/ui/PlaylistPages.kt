@@ -78,6 +78,7 @@ import com.plexora.app.Gift
 import com.plexora.app.Load
 import com.plexora.app.Page
 import com.plexora.app.PlaylistSort
+import com.plexora.app.SongBySong
 import com.plexora.app.writeTo
 import com.plexora.core.Album
 import com.plexora.core.ArtKind
@@ -356,6 +357,7 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
             buildList {
                 val some = !list.isNullOrEmpty()
                 if (mine || list?.isEmpty() == true && !p.smart) add(MenuItem(Icons.Plus, "Add songs…", stays = true) { ask = Ask.ADD })
+                if (some && mine) add(MenuItem(Icons.Related, "Add song by song…", about = "Add or skip songs like these as they play") { model.building = SongBySong(model, list.orEmpty().random(), p.title, p, list.orEmpty()) })
                 if (some) {
                     add(MenuItem(Icons.Next, "Play next") { model.queueNext(sorted.orEmpty()) })
                     add(MenuItem(Icons.Queue, "Add to queue") { model.queueLast(sorted.orEmpty()) })

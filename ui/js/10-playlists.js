@@ -715,6 +715,7 @@ async function viewPlaylist(key) {
   // CSVs go to a file and devices are synced from Windows: Windows only.
   $('#plMore').onclick = (e) => npMenuAt(e.currentTarget, [
     ...(tracks && !p.smart && !offline ? [{ icon: 'plus', label: 'Add songs…', run: () => addSongs(p) }] : []),
+    ...(tracks?.some((t) => t.key) && !p.smart && !offline ? [{ icon: 'related', label: 'Add song by song…', hint: 'Add or skip songs like these as they play', run: () => { const l = tracks.filter((t) => t.key); buildStart(l[Math.floor(Math.random() * l.length)], p.title, p, l); } }] : []),
     ...(tracks?.length ? [
       { icon: 'next', label: 'Play next', run: () => enqueue(tracks.map((t) => ({ ...t })), true) },
       { icon: 'queue', label: 'Add to queue', run: () => enqueue(tracks.map((t) => ({ ...t }))) },
@@ -1424,13 +1425,16 @@ async function buildAsk(t) {
   $('#sbGo', m).onclick = start;
   input.onkeydown = (e) => { if (e.key === 'Enter') start(); };
 }
-function buildStart(seed, title) {
+// `to`: a playlist that's there already, and `have` its songs. Then more are found like all of those.
+function buildStart(seed, title, to = null, have = [seed]) {
   const nameOf = (t) => plPlain(`${t.artist}|${t.title}`);
-  const seen = new Set([seed.key]);
-  const names = new Set([nameOf(seed)]);
-  const added = [seed];
+  const seen = new Set(have.map((t) => t.key));
+  const names = new Set(have.map(nameOf));
+  const added = [...have];
+  const tries = to ? [...have].sort(() => Math.random() - 0.5) : [seed]; // whose likes are looked for, the last first
+  const together = to ? 4 : 1; // (several of a playlist's songs, or it would be all like one of them)
   const asked = new Set(); // the songs whose likes were looked for
-  let pool = [], now = null, key = '', busy = true, over = false, problem = '', alike = true, saving = null;
+  let pool = [], now = null, key = to?.key || '', busy = true, over = false, problem = '', alike = true, saving = null;
   const was = { queue: P.queue, idx: P.idx, back: P.back, fwd: P.fwd, order: P.order, shuffle: P.shuffle, repeat: P.repeat, from: P.from, time: P.idle ? SAVED.time : P.audio.currentTime || 0 };
   const m = modal(title, `<div class="sb-top"><span class="muted small" id="sbCount" role="status"></span><span class="sb-end"><button class="iconbtn" id="sbFull" title="Full screen" aria-label="Full screen">${ic('expand')}</button><button class="btn sm" data-close>Done</button></span></div><div id="sbSong"></div>`,
     `<button class="btn lg" id="sbNo">${ic('next')}Not this one</button><button class="btn lg primary" id="sbYes">${ic('plus')}Add to playlist</button>`);
@@ -1590,13 +1594,16 @@ function buildStart(seed, title) {
   };
   // More songs like the ones added last, whose likes weren't looked for yet, or like the first one.
   const refill = async () => {
-    const from = [...added.filter((t) => !asked.has(t.key)).reverse().slice(0, 4), ...(asked.has(seed.key) ? [seed] : [])];
-    for (const s of from) {
-      const r = await invoke('plex_songs_like', { key: s.key, not: [...seen] });
+    const from = [...new Map(tries.filter((t) => !asked.has(t.key)).reverse().map((t) => [t.key, t])).values()].slice(0, 4 * together);
+    if (asked.has(seed.key)) from.push(seed);
+    for (let i = 0; i < from.length; i += together) {
+      const some = from.slice(i, i + together);
+      const rs = await Promise.all(some.map((s) => invoke('plex_songs_like', { key: s.key, not: [...seen] })));
       if (!on()) return;
-      asked.add(s.key);
-      pool = (r?.songs || []).slice(1).filter((t) => (t.stream_url || t.transcode_url) && !seen.has(t.key) && !names.has(nameOf(t)));
-      alike = r?.alike !== false;
+      some.forEach((s) => asked.add(s.key));
+      const found = new Map(rs.flatMap((r) => (r?.songs || []).slice(1)).map((t) => [t.key, t]));
+      pool = [...found.values()].filter((t) => (t.stream_url || t.transcode_url) && !seen.has(t.key) && !names.has(nameOf(t)));
+      alike = rs.some((r) => r?.alike !== false);
       if (pool.length) return;
     }
   };
@@ -1634,6 +1641,7 @@ function buildStart(seed, title) {
       saving = key ? call('plex_playlist_add', { key, trackKey: t.key }) : call('plex_playlist_from', { title, keys: [seed.key, t.key] }).then((k) => { if (!k) throw 0; key = k; });
       await saving;
       added.push(t);
+      tries.push(t);
     } catch { // (it's said; the song plays on, to try again)
       saving = null;
       busy = false;
@@ -1671,13 +1679,15 @@ function buildStart(seed, title) {
     }
     if (NP.open) renderNowPlaying();
     await saving?.catch(() => {});
+    if (to && added.length === have.length) return;
     if (!key) { toast('No songs were added, so no playlist was made.'); return; }
     await Promise.resolve(); // (the last one added is counted)
     await loadPlaylists();
     renderNav();
     if (NP.open) closeNowPlaying();
     go(`playlist:${key}`);
-    toast(`Saved "${title}" with ${plural(added.length, 'song')}.`, 'ok');
+    toast(to ? `Added ${plural(added.length - have.length, 'song')} to ${title}.` : `Saved "${title}" with ${plural(added.length, 'song')}.`, 'ok');
+    if (to && isFav('pl', key)) autoDlTick();
   }
   S.onModalClose = ended;
   if (NP.open) { me.full(true); renderNowPlaying(); }

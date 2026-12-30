@@ -239,6 +239,15 @@ class ListeningTest {
         assertEquals(61, (first + rest).distinctBy { t -> t.key }.size + 1)
         assertNull(p.next())
         assertTrue(it.asked.last { r -> "/library/metadata/100/nearest" in r.path!! }.param("limit")!!.toInt() > 200)
+        // For a playlist that's there already: like several of its songs, and none of them.
+        val have = first.take(10) + seed
+        it.asked.clear()
+        val more = SongPicker(SongsLike(c, Library(c, File(tempDir(), "albums.json")), Random(1)), seed, Random(1), have)
+        val found = generateSequence { more.next() }.toList().map { t -> t.key }
+        assertEquals(51, found.toSet().size)
+        assertEquals(51, found.size)
+        assertTrue(found.none { k -> have.any { t -> t.key == k } })
+        assertEquals(have.map { t -> t.key }.toSet(), it.asked.filter { r -> r.path!!.substringBefore('?').endsWith("/nearest") }.map { r -> r.path!!.split('/')[3] }.toSet())
     }
 
     @Test

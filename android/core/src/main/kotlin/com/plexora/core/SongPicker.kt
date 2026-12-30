@@ -5,12 +5,16 @@ import kotlin.random.Random
 
 /**
  * Finds songs like [seed] for a playlist that's built song by song: one at a time, in no particular
- * order, none twice. (buildStart in ui/js/10-playlists.js has the same.)
+ * order, none twice. For a playlist that's there already, [have] are its songs: more are found like all of
+ * them, and none that's in it. (buildStart in ui/js/10-playlists.js has the same.)
  */
-class SongPicker(private val songsLike: SongsLike, private val seed: Track, private val random: Random = Random) {
-    private val seen = hashSetOf(seed.key)
-    private val names = hashSetOf(name(seed))
-    private val added = arrayListOf(seed)
+class SongPicker(private val songsLike: SongsLike, private val seed: Track, private val random: Random = Random, have: List<Track> = emptyList()) {
+    private val seen = (have + seed).mapTo(HashSet()) { it.key }
+    private val names = (have + seed).mapTo(HashSet(), ::name)
+    private val added = ArrayList(have.shuffled(random) + seed)
+
+    /** How many songs' likes are looked for together: several of a playlist's, or it would be all like one of them. */
+    private val together = if (have.isEmpty()) 1 else 4
 
     /** The songs whose likes were looked for. */
     private val asked = HashSet<String>()
@@ -38,11 +42,11 @@ class SongPicker(private val songsLike: SongsLike, private val seed: Track, priv
     /** More like the ones added last, whose likes weren't looked for yet, or like the first one. */
     private fun refill() {
         val again = seed.key in asked
-        for (s in added.filter { it.key !in asked }.asReversed().take(4) + if (again) listOf(seed) else emptyList()) {
-            val found = songsLike.of(s.key, seen)
-            asked += s.key
-            pool = found.songs.drop(1).filter { it.key !in seen && name(it) !in names }
-            alike = found.alike
+        val from = added.filter { it.key !in asked }.distinctBy { it.key }.asReversed().take(4 * together) + if (again) listOf(seed) else emptyList()
+        for (some in from.chunked(together)) {
+            val found = some.map { s -> songsLike.of(s.key, seen).also { asked += s.key } }
+            pool = found.flatMap { it.songs.drop(1) }.distinctBy { it.key }.filter { it.key !in seen && name(it) !in names }
+            alike = found.any { it.alike }
             if (pool.isNotEmpty()) return
         }
     }
