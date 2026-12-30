@@ -35,8 +35,6 @@ pub struct CastPlayer {
     /// "Plexamp", "Plexora", "Plex for Android (TV)"...
     pub product: String,
     pub platform: String,
-    /// plex.tv has heard from it lately.
-    pub online: bool,
     /// Where it answers, home-network addresses first.
     pub uris: Vec<String>,
     /// One of them is on the home network (on Android 17 that needs local network access).
@@ -153,20 +151,18 @@ const PARAMS: &[&str] = &["offset", "key", "playQueueItemID", "volume", "shuffle
 const LOST_AFTER: Duration = Duration::from_secs(30);
 
 impl Core {
-    /// Where Plexora could play: the Plex players on the account and the speakers on the home network.
+    /// Where Plexora could play now: the Plex players on the account that answer, and the speakers on the home network.
     pub fn cast_players(&self) -> Result<Vec<CastPlayer>> {
         let (players, speakers) = std::thread::scope(|sc| {
             let near = sc.spawn(|| self.speakers());
-            (self.plex_players(), near.join().unwrap_or_default())
+            (self.plex_players().map(|p| self.answering(p)), near.join().unwrap_or_default())
         });
         let mut out = match players {
             Ok(p) => p,
             Err(_) if !speakers.is_empty() => Vec::new(),
             Err(e) => return Err(e),
         };
-        // After the players that are on, before those that may be off.
-        let i = out.iter().position(|p| !p.online || p.uris.is_empty()).unwrap_or(out.len());
-        out.splice(i..i, speakers);
+        out.extend(speakers);
         Ok(out)
     }
 
@@ -221,14 +217,54 @@ impl Core {
                 name: s(&r["name"]),
                 product: s(&r["product"]),
                 platform: s(&r["platform"]),
-                online: r["presence"].as_bool().unwrap_or(false),
                 local: conns.iter().any(|(_, l)| *l),
                 uris,
             });
         }
-        // Ones that can be reached first, then by name.
-        out.sort_by(|a, b| (b.online && !b.uris.is_empty()).cmp(&(a.online && !a.uris.is_empty())).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        out.sort_by_key(|p| p.name.to_lowercase());
         Ok(out)
+    }
+
+    /// Those of these players that answer from here. Plex keeps listing ones that are off or on another
+    /// network, and what it says of whether they're on is often old, so each is asked, all at once.
+    fn answering(&self, players: Vec<CastPlayer>) -> Vec<CastPlayer> {
+        std::thread::scope(|sc| {
+            let asked: Vec<_> = players
+                .into_iter()
+                .map(|p| {
+                    let at: Vec<_> = p.uris.iter().cloned().map(|u| { let id = p.id.clone(); sc.spawn(move || self.answers(&id, &u)) }).collect();
+                    (p, at)
+                })
+                .collect();
+            asked.into_iter().filter_map(|(p, at)| at.into_iter().any(|t| t.join().unwrap_or(false)).then_some(p)).collect()
+        })
+    }
+
+    /// Whether a player answers at this address. It isn't sent the sign-in: an old address may be someone
+    /// else's by now. One that wants it (401, 403) is there too.
+    fn answers(&self, id: &str, uri: &str) -> bool {
+        self.ask_player(id, uri, "/resources", &[], Duration::from_secs(3), "").is_ok_and(|r| r.status().is_success() || matches!(r.status().as_u16(), 401 | 403))
+    }
+
+    /// A request to a player, as a controller makes them.
+    fn ask_player(&self, id: &str, uri: &str, path: &str, query: &[(&str, String)], timeout: Duration, token: &str) -> reqwest::Result<reqwest::blocking::Response> {
+        let st = self.settings();
+        let mut rb = self
+            .http
+            .get(format!("{uri}{path}"))
+            .query(query)
+            .timeout(timeout)
+            .header("X-Plex-Client-Identifier", &st.plex.client_id)
+            .header("X-Plex-Target-Client-Identifier", id)
+            .header("X-Plex-Product", PRODUCT)
+            .header("X-Plex-Version", version())
+            .header("X-Plex-Device-Name", crate::plex::name_header(&self.device_name()))
+            .header("X-Plex-Platform", std::env::consts::OS)
+            .header("Accept", "application/xml");
+        if !token.is_empty() {
+            rb = rb.header("X-Plex-Token", token);
+        }
+        rb.send()
     }
 }
 
@@ -245,26 +281,13 @@ impl Cast {
         self.lock().clone().context("Not playing on another player.")
     }
 
-    /// A request to a player, as a controller makes them.
+    /// A command to a player.
     fn send(&self, player: &CastPlayer, uri: &str, path: &str, query: &[(&str, String)], timeout: Duration) -> Result<String> {
-        let st = self.core.settings();
         let mut q: Vec<(&str, String)> = query.to_vec();
         q.push(("commandID", (self.command.fetch_add(1, Ordering::SeqCst) + 1).to_string()));
         let resp = self
             .core
-            .http
-            .get(format!("{uri}{path}"))
-            .query(&q)
-            .timeout(timeout)
-            .header("X-Plex-Client-Identifier", &st.plex.client_id)
-            .header("X-Plex-Target-Client-Identifier", &player.id)
-            .header("X-Plex-Token", &st.plex.token)
-            .header("X-Plex-Product", PRODUCT)
-            .header("X-Plex-Version", version())
-            .header("X-Plex-Device-Name", crate::plex::name_header(&self.core.device_name()))
-            .header("X-Plex-Platform", std::env::consts::OS)
-            .header("Accept", "application/xml")
-            .send()
+            .ask_player(&player.id, uri, path, &q, timeout, &self.core.settings().plex.token)
             .with_context(|| format!("Can't reach {}", player.name))?;
         let status = resp.status();
         if !status.is_success() {
@@ -279,7 +302,7 @@ impl Cast {
             bail!("{} hasn't told Plex where it can be reached. Is it on, signed in to your Plex account, and set to be found on the network?", p.name);
         }
         for u in &p.uris {
-            if self.send(p, u, "/resources", &[], Duration::from_secs(3)).is_ok() {
+            if self.core.answers(&p.id, u) {
                 return Ok(u.clone());
             }
         }
@@ -681,13 +704,14 @@ mod tests {
             p if p.starts_with("/player/playback/") => Some("<Response code=\"200\" status=\"OK\"/>".into()),
             _ => None,
         });
-        // plex.tv: the account's devices (this app, its own player, a server, and two players).
+        // plex.tv: the account's devices (this app, its own player, a server, and three players).
         let resources = format!(
             r#"[{{"name":"Plexora","clientIdentifier":"me","provides":"client,controller","connections":[]}},
                {{"name":"Plexora","clientIdentifier":"my-player","provides":"client,player,pubsub-player","connections":[{{"uri":"http://127.0.0.1:1","local":true}}]}},
                {{"name":"Home","clientIdentifier":"srv1","provides":"server","connections":[]}},
                {{"name":"Old TV","clientIdentifier":"tv","product":"Plex for Android (TV)","provides":"player","presence":false,"connections":[]}},
-               {{"name":"Living Room","clientIdentifier":"amp","product":"Plexamp","platform":"Linux","provides":"client,player,pubsub-player","presence":true,
+               {{"name":"Office PC","clientIdentifier":"off","product":"Plexora","provides":"player","presence":true,"connections":[{{"uri":"http://127.0.0.1:1","local":true}}]}},
+               {{"name":"Living Room","clientIdentifier":"amp","product":"Plexamp","platform":"Linux","provides":"client,player,pubsub-player","presence":false,
                  "connections":[{{"uri":"https://relay.example","local":false,"relay":true}},{{"uri":"{player}","local":true,"relay":false}}]}}]"#
         );
         let plextv = serve(Arc::new(Mutex::new(Vec::new())), move |_, p, _| (p == "/api/v2/resources").then(|| resources.clone()));
@@ -704,11 +728,14 @@ mod tests {
         .unwrap();
         let core = Arc::new(core);
 
-        // The list: other players only, the one that can be reached first, without the relay.
+        // The list: other players only, without the relay.
         let players = core.plex_players().unwrap();
-        assert_eq!(players.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["amp", "tv"]);
+        assert_eq!(players.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["amp", "off", "tv"]);
+        // Only the one that answers is offered: not one that's off, nor one without an address.
+        let players = core.answering(players);
+        assert_eq!(players.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["amp"]);
         assert_eq!(players[0].uris, [player.clone()]);
-        assert!(players[0].online && players[0].local && !players[1].online);
+        assert!(players[0].local);
 
         let events = Arc::new(Mutex::new(Vec::<Value>::new()));
         let ev = events.clone();

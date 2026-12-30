@@ -35,9 +35,10 @@ class CastingTest {
                 r.route == "GET /api/v2/resources" -> """[
                     {"clientIdentifier":"me","name":"This one","provides":"player"},
                     {"clientIdentifier":"srv","name":"Attic","provides":"server"},
-                    {"clientIdentifier":"tv","name":"TV","product":"Plex for Android (TV)","provides":"client,player","presence":false,"connections":[]},
-                    {"clientIdentifier":"amp","name":"Desk","product":"Plexamp","provides":"player","presence":true,"connections":[
-                      {"uri":"http://10.255.0.1:1","local":false},{"uri":"http://127.0.0.1:2/","local":true},{"uri":"https://relay","relay":true}]}]"""
+                    {"clientIdentifier":"tv","name":"TV","product":"Plex for Android (TV)","provides":"client,player","presence":true,"connections":[]},
+                    {"clientIdentifier":"off","name":"Office PC","product":"Plexora","provides":"player","presence":true,"connections":[{"uri":"http://127.0.0.1:2","local":true}]},
+                    {"clientIdentifier":"amp","name":"Desk","product":"Plexamp","provides":"player","presence":false,"connections":[
+                      {"uri":"http://127.0.0.1:${r.requestUrl!!.port}","local":false},{"uri":"http://127.0.0.1:2/","local":true},{"uri":"https://relay","relay":true}]}]"""
                 r.route == "GET /resources" -> "<MediaContainer/>"
                 path[0] == "player" && path.last() == "poll" -> "<MediaContainer><Timeline type=\"video\" state=\"stopped\"/>$timeline</MediaContainer>"
                 path[0] == "player" -> "".also { told += path.last() + listOf("offset", "playQueueItemID", "volume", "repeat", "shuffled").mapNotNull { k -> r.param(k)?.let { " $k=$it" } }.joinToString("") }
@@ -61,7 +62,7 @@ class CastingTest {
         val songs get() = queue.map { it.second }
         fun changes() = plex.asked.count { it.method != "GET" }
 
-        fun link() = Casting(plex.client { it.copy(clientId = "me") }, Speakers(plex.client(), { emptyList() })).open(CastTarget("amp", "Desk", "Plexamp", true, listOf(plex.url)))
+        fun link() = Casting(plex.client { it.copy(clientId = "me") }, Speakers(plex.client(), { emptyList() })).open(CastTarget("amp", "Desk", "Plexamp", listOf(plex.url)))
     }
 
     private fun queue(n: Int) = Queue().play(List(n) { song(100 + it) })
@@ -69,15 +70,15 @@ class CastingTest {
     private fun CastLink.update(q: Queue) = update(q.items, q.index, q.repeat)
 
     @Test
-    fun listsThePlayersOnTheAccount() {
-        val plex = House().plex.client { it.copy(clientId = "me") }
+    fun listsThePlayersThatAnswer() {
+        val h = House()
+        val plex = h.plex.client { it.copy(clientId = "me") }
         assertEquals(
-            listOf(
-                CastTarget("amp", "Desk", "Plexamp", true, listOf("http://127.0.0.1:2", "http://10.255.0.1:1")),
-                CastTarget("tv", "TV", "Plex for Android (TV)", false, emptyList()),
-            ),
+            listOf(CastTarget("amp", "Desk", "Plexamp", listOf("http://127.0.0.1:2", h.plex.url))),
             Casting(plex, Speakers(plex, { emptyList() })).targets(),
         )
+        // (an old address may be someone else's by now)
+        assertNull(h.plex.asked.single { it.route == "GET /resources" }.getHeader("X-Plex-Token"))
     }
 
     @Test
@@ -245,7 +246,7 @@ class CastingTest {
 
         fun link(): Speaker {
             val plex = FakePlex { null }.client()
-            val target = CastTarget("upnp:x", "WiiM Pro", "", true, listOf(url))
+            val target = CastTarget("upnp:x", "WiiM Pro", "", listOf(url))
             return Speaker(plex, UpnpLine(plex.http, "WiiM Pro", speakerInfo(wiim, url)!!), target, "http://192.168.1.2:32400") { time }
         }
 
@@ -353,7 +354,7 @@ class CastingTest {
                 }
             }
             val speakers = Speakers(FakePlex { null }.client(), { listOf(here) }, socket.localSocketAddress as InetSocketAddress)
-            assertEquals(listOf(CastTarget("upnp:uuid:FF98-1", "WiiM Pro", "WiiM Pro Receiver", true, listOf(box.url))), speakers.find())
+            assertEquals(listOf(CastTarget("upnp:uuid:FF98-1", "WiiM Pro", "WiiM Pro Receiver", listOf(box.url))), speakers.find())
         }
     }
 

@@ -1183,8 +1183,8 @@ async function remoteSetup(onDone) {
 }
 
 /* ---------- casting: play on another Plex player, or a speaker (core/src/cast.rs, speakers.rs) ----------
-   The cast button lists the Plex players on the account (Plexamp, Plexora on a computer, Plex apps
-   on TVs) and hands the queue to the one picked as a Plex play queue, so it plays through it by
+   The cast button lists the Plex players on the account that answer (Plexamp, Plexora on a computer,
+   Plex apps on TVs) and hands the queue to the one picked as a Plex play queue, so it plays through it by
    itself, also with this phone asleep. This app then shows what it plays and drives it: P.audio
    is CastAudio, which sends play, pause, seeks and the volume there; Next, Previous, picking a
    song in the queue, adding and removing songs go there too. "This phone" brings the music back.
@@ -1233,7 +1233,6 @@ function castSetQueue(pq, fresh = false) {
 }
 async function castTo(p) {
   if (CAST.busy || (CAST.on && CAST.player?.id === p.id)) return;
-  if (!p.uris?.length) { toast(`${p.name} can't be reached from here: Plex doesn't know where it is. Is it on, and signed in to your Plex account?`, 'warn', 9000); return; }
   if (IS_ANDROID && p.local && lanNeeded()) { lanIntro(p.name); return; }
   if (!curTrack()) { toast('Play something first, then pick where it plays.', 'info'); return; }
   const before = CAST.on ? CAST.player : null;
@@ -1444,17 +1443,17 @@ function castPanelRedraw() {
   const m = CAST.panel;
   if (!m || S.modal?.[1] !== m) { CAST.panel = null; return; }
   const on = (p) => CAST.on && CAST.player?.id === p.id;
-  const row = (id, icon, name, hint, cur, busy, off) => `<button class="cast-row ${cur ? 'on' : ''} ${off ? 'off' : ''}" data-cast="${esc(id)}" aria-pressed="${cur}">${ic(icon)}<span class="cast-two"><b>${esc(name)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span>${busy ? '<span class="spinner sm" aria-label="Connecting"></span>' : cur ? ic('check', 'cast-check') : ''}</button>`;
+  const row = (id, icon, name, hint, cur, busy) => `<button class="cast-row ${cur ? 'on' : ''}" data-cast="${esc(id)}" aria-pressed="${cur}">${ic(icon)}<span class="cast-two"><b>${esc(name)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span>${busy ? '<span class="spinner sm" aria-label="Connecting"></span>' : cur ? ic('check', 'cast-check') : ''}</button>`;
   const players = (CAST.players || []).slice();
   if (CAST.on && !players.some(on)) players.unshift(CAST.player);
-  const hint = (p) => [p.product, on(p) ? 'Playing now' : CAST.busy === p.id ? 'Connecting…' : !p.uris?.length ? 'Can\'t be reached from here' : !p.online ? 'May be off' : ''].filter(Boolean).join(' · ');
+  const hint = (p) => [p.product, on(p) ? 'Playing now' : CAST.busy === p.id ? 'Connecting…' : ''].filter(Boolean).join(' · ');
   const none = !CAST.finding && !CAST.findError && CAST.players && !players.length;
   $('#castList', m).innerHTML = `
-    ${row('', IS_ANDROID ? 'phone' : 'output', HERE, CAST.on ? 'Bring the music back here (or hold the cast button)' : '', !CAST.on, false, false)}
-    ${players.map((p) => row(p.id, p.product === 'Plexamp' || p.platform === 'speaker' ? 'speaker' : 'cast', p.name || p.product || 'Plex player', hint(p), on(p), CAST.busy === p.id, !p.uris?.length)).join('')}
+    ${row('', IS_ANDROID ? 'phone' : 'output', HERE, CAST.on ? 'Bring the music back here (or hold the cast button)' : '', !CAST.on, false)}
+    ${players.map((p) => row(p.id, p.product === 'Plexamp' || p.platform === 'speaker' ? 'speaker' : 'cast', p.name || p.product || 'Plex player', hint(p), on(p), CAST.busy === p.id)).join('')}
     ${CAST.finding ? '<p class="muted small cast-note"><span class="spinner sm"></span>Looking for your Plex players…</p>' : ''}
     ${CAST.findError ? `<p class="small cast-note bad">Couldn't ask Plex for your players. ${esc(CAST.findError)}</p>` : ''}
-    ${!CAST.finding && !players.some((p) => p.platform === 'speaker' || p.platform === 'chromecast') ? `<p class="muted small cast-note">${IS_ANDROID && lanNeeded() ? 'Android hasn\'t let Plexora reach your home network, so Chromecasts and speakers such as a Google Nest or a WiiM can\'t be found. <button class="btn sm" id="castLan">Allow it</button>' : `Chromecasts and speakers such as a Google Nest or a WiiM show up while ${HERE.toLowerCase()} is on the same home network.`}</p>` : ''}
+    ${!CAST.finding && !players.some((p) => p.platform === 'speaker' || p.platform === 'chromecast') ? `<p class="muted small cast-note">${IS_ANDROID && lanNeeded() ? 'Android hasn\'t let Plexora reach your home network, so the Plex players, Chromecasts and speakers on it can\'t be found. <button class="btn sm" id="castLan">Allow it</button>' : `Chromecasts and speakers such as a Google Nest or a WiiM show up while ${HERE.toLowerCase()} is on the same home network.`}</p>` : ''}
     ${none ? '<p class="muted small cast-note">No other Plex players found. Plexamp, Plexora on a computer (Settings → Remote control) and Plex apps on TVs show up here while they\'re on and signed in to your Plex account.</p>' : ''}
     ${CAST.on ? `<label class="cast-vol">${ic('volume')}<span class="sr">Volume on ${esc(CAST.player.name)}</span><input type="range" id="castVol" min="0" max="1" step="0.01" value="${CAST.audio.volume}"></label>` : ''}`;
   if (m.matches('.popl-strip')) popStrip($$('.cast-row', m));

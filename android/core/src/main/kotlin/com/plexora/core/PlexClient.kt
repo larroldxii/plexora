@@ -8,6 +8,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
@@ -487,14 +488,27 @@ class PlexClient(
 
     /** Asks a player on the network something, as a controller of it, or has it do something. */
     internal fun askPlayer(url: String, query: List<Pair<String, String>>, player: String, seconds: Long): String {
-        val address = url.toHttpUrlOrNull()?.with(query) ?: throw PlexException("$url isn't an address.")
-        val s = settings.plex
-        val request = headers(Request.Builder().url(address), s.token, s.clientId)
-            .header("X-Plex-Target-Client-Identifier", player).header("Accept", "application/xml").build()
-        http.newBuilder().readTimeout(seconds, TimeUnit.SECONDS).connectTimeout(minOf(seconds, 8), TimeUnit.SECONDS).build().newCall(request).execute().use {
+        toPlayer(url, query, player, seconds, settings.plex.token).use {
             if (!it.isSuccessful) throw PlexException("It answered ${it.code}")
             return it.body?.string().orEmpty()
         }
+    }
+
+    /**
+     * Whether a player answers at the address [at]. It isn't sent the sign-in: an old address may be
+     * someone else's by now. One that wants it (401, 403) is there too.
+     */
+    internal fun playerAnswers(at: String, player: String): Boolean = try {
+        toPlayer("$at/resources", emptyList(), player, 3, "").use { it.isSuccessful || it.code == 401 || it.code == 403 }
+    } catch (e: IOException) {
+        false
+    }
+
+    private fun toPlayer(url: String, query: List<Pair<String, String>>, player: String, seconds: Long, token: String): Response {
+        val address = url.toHttpUrlOrNull()?.with(query) ?: throw PlexException("$url isn't an address.")
+        val request = headers(Request.Builder().url(address), token, settings.plex.clientId)
+            .header("X-Plex-Target-Client-Identifier", player).header("Accept", "application/xml").build()
+        return http.newBuilder().readTimeout(seconds, TimeUnit.SECONDS).connectTimeout(minOf(seconds, 8), TimeUnit.SECONDS).build().newCall(request).execute()
     }
 
     fun sections(): List<Section> = get("/library/sections")["MediaContainer"]["Directory"].items

@@ -143,7 +143,7 @@ class GoogleCastTest {
             }
         }
 
-        val target get() = CastTarget("cast:abc", "Kitchen", "Google Nest Mini", true, listOf("cast://127.0.0.1:$port"))
+        val target get() = CastTarget("cast:abc", "Kitchen", "Google Nest Mini", listOf("cast://127.0.0.1:$port"))
         var time = 0L
         fun link(plex: PlexClient = FakePlex { null }.client()) = Speaker(plex, GoogleCastLine("Kitchen", target.uris), target, "http://192.168.1.2:32400") { time }
         override fun close() {
@@ -314,8 +314,8 @@ class GoogleCastTest {
             val nowhere = InetSocketAddress(here, 9)
             assertEquals(
                 listOf(
-                    CastTarget("cast:all", "Everywhere", "Speaker group", true, listOf("cast://192.168.1.30:32187")),
-                    CastTarget("cast:tv", "Living room", "Chromecast", true, listOf("cast://192.168.1.31:8009"), screen = true),
+                    CastTarget("cast:all", "Everywhere", "Speaker group", listOf("cast://192.168.1.30:32187")),
+                    CastTarget("cast:tv", "Living room", "Chromecast", listOf("cast://192.168.1.31:8009"), screen = true),
                 ),
                 Speakers(FakePlex { null }.client(), { listOf(here) }, nowhere, at).find(),
             )

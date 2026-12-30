@@ -27,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,11 +70,11 @@ fun CastSheet(model: AppModel, onClose: () -> Unit) {
     val list = (found as? Load.Ready)?.value.orEmpty().let { l -> if (on == null || l.any { it.id == on.id }) l else listOf(on) + l }
     val busy = looking || found is Load.Loading
     fun hint(t: CastTarget) = listOf(
-        t.product, when { t.id == on?.id -> "Playing now"; state.connecting == t.id -> "Connecting…"; t.uris.isEmpty() -> "Can't be reached from here"; !t.online -> "May be off"; else -> "" },
+        t.product, when { t.id == on?.id -> "Playing now"; state.connecting == t.id -> "Connecting…"; else -> "" },
     ).filter { it.isNotEmpty() }.joinToString(" · ")
     fun name(t: CastTarget) = t.name.ifEmpty { t.product.ifEmpty { "Plex player" } }
     fun icon(t: CastTarget) = if (t.isSpeaker && !t.screen || t.product == "Plexamp") Icons.Speaker else Icons.Cast
-    fun play(t: CastTarget) = if (t.uris.isEmpty()) model.say("Plex doesn't know where ${t.name} is. Is it on, and signed in to your Plex account?") else if (t.isSpeaker && !model.homeNetworkAllowed()) model.homeNetworkFor = t.name.ifEmpty { "your speaker" } else model.player.castTo(t)
+    fun play(t: CastTarget) = if (t.isSpeaker && !model.homeNetworkAllowed()) model.homeNetworkFor = t.name.ifEmpty { "your speaker" } else model.player.castTo(t)
     val home = if (on != null) "Bring the music back here (or hold the cast button)" else ""
     val look = model.look
     // (in a layout of its own, as the other menus have)
@@ -90,8 +89,8 @@ fun CastSheet(model: AppModel, onClose: () -> Unit) {
         Btn("Look again", kind = Kind.GHOST, enabled = !busy) { again++ }
         Btn("Done", kind = Kind.PRIMARY, onClick = onClose)
     }) {
-        item { Target(Icons.Phone, "This phone", home, on == null, false, true) { model.player.castHome() } }
-        items(list, key = { it.id }) { t -> Target(icon(t), name(t), hint(t), t.id == on?.id, state.connecting == t.id, t.uris.isNotEmpty()) { play(t) } }
+        item { Target(Icons.Phone, "This phone", home, on == null, false) { model.player.castHome() } }
+        items(list, key = { it.id }) { t -> Target(icon(t), name(t), hint(t), t.id == on?.id, state.connecting == t.id) { play(t) } }
         if (busy) item {
             Row(note, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Turning()
@@ -102,7 +101,7 @@ fun CastSheet(model: AppModel, onClose: () -> Unit) {
         if (!busy && list.none { it.isSpeaker }) item {
             if (allowed) Words("Chromecasts and speakers such as a Google Nest or a WiiM show up while this phone is on the same home network.", note, 12.5f, color = Colors.text2)
             else Row(note, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Words("Android hasn't let Plexora reach your home network, so Chromecasts and speakers such as a Google Nest or a WiiM can't be found.", Modifier.weight(1f), 12.5f, color = Colors.text2)
+                Words("Android hasn't let Plexora reach your home network, so the Plex players, Chromecasts and speakers on it can't be found.", Modifier.weight(1f), 12.5f, color = Colors.text2)
                 Btn("Allow it", small = true) { ask.launch(LOCAL_NETWORK) }
             }
         }
@@ -117,8 +116,8 @@ private val note = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bot
 
 /** Something the music can play on (.cast-row). */
 @Composable
-private fun Target(icon: ImageVector, name: String, about: String, on: Boolean, busy: Boolean, there: Boolean, onClick: () -> Unit) = Row(
-    Modifier.padding(bottom = 4.dp).fillMaxWidth().heightIn(min = 58.dp).alpha(if (there) 1f else 0.55f).clip(RoundedCornerShape(10.dp)).background(if (on) Colors.accent.copy(alpha = 0.2f) else Color.Transparent).clickable(onClick = onClick).semantics { selected = on }.padding(horizontal = 14.dp, vertical = 10.dp),
+private fun Target(icon: ImageVector, name: String, about: String, on: Boolean, busy: Boolean, onClick: () -> Unit) = Row(
+    Modifier.padding(bottom = 4.dp).fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(10.dp)).background(if (on) Colors.accent.copy(alpha = 0.2f) else Color.Transparent).clickable(onClick = onClick).semantics { selected = on }.padding(horizontal = 14.dp, vertical = 10.dp),
     Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
     Icon(icon, null, Modifier.size(24.dp), if (on) Colors.accentText else Colors.text2)

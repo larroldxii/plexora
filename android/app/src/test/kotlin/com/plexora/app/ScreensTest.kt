@@ -448,6 +448,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("Lyrics", "LYRICS")
         onButton("Play on another player").performClick()
         waitFor("Desk")
+        compose.onNodeWithText("Living room TV").assertDoesNotExist() // (it's off)
         compose.onNodeWithText("Desk").performClick()
         until { state().cast?.id == "desk" && plex.desk.state == "playing" }
         waitFor("Plexora · Playing now")
