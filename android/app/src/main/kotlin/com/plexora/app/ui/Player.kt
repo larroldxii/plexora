@@ -821,7 +821,7 @@ private fun BuildButtons(b: SongBySong, model: AppModel, state: PlayerState, fit
 
 /**
  * Building a playlist, at the top left over the cover: which one it is, with its cover ([t]'s while the title
- * below is folded away), and Done. [end] is kept free beside them.
+ * below is folded away), and End. [end] is kept free beside them.
  */
 @Composable
 private fun BuildTop(b: SongBySong, t: Track, tucked: Boolean, fit: Fit, end: Dp) {
@@ -842,7 +842,7 @@ private fun BuildTop(b: SongBySong, t: Track, tucked: Boolean, fit: Fit, end: Dp
                 }
             }
         }
-        Words("Done", Modifier.clip(CircleShape).background(onCover).clickable(role = Role.Button, onClick = b::finish).padding(horizontal = 18.dp, vertical = 9.dp), 14f, 650, Color.White, 1)
+        Words("End", Modifier.clip(CircleShape).background(onCover).clickable(role = Role.Button, onClick = b::finish).padding(horizontal = 18.dp, vertical = 9.dp), 14f, 650, Color.White, 1)
     }
 }
 
@@ -890,7 +890,7 @@ private fun Kept(b: SongBySong, size: Dp, modifier: Modifier) = BoxWithConstrain
     val gap = 6.dp
     val round = 7.dp
     val fits = ((maxWidth + gap) / (size + gap)).toInt() - 1
-    val shown = if (b.kept.size <= fits) b.kept else b.kept.takeLast((fits - 1).coerceAtLeast(0))
+    val shown = if (b.kept.size <= minOf(fits, 3)) b.kept else b.kept.takeLast((fits - 1).coerceIn(0, 3)) // (three at most)
     val tile = Modifier.size(size)
     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
         if (shown.size < b.kept.size) Box(tile.clip(RoundedCornerShape(round)).background(Color.White.copy(alpha = 0.18f)), Alignment.Center) {

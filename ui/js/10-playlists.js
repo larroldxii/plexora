@@ -1438,7 +1438,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
   let pool = [], now = null, key = to?.key || '', busy = true, over = false, problem = '', saving = null;
   const was = { queue: P.queue, idx: P.idx, back: P.back, fwd: P.fwd, order: P.order, shuffle: P.shuffle, repeat: P.repeat, from: P.from, time: P.idle ? SAVED.time : P.audio.currentTime || 0 };
   // It's all in the full-screen player, opened with the first song. Put away, it goes on in the player
-  // bar until Done. (Before the first song a small window says it's looking.)
+  // bar until End. (Before the first song a small window says it's looking.)
   let mine = null;
   let opened = NP.open;
   const me = BUILD.on = {};
@@ -1457,10 +1457,10 @@ function buildStart(seed, title, to = null, have = [seed]) {
   me.html = () => `<div class="np-btns sb-btns" id="sbnTrack"><button class="sb-side" id="sbnNo"></button><div class="main"><i></i>
       <button class="round" id="npPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button><i></i></div>
       <button class="sb-side" id="sbnYes" title="Add" aria-label="Add">${ic('plus')}<em>Add</em></button></div>`;
-  // At the top left, over the cover: which playlist it is, with its cover, and Done. The songs added so far are beside
+  // At the top left, over the cover: which playlist it is, with its cover, and End. The songs added so far are beside
   // the artist's name (me.kept).
   me.top = () => `<div class="sb-np"><div class="np-for"><i class="sb-pic" id="sbnPic" aria-hidden="true"></i><div><b>${esc(title)}</b><span id="sbnWhat">${key ? 'Adding to' : 'New playlist'}</span></div></div>
-    <span id="sbnSay" class="sr" role="status"></span><button class="np-pill" id="sbnDone">Done</button></div>`;
+    <span id="sbnSay" class="sr" role="status"></span><button class="np-pill" id="sbnDone">End</button></div>`;
   me.kept = () => '<div class="sb-kept" id="sbnKept" aria-hidden="true"></div>';
   const canAdd = () => !busy && !!now && !over && !problem;
   const canSkip = () => !busy && !over;
@@ -1550,7 +1550,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
     // The last ones, where they don't all fit, and an empty place for the next.
     const kept = $('#sbnKept');
     const fits = Math.floor((Math.min(280, $('#np .np-meta').clientWidth * 0.55) + 6) / 36) - 1;
-    const some = added.length <= fits ? added : added.slice(-Math.max(1, fits - 1));
+    const some = added.length <= Math.min(fits, 3) ? added : added.slice(-Math.max(1, Math.min(3, fits - 1))); // (three at most)
     kept.innerHTML = `${some.length < added.length ? `<b>+${added.length - some.length}</b>` : ''}${some.map((t) => `<span>${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span>`).join('')}<i>${ic('plus')}</i>`;
     if (shown && added.length > shown) $('span:last-of-type', kept)?.animate([{ transform: 'scale(.4)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.3, 1.5, .5, 1)' });
     shown = added.length;
@@ -1656,7 +1656,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
   me.skip = (t) => { if (on() && !busy && t.key === now?.key) next(); };
   // Something else was played meanwhile, from Plexamp for one: that goes on.
   me.check = () => { if (me.now && curTrack()?.key !== me.now.key) me.end(false); };
-  // `done`: Done was pressed, so the playlist opens; if not, other music goes on, wherever they are.
+  // `done`: End was pressed, so the playlist opens; if not, other music goes on, wherever they are.
   async function ended(done) {
     if (!on()) return;
     const tried = me.now && curTrack()?.key === me.now.key;

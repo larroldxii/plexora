@@ -940,7 +940,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.mainClock.advanceTimeBy(1500)
         picture("75-build-lyrics")
         compose.runOnIdle { model.showLyrics(false) }
-        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("End").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); (model.page as? Page.PlaylistPage)?.playlist?.title == "Songs like Blue Hour" }
         assertEquals(null, building())
         assertEquals(listOf("1061", "1062"), state().queue.items.map { it.track.key })
@@ -965,7 +965,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         picture("79-build-bar")
         compose.runOnIdle { model.playerOpen = true }
         compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Skip") and hasClickAction()) }
-        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("End").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); building() == null && !model.playerOpen }
         assertEquals(listOf("1010", "1011"), state().queue.items.map { it.track.key })
         assertTrue(plex.asked.none { "title=None" in it })
@@ -995,7 +995,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         trying(a)
         assertEquals(had + a, plex.inPlaylist.map { "$it" })
         assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
-        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("End").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); !model.playerOpen && (model.page as? Page.PlaylistPage)?.playlist?.title == "Late drive" }
         waitFor("Added 1 song to Late drive.")
     }

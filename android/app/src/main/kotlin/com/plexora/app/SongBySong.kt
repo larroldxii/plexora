@@ -15,7 +15,7 @@ import java.io.IOException
  * it's added or skipped. It's made in Plex with the first one added, and [seed] goes in too.
  * Or more songs for a playlist that's there already, [to], which [have] these: then others like those.
  * It's all in the full-screen player, which opens with the first song. Put away, it goes on in the
- * player bar until Done.
+ * player bar until End.
  * (buildStart in ui/js/10-playlists.js has the same.)
  */
 class SongBySong(private val model: AppModel, val seed: Track, val title: String, private val to: Playlist? = null, private val have: List<Track> = emptyList()) {
