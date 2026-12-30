@@ -62,7 +62,7 @@ fun SettingsPage(model: AppModel, part: String) {
     DisposableEffect(Unit) { onDispose { if (model.page !is Page.Settings) model.leaveSettings() } }
     val waits = model.unsaved.isNotEmpty()
     val save = part == "remote" || part == "spotify" || waits
-    PartsPage(model, "Settings", Icons.Settings, parts, part, { Page.Settings(it) }, if (!save) null else ({ Btn("Save settings", kind = Kind.PRIMARY, enabled = waits) { model.saveSettings() } })) {
+    PartsPage(model, "Settings", Icons.Settings, parts, part, { Page.Settings(it) }, actions = if (!save) null else ({ Btn("Save settings", kind = Kind.PRIMARY, enabled = waits) { model.saveSettings() } })) {
         when (it) {
             "playback" -> Playback(model)
             "songs" -> Songs(model)

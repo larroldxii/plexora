@@ -211,6 +211,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Whether there's room for a list beside what's opened from it. */
     var roomBeside = false
     var playerOpen by mutableStateOf(false)
+
+    /** The setting just found on the Customize page, to be pointed at. */
+    var sought by mutableStateOf("")
     var menuOpen by mutableStateOf(false)
 
     /** What the full-screen player shows as it opens: "queue" or "lyrics", or "" for how it was. */

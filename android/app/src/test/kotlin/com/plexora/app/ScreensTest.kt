@@ -1171,7 +1171,32 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertEquals("top", model.look.np[dj].at)
         picture("44-buttons")
 
-        part("layout")
+        // Every setting that can be found is there, under that name.
+        compose.runOnIdle { model.customize { it.copy(banner = true) } }
+        for ((id, some) in com.plexora.app.ui.findable(model.look).groupBy { it.part }) {
+            part(id)
+            for (f in some) waitFor(f.name)
+        }
+        for (id in listOf("mini", "player", "popups", "banner", "library", "pages")) {
+            part(id)
+            picture("44-$id")
+        }
+        // One that's searched for opens its part, where only that is put back.
+        compose.runOnIdle { model.openMain(Page.Home); model.open(Page.Customize()) }
+        waitFor("Find a setting")
+        compose.onNodeWithContentDescription("Find a setting").performTextReplacement("sleep")
+        waitFor("Extra buttons")
+        picture("44-find")
+        press("Extra buttons")
+        assertEquals(Page.Customize("mini"), model.page)
+        press("Sleep timer (shows the time left)")
+        assertEquals(true, model.look.miniSleep)
+        picture("44-found")
+        press("Reset this section")
+        assertEquals(false, model.look.miniSleep)
+        assertEquals("#22c55e", model.look.accent)
+
+        part("looks")
         waitFor("Save")
         press("Save")
         waitFor("In use")
@@ -1180,7 +1205,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("Reset all")
         press("Reset all")
         assertEquals(com.plexora.core.Look(), model.look)
-        part("layout")
+        part("looks")
         waitFor("Look 1")
         press("Use")
         assertEquals("#22c55e", model.look.accent)
@@ -2008,6 +2033,25 @@ class ControlledTest : ScreenTest("closed") {
 class CustomizeTest : ScreenTest("closed") {
     @Test
     fun theLookIsChangedAndKept() = customize()
+}
+
+/** With room for the list of sections beside the one that's open. */
+@Config(qualifiers = "w1000dp-h700dp-land-320dpi")
+class CustomizeWideTest : ScreenTest("wide") {
+    @Test
+    fun aSettingIsFoundBesideItsSection() {
+        atHome()
+        val model = compose.activity.model()
+        compose.runOnIdle { model.open(Page.Customize("colours")) }
+        waitFor("Accent colour")
+        picture("40-customize")
+        compose.onNodeWithContentDescription("Find a setting").performTextReplacement("share icons")
+        waitFor("Share icons")
+        compose.onAllNodes(hasText("Share icons") and hasClickAction()).onLast().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("Big grid")
+        assertEquals(Page.Customize("popups"), model.page)
+        picture("44-found")
+    }
 }
 
 @Config(qualifiers = OPEN)

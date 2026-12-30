@@ -118,7 +118,7 @@ fun <T> List<T>.moved(i: Int, by: Int): List<T> = toMutableList().apply { if (i 
 
 /** Something to put in order: its name, what else there is to set, and arrows (.cu-item). */
 @Composable
-fun ArrangeRow(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, on: Boolean, i: Int, of: Int, move: (Int) -> Unit, choices: (@Composable () -> Unit)? = null, controls: @Composable () -> Unit = {}) = Column(Modifier.fillMaxWidth().ruled(i == of - 1).padding(vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
+fun ArrangeRow(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, on: Boolean, i: Int, of: Int, move: (Int) -> Unit, choices: (@Composable () -> Unit)? = null, controls: @Composable () -> Unit = {}) = Column(Modifier.fillMaxWidth().found(name).ruled(i == of - 1).padding(vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
     val under = LocalNarrow.current || LocalTight.current
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(if (under) 8.dp else 12.dp), Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(20.dp), if (on) Colors.text2 else Colors.text3)

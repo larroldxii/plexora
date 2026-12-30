@@ -218,7 +218,7 @@ fun Title(text: String, modifier: Modifier = Modifier, first: Boolean = false) {
 /** Settings that go together: a name, what they're about, and a panel of rows (.group). */
 @Composable
 fun Group(title: String, about: String = "", modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(modifier.fillMaxWidth().widthIn(max = 980.dp).padding(bottom = if (LocalNarrow.current) 24.dp else 30.dp)) {
-    if (title.isNotEmpty()) Words(title, Modifier.padding(bottom = 4.dp), 18f, 700, line = 1.33f)
+    if (title.isNotEmpty()) Words(title, Modifier.found(title).padding(bottom = if (about.isEmpty()) 10.dp else 4.dp), 18f, 700, line = 1.33f)
     if (about.isNotEmpty()) Words(about, Modifier.padding(bottom = 12.dp), color = Colors.text2)
     content()
 }
@@ -241,10 +241,10 @@ fun Setting(name: String, hint: String = "", last: Boolean = false, content: @Co
         content()
         if (hint.isNotEmpty()) Words(hint, Modifier.padding(top = 5.dp), 12.5f, color = Colors.text3)
     }
-    if (LocalNarrow.current || LocalTight.current) Column(Modifier.fillMaxWidth().ruled(last).padding(vertical = 13.dp), Arrangement.spacedBy(6.dp)) {
+    if (LocalNarrow.current || LocalTight.current) Column(Modifier.fillMaxWidth().found(name).ruled(last).padding(vertical = 13.dp), Arrangement.spacedBy(6.dp)) {
         if (name.isNotEmpty()) Words(name, color = Colors.text2)
         Column(content = body)
-    } else Row(Modifier.fillMaxWidth().ruled(last).padding(vertical = 13.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
+    } else Row(Modifier.fillMaxWidth().found(name).ruled(last).padding(vertical = 13.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
         Words(name, Modifier.width(220.dp), color = Colors.text2)
         Column(Modifier.weight(1f), content = body)
     }
