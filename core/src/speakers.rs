@@ -212,7 +212,6 @@ pub(crate) fn google_players(all: Vec<googlecast::Device>, both: &HashSet<String
                 product: if d.group() { "Speaker group".into() } else { d.model.clone() },
                 platform: if d.screen() { "chromecast" } else { "speaker" }.into(),
                 name: d.name,
-                online: true,
                 uris: vec![uri],
                 local: true,
             }),
@@ -259,7 +258,7 @@ impl Core {
             let id = format!("{PREFIX}{}", d.udn);
             match out.iter_mut().find(|p| p.id == id) {
                 Some(p) => p.uris.push(l),
-                None => out.push(CastPlayer { id, name: d.name, product: d.model, platform: "speaker".into(), online: true, uris: vec![l], local: true }),
+                None => out.push(CastPlayer { id, name: d.name, product: d.model, platform: "speaker".into(), uris: vec![l], local: true }),
             }
         }
         out.iter_mut().for_each(|p| p.uris.sort());

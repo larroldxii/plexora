@@ -1210,7 +1210,6 @@ button.fmt:hover { color: var(--text); }
 .cast-row:hover { background: var(--hover); }
 .cast-row:focus-visible { outline: 2px solid var(--blue); }
 .cast-row.on { background: var(--blue-soft); }
-.cast-row.off { opacity: .55; }
 .cast-row > svg.i { width: 24px; height: 24px; flex: none; color: var(--text-2); }
 .cast-row.on > svg.i { color: var(--blue-text); }
 .cast-row .cast-check { width: 20px; height: 20px; color: var(--blue-text); }

@@ -82,11 +82,11 @@ class Speakers internal constructor(
             val found = places.distinct().map { l -> pool.submit(Callable { at(l)?.let { l to it } }) }.mapNotNull { it.get() }
             known = found.map { it.first }
             val upnp = found.groupBy { it.second.udn }.values
-                .map { same -> same[0].second.let { CastTarget(CastTarget.SPEAKER + it.udn, it.name, it.model, true, same.map { s -> s.first }.sorted()) } }
+                .map { same -> same[0].second.let { CastTarget(CastTarget.SPEAKER + it.udn, it.name, it.model, same.map { s -> s.first }.sorted()) } }
             // A speaker that does both is listed once, as the kind that takes more formats.
             val both = found.mapNotNullTo(HashSet()) { it.first.toHttpUrlOrNull()?.host }
             val cast = answers.flatMap { it.cast }.filter { it.screen || it.group || it.host !in both }.groupBy { it.id }.values
-                .map { same -> same[0].let { CastTarget(CastTarget.GOOGLE + it.id, it.name, if (it.group) "Speaker group" else it.model, true, same.map { d -> "cast://${d.host}:${d.port}" }.distinct(), it.screen) } }
+                .map { same -> same[0].let { CastTarget(CastTarget.GOOGLE + it.id, it.name, if (it.group) "Speaker group" else it.model, same.map { d -> "cast://${d.host}:${d.port}" }.distinct(), it.screen) } }
             return (upnp + cast).sortedBy { it.name.lowercase() }
         } finally {
             pool.shutdown()

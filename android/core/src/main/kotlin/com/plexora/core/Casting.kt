@@ -12,8 +12,6 @@ data class CastTarget(
     val name: String,
     /** "Plexamp", "WiiM Pro Receiver", "Google Nest Mini"… */
     val product: String,
-    /** Plex has heard from it lately. */
-    val online: Boolean,
     /** Where it answers, home addresses first. */
     val uris: List<String>,
     /** It's a TV, or something else with a screen, that isn't a Plex player. */
@@ -87,9 +85,9 @@ interface CastLink {
 
 /** Finds what the music can be played on, and connects to it. */
 class Casting(private val plex: PlexClient, private val speakers: Speakers = Speakers(plex)) {
-    /** Both kinds, those that can be reached first. Speakers are still listed when plex.tv can't be asked. */
+    /** Both kinds, only those that answer from here. Speakers are still listed when plex.tv can't be asked. */
     fun targets(): List<CastTarget> {
-        val pool = Executors.newSingleThreadExecutor()
+        val pool = Executors.newCachedThreadPool()
         try {
             val near = pool.submit(Callable { speakers.find() })
             val players = try {
@@ -98,8 +96,10 @@ class Casting(private val plex: PlexClient, private val speakers: Speakers = Spe
                 if (near.get().isEmpty()) throw e
                 emptyList()
             }
-            val (on, off) = players.partition { it.online && it.uris.isNotEmpty() }
-            return on + near.get() + off
+            // Plex keeps listing players that are off or on another network, and what it says of whether
+            // they're on is often old, so each is asked, at all its addresses at once.
+            val asked = players.map { t -> t.uris.map { at -> pool.submit(Callable { plex.playerAnswers(at, t.id) }) } }
+            return players.filterIndexed { i, _ -> asked[i].any { it.get() } } + near.get()
         } finally {
             pool.shutdown()
         }
@@ -111,7 +111,7 @@ class Casting(private val plex: PlexClient, private val speakers: Speakers = Spe
             .filter { r -> r["provides"].text.split(',').any { it.trim() == "player" } }
             .map { r ->
                 val at = r["connections"].items.filter { !it["relay"].flag && it["uri"].text.startsWith("http") }.sortedBy { !it["local"].flag }
-                CastTarget(r["clientIdentifier"].text, r["name"].text, r["product"].text, r["presence"].flag, at.map { cleanUrl(it["uri"].text) }.distinct())
+                CastTarget(r["clientIdentifier"].text, r["name"].text, r["product"].text, at.map { cleanUrl(it["uri"].text) }.distinct())
             }
             .filter { it.id.isNotEmpty() && it.id != s.clientId && it.id != s.playerClientId }
             .sortedBy { it.name.lowercase() }
@@ -120,14 +120,7 @@ class Casting(private val plex: PlexClient, private val speakers: Speakers = Spe
     fun open(t: CastTarget): CastLink {
         if (t.isSpeaker) return speakers.open(t)
         if (t.uris.isEmpty()) throw PlexException("${t.name} hasn't told Plex where it can be reached. Is it on, and signed in to your Plex account?")
-        val at = t.uris.firstOrNull {
-            try {
-                plex.askPlayer("$it/resources", emptyList(), t.id, 3)
-                true
-            } catch (e: IOException) {
-                false
-            }
-        } ?: throw PlexException("${t.name} isn't answering. Is it on, and on the same network?")
+        val at = t.uris.firstOrNull { plex.playerAnswers(it, t.id) } ?: throw PlexException("${t.name} isn't answering. Is it on, and on the same network?")
         return PlexPlayer(plex, t, at)
     }
 }

@@ -76,8 +76,8 @@ class SignalPathTest {
 
     @Test
     fun castingSaysWhatTheOtherEndGets() {
-        val desk = CastTarget("x", "Desk", "Plexamp", true, emptyList())
-        val nest = CastTarget("cast:x", "Kitchen", "Nest", true, emptyList())
+        val desk = CastTarget("x", "Desk", "Plexamp", emptyList())
+        val nest = CastTarget("cast:x", "Kitchen", "Nest", emptyList())
         // (the equalizer and levelling are only for what plays here)
         val f = plain.copy(cast = desk, equalizer = true, level = 0.5f, downloaded = true)
         assertEquals(listOf("OUTPUT Desk: Gets the song from Plex by itself: UNKNOWN"), f.steps().drop(1))
