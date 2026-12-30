@@ -1287,7 +1287,8 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertEquals(0, model.pins.size)
         compose.runOnIdle { model.restore(com.plexora.core.Backup.read(readFrom(compose.activity, android.net.Uri.fromFile(file), 1_000_000))) }
         compose.waitUntil(5000) { compose.waitForIdle(); model.look.accent == "#ec4899" && model.pins.size == 2 }
-        assertEquals(2, com.plexora.core.KeptStore(File(compose.activity.filesDir, "kept.json")).pins.size)
+        // (they're saved a moment after they show)
+        compose.waitUntil(5000) { com.plexora.core.KeptStore(File(compose.activity.filesDir, "kept.json")).pins.size == 2 }
 
         // The diagnostics say what's what, and the settings have it all.
         var said = ""
