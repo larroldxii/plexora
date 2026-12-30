@@ -42,6 +42,7 @@ function go(route, push = true) {
   if (push) R.rail[R.idx] = rail;
   R.cur = R.idx;
   const pos = push ? 0 : R.pos[R.idx] || 0;
+  if (push && route === 'home') FLOW.at.clear(); // (Cover Flow starts in the middle; Back keeps its place)
   if (push && route.startsWith('browse:')) TR.q = ''; // (Recently added and the like open whole; Back keeps what was searched for)
   S.route = route;
   S.onScroll = null;

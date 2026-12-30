@@ -1477,7 +1477,7 @@ function moveShow(id) {
   };
   requestAnimationFrame(step);
 }
-// Where Cover Flow was left (this session), when nothing in it is playing.
+// Where Cover Flow was moved to, since Home was opened (go() in 02-shell.js forgets it).
 const FLOW = { at: new Map(), mark: null };
 // The playing marker, on whichever cover is playing now (markPlaying calls this on every song).
 function flowMark() { FLOW.mark?.(); }
@@ -1497,9 +1497,8 @@ function flowInit(sec) {
   const L = hsLook(CUSTOM.home.find((x) => x.id === 'flow') || {});
   const where = `${L.src}:${L.pick}`;
   const playingAt = () => { const t = curTrack(); return t ? items.findIndex((x) => x.playing?.(t)) : -1; };
-  // It starts on what's playing; or where it was left; or a little way in.
-  const first = playingAt();
-  const F = { pos: first >= 0 ? first : Math.min(items.length - 1, FLOW.at.get(where) ?? (Math.floor(items.length / 2) > 2 ? 2 : Math.floor(items.length / 2))), anim: 0 };
+  // It starts in the middle of the list, or where it was moved to since Home was opened.
+  const F = { pos: Math.min(items.length - 1, FLOW.at.get(where) ?? Math.floor(items.length / 2)), anim: 0 };
   let marked = -2;
   FLOW.mark = () => {
     if (!box.isConnected) { FLOW.mark = null; return; }

@@ -288,6 +288,36 @@ for (const name of ['desktop', 'wide', 'phone']) {
     });
     for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, searching: ${e}`);
   }
+  // Cover Flow starts in the middle of the list each time Home is opened, and Back finds it where it was moved to.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const was = [structuredClone(CUSTOM), S.source, S.albums, S.albumById], out = [];
+      const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+      const is = async (what, name) => { await wait(); const has = document.querySelector('.flow-cap b')?.textContent; if (has !== name) out.push(`${what}: ${has}, not ${name}`); };
+      S.source = 'local';
+      S.albums = Array.from({ length: 21 }, (_, i) => ({ id: `f${i}`, artist: 'Artist', album: `Album ${String(i).padStart(2, '0')}`, year: 2001, genre: '', tracks: 1, has_art: false }));
+      S.albumById = new Map(S.albums.map((a) => [a.id, a]));
+      setCustom((x) => { const c = x.home.find((s) => s.id === 'flow'); c.on = true; c.src = 'al'; c.pick = 'all'; });
+      go('settings'); go('home');
+      await is('opened', 'Album 10');
+      document.querySelector('.flow').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await wait(700);
+      await is('moved', 'Album 11');
+      go('home', false);
+      await is('drawn again', 'Album 11');
+      go('settings'); back();
+      await is('back', 'Album 11');
+      go('settings'); go('home');
+      await is('opened again', 'Album 10');
+      setCustom((x) => { for (const k of Object.keys(x)) delete x[k]; Object.assign(x, was[0]); });
+      [, S.source, S.albums, S.albumById] = was;
+      go('home');
+      await wait();
+      return out;
+    }).catch((e) => [e.message]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, Cover Flow: ${e}`);
+  }
   // The Artists page in each of its looks, with a size, and columns and rows, of your own.
   {
     const before = errs.length;
