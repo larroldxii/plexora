@@ -56,7 +56,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -154,11 +153,14 @@ internal fun CoverFlow(model: AppModel, items: List<FlowItem>, l: HomeLook, onNa
     val cf = minOf(vw * 0.46f, 240.dp) * l.size
     val player by model.player.state.collectAsState()
     val playing = remember(items, player.track, model.playedFrom) { player.track?.let { t -> items.indexOfFirst { it.playing(t) } } ?: -1 }
-    var left by rememberSaveable(l.src, l.pick) { mutableIntStateOf(-1) }
-    val pos = remember(l.src, l.pick) { Animatable((if (playing >= 0) playing else if (left >= 0) left else minOf(items.size / 2, 2)).coerceIn(0, items.lastIndex).toFloat()) }
-    LaunchedEffect(items.size) { if (pos.value > items.lastIndex) pos.snapTo(items.lastIndex.toFloat()) }
+    // It starts in the middle of the list each time Home is opened, and stays there as the list comes in, until it's
+    // moved. Then it keeps its place, for Back and for scrolling down Home and up again.
+    val here = remember(l.src, l.pick) { "${model.stop.n}/${l.src}/${l.pick}" }
+    fun start() = (model.flowAt[here] ?: (items.size / 2)).coerceIn(0, items.lastIndex).toFloat()
+    val pos = remember(here) { Animatable(start()) }
+    LaunchedEffect(here, items.size) { if (here !in model.flowAt || pos.value > items.lastIndex) pos.snapTo(start()) }
     val at by remember(pos, items.size) { derivedStateOf { pos.value.roundToInt().coerceIn(0, items.lastIndex) } }
-    LaunchedEffect(at, items) { left = at; onName(items[at.coerceIn(0, items.lastIndex)].name) }
+    LaunchedEffect(at, items) { onName(items[at.coerceIn(0, items.lastIndex)].name) }
     var turned by remember { mutableIntStateOf(-1) }
     val turn by animateFloatAsState(if (turned >= 0) 180f else 0f, tween(620, easing = CubicBezierEasing(0.3f, 0.75f, 0.25f, 1f)), label = "turn")
     var back by remember { mutableIntStateOf(0) }
@@ -180,6 +182,7 @@ internal fun CoverFlow(model: AppModel, items: List<FlowItem>, l: HomeLook, onNa
     val haptic = LocalHapticFeedback.current
     fun goTo(to: Int) {
         val i = to.coerceIn(0, items.lastIndex)
+        model.flowAt[here] = i
         scope.launch { pos.animateTo(i.toFloat(), tween(260 + (abs(i - pos.value) * 70).toInt().coerceAtMost(700), easing = CubicBezierEasing(0.33f, 1f, 0.68f, 1f))) }
     }
     fun middle(i: Int) = when (l.tap) {
@@ -230,6 +233,7 @@ internal fun CoverFlow(model: AppModel, items: List<FlowItem>, l: HomeLook, onNa
                     }
                     if (abs(last.y - down.position.y) > abs(last.x - down.position.x)) return@awaitEachGesture // (scrolling the page)
                     turned = -1
+                    model.flowAt[here] = at
                     while (true) {
                         val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         if (!c.pressed) break

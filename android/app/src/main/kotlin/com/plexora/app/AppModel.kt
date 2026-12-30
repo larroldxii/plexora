@@ -212,6 +212,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var roomBeside = false
     var playerOpen by mutableStateOf(false)
 
+    /** Where Cover Flow was moved to, on each Home that was opened. (Not kept: the app starts with it in the middle.) */
+    val flowAt = HashMap<String, Int>()
+
     /** The setting just found on the Customize page, to be pointed at. */
     var sought by mutableStateOf("")
     var menuOpen by mutableStateOf(false)

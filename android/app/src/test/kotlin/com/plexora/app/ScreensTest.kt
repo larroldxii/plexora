@@ -1336,6 +1336,30 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNodeWithContentDescription(side).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(5000) { (model.page as? Page.AlbumPage)?.album?.title == side }
 
+        // Each time Home is opened it starts in the middle of the list; Back finds it where it was moved to.
+        go("Home")
+        val order = java.text.Collator.getInstance()
+        val inOrder = (model.albums.value as Load.Ready).value.sortedWith { a, b -> order.compare(a.artist, b.artist).takeIf { it != 0 } ?: order.compare(a.title, b.title) }
+        val middle = inOrder[inOrder.size / 2].title
+        val next = inOrder[inOrder.size / 2 + 1].title
+        fun opens(title: String) {
+            compose.onNodeWithContentDescription(title).performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5000) { (model.page as? Page.AlbumPage)?.album?.title == title }
+        }
+        picture("71-flow-middle")
+        opens(middle)
+        compose.runOnIdle { model.back() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(next).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals(Page.Home, model.page)
+        opens(next)
+        compose.runOnIdle { model.back() }
+        compose.waitForIdle()
+        opens(next)
+        go("Home")
+        opens(middle)
+
         // Turned over: a tap beside it turns it back and does nothing else, one on its picture opens it.
         go("Home")
         compose.runOnIdle { model.customize { l -> l.copy(home = l.home.map { if (it.id == "flow") it.copy(tap = "menu") else it }) } }
