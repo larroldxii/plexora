@@ -59,6 +59,9 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
             else -> ""
         }
 
+    /** What's done to the playlist named at the top of the player. */
+    val what get() = if (songs == 0) "New playlist" else "Adding to"
+
     private var key = to?.key.orEmpty()
     private var ended = false
     private var shown = false

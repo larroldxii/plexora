@@ -578,6 +578,7 @@ for (const name of ['desktop', 'wide', 'phone']) {
         const first = curTrack().key;
         is('a song like it repeats', ['2', '3', '4'].includes(first) && P.repeat === 'one' && P.queue.length === 1);
         is('in the full-screen player', NP.open && !S.modal && $('#sbnSay').textContent === 'Starts with “Song 1”');
+        is('named at the top', $('.np-for').innerText.replace(/\s+/g, ' ') === 'New playlist Songs like Song 1');
         is('the queue from before is still the one kept', localStorage.getItem('mh-queue') === kept);
         const id = P.curId;
         nextTrack(false); await wait();
@@ -625,6 +626,7 @@ for (const name of ['desktop', 'wide', 'phone']) {
         buildStart(song(1), 'Mine', { key: '88', title: 'Mine' }, [song(1), song(2), song(9)]); await wait();
         const more = curTrack().key;
         is('its own songs are not tried', ['3', '4', '5'].includes(more) && $('#sbnSay').textContent === '3 songs in the playlist');
+        is('that one named at the top', $('.np-for').innerText.replace(/\s+/g, ' ') === 'Adding to Mine');
         is('likes of all of them', asked.filter((x) => x[0] === 'plex_songs_like').map((x) => x[1].key).sort().join() === '1,2,9');
         $('#sbnYes').click(); await wait(400);
         is('added to that one', !asked.some((x) => x[0] === 'plex_playlist_from') && asked.findLast((x) => x[0] === 'plex_playlist_add')[1].key === '88' && $('#sbnSay').textContent === '4 songs in the playlist');

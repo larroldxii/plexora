@@ -2941,7 +2941,7 @@ function renderNowPlaying() {
     <div class="np-art">${t.art_url || viz ? '' : ic('tracks')}${LYR.on ? '<div class="np-lyr" id="npLyr"></div>' : ''}</div>
     <div class="np-top">
       <button class="ctl" id="npClose" title="Exit full screen (Esc)" aria-label="Exit full screen">${ic('collapse')}</button>
-      <div class="np-where"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>
+      <div class="np-where"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div>${BUILD.on ? BUILD.on.top() : ''}
       ${corner ? `<div class="np-corner">${corner}</div>` : '<span class="ctl np-spacer" aria-hidden="true"></span>'}
     </div>
     <div class="np-main">

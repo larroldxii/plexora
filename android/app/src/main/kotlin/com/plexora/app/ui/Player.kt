@@ -458,6 +458,15 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
                     Words(t.artist, size = 13.5f, color = Color.White.copy(alpha = 0.7f), lines = 1, line = 1.35f)
                 }
             }
+            // Building a playlist, which one it is.
+            model.building?.let { b ->
+                AnimatedVisibility(!tucked, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(600, 300)), exit = fadeOut(tween(400))) {
+                    Column(Modifier.padding(horizontal = (44 * corner.size.coerceIn(1, 3) + 12).dp).clearAndSetSemantics { contentDescription = "${b.what} ${b.title}" }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Words(b.what, size = 12.5f, color = Color.White.copy(alpha = 0.75f), lines = 1, line = 1.35f)
+                        Words(b.title, size = 15.5f, weight = 600, color = Color.White, lines = 1, line = 1.35f)
+                    }
+                }
+            }
             if (corner.isNotEmpty()) FlowRow(Modifier.align(Alignment.TopEnd).padding(start = 96.dp), Arrangement.spacedBy(4.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically) {
                 for (id in corner) Corner(id, model, state, t, fit) { press(id) }
             }
@@ -809,8 +818,8 @@ private fun BuildButtons(b: SongBySong, model: AppModel, state: PlayerState, fit
         if (says.isEmpty()) Kept(b, Modifier.weight(1f)) else Words(says, Modifier.weight(1f), 14f, color = faint, lines = 2)
         done()
     } else if (says.isNotEmpty()) Words(says, size = 13f, color = faint, lines = 1)
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        PickTrack(b, model, state, tone, swipe, round, Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+        PickTrack(b, model, state, tone, swipe, round, Modifier.weight(1f, fill = false).widthIn(max = 440.dp).fillMaxWidth())
         if (fit.low) done()
     }
 }
@@ -824,35 +833,27 @@ private fun PickTrack(b: SongBySong, model: AppModel, state: PlayerState, tone: 
     val travel = ((width - with(LocalDensity.current) { (round + rim * 2).toPx() }) / 2).coerceAtLeast(1f)
     val way = back(tone, false)
     Box(
-        modifier.height(round + rim * 2).onSizeChanged { width = it.width }.clip(CircleShape).drawBehind {
-            drawRect(way)
-            val p = swipe.pick.value.coerceIn(-1f, 1f)
-            val lit = Color.White.copy(alpha = 0.1f + 0.4f * p.coerceAtLeast(0f))
-            drawRect(Brush.horizontalGradient(0.4f to Color.Transparent, 1f to lit))
-            if (p < 0) drawRect(Brush.horizontalGradient(0f to Color.Black.copy(alpha = -0.4f * p), 0.6f to Color.Transparent))
-        }.draggable(rememberDraggableState { by -> scope.launch { swipe.drag(b, by / travel) } }, Orientation.Horizontal, onDragStopped = { speed ->
+        modifier.height(round + rim * 2).onSizeChanged { width = it.width }.draggable(rememberDraggableState { by -> scope.launch { swipe.drag(b, by / travel) } }, Orientation.Horizontal, onDragStopped = { speed ->
             scope.launch { swipe.letGo(b, model, 0.5f, speed / travel) { haptic.performHapticFeedback(HapticFeedbackType.ContextClick) } }
         }),
         Alignment.Center,
     ) {
-        Row(Modifier.fillMaxSize()) {
-            val side: @Composable (Modifier, Int, Boolean, @Composable () -> Unit) -> Unit = { m, to, can, words ->
-                Row(
-                    m.fillMaxHeight().sheetFades().graphicsLayer { alpha = if (can) (1 - abs(swipe.pick.value) * 1.5f).coerceIn(0.15f, 1f) else 0.45f }
-                        .clickable(can, role = Role.Button) { scope.launch { swipe.choose(b, model, to) } }
-                        .padding(start = if (to < 0) 16.dp else round / 2, end = if (to < 0) round / 2 else 16.dp),
-                    Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
-                ) { words() }
-            }
-            side(Modifier.weight(1f), -1, b.canSkip) {
-                if (b.problem.isEmpty()) Icon(Icons.Close, null, Modifier.size(18.dp), Color.White)
-                Words(if (b.problem.isEmpty()) "Not this one" else "Try again", size = 14.5f, weight = 650, color = Color.White, lines = 1)
-            }
-            side(Modifier.weight(1f), 1, b.can) {
-                Words("Add", size = 14.5f, weight = 650, color = Color.White, lines = 1)
-                Icon(Icons.Plus, null, Modifier.size(20.dp), Color.White)
-            }
+        // (the play button slides onto them: the one it's on its way to grows, the other fades)
+        val side: @Composable (Int, Boolean, ImageVector, String) -> Unit = { to, can, icon, label ->
+            Box(
+                Modifier.align(if (to < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = rim).size(round).sheetFades().graphicsLayer {
+                    val p = swipe.pick.value * to
+                    alpha = if (can) (1 + p * 1.5f).coerceIn(0.15f, 1f) else 0.45f
+                    scaleX = 1 + 0.12f * p.coerceIn(0f, 1f)
+                    scaleY = scaleX
+                }.clip(CircleShape).background(if (to < 0) way else Color.White)
+                    .clickable(can, onClickLabel = label, role = Role.Button) { scope.launch { swipe.choose(b, model, to) } }
+                    .semantics { contentDescription = label },
+                Alignment.Center,
+            ) { Icon(icon, null, Modifier.size(round * 0.42f), if (to < 0) Color.White else Color(0xFF151515)) }
         }
+        side(-1, b.canSkip, if (b.problem.isEmpty()) Icons.Close else Icons.Repeat, if (b.problem.isEmpty()) "Not this one" else "Try again")
+        side(1, b.can, Icons.Plus, "Add")
         Box(Modifier.offset { IntOffset((swipe.pick.value.coerceIn(-1f, 1f) * travel).toInt(), 0) }.flies("play").shadow(10.dp, CircleShape)) {
             PlayRound(state, round, round * 0.36f, back = Color.hsl(tone.hue.h, tone.hue.s * 0.7f, 0.92f), front = tone.hue.at(0.28f), onClick = model.player::toggle)
         }

@@ -880,32 +880,34 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         val a = trying()
         // It's all in the full-screen player.
         compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen && there(hasContentDescription("Starts with “Blue Hour”")) }
+        assertTrue(there(hasContentDescription("New playlist Songs like Blue Hour")))
         compose.mainClock.advanceTimeBy(1500)
         picture("72-build")
         // Next, as on headphones, doesn't get past it.
         compose.runOnIdle { model.player.next() }
         assertEquals(a, state().track?.key)
-        compose.onNodeWithText("Not this one").performClick()
+        compose.onNodeWithContentDescription("Not this one").performClick()
         val b = trying(a)
         assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
-        compose.onNodeWithText("Add").performClick()
+        compose.onNodeWithContentDescription("Add").performClick()
         val c = trying(b)
         kept(2)
         // (the pretend server has one list of songs for every playlist, which could have this one already)
         plex.inPlaylist.clear()
         assertTrue(plex.asked.any { it.startsWith("POST /playlists") && "1066%2C$b" in it.replace(",", "%2C") })
-        compose.onNodeWithText("Add").performClick()
+        compose.onNodeWithContentDescription("Add").performClick()
         trying(c)
         kept(3)
+        assertTrue(there(hasContentDescription("Adding to Songs like Blue Hour")))
         assertEquals(c, "${plex.inPlaylist.last()}")
         val djs = compose.onAllNodes(hasContentDescription("Guest DJ")).fetchSemanticsNodes().size
         assertTrue("$djs", djs == 0 || djs == 1 && there(hasContentDescription("Full screen"))) // (in the bar behind)
         compose.mainClock.advanceTimeBy(1500)
         picture("74-build-full")
         val e = building()!!.now!!.key
-        compose.onNode(hasText("Not this one") and hasClickAction()).performClick()
+        compose.onNode(hasContentDescription("Not this one") and hasClickAction()).performClick()
         val f = trying(e)
-        compose.onNode(hasText("Add") and hasClickAction()).performClick()
+        compose.onNode(hasContentDescription("Add") and hasClickAction()).performClick()
         val g = trying(f)
         compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("4 songs in the playlist")) }
         assertTrue(compose.runOnIdle { model.playerOpen })
@@ -930,7 +932,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         // And the play button slid along its track.
         compose.mainClock.advanceTimeBy(1000)
         val round = compose.onAllNodes(hasContentDescription("Pause")).onLast().fetchSemanticsNode().boundsInRoot
-        val add = compose.onNode(hasText("Add") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val add = compose.onNode(hasContentDescription("Add") and hasClickAction()).fetchSemanticsNode().boundsInRoot
         drag(round.center, (add.center.x - round.center.x) * 1.3f, "78-build-slide")
         trying(i)
         compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("6 songs in the playlist")) }
@@ -962,7 +964,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertEquals(j, trying())
         picture("79-build-bar")
         compose.runOnIdle { model.playerOpen = true }
-        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasText("Not this one") and hasClickAction()) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Not this one") and hasClickAction()) }
         compose.onNodeWithText("Done").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); building() == null && !model.playerOpen }
         assertEquals(listOf("1010", "1011"), state().queue.items.map { it.track.key })
@@ -988,7 +990,8 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.waitUntil(8_000) { compose.waitForIdle(); model.playerOpen && there(hasContentDescription("${had.size} songs in the playlist")) }
         compose.mainClock.advanceTimeBy(1500)
         picture("79-build-more")
-        compose.onNode(hasText("Add") and hasClickAction()).performClick()
+        assertTrue(there(hasContentDescription("Adding to Late drive")))
+        compose.onNode(hasContentDescription("Add") and hasClickAction()).performClick()
         trying(a)
         assertEquals(had + a, plex.inPlaylist.map { "$it" })
         assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
