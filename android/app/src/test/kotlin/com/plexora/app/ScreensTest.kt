@@ -886,7 +886,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         // Next, as on headphones, doesn't get past it.
         compose.runOnIdle { model.player.next() }
         assertEquals(a, state().track?.key)
-        compose.onNodeWithContentDescription("Not this one").performClick()
+        compose.onNodeWithContentDescription("Skip").performClick()
         val b = trying(a)
         assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
         compose.onNodeWithContentDescription("Add").performClick()
@@ -905,7 +905,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.mainClock.advanceTimeBy(1500)
         picture("74-build-full")
         val e = building()!!.now!!.key
-        compose.onNode(hasContentDescription("Not this one") and hasClickAction()).performClick()
+        compose.onNode(hasContentDescription("Skip") and hasClickAction()).performClick()
         val f = trying(e)
         compose.onNode(hasContentDescription("Add") and hasClickAction()).performClick()
         val g = trying(f)
@@ -964,7 +964,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertEquals(j, trying())
         picture("79-build-bar")
         compose.runOnIdle { model.playerOpen = true }
-        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Not this one") and hasClickAction()) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Skip") and hasClickAction()) }
         compose.onNodeWithText("Done").performClick()
         compose.waitUntil(8_000) { compose.waitForIdle(); building() == null && !model.playerOpen }
         assertEquals(listOf("1010", "1011"), state().queue.items.map { it.track.key })

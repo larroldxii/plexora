@@ -59,6 +59,9 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
             else -> ""
         }
 
+    /** The name of the button for another one. */
+    val skips get() = if (problem.isEmpty()) "Skip" else "Try again"
+
     /** What's done to the playlist named at the top of the player. */
     val what get() = if (songs == 0) "New playlist" else "Adding to"
 

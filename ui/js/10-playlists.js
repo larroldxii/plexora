@@ -1451,7 +1451,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
   me.html = () => `<div class="sb-np"><div class="sb-kept" id="sbnKept" aria-hidden="true"></div><span id="sbnSay" role="status"></span><button class="np-pill" id="sbnDone">Done</button></div>
     <div class="np-btns sb-btns" id="sbnTrack"><button class="sb-side" id="sbnNo"></button><div class="main"><i></i>
       <button class="round" id="npPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button><i></i></div>
-      <button class="sb-side" id="sbnYes" title="Add" aria-label="Add">${ic('plus')}</button></div>`;
+      <button class="sb-side" id="sbnYes" title="Add" aria-label="Add">${ic('plus')}<em>Add</em></button></div>`;
   // At the top of it, which playlist it is.
   me.top = () => `<div class="np-for"><span id="sbnWhat">${key ? 'Adding to' : 'New playlist'}</span><b>${esc(title)}</b></div>`;
   const canAdd = () => !busy && !!now && !over && !problem;
@@ -1547,8 +1547,8 @@ function buildStart(seed, title, to = null, have = [seed]) {
     kept.innerHTML = `${some.length < added.length ? `<b>+${added.length - some.length}</b>` : ''}${some.map((t) => `<span>${t.art_url ? `<img src="${esc(t.art_url)}" alt="">` : ic('tracks')}</span>`).join('')}<i>${ic('plus')}</i>`;
     if (shown && added.length > shown) $('span:last-of-type', kept)?.animate([{ transform: 'scale(.4)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.3, 1.5, .5, 1)' });
     shown = added.length;
-    no.innerHTML = ic(problem ? 'repeat' : 'x');
-    no.title = problem ? 'Try again' : 'Not this one';
+    no.title = problem ? 'Try again' : 'Skip';
+    no.innerHTML = `${ic(problem ? 'repeat' : 'x')}<em>${no.title}</em>`;
     no.setAttribute('aria-label', no.title);
     $('#sbnWhat').textContent = key ? 'Adding to' : 'New playlist';
     no.disabled = !canSkip();
@@ -1564,7 +1564,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
     el.onpointerdown = (e) => { if (on() && e.pointerType === 'mouse' && !e.button && VIZ.mode === 'off' && !LYR.on && npOnCover(e)) slide(e, art.clientWidth, 0.3); };
     let tags = $('.sb-tags', el);
     if (!tags) {
-      art.insertAdjacentHTML('afterend', `<div class="sb-tags" aria-hidden="true"><b class="sb-tag" data-to="1">${ic('plus')}Add</b><b class="sb-tag no" data-to="-1">${ic('x')}Not this one</b></div>`);
+      art.insertAdjacentHTML('afterend', `<div class="sb-tags" aria-hidden="true"><b class="sb-tag" data-to="1">${ic('plus')}Add</b><b class="sb-tag no" data-to="-1">${ic('x')}Skip</b></div>`);
       tags = $('.sb-tags', el);
     }
     Object.assign(tags.style, { left: `${art.offsetLeft}px`, top: `${art.offsetTop}px`, width: `${art.offsetWidth}px`, height: `${art.offsetHeight}px` });

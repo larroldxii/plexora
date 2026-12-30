@@ -461,9 +461,10 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
             // Building a playlist, which one it is.
             model.building?.let { b ->
                 AnimatedVisibility(!tucked, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(600, 300)), exit = fadeOut(tween(400))) {
+                    val dark = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 2f), 14f))
                     Column(Modifier.padding(horizontal = (44 * corner.size.coerceIn(1, 3) + 12).dp).clearAndSetSemantics { contentDescription = "${b.what} ${b.title}" }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Words(b.what, size = 12.5f, color = Color.White.copy(alpha = 0.75f), lines = 1, line = 1.35f)
-                        Words(b.title, size = 15.5f, weight = 600, color = Color.White, lines = 1, line = 1.35f)
+                        Words(b.what, size = 12.5f, color = Color.White.copy(alpha = 0.85f), lines = 1, line = 1.35f, style = dark)
+                        Words(b.title, size = 15.5f, weight = 600, color = Color.White, lines = 1, line = 1.35f, style = dark)
                     }
                 }
             }
@@ -646,7 +647,7 @@ private fun CoverPlace(model: AppModel, state: PlayerState, t: Track, tone: Play
         ) {
             val ink = if (to > 0) Color(0xFF151515) else Color.White
             Icon(if (to > 0) Icons.Plus else Icons.Close, null, Modifier.size(24.dp), ink)
-            Words(if (to > 0) "Add" else "Not this one", size = 18f, weight = 700, color = ink, lines = 1)
+            Words(if (to > 0) "Add" else "Skip", size = 18f, weight = 700, color = ink, lines = 1)
         }
     }
 }
@@ -819,7 +820,15 @@ private fun BuildButtons(b: SongBySong, model: AppModel, state: PlayerState, fit
         done()
     } else if (says.isNotEmpty()) Words(says, size = 13f, color = faint, lines = 1)
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-        PickTrack(b, model, state, tone, swipe, round, Modifier.weight(1f, fill = false).widthIn(max = 440.dp).fillMaxWidth())
+        Column(Modifier.weight(1f, fill = false).widthIn(max = 440.dp).fillMaxWidth()) {
+            PickTrack(b, model, state, tone, swipe, round, Modifier.fillMaxWidth())
+            // (their names; where there's no room, only the signs)
+            if (!fit.low) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).sheetFades().clearAndSetSemantics {}, Arrangement.SpaceBetween) {
+                for (name in listOf(b.skips, "Add")) Box(Modifier.width(round), Alignment.Center) {
+                    Words(name, Modifier.wrapContentWidth(unbounded = true), 13f, 600, Color.White.copy(alpha = 0.8f), 1)
+                }
+            }
+        }
         if (fit.low) done()
     }
 }
@@ -831,7 +840,6 @@ private fun PickTrack(b: SongBySong, model: AppModel, state: PlayerState, tone: 
     val rim = 6.dp
     var width by remember { mutableIntStateOf(0) }
     val travel = ((width - with(LocalDensity.current) { (round + rim * 2).toPx() }) / 2).coerceAtLeast(1f)
-    val way = back(tone, false)
     Box(
         modifier.height(round + rim * 2).onSizeChanged { width = it.width }.draggable(rememberDraggableState { by -> scope.launch { swipe.drag(b, by / travel) } }, Orientation.Horizontal, onDragStopped = { speed ->
             scope.launch { swipe.letGo(b, model, 0.5f, speed / travel) { haptic.performHapticFeedback(HapticFeedbackType.ContextClick) } }
@@ -846,13 +854,13 @@ private fun PickTrack(b: SongBySong, model: AppModel, state: PlayerState, tone: 
                     alpha = if (can) (1 + p * 1.5f).coerceIn(0.15f, 1f) else 0.45f
                     scaleX = 1 + 0.12f * p.coerceIn(0f, 1f)
                     scaleY = scaleX
-                }.clip(CircleShape).background(if (to < 0) way else Color.White)
+                }.clip(CircleShape).background(if (to < 0) Color.White.copy(alpha = 0.12f) else Color.White)
                     .clickable(can, onClickLabel = label, role = Role.Button) { scope.launch { swipe.choose(b, model, to) } }
                     .semantics { contentDescription = label },
                 Alignment.Center,
             ) { Icon(icon, null, Modifier.size(round * 0.42f), if (to < 0) Color.White else Color(0xFF151515)) }
         }
-        side(-1, b.canSkip, if (b.problem.isEmpty()) Icons.Close else Icons.Repeat, if (b.problem.isEmpty()) "Not this one" else "Try again")
+        side(-1, b.canSkip, if (b.problem.isEmpty()) Icons.Close else Icons.Repeat, b.skips)
         side(1, b.can, Icons.Plus, "Add")
         Box(Modifier.offset { IntOffset((swipe.pick.value.coerceIn(-1f, 1f) * travel).toInt(), 0) }.flies("play").shadow(10.dp, CircleShape)) {
             PlayRound(state, round, round * 0.36f, back = Color.hsl(tone.hue.h, tone.hue.s * 0.7f, 0.92f), front = tone.hue.at(0.28f), onClick = model.player::toggle)
