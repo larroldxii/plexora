@@ -187,6 +187,295 @@ async function backupApply(b) {
   for (const k of BACKUP_KEYS) { if (typeof b.page[k] === 'string') localStorage.setItem(k, b.page[k]); else localStorage.removeItem(k); }
 }
 
+/* ---------- the same setup on your other devices ----------
+   Pins, favourites, colours, how playlists are mixed and moved lyrics (off until turned on): kept in
+   your Plex account, in the description of a playlist (SETUP in core/src/wishbox.rs), as single
+   choices: key -> [value, when it was chosen (s)], null for one that was taken away. Each device
+   finds what changed on it since it last looked (setupStamp), and the newest choice counts for each
+   (setupMerge). The layout, Home, the player's buttons and the sound stay each device's own.
+   Setup.kt in android/core does the same, with the same keys:
+     c:… p:…   the accent, background and so on, and the parts' own colours ('' for none)
+     a:…       the player's colour for an album (npAlbumKey)
+     s:…       a song's lyrics moved, in ms
+     m:7       playlist 7 is mixed; m:7:1>2 how song 1 goes into song 2 there
+     n:t:id    a pin [name, sub, icon]; n their order        f:pl:id  a favourite; f:pl their order
+   Albums go by Plex's number, also those of a library folder (setupId). */
+const SETUP = { set: '', server: '', base: {}, ids: {}, map: null, busy: false, again: false, unsent: false, at: 0, tried: 0, error: '' };
+try {
+  const s = JSON.parse(localStorage.getItem('mh-setup') || '{}') || {};
+  for (const k of ['set', 'server']) if (typeof s[k] === 'string') SETUP[k] = s[k]; // set: '1' on, '0' turned off here, '' not chosen
+  for (const k of ['base', 'ids']) if (s[k] && typeof s[k] === 'object') SETUP[k] = s[k];
+} catch { /* off */ }
+const SETUP_GONE_FOR = 180 * 86400;
+const SETUP_LOOK = ['accent', 'base', 'npColor', 'plGlass'];
+const SETUP_FAVS = ['pl', 'ar', 'al'];
+function setupSave() {
+  try { localStorage.setItem('mh-setup', JSON.stringify({ set: SETUP.set, server: SETUP.server, base: SETUP.base, ids: SETUP.ids })); } catch { /* this session */ }
+}
+function setupSet(v) {
+  SETUP.set = v;
+  SETUP.error = '';
+  if (v !== '1') SETUP.base = {};
+  setupSave();
+}
+const setupSame = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+// What an album, artist or playlist is called on every device; '' for what only this one has (a
+// folder that isn't in Plex, a playlist with no songs yet).
+function setupId(kind, id) {
+  if (kind === 'playlist' || kind === 'pl') return id.startsWith('new-') ? '' : id;
+  if ((kind !== 'album' && kind !== 'al') || id.startsWith('plex:')) return id;
+  // (remembered, so that a folder Plex can't be asked about for now doesn't count as taken away)
+  if (SETUP.map?.[id]) SETUP.ids[id] = SETUP.map[id];
+  return SETUP.ids[id] || '';
+}
+const setupPinId = (p) => { const id = setupId(p.t, p.id); return id && `${p.t}:${id}`; };
+// This device's choices, as they're kept.
+function setupNow() {
+  const o = {};
+  for (const k of SETUP_LOOK) o[`c:${k}`] = CUSTOM[k];
+  o['c:viz'] = VIZ.color;
+  for (const k of DESK_PARTS) o[`p:${k}`] = CUSTOM.colors[k] || '';
+  for (const [k, v] of NP_PICK) o[`a:${k}`] = v;
+  for (const [k, v] of LYR_SHIFT) o[`s:${k}`] = v;
+  for (const [key, l] of Object.entries(MIX.lists)) {
+    if (!setupId('pl', key)) continue;
+    if (l.on) o[`m:${key}`] = 1;
+    for (const [pair, how] of Object.entries(l.own || {})) o[`m:${key}:${pair}`] = how;
+  }
+  const list = (order, ids) => { o[order] = [...new Set(ids.filter(Boolean))]; };
+  for (const p of PINS.list) { const id = setupPinId(p); if (id) o[`n:${id}`] ??= [p.name || '', p.sub || '', p.icon || '']; }
+  list('n', PINS.list.map(setupPinId));
+  for (const k of SETUP_FAVS) {
+    list(`f:${k}`, FAVS[k].map((id) => setupId(k, id)));
+    for (const id of o[`f:${k}`]) o[`f:${k}:${id}`] = 1;
+  }
+  return o;
+}
+// Notes what was changed here since the last time. `at`: when that was (now, unless it's given).
+// An entry's third part is what this device makes of a value it can't show as it is.
+function setupStamp(at = 0) {
+  const now = setupNow();
+  let changed = false;
+  for (const k of new Set([...Object.keys(now), ...Object.keys(SETUP.base)])) {
+    const e = SETUP.base[k];
+    if (setupSame(now[k], e && (e.length > 2 ? e[2] : e[0]))) continue;
+    // (in any case after what it was before: clocks differ)
+    SETUP.base[k] = [now[k] ?? null, at || Math.max(Math.floor(Date.now() / 1000), (e?.[1] || 0) + 1)];
+    changed = true;
+  }
+  return changed;
+}
+// Takes what's newer in the kept choices. Gives the ones that changed here, and notes whether some of
+// this device's are newer than those kept (SETUP.unsent).
+function setupMerge(kept) {
+  const changed = new Set();
+  const old = Date.now() / 1000 - SETUP_GONE_FOR;
+  for (const [k, e] of Object.entries(kept || {})) {
+    if (!Array.isArray(e) || !Number.isFinite(e[1])) continue;
+    const mine = SETUP.base[k];
+    if (mine && mine[1] > e[1]) continue;
+    if (!setupSame(mine?.[0], e[0])) changed.add(k);
+    else if (mine) { mine[1] = e[1]; continue; }
+    SETUP.base[k] = [e[0], e[1]];
+  }
+  SETUP.unsent = Object.entries(SETUP.base).some(([k, e]) => !(kept?.[k]?.[1] >= e[1]));
+  for (const [k, e] of Object.entries(SETUP.base)) if (e[0] === null && e[1] < old) delete SETUP.base[k];
+  return changed;
+}
+// Puts the choices that changed (their keys) to use here.
+function setupUse(changed) {
+  const hit = (...starts) => [...changed].some((k) => starts.some((s) => k.startsWith(s)));
+  const val = (k) => SETUP.base[k]?.[0];
+  // What there is under a key, the newest first: [the rest of the key, value].
+  const under = (s) => Object.entries(SETUP.base).filter(([k, e]) => k.startsWith(s) && e[0] !== null).sort(([a, x], [b, y]) => y[1] - x[1] || (a < b ? -1 : 1)).map(([k, e]) => [k.slice(s.length), e[0]]);
+  // In the kept order; what isn't in it comes first, or last.
+  const inOrder = (ids, order, first) => {
+    const at = new Map((Array.isArray(order) ? order : []).map((id, i) => [id, i]));
+    const rest = ids.filter((id) => !at.has(id));
+    const known = ids.filter((id) => at.has(id)).sort((a, b) => at.get(a) - at.get(b));
+    return first ? [...rest, ...known] : [...known, ...rest.reverse()];
+  };
+  const here = new Map(Object.entries({ ...SETUP.ids, ...SETUP.map }).filter(([id]) => S.albumById?.has(id)).map(([id, plex]) => [plex, id]));
+  const mine = (kind, id) => ((kind === 'album' || kind === 'al') && here.get(id)) || id;
+
+  if (hit('c:', 'p:')) {
+    const want = { ...CUSTOM, colors: { ...CUSTOM.colors } };
+    for (const k of SETUP_LOOK) want[k] = val(`c:${k}`) ?? CUSTOM[k];
+    for (const k of DESK_PARTS) if (val(`p:${k}`) !== undefined) want.colors[k] = val(`p:${k}`);
+    const c = loadCustom(want); // (leaves out anything odd)
+    setCustom((x) => { for (const k of [...SETUP_LOOK, 'colors']) x[k] = c[k]; });
+    const viz = val('c:viz');
+    if (viz !== VIZ.color && (viz === 'cover' || /^#[0-9a-f]{6}$/.test(viz || ''))) setVizColor(viz);
+  }
+  if (hit('a:')) {
+    NP_PICK.clear();
+    for (const [k, v] of under('a:')) if (v === 'black' || /^#[0-9a-f]{6}$/.test(v)) NP_PICK.set(k, v);
+    npPickSave();
+    if (curTrack()) npTint(curTrack());
+  }
+  if (hit('s:')) {
+    LYR_SHIFT.clear();
+    for (const [k, v] of under('s:')) if (Number.isFinite(v) && v) LYR_SHIFT.set(k, v);
+    lyrShiftSave();
+  }
+  if (hit('m:')) {
+    const lists = Object.fromEntries(Object.entries(MIX.lists).filter(([k]) => !setupId('pl', k)));
+    for (const [k, v] of under('m:')) {
+      const at = k.indexOf(':');
+      const l = (lists[at < 0 ? k : k.slice(0, at)] ||= { on: false, own: {} });
+      if (at < 0) l.on = !!v; else if (v && typeof v === 'object') l.own[k.slice(at + 1)] = v;
+    }
+    MIX.lists = lists;
+    mixesKeep();
+  }
+  if (hit('n')) {
+    const pins = new Map(under('n:').filter(([, v]) => Array.isArray(v)));
+    const made = inOrder([...pins.keys()], val('n'), true).map((k) => {
+      const [t, id] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
+      const [name, sub, icon] = pins.get(k).map((x) => String(x || ''));
+      return { t, id: mine(t, id), name, sub: sub || '', icon: icon || '' };
+    });
+    PINS.list = [...PINS.list.filter((p) => !setupPinId(p)), ...made];
+    pinsSave();
+    hsRedraw('pinned');
+  }
+  for (const k of SETUP_FAVS) {
+    if (!hit(`f:${k}`)) continue;
+    FAVS[k] = [...inOrder(under(`f:${k}:`).map(([id]) => id), val(`f:${k}`), false).map((id) => mine(k, id)), ...FAVS[k].filter((id) => !setupId(k, id))];
+    favSave();
+    hsRedraw({ pl: 'favorites', ar: 'favArtists', al: 'flow' }[k]);
+    if (k !== 'al') hsRedraw('flow');
+    if (k === 'pl') { renderNav(); setTimeout(autoDlTick, 500); }
+  }
+}
+// What this device made of them isn't a change of its own.
+function setupSettle() {
+  const now = setupNow();
+  for (const [k, e] of Object.entries(SETUP.base)) SETUP.base[k] = setupSame(now[k], e[0]) ? [e[0], e[1]] : [e[0], e[1], now[k] ?? null];
+}
+const setupPack = () => JSON.stringify({ v: 1, i: Object.fromEntries(Object.entries(SETUP.base).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, e]) => [k, [e[0], e[1]]])) });
+// Reads the kept choices, puts them together with this device's and writes back what that makes.
+// `create`: turns it on here. True when done.
+async function setupSync(create = false) {
+  const plex = S.settings?.plex || {};
+  if ((SETUP.set !== '1' && !create) || !plex.server_url) return false;
+  if (SETUP.busy) { SETUP.again = true; return false; }
+  SETUP.busy = true;
+  SETUP.tried = Date.now();
+  const joins = SETUP.set !== '1';
+  try {
+    // Another server: its albums and playlists have other numbers.
+    if (!joins && SETUP.server && plex.server_id && SETUP.server !== plex.server_id) { setupSet(''); return false; }
+    const got = await invoke('setup_box_read');
+    let news = false;
+    if (S.source === 'local' && !SETUP.map) { SETUP.map = await invoke('setup_album_ids') || {}; news = true; }
+    if (SETUP.set !== '1' && !create) return false; // turned off meanwhile
+    if (got == null && !create) {
+      setupSet('');
+      toast('Your setup isn\'t shared between your devices any more: its playlist was deleted from Plex. Everything stays as it is here.', 'info', 9000);
+      return false;
+    }
+    let kept = null;
+    try { kept = got == null ? null : JSON.parse(got); } catch { /* unreadable: this device's choices instead */ }
+    if (kept?.v > 1) throw new Error('It was changed by a newer Plexora. Update this one.');
+    if (joins) SETUP.base = {};
+    setupStamp(joins && kept ? 1 : 0); // (what's kept counts over what a device that joins in has)
+    const changed = setupMerge(kept?.i);
+    // (an album pinned on another device that has come into the library folder since)
+    if (news) {
+      const come = new Set(Object.values(SETUP.map));
+      if (PINS.list.some((p) => p.t === 'album' && come.has(p.id))) changed.add('n');
+      if (FAVS.al.some((id) => come.has(id))) changed.add('f:al');
+    }
+    if (changed.size) { setupUse(changed); setupSettle(); }
+    if (!joins) setupSave();
+    if (SETUP.unsent && !await invoke('setup_box_write', { setup: setupPack(), create })) { setupSet(''); return false; }
+    SETUP.unsent = false;
+    if (plex.server_id) SETUP.server = plex.server_id;
+    if (joins) setupSet('1');
+    SETUP.at = Date.now();
+    SETUP.error = '';
+    setupSave();
+    return true;
+  } catch (e) {
+    if (joins) SETUP.base = {};
+    SETUP.error = String(e?.message || e).replace(/^Error: /, '');
+    throw e;
+  } finally {
+    SETUP.busy = false;
+    setupDraw();
+    if (SETUP.again) { SETUP.again = false; setTimeout(setupSyncQuiet, 1500); }
+  }
+}
+// (a server that doesn't answer: it's tried again at the next change, or when you're back at Plexora)
+const setupSyncQuiet = () => setupSync().catch(() => false);
+// Something was chosen here (called wherever one of these is saved).
+const setupSoon = debounce(() => {
+  if (SETUP.set !== '1' || !setupStamp()) return;
+  setupSave();
+  setupSyncQuiet();
+}, 2000);
+function setupPush() { if (SETUP.set === '1') setupSoon(); }
+function setupBack() { if (!document.hidden && Date.now() - SETUP.tried > 60000) setupSyncQuiet(); }
+document.addEventListener('visibilitychange', setupBack);
+window.addEventListener('focus', setupBack);
+// At start: another of your devices has turned it on, and nothing was chosen here yet. Colours would
+// be replaced, so it asks.
+async function setupStart() {
+  if (SETUP.set === '1') { setupSyncQuiet(); return; }
+  if (SETUP.set || !S.settings?.plex?.server_url) return;
+  try { if (await invoke('setup_box_read') == null) return; } catch { return; } // next start
+  if (S.modal || S.drawer) return;
+  const m = modal('Use your setup here too?', `<p style="margin-top:0">Your other devices share their pins, favourites, colours, mixes and lyrics timing. This one can join in.</p>
+    <p class="muted" style="margin-bottom:0">The colours here change to theirs. Pins, favourites, mixes and lyrics timing are put together. You can turn this on or off later in Settings › Sync and backup.</p>`,
+  '<button class="btn ghost" id="suNo">Not now</button><button class="btn primary" id="suYes">Use it here</button>');
+  $('#suNo', m).onclick = () => { setupSet('0'); closeModal(); };
+  setupOnButton($('#suYes', m));
+}
+function setupOnButton(b) {
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      if (!await setupSync(true)) throw new Error('Try again in a moment.');
+      closeModal();
+      toast('Your setup is kept the same on your devices.', 'ok', 5000);
+    } catch (err) {
+      b.disabled = false;
+      toast(`Couldn't share your setup. ${String(err).replace(/^Error: /, '')}`, 'error', 9000);
+    }
+  };
+}
+function setupTap() {
+  if (SETUP.set === '1') {
+    const m = modal('Same setup everywhere', `<p style="margin-top:0">It's on. Your pins, favourites, colours, mixes and lyrics timing are kept the same on every device where you turned this on.</p>
+      <p class="muted" style="margin-bottom:0">Turning it off everywhere deletes the "Plexora Setup" playlist from Plex. Each device keeps what it has now.</p>`,
+    '<button class="btn ghost" id="suAll">Turn off everywhere</button><button class="btn ghost" id="suHere">Turn off here</button>');
+    $('#suHere', m).onclick = () => { setupSet('0'); closeModal(); setupDraw(); toast('This device keeps its own setup now.', 'ok', 4000); };
+    $('#suAll', m).onclick = async () => {
+      try { await call('setup_box_end'); } catch { return; }
+      setupSet('');
+      closeModal();
+      setupDraw();
+      toast('Every device keeps its own setup now.', 'ok', 5000);
+    };
+    return;
+  }
+  const m = modal('Same setup everywhere?', `<p style="margin-top:0">Pin something, pick a colour or change a mix on one device, and it changes on the others too. Your other devices ask to join in the next time Plexora is opened there.</p>
+    <p style="margin-top:0">If another device has this on already, the colours here change to its colours, and the rest is put together.</p>
+    <p class="muted" style="margin-bottom:0">It's kept in your own Plex, in a playlist named "Plexora Setup". Plexora hides it, but you will see it in Plexamp and other Plex apps, with one song in it. Leave it there: deleting it turns this off.</p>`,
+  '<button class="btn ghost" data-close>Not now</button><button class="btn primary" id="suOn">Turn on</button>');
+  setupOnButton($('#suOn', m));
+}
+// Its row on the Settings page.
+function setupDraw() {
+  const b = $('#stSetup');
+  if (!b) return;
+  const on = SETUP.set === '1';
+  b.innerHTML = `${ic('sync')}${on ? 'On' : 'Turn on'}`;
+  b.classList.toggle('primary', !on);
+  $('#stSetupNow').textContent = !on ? '' : SETUP.error ? `Couldn't be matched just now: ${SETUP.error}` : SETUP.at ? `Matched with your other devices at ${new Date(SETUP.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.` : '';
+}
+
 // The page's sections (secHtml): [id, icon, name, what's in it, Windows only].
 const ST_SECTIONS = [
   ['@customize', 'palette', 'Customize', 'Colours, the player\'s buttons, Home, the menu and more'],
@@ -196,7 +485,7 @@ const ST_SECTIONS = [
   ['spotify', 'share', 'Spotify', 'For copying Plex playlists to your Spotify'],
   ['library', 'folder', 'Library folder and imports', 'Where your music lives, file names and new albums', true],
   ['devices', 'device', 'Devices and conversion', 'What each kind of player can play, and ffmpeg', true],
-  ['backup', 'copy', 'Back up and restore', 'Your look, pins, Wishlist and settings in one file'],
+  ['backup', 'sync', 'Sync and backup', 'The same setup on all your devices, and everything in one file'],
   ['updates', 'download', 'Updates', 'This version, what\'s new, and new versions'],
   ['diagnostics', 'pulse', 'Diagnostics and storage', 'For when something goes wrong, and stored pictures'],
 ];
@@ -342,6 +631,11 @@ async function viewSettings() {
         <tr><td><b>${esc(p.name)}</b>${p.builtin ? '' : ' <span class="pill blue">Custom</span>'}</td><td class="small muted">${esc(p.formats.join(', ').toUpperCase())}</td><td class="small">${esc(p.target.toUpperCase())} ${esc(p.quality)}</td>
         <td style="text-align:right;white-space:nowrap"><button class="btn sm ghost" data-dup="${i}">Duplicate</button>${p.builtin ? '' : ` <button class="btn sm" data-edit="${i}">Edit</button> <button class="btn sm ghost danger" data-del="${i}">Delete</button>`}</td></tr>`).join('')}</tbody></table></div></div>`,
     backup: () => `
+    ${grp('Same on all your devices', 'Between your phone and your computer, through your own Plex.', `
+      <div class="prow"><span class="k">Your setup</span><div><div class="ctl"><button class="btn" id="stSetup"></button></div>
+        <div class="hint">Pins, favourites, colours, mixed playlists and lyrics timing: change one on a device and it changes on the others. The layout, Home, the player's buttons and the sound stay as they are on each. <span id="stSetupNow"></span></div></div></div>
+      <div class="prow"><span class="k">Your Wishlist</span><div><div class="ctl"><button class="btn" id="stWish">Open the Wishlist</button></div>
+        <div class="hint">It's shared with the button at the top of its page.</div></div></div>`)}
     ${grp('Back up and restore', 'One file to keep, or to set up another device the same way. It works between Android and Windows.', `
       <div class="prow"><span class="k">Back up</span><div><div class="ctl"><button class="btn primary" id="stBkSave">${ic('download')}Save a backup</button></div>
         <div class="hint">Colours, layout, saved looks, Home, the menu, pins, favourites, player settings, the equalizer, your Wishlist and your own pictures. Your Plex and Spotify sign-ins, downloads and queue aren't in it.</div></div></div>
@@ -480,6 +774,9 @@ async function viewSettings() {
       }));
     },
     backup: () => {
+      setupDraw();
+      $('#stSetup').onclick = setupTap;
+      $('#stWish').onclick = () => go('wishlist');
       $('#stBkSave').onclick = async (e) => { const b = e.currentTarget; b.disabled = true; await backupSave(); b.disabled = false; };
       $('#stBkOpen').onclick = backupOpen;
     },

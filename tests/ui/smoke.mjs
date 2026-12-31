@@ -53,7 +53,7 @@ const stub = `
 
 // Pages that open without an album, artist, playlist or device to show.
 const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings',
-  ...['playback', 'songs', 'remote', 'spotify', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
+  ...['playback', 'songs', 'remote', 'spotify', 'backup', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
   ...['colours', 'looks', 'popups', 'layout', 'navigation', 'mini', 'player', 'buttons', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'wishlist', 'duplicates', 'stats', 'recap', 'eq', ...['recent', 'most', 'rated'].map((x) => `browse:${x}`)];
 const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
 
@@ -103,6 +103,95 @@ for (const name of ['desktop', 'wide', 'phone']) {
     if (!(await page.evaluate(() => !!document.querySelector('.drawer #edSave')))) errs.push('Edit does not open the tag editor');
     await page.evaluate(() => { closeDrawer(); S.source = 'none'; S.albums = []; S.albumById = new Map(); });
     for (const e of errs.splice(before)) problems.push(`${name}, a folder album: ${e}`);
+  }
+  // The same setup on all devices: what's chosen here and on another device is put together, the newest
+  // counting for each thing. (SetupTest.kt has the same for Android, with the same kept text.)
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const { core } = window.__TAURI__;
+      const was = core.invoke;
+      let kept = null, writes = 0, down = false;
+      core.invoke = (cmd, args) => {
+        if (down && cmd.startsWith('setup_')) return Promise.reject('No answer.');
+        if (cmd === 'setup_box_read') return Promise.resolve(kept);
+        if (cmd === 'setup_box_write') { if (kept === null && !args.create) return Promise.resolve(false); kept = args.setup; writes++; return Promise.resolve(true); }
+        if (cmd === 'setup_box_end') { kept = null; return Promise.resolve(); }
+        if (cmd === 'setup_album_ids') return Promise.resolve({ 'A/One': 'plex:201', 'A/Two': 'plex:202' });
+        return was(cmd, args);
+      };
+      const i = () => JSON.parse(kept).i;
+      const other = (change) => { const k = JSON.parse(kept); const t = Math.max(...Object.values(k.i).map((e) => e[1])) + 5; for (const [key, v] of Object.entries(change)) k.i[key] = [v, t]; kept = JSON.stringify(k); };
+      const all = [S.source, S.albumById, S.settings.plex, structuredClone(CUSTOM)];
+      S.settings.plex = { server_url: 'http://x', server_id: 'one' };
+      S.source = 'local';
+      S.albumById = new Map([['A/One', {}], ['A/Two', {}]]);
+      const colour = CUSTOM.accent;
+      PINS.list = [{ t: 'album', id: 'A/One', name: 'One', sub: 'A', icon: '' }, { t: 'album', id: 'A/Lost', name: 'Lost', sub: '', icon: '' }, { t: 'playlist', id: 'new-1', name: 'Draft', sub: '', icon: '' }];
+      FAVS.pl = ['7', '8'];
+      MIX.lists = { 7: { on: true, own: { '1>2': { style: 'cut', beats: 0 } } } };
+      LYR_SHIFT.clear(); LYR_SHIFT.set('5', 250);
+      NP_PICK.clear();
+      is('it is made unasked', await setupSync() === false && kept === null);
+      // Turned on here first.
+      is('it does not turn on', await setupSync(true) && SETUP.set === '1' && writes === 1);
+      is('a folder album has no Plex number', JSON.stringify(i()['n:album:plex:201']?.[0]) === '["One","A",""]' && JSON.stringify(i().n[0]) === '["album:plex:201"]');
+      is('what only this device has is shared', !Object.keys(i()).some((k) => /Lost|new-/.test(k)));
+      await setupSync();
+      is('it is written with nothing changed', writes === 1);
+      // Another device's changes come here.
+      other({ 'c:accent': '#ff0000', 'p:bg': '#101010', 'p:future': 'x', 'n:album:plex:202': ['Two', 'A', ''], 'n:artist:Björk': ['Björk', 'Björk', ''], n: ['artist:Björk', 'album:plex:202', 'album:plex:201'], 'a:k:9': 'black', 's:5': null, 's:6': -500, 'm:7': null, 'm:8': 1, 'f:pl:7': null, 'f:pl': ['8'], 'f:al:plex:202': 1, 'f:al': ['plex:202'] });
+      const text = kept;
+      await setupSync();
+      is('colours do not come', CUSTOM.accent === '#ff0000' && CUSTOM.colors.bg === '#101010' && NP_PICK.get('k:9') === 'black' && document.documentElement.style.getPropertyValue('--blue') === '#ff0000');
+      is(`pins: ${PINS.list.map((p) => p.id)}`, PINS.list.map((p) => p.id).join() === 'A/Lost,new-1,Björk,A/Two,A/One');
+      is('favourites do not come', FAVS.pl.join() === '8' && FAVS.al.join() === 'A/Two');
+      is('mixes do not come', !mixOn('7') && mixOn('8') && MIX.lists[7].own['1>2'].style === 'cut');
+      is('lyrics timing does not come', !LYR_SHIFT.has('5') && LYR_SHIFT.get('6') === -500);
+      is('what came is taken for a change made here', kept === text && !setupStamp() && writes === 1);
+      is('it is not kept on the device', JSON.parse(localStorage.getItem('mh-pins')).length === 5 && JSON.parse(localStorage.getItem('mh-custom')).accent === '#ff0000');
+      // Changed here with Plex away, and something else there: both count.
+      down = true;
+      pinToggle({ t: 'album', id: 'A/Two', name: 'Two' }, false);
+      mixSet('9', (l) => { l.on = true; });
+      is('it says it worked', await setupSync().then(() => false, () => true) && !!SETUP.error);
+      down = false;
+      other({ 'c:accent': '#00ff00' });
+      SETUP.map = null;
+      await setupSync();
+      is('both sides are not put together', CUSTOM.accent === '#00ff00' && i()['n:album:plex:202'][0] === null && i()['m:9'][0] === 1 && i()['p:future'][0] === 'x' && writes === 2);
+      // The library folder can't be matched with Plex for now: nothing is taken off elsewhere.
+      SETUP.map = {};
+      await setupSync();
+      is('a folder album is lost', i()['n:album:plex:201'][0] !== null && writes === 2);
+      // A device joining in: its colours go, the rest is put together.
+      setupSet('');
+      setCustom((x) => { x.accent = '#0000ff'; x.colors = { panel: '#222222' }; });
+      PINS.list = [{ t: 'artist', id: 'Mine', name: 'Mine', sub: '', icon: '' }];
+      await setupStart();
+      is('it does not ask to join', !!document.querySelector('#suYes'));
+      document.querySelector('#suYes')?.click();
+      await new Promise((r) => setTimeout(r, 100));
+      is('joining in keeps its colours', SETUP.set === '1' && CUSTOM.accent === '#00ff00' && !CUSTOM.colors.panel && CUSTOM.colors.bg === '#101010' && !S.modal);
+      is(`joining in: ${PINS.list.map((p) => p.id)}`, PINS.list.map((p) => p.id).join() === 'Mine,Björk,A/One' && !!i()['n:artist:Mine'][0]);
+      // Settings shows it; ended on another device, everything stays here.
+      await go('settings:backup');
+      await new Promise((r) => setTimeout(r, 200));
+      is('Settings does not show it', document.querySelector('#stSetup')?.textContent === 'On' && /Matched/.test(document.querySelector('#stSetupNow').textContent));
+      kept = null;
+      S.settings.plex = { server_url: 'http://x', server_id: 'one' }; // (the page read the settings again)
+      await setupSync();
+      is('it goes on after it was ended', SETUP.set === '' && kept === null && PINS.list.length === 3 && document.querySelector('#stSetup')?.textContent === 'Turn on');
+      core.invoke = was;
+      [S.source, S.albumById, S.settings.plex] = all;
+      setCustom(() => { CUSTOM = all[3]; });
+      PINS.list = []; FAVS.pl = []; FAVS.al = []; MIX.lists = {}; LYR_SHIFT.clear(); NP_PICK.clear();
+      is('the colours were not put back', CUSTOM.accent === colour);
+      return out;
+    }).catch((e) => [e.message]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, the same setup: ${e}`);
   }
   // Duplicates: copies are set to Delete, one always stays, and only those are deleted once it's confirmed.
   {

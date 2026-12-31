@@ -11,7 +11,7 @@ class Playlists internal constructor(private val plex: PlexClient, private val t
     constructor(plex: PlexClient) : this(plex, null)
 
     /** The ones to show: some are only where Plexora keeps things. */
-    fun all(): List<Playlist> = raw().filterNot { Wishlist.isBox(it.title, it.summary) || Friends.isSession(it) }
+    fun all(): List<Playlist> = raw().filterNot { PlexBox.isOne(it.title, it.summary) || Friends.isSession(it) }
 
     internal fun raw(): List<Playlist> = plex.itemsOf(get("/playlists", "playlistType" to "audio"))
         .map {

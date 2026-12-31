@@ -1567,7 +1567,8 @@ function applyPlayback(save = false) {
 /* ---------- mixing a playlist's songs into each other (core/src/mix.rs) ----------
    Turned on for a playlist on its page. Plexora then picks how each song goes into the next, unless
    it's been chosen for those two. It counts for that playlist's songs in any order, and not while
-   they play somewhere else. Kept on this computer: Plex has no place for it. */
+   they play somewhere else. Kept on this computer, and on your other devices
+   when they share their setup (13-settings.js). */
 const MIX = { lists: {} }; // playlist key -> { on, own: { 'song>song': { style, beats, out, into, curves } } } (Ask in core/src/mix.rs)
 try { MIX.lists = JSON.parse(localStorage.getItem('mh-mix') || '{}') || {}; } catch { /* none */ }
 const MIX_STYLES = [
@@ -1589,7 +1590,11 @@ function mixSet(key, fn) {
   l.own ||= {};
   fn(l);
   if (!l.on && !Object.keys(l.own).length) delete MIX.lists[key];
+  mixesKeep();
+}
+function mixesKeep() {
   try { localStorage.setItem('mh-mix', JSON.stringify(MIX.lists)); } catch { /* this session only */ }
+  setupPush();
   if (curTrack() && !P.idle) planNext();
 }
 // How the song playing goes into `next`; null when they aren't mixed.

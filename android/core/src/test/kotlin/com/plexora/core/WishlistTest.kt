@@ -17,8 +17,8 @@ class WishlistTest {
             when (r.route) {
                 "GET /playlists" -> {
                     val box = if (made) ""","totalSize":2""" else ""
-                    val more = if (made) ""","${"x"}":0},{"ratingKey":"9","title":"${Wishlist.TITLE}","summary":"${kept.orEmpty()}"""" else ""
-                    """{"MediaContainer":{"size":1$box,"Metadata":[{"ratingKey":"5","title":"${Wishlist.TITLE}","summary":"My own list"$more}]}}"""
+                    val more = if (made) ""","${"x"}":0},{"ratingKey":"9","title":"${Wishlist.BOX.title}","summary":"${kept.orEmpty()}"""" else ""
+                    """{"MediaContainer":{"size":1$box,"Metadata":[{"ratingKey":"5","title":"${Wishlist.BOX.title}","summary":"My own list"$more}]}}"""
                 }
                 "GET /library/sections/1/all" -> """{"MediaContainer":{"totalSize":$newest,"Metadata":[{"ratingKey":"100","title":"Here","grandparentTitle":"Band","addedAt":$newest}]}}"""
                 "GET /library/sections/1/albums" -> """{"MediaContainer":{"Metadata":[{"ratingKey":"7","title":"Al","parentTitle":"Band","leafCount":9}]}}"""
@@ -111,8 +111,8 @@ class WishlistTest {
         val s = WishState(listOf(Wish(true, "B", "X", at = 5, on = 7, songs = 3), Wish(false, "A \"q\"", "Y", "Al", 200.4, cover = "https://c", at = 4)), gone = mapOf("song|z|y" to 9L))
         assertEquals("""{"v":1,"lean":0,"w":[[1,"B","X","",0,3,5,7,"",""],[0,"A \"q\"","Y","Al",200,0,4,4,"https://c",""]],"g":{"song|z|y":9}}""", Wishlist.pack(s, false))
         assertEquals("""{"v":1,"lean":1,"w":[[1,"B","X","",0,3,5,7],[0,"A \"q\"","Y","Al",200,0,4,4]],"g":{"song|z|y":9}}""", Wishlist.pack(s, true))
-        assertEquals("héllo", Wishlist.unpack("x plexora-wish:1:" + Wishlist.squeeze("héllo")))
-        assertThrows(PlexException::class.java) { Wishlist.unpack("plexora-wish:1:!!") }
+        assertEquals("héllo", Wishlist.BOX.unpack(Wishlist.BOX.pack("héllo")))
+        assertThrows(PlexException::class.java) { Wishlist.BOX.unpack("plexora-wish:1:!!") }
     }
 
     @Test

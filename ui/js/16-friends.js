@@ -402,6 +402,7 @@ async function init() {
   // Something on the wishlist that has turned up.
   setTimeout(wishCheck, 6000);
   setTimeout(wishSyncStart, 4000);
+  setTimeout(setupStart, 4500);
   // A newer Plexora (at most one look a day; Settings → Updates).
   setTimeout(updTick, 15000);
   // Just updated: what's new in this version (once).
@@ -463,6 +464,7 @@ async function init() {
     NP_ART.clear(); // covers may have changed (e.g. upgraded): fetch them again
     if (NP.open && curTrack()) npPaintArt($('#np .np-art'), curTrack());
     await loadAlbums();
+    SETUP.map = null; // (asked again: setupSync)
     if (!curTrack()) renderDock();
     wishCheck();
     if ((S.route === 'albums' || S.route.startsWith('artist:') || S.route.startsWith('album:')) && !S.drawer) renderGrid();

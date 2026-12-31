@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -39,6 +40,7 @@ import com.plexora.core.Levelling
 import com.plexora.core.SoundSettings
 import com.plexora.core.Transition
 import kotlinx.coroutines.delay
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -51,7 +53,7 @@ private val parts = listOf(
     Part("songs", Icons.Heart, "Ratings and lyrics", "Stars or Like, and looking up lyrics online"),
     Part("remote", Icons.Cast, "Remote control", "Let Plexamp on your other devices control this one"),
     Part("spotify", Icons.Share, "Spotify", "For copying Plex playlists to your Spotify"),
-    Part("backup", Icons.Copies, "Back up and restore", "Your look, pins, Wishlist and settings in one file"),
+    Part("backup", Icons.Sync, "Sync and backup", "The same setup on all your devices, and everything in one file"),
     Part("updates", Icons.Download, "Updates", "This version, what's new, and new versions"),
     Part("diagnostics", Icons.Pulse, "Diagnostics and storage", "For when something goes wrong, and stored pictures"),
 )
@@ -68,7 +70,10 @@ fun SettingsPage(model: AppModel, part: String) {
             "songs" -> Songs(model)
             "remote" -> Remote(model)
             "spotify" -> Spotify(model)
-            "backup" -> Backups(model)
+            "backup" -> {
+                Everywhere(model)
+                Backups(model)
+            }
             "updates" -> Updating(model)
             "diagnostics" -> Diagnostics(model)
         }
@@ -221,6 +226,86 @@ private fun ColumnScope.Spotify(model: AppModel) =
             Field(model.unsaved["spotify"] ?: saved, { model.draft("spotify", it, saved) }, Modifier.fillMaxWidth(), label = "App Client ID")
         }
     }
+
+@Composable
+private fun ColumnScope.Everywhere(model: AppModel) = SettingGroup("Same on all your devices", "Between your phone and your computer, through your own Plex.") {
+    val now by model.sharedSetup.collectAsState()
+    var asking by remember { mutableStateOf(false) }
+    val on = now.shared == true
+    val how = when {
+        !on -> ""
+        now.error.isNotEmpty() -> " Couldn't be matched just now: ${now.error}"
+        now.at > 0 -> " Matched with your other devices at ${DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(Instant.ofEpochMilli(now.at).atZone(ZoneId.systemDefault()))}."
+        else -> ""
+    }
+    Setting("Your setup", "Pins, favourites, colours, mixed playlists and lyrics timing: change one on a device and it changes on the others. The layout, Home, the player's buttons and the sound stay as they are on each.$how") {
+        Btn(if (on) "On" else "Turn on", icon = Icons.Sync, kind = if (on) Kind.NORMAL else Kind.PRIMARY) { asking = true }
+    }
+    Setting("Your Wishlist", "It's shared with the button at the top of its page.", last = true) {
+        Btn("Open the Wishlist") { model.openMain(Page.Wishlist) }
+    }
+    if (asking) SameSetup(model, on) { asking = false }
+}
+
+/** Turns on or off that the setup is the same on all devices (setupTap in 13-settings.js). */
+@Composable
+private fun SameSetup(model: AppModel, on: Boolean, onClose: () -> Unit) {
+    var busy by remember { mutableStateOf(false) }
+    fun does(then: String, f: suspend () -> Unit) {
+        busy = true
+        model.act {
+            try {
+                f()
+                onClose()
+                model.say(then)
+            } finally {
+                busy = false
+            }
+        }
+    }
+    Modal(if (on) "Same setup everywhere" else "Same setup everywhere?", onClose, wide = 480.dp, foot = {
+        if (on) {
+            Btn("Turn off everywhere", kind = Kind.GHOST, enabled = !busy) { does("Every device keeps its own setup now.") { model.unshareSetup(everywhere = true) } }
+            Btn("Turn off here", kind = Kind.GHOST, enabled = !busy) { does("This device keeps its own setup now.") { model.unshareSetup(everywhere = false) } }
+        } else {
+            Btn("Not now", kind = Kind.GHOST, onClick = onClose)
+            Btn("Turn on", kind = Kind.PRIMARY, enabled = !busy) { does("Your setup is kept the same on your devices.", model::shareSetup) }
+        }
+    }) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (on) {
+                Words("It's on. Your pins, favourites, colours, mixes and lyrics timing are kept the same on every device where you turned this on.")
+                Words("Turning it off everywhere deletes the \"Plexora Setup\" playlist from Plex. Each device keeps what it has now.", color = Colors.text2)
+            } else {
+                Words("Pin something, pick a colour or change a mix on one device, and it changes on the others too. Your other devices ask to join in the next time Plexora is opened there.")
+                Words("If another device has this on already, the colours here change to its colours, and the rest is put together.")
+                Words(
+                    "It's kept in your own Plex, in a playlist named \"Plexora Setup\". Plexora hides it, but you will see it in Plexamp and other Plex apps, with one song in it. Leave it there: deleting it turns this off.",
+                    color = Colors.text2,
+                )
+            }
+        }
+    }
+}
+
+/** At start, when the user's other devices share their setup. */
+@Composable
+internal fun SetupOffer(model: AppModel) {
+    var busy by remember { mutableStateOf(false) }
+    fun does(f: suspend () -> Unit) {
+        busy = true
+        model.act { try { f() } finally { busy = false } }
+    }
+    Modal("Use your setup here too?", model::laterSetup, wide = 480.dp, foot = {
+        Btn("Not now", kind = Kind.GHOST, enabled = !busy) { does { model.unshareSetup(everywhere = false) } }
+        Btn("Use it here", kind = Kind.PRIMARY, enabled = !busy) { does { model.shareSetup(); model.say("Your setup is kept the same on your devices.") } }
+    }) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Words("Your other devices share their pins, favourites, colours, mixes and lyrics timing. This one can join in.")
+            Words("The colours here change to theirs. Pins, favourites, mixes and lyrics timing are put together. You can turn this on or off later in Settings › Sync and backup.", color = Colors.text2)
+        }
+    }
+}
 
 @Composable
 private fun ColumnScope.Backups(model: AppModel) = SettingGroup("Back up and restore", "One file to keep, or to set up another device the same way. It works between Android and Windows.") {

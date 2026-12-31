@@ -1549,6 +1549,7 @@ try {
 } catch { /* none */ }
 function npPickSave() {
   try { localStorage.setItem('mh-np-colors', JSON.stringify(Object.fromEntries(NP_PICK))); } catch { /* kept for this session */ }
+  setupPush();
 }
 // Plex's album (every song played comes from Plex), else its title and artist.
 const npAlbumKey = (t) => (t.album_key ? `k:${t.album_key}` : `a:${(t.artist || '').toLowerCase()}|${(t.album || '').toLowerCase()}`);

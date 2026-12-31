@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
     // music starts.
     override fun onStart() {
         super.onStart()
+        model.matchSetup(soon = true)
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }
 
