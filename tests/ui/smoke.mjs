@@ -803,6 +803,20 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { closeModal(); MINIWIN.on = true; playTracks([{ key: '1', title: 'Song 1', artist: 'Artist', duration: 200, stream_url: 'http://x.test/a', codec: 'flac' }], 0, false); });
     await page.waitForTimeout(150);
     await is('the mini player is not told what is playing', () => window.__told.some(([n, p]) => n === 'mini-state' && p.title === 'Song 1' && p.playing));
+    // The server stops answering: the song waits, says so once, and nothing is skipped; given up, Play picks it up.
+    await page.evaluate(() => {
+      document.querySelector('#toasts').innerHTML = '';
+      playTracks([1, 2].map((n) => ({ key: `${n}`, title: `Song ${n}`, artist: 'Artist', duration: 200, stream_url: `http://x.test/${n}`, codec: 'flac' })), 0, false);
+      window.__say = (state, more) => window.__on.player({ payload: { id: P.curId, state, pos: 42, dur: 200, lost: false, error: '', ...more } });
+      window.__say('playing');
+      window.__say('loading', { lost: true });
+    });
+    await page.waitForTimeout(3300);
+    await is('a dropout is not said, or the song does not stay', () => document.querySelector('#toasts').textContent.includes('carries on when') && P.idx === 0 && !P.audio.paused && P.audio.currentTime === 42);
+    await page.evaluate(() => { window.__say('playing'); window.__say('error', { lost: true, error: 'x' }); });
+    await page.waitForTimeout(1200);
+    await is('a song given up for want of the server is skipped', () => P.idx === 0 && P.audio.paused);
+    await is('Play does not pick it up where it was', () => { togglePlay(); return P.idx === 0 && !P.audio.paused && P.audio.s.pos === 42; });
     await is('the player bar has no Mini player button', () => !!document.querySelector('#pMini'));
     for (const e of errs.splice(before)) problems.push(`${name}, downloads, links and the mini player: ${e}`);
   }

@@ -1429,7 +1429,7 @@ pub fn run() {
             mh::log::add("note", &format!("Plexora {APP_VERSION} started"));
             let (c2, c3) = (core.clone(), core.clone());
             let player = Arc::new(Player::start(
-                core.http.clone(),
+                core.song_net()?,
                 Arc::new(move |key: &str| c2.plex_loudness(key)),
                 Arc::new(move |req: &TrackReq, listen: bool| c3.mix_facts(req, listen)),
                 Arc::new(emitter(app.handle())),
