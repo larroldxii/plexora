@@ -724,6 +724,7 @@ try {
 } catch { /* none yet */ }
 function favSave() {
   try { localStorage.setItem('mh-favs', JSON.stringify(FAVS)); } catch { /* kept for this session */ }
+  setupPush();
 }
 const isFav = (kind, id) => FAVS[kind].includes(id);
 // Add (or take away) a favourite; its section on Home comes on if it was off. Returns whether it's one now.

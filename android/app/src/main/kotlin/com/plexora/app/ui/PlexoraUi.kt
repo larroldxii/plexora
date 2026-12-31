@@ -207,6 +207,7 @@ private fun Whole(model: AppModel) {
         if (model.setup == Setup.DONE) model.shared?.let { SharedSheet(model, it) }
         model.news?.let { WhatsNew(it) { model.news = null } }
         if (model.tellOfNew) NewApp(model)
+        if (model.setupOffered && !model.playerOpen) SetupOffer(model)
     }
 }
 

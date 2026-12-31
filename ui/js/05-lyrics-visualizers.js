@@ -19,7 +19,11 @@ const lyrShift = (t) => LYR_SHIFT.get(lyrKey(t)) || 0;
 const lyrShiftWords = (ms) => (ms ? `${(Math.abs(ms) / 1000).toFixed(2).replace(/0$/, '')} s ${ms < 0 ? 'earlier' : 'later'}` : 'As they came');
 function lyrMove(t, ms) {
   if (ms) LYR_SHIFT.set(lyrKey(t), ms); else LYR_SHIFT.delete(lyrKey(t));
+  lyrShiftSave();
+}
+function lyrShiftSave() {
   try { localStorage.setItem('mh-lyr-shift', JSON.stringify(Object.fromEntries(LYR_SHIFT))); } catch { /* kept for this session */ }
+  setupPush();
   LYR.cur = -2;
   lyrTick();
   lyrTimeDraw();
@@ -251,6 +255,7 @@ try { const c = localStorage.getItem('mh-viz-color'); if (/^#[0-9a-f]{6}$/i.test
 function setVizColor(c) {
   VIZ.color = c;
   try { localStorage.setItem('mh-viz-color', c); } catch { /* ignore */ }
+  setupPush();
   vizColors();
 }
 function vizColorPicker() {

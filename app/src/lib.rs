@@ -26,7 +26,9 @@ use mh::profiles::Profile;
 use mh::settings::{DeviceConfig, Settings};
 use mh::sync::{SyncResult, SyncSummary};
 use mh::tags::TagEdit;
+use mh::wishbox::{SETUP, WISHLIST};
 use mh::Core;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -857,17 +859,37 @@ async fn plex_smart_new(state: State<'_, AppState>, title: String, rules: mh::sm
 
 #[tauri::command]
 async fn wish_box_read(state: State<'_, AppState>) -> Res<Option<String>> {
-    work(&state, |c| c.wish_box_read()).await
+    work(&state, |c| c.kept_read(&WISHLIST)).await
 }
 
 #[tauri::command]
 async fn wish_box_write(state: State<'_, AppState>, list: String, create: bool) -> Res<bool> {
-    work(&state, move |c| c.wish_box_write(&list, create)).await
+    work(&state, move |c| c.kept_write(&WISHLIST, &list, create)).await
 }
 
 #[tauri::command]
 async fn wish_box_end(state: State<'_, AppState>) -> Res<()> {
-    work(&state, |c| c.wish_box_end()).await
+    work(&state, |c| c.kept_end(&WISHLIST)).await
+}
+
+#[tauri::command]
+async fn setup_box_read(state: State<'_, AppState>) -> Res<Option<String>> {
+    work(&state, |c| c.kept_read(&SETUP)).await
+}
+
+#[tauri::command]
+async fn setup_box_write(state: State<'_, AppState>, setup: String, create: bool) -> Res<bool> {
+    work(&state, move |c| c.kept_write(&SETUP, &setup, create)).await
+}
+
+#[tauri::command]
+async fn setup_box_end(state: State<'_, AppState>) -> Res<()> {
+    work(&state, |c| c.kept_end(&SETUP)).await
+}
+
+#[tauri::command]
+async fn setup_album_ids(state: State<'_, AppState>) -> Res<HashMap<String, String>> {
+    work(&state, |c| c.setup_album_ids()).await
 }
 
 #[tauri::command]
@@ -1557,6 +1579,10 @@ pub fn run() {
             wish_box_read,
             wish_box_write,
             wish_box_end,
+            setup_box_read,
+            setup_box_write,
+            setup_box_end,
+            setup_album_ids,
             plex_related,
             plex_artist,
             plex_album_info,
