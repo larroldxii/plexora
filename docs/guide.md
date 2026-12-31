@@ -126,7 +126,7 @@ Players the Windows app can sync music to.
   - Your choices are kept on the device. *Back up and restore* in Settings takes them to another one.
 - **Save as a playlist**, in Up next, makes a Plex playlist of the song playing and what's to come.
 - **Adding to a playlist:** when the song is in that playlist already, a pop-up says so and the song isn't added a second time. Its style (plain, card with the cover, from the bottom, or a small notice) and look (the artwork's colour, black glass or clear glass) are in Customize › Pop-ups.
-- **Smart playlists** (*New playlist* → *Smart playlist*): rules on rating, plays, genre, years and when songs were added, such as 4 stars and up, not played in 3 months. Plex keeps the playlist filled, in every Plex app.
+- **Smart playlists** (*New playlist* → *Smart playlist*): rules on rating, plays, genre, years and when songs were added, such as 4 stars and up, not played in 3 months. Plex keeps the playlist filled, in every Plex app. To change the rules later, choose *Edit rules…* in the playlist's ⋮ menu; its name, cover and description stay. This works for ones made in other Plex apps too, unless they have rules that Plexora doesn't know: those can only be changed in Plex.
 
 ## Downloads
 

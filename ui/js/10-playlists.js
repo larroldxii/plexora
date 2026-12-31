@@ -727,6 +727,7 @@ async function viewPlaylist(key) {
     pinItem({ t: 'playlist', id: key, name: p.title }),
     { icon: 'palette', label: 'Background and glass…', hint: 'For every playlist', run: plLookPanel },
     ...(offline ? [] : [
+      ...(p.smart ? [{ icon: 'sparkle', label: 'Edit rules…', run: () => smartEdit(p) }] : []),
       { icon: 'edit', label: 'Rename…', run: () => renamePlaylist(p) },
       { icon: 'edit', label: p.summary ? 'Edit description…' : 'Add a description…', run: () => describePlaylist(p) },
     ]),
@@ -1697,13 +1698,21 @@ function buildStart(seed, title, to = null, have = [seed]) {
 }
 for (const e of ['play', 'timeupdate']) onAudio(e, () => BUILD.on?.check());
 addEventListener('resize', () => { if (NP.open) BUILD.on?.paint(); });
-/* ---------- a new smart playlist ----------
+/* ---------- smart playlists ----------
    Rules, with how many songs fit them as they're set (core/src/smart.rs). Plex keeps the playlist
    filled by itself, in every Plex app. */
-function smartNew() {
+async function smartEdit(p) {
+  let rules;
+  try { rules = await call('plex_smart_rules', { key: p.key }); } catch { return; }
+  // (the name of its genre)
+  if (rules.genre && !BROWSE.values.genre?.length) BROWSE.values.genre = await invoke('plex_browse_values', { field: 'genre' }).catch(() => null) || [];
+  smartNew(p, rules);
+}
+/* A new one, or other rules for `p`, which has the rules `was`. */
+function smartNew(p = null, was = null) {
   const sel = (id, opts) => `<select id="${id}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
   const row = (id, name, html) => `<div class="prow"><label for="${id}">${name}</label><div class="ctl">${html}</div></div>`;
-  const m = modal('New smart playlist', `<p class="desc" style="margin-top:0">Set the rules. Plex puts in every song that fits and keeps it up to date.</p>
+  const m = modal(p ? 'Edit rules' : 'New smart playlist', `<p class="desc" style="margin-top:0">Set the rules. Plex puts in every song that fits and keeps it up to date.</p>
     ${row('smRate', 'Rating', sel('smRate', [[0, 'Any'], [5, '5 stars'], [4, '4 stars and up'], [3, '3 stars and up']]))}
     ${row('smPlayed', 'Played', sel('smPlayed', [['', 'Any'], ['never', 'Never'], ['idle:30', 'Not in the last month'], ['idle:90', 'Not in the last 3 months'], ['idle:180', 'Not in the last 6 months'], ['idle:365', 'Not in the last year'], ['lately:7', 'In the last week'], ['lately:30', 'In the last month'], ['often:5', '5 times or more'], ['often:10', '10 times or more'], ['often:25', '25 times or more']]))}
     ${row('smGenre', 'Genre', sel('smGenre', [['', 'Any']]))}
@@ -1711,27 +1720,48 @@ function smartNew() {
     ${row('smAdded', 'Added', sel('smAdded', [[0, 'Any time'], [30, 'In the last month'], [90, 'In the last 3 months'], [365, 'In the last year']]))}
     ${row('smLimit', 'Songs', `${sel('smLimit', [[25, '25'], [50, '50'], [100, '100'], [200, '200'], [0, 'All of them']])}${sel('smOrder', [['random', 'Shuffled'], ['rating', 'Highest rated first'], ['plays', 'Most played first'], ['oldest', 'Longest since played first'], ['added', 'Newest first']])}`)}
     ${row('smName', 'Name', '<input type="text" id="smName" maxlength="100" autocomplete="off">')}`,
-  '<span class="muted sm-count" id="smCount" aria-live="polite"></span><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="smGo" disabled>Create playlist</button>');
+  `<span class="muted sm-count" id="smCount" aria-live="polite"></span><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="smGo" disabled>${p ? 'Save' : 'Create playlist'}</button>`);
   const g = (id) => $(`#${id}`, m);
   g('smLimit').value = '100';
   g('smOrder').setAttribute('aria-label', 'Order');
+  // Picks what a playlist has now, also when it isn't among the choices (set in another Plex app).
+  const pick = (id, value, name) => {
+    const el = g(id);
+    if (![...el.options].some((o) => o.value === String(value))) el.add(new Option(name, value));
+    el.value = String(value);
+  };
+  if (was) {
+    const days = plural(was.played_days, 'day');
+    pick('smRate', was.stars, `${plural(was.stars, 'star')} and up`);
+    if (was.played === 'often') pick('smPlayed', `often:${was.plays}`, `${plural(was.plays, 'time')} or more`);
+    else if (was.played_days) pick('smPlayed', `${was.played}:${was.played_days}`, was.played === 'idle' ? `Not in the last ${days}` : `In the last ${days}`);
+    else pick('smPlayed', was.played);
+    if (was.genre) pick('smGenre', was.genre, (BROWSE.values.genre || []).find((x) => x.key === was.genre)?.title || 'The one it has now');
+    g('smFrom').value = was.year_from || '';
+    g('smTo').value = was.year_to || '';
+    pick('smAdded', was.added_days, `In the last ${plural(was.added_days, 'day')}`);
+    pick('smLimit', was.limit, was.limit);
+    pick('smOrder', was.order, 'As set in Plex');
+  }
   const year = (id) => { const y = parseInt(g(id).value, 10); return y >= 1900 && y <= 2100 ? y : 0; };
   const rules = () => {
     const [played, n] = g('smPlayed').value.split(':');
     return {
       stars: +g('smRate').value, genre: g('smGenre').value, year_from: year('smFrom'), year_to: year('smTo'),
       played, played_days: played === 'often' ? 0 : +n || 0, plays: played === 'often' ? +n : 0,
-      added_days: +g('smAdded').value, order: g('smOrder').value, limit: +g('smLimit').value,
+      added_days: +g('smAdded').value, order: g('smOrder').value, own_order: was?.own_order || '', limit: +g('smLimit').value,
     };
   };
   // A name from the rules, until one is typed.
   const named = (r) => [
     r.genre ? g('smGenre').selectedOptions[0].textContent : '',
     r.year_from && r.year_to ? (r.year_from === r.year_to ? String(r.year_from) : `${r.year_from} to ${r.year_to}`) : r.year_from ? `${r.year_from} on` : r.year_to ? `Up to ${r.year_to}` : '',
-    r.stars ? (r.stars === 5 ? '5 stars' : `${r.stars} stars and up`) : '',
+    r.stars ? (r.stars === 5 ? '5 stars' : `${plural(r.stars, 'star')} and up`) : '',
     { never: 'Never played', idle: 'Not played lately', lately: 'Played lately', often: 'Most played' }[r.played] || '',
     r.added_days ? 'Added lately' : '',
   ].filter(Boolean).join(', ') || 'Shuffled library';
+  // (one named after its rules goes on being; any other name stays)
+  if (p && p.title !== named(was)) g('smName').value = p.title;
   let seq = 0;
   const count = async () => {
     const my = ++seq;
@@ -1759,12 +1789,29 @@ function smartNew() {
     if (!BROWSE.values.genre?.length) {
       try { BROWSE.values.genre = await invoke('plex_browse_values', { field: 'genre' }); } catch { return; }
     }
-    if (m.isConnected) g('smGenre').insertAdjacentHTML('beforeend', BROWSE.values.genre.map((x) => `<option value="${esc(x.key)}">${esc(x.title)}</option>`).join(''));
+    if (!m.isConnected) return;
+    const el = g('smGenre'), now = el.value;
+    el.length = 1;
+    el.insertAdjacentHTML('beforeend', BROWSE.values.genre.map((x) => `<option value="${esc(x.key)}">${esc(x.title)}</option>`).join(''));
+    pick('smGenre', now, 'The one it has now');
+    g('smName').placeholder = named(rules());
   })();
   g('smGo').onclick = async () => {
     const r = rules();
     const title = g('smName').value.trim() || named(r);
     g('smGo').disabled = true;
+    if (p) {
+      try {
+        await call('plex_smart_change', { key: p.key, rules: r });
+        if (title !== p.title) await call('plex_playlist_rename', { key: p.key, title });
+      } catch { g('smGo').disabled = false; return; }
+      closeModal();
+      toast(`Changed the rules of "${title}".`, 'ok');
+      await loadPlaylists();
+      renderNav();
+      if ([`playlist:${p.key}`, 'playlists'].includes(S.route)) go(S.route, false);
+      return;
+    }
     let key;
     try { key = await call('plex_smart_new', { title, rules: r }); } catch { g('smGo').disabled = false; return; }
     closeModal();

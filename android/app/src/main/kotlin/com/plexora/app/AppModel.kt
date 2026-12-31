@@ -1333,6 +1333,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (made != null) open(Page.PlaylistPage(made))
     }
 
+    /** The smart playlist whose rules are being changed, and the ones it has. */
+    var smartEdit by mutableStateOf<Pair<Playlist, SmartRules>?>(null)
+
+    fun editRules(p: Playlist) = act { smartEdit = p to io { parts.playlists.smartRules(p.key) } }
+
+    fun changeSmart(p: Playlist, title: String, rules: SmartRules) = act {
+        io { parts.playlists.changeSmart(p.key, rules) }
+        if (title != p.title) {
+            io { parts.playlists.rename(p.key, title) }
+            changePage(p.copy(title = title))
+        }
+        playlistChanged(p.key)
+        smartEdit = null
+        say("Changed the rules of \"$title\".")
+    }
+
     // ---------- pictures ----------
 
     /** What's getting another cover or photo, while one is picked. */

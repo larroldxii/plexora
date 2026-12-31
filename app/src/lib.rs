@@ -856,6 +856,16 @@ async fn plex_smart_new(state: State<'_, AppState>, title: String, rules: mh::sm
 }
 
 #[tauri::command]
+async fn plex_smart_rules(state: State<'_, AppState>, key: String) -> Res<mh::smart::SmartRules> {
+    work(&state, move |c| c.plex_smart_rules(&key)).await
+}
+
+#[tauri::command]
+async fn plex_smart_change(state: State<'_, AppState>, key: String, rules: mh::smart::SmartRules) -> Res<()> {
+    work(&state, move |c| c.plex_smart_change(&key, &rules)).await
+}
+
+#[tauri::command]
 async fn wish_box_read(state: State<'_, AppState>) -> Res<Option<String>> {
     work(&state, |c| c.wish_box_read()).await
 }
@@ -1554,6 +1564,8 @@ pub fn run() {
             plex_playlist_new,
             plex_smart_count,
             plex_smart_new,
+            plex_smart_rules,
+            plex_smart_change,
             wish_box_read,
             wish_box_write,
             wish_box_end,

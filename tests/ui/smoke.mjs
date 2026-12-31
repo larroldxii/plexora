@@ -602,6 +602,62 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { CAST.on = false; CAST.player = null; CAST.session = 0; P.shuffle = false; P.repeat = 'off'; P.remote = null; renderDock(); });
     for (const e of errs.splice(before)) problems.push(`${name}, shuffle while casting: ${e}`);
   }
+  // A smart playlist's rules are changed: the window opens with the ones it has, also ones that aren't among the choices.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [], core = window.__TAURI__.core, was = core.invoke, asked = [];
+      const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+      const is = (what, x) => { if (x !== true) out.push(`${what} (${JSON.stringify(x)})`); };
+      const plexWas = S.settings.plex, genres = BROWSE.values.genre, lists = S.plexPlaylists;
+      let title = 'Folk, 5 stars';
+      const rules = { stars: 5, genre: '8', year_from: 0, year_to: 1999, played: 'idle', played_days: 60, plays: 0, added_days: 0, order: 'own', own_order: 'titleSort', limit: 75 };
+      S.settings.plex = { server_url: 'http://x.test', section_key: '1' };
+      BROWSE.values.genre = null;
+      core.invoke = (cmd, a) => {
+        if (cmd.startsWith('plex_smart') || cmd === 'plex_playlist_rename') asked.push([cmd, a]);
+        if (cmd === 'plex_smart_rules') return a.key === '78' ? Promise.reject('It has other rules') : Promise.resolve({ ...rules });
+        if (cmd === 'plex_smart_count') return Promise.resolve(12);
+        if (cmd === 'plex_playlist_rename') { title = a.title; return Promise.resolve(null); }
+        if (cmd === 'plex_browse_values') return Promise.resolve([{ key: '7', title: 'Pop' }, { key: '8', title: 'Folk' }]);
+        if (cmd === 'plex_playlist_tracks') return Promise.resolve([]);
+        if (cmd === 'plex_playlists') return Promise.resolve([{ key: '77', title, summary: '', count: 3, duration: 9, smart: true, art_url: '', updated: 0 }]);
+        return was(cmd, a);
+      };
+      const now = () => ['smRate', 'smPlayed', 'smGenre', 'smFrom', 'smTo', 'smAdded', 'smLimit', 'smOrder'].map((id) => $(`#${id}`).value).join();
+      const rate = async (v) => { $('#smRate').value = v; $('#smRate').dispatchEvent(new Event('input', { bubbles: true })); await wait(500); $('#smGo').click(); await wait(200); };
+      try {
+        await loadPlaylists();
+        go('playlist:77'); await wait(200);
+        $('#plMore').click(); await wait();
+        [...$$('button')].find((b) => b.textContent.includes('Edit rules')).click(); await wait(200);
+        is('the rules it has', now() === '5,idle:60,8,,1999,0,75,own' || now());
+        is('said in words', $('#smPlayed').selectedOptions[0].textContent === 'Not in the last 60 days' && $('#smOrder').selectedOptions[0].textContent === 'As set in Plex');
+        is('a name of its own stays', $('#smName').value === 'Folk, 5 stars');
+        await rate('4');
+        const sent = asked.find((x) => x[0] === 'plex_smart_change')?.[1];
+        is('the new rules', !!sent && sent.key === '77' && Object.keys(rules).every((k) => sent.rules[k] === (k === 'stars' ? 4 : rules[k])) || sent);
+        is('and only those', !asked.some((x) => x[0] === 'plex_playlist_rename' || x[0] === 'plex_smart_new') && !S.modal);
+        // One named after its rules is named after the new ones.
+        title = 'Folk, Up to 1999, 5 stars, Not played lately';
+        await smartEdit({ key: '77', title }); await wait();
+        is('no name of its own', $('#smName').value === '');
+        await rate('0');
+        is('named after the new rules', title === 'Folk, Up to 1999, Not played lately' || title);
+        await smartEdit({ key: '78', title: 'Theirs' });
+        is('one with other rules says so', !S.modal && $('#toasts').textContent.includes('It has other rules'));
+        smartNew(); await wait();
+        is('a new one starts with none', now() === '0,,,,,0,100,random' || now());
+        closeModal();
+      } catch (e) { out.push(String(e.stack || e)); }
+      core.invoke = was; S.settings.plex = plexWas; BROWSE.values.genre = genres; S.plexPlaylists = lists;
+      $('#toasts').innerHTML = '';
+      go('home'); await wait();
+      return out;
+    });
+    for (const x of got) problems.push(`${name}, smart playlist rules: ${x}`);
+    for (const e of errs.splice(before)) problems.push(`${name}, smart playlist rules: ${e}`);
+  }
   // A playlist built song by song: each song repeats until it's added or skipped, the playlist is made
   // with the first one added, and what was playing is back at the end.
   {

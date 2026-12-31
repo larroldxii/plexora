@@ -1050,6 +1050,26 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertTrue(made, "smart=1" in made && "title=5%20stars" in made && "userRating" in made)
     }
 
+    protected fun smartRules() {
+        atHome()
+        compose.runOnIdle { compose.activity.model().run { open(Page.PlaylistPage((playlists.value as Load.Ready).value.single { it.key == "902" })) } }
+        waitFor("SMART PLAYLIST")
+        onButton("More").performClick()
+        waitFor("Edit rules…")
+        compose.onNodeWithText("Edit rules…").performScrollTo().performClick()
+        waitFor("37 songs fit.")
+        for (now in listOf("Rating: Any", "Genre: Folk", "Added: In the last 60 days", "Songs: 75", "Order: As set in Plex")) onButton(now).assertExists()
+        onButton("Rating: Any").performScrollTo().performClick()
+        waitFor("4 stars and up")
+        compose.onNodeWithText("4 stars and up").performClick()
+        waitFor("37 songs fit.")
+        picture("17-smart-edit")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        waitFor("Changed the rules of \"Running\".")
+        val put = plex.asked.single { it.startsWith("PUT /playlists/902") }
+        assertTrue(put, "/items?uri=" in put && listOf("titleSort", "userRating", "album.genre", "-60d", "limit").all { it in put })
+    }
+
     protected fun stats() {
         atHome()
         go("Your stats")
@@ -1872,6 +1892,12 @@ class MixOpenTest : ScreenTest("open") {
 class SmartPlaylistTest : ScreenTest("closed") {
     @Test
     fun rulesMakeAPlaylist() = smartPlaylist()
+}
+
+@Config(qualifiers = CLOSED)
+class SmartRulesTest : ScreenTest("closed") {
+    @Test
+    fun rulesAreChanged() = smartRules()
 }
 
 @Config(qualifiers = CLOSED)
