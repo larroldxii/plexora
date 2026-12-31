@@ -193,10 +193,7 @@ class Library(private val plex: PlexClient, private val cache: File) {
         return keys.mapNotNull { found[it] }
     }
 
-    fun genres(): List<Genre> = plex.get("/library/sections/${plex.section}/genre", "type" to "9")["MediaContainer"]["Directory"].items
-        .map { Genre(it["key"].text.substringAfterLast('='), it["title"].text.trim()) }
-        .filter { g -> g.title.isNotEmpty() && g.key.isNotEmpty() && g.key.all { it in '0'..'9' } }
-        .sortedBy { it.title.lowercase() }
+    fun genres(): List<Genre> = plex.genres()
 
     /** What the library's albums can be browsed by: every [field] ("genre", "mood" or "style") there is among them. */
     fun browse(field: String): List<Genre> = plex.get("/library/sections/${plex.section}/$field", "type" to "9")["MediaContainer"]["Directory"].items
@@ -224,3 +221,9 @@ class Library(private val plex: PlexClient, private val cache: File) {
 
     private fun tags(m: JsonElement, name: String) = m[name].items.map { it["tag"].text }.filter { it.isNotEmpty() }
 }
+
+/** The genres of the library's albums. */
+internal fun PlexClient.genres(): List<Genre> = get("/library/sections/$section/genre", "type" to "9")["MediaContainer"]["Directory"].items
+    .map { Genre(it["key"].text.substringAfterLast('='), it["title"].text.trim()) }
+    .filter { g -> g.title.isNotEmpty() && g.key.isNotEmpty() && g.key.all { it in '0'..'9' } }
+    .sortedBy { it.title.lowercase() }

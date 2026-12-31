@@ -128,7 +128,7 @@ class LibraryTest {
 
     @Test
     fun smartRulesBecomePlexsFilters() {
-        val r = SmartRules(4, Genre("12", "Pop"), 1990, 1999, PlayedRule.IDLE, 90, 30, SmartOrder.OLDEST, 50)
+        val r = SmartRules(4, Genre("12", "Pop"), 1990, 1999, PlayedRule.IDLE, 90, 30, SmartOrder.OLDEST, limit = 50)
         assertEquals(
             "/library/sections/3/all?type=10&sort=lastViewedAt%3Aasc&userRating>>=7&album.genre=12&album.year>>=1989&album.year<<=2000&push=1&lastViewedAt<<=-90d&or=1&viewCount=0&pop=1&addedAt>>=-30d&limit=50",
             r.address("3"),
@@ -136,6 +136,56 @@ class LibraryTest {
         assertEquals("Pop, 1990 to 1999, 4 stars and up, Not played lately, Added lately", r.name)
         assertEquals("/library/sections/3/all?type=10&sort=random", SmartRules(limit = 0).address("3"))
         assertThrows(PlexException::class.java) { SmartRules(fromYear = 2001, toYear = 1999).address("3") }
+    }
+
+    /** As Plex 1.43 gives an address back. */
+    private fun kept(at: String) = "library://x/directory/" + java.net.URLEncoder.encode(at, "UTF-8").replace("+", "%20").replace(".", "%2E")
+
+    @Test
+    fun rulesAreReadBack() {
+        listOf(
+            SmartRules(4, Genre("12", ""), 1990, 1999, PlayedRule.IDLE, 90, 30, SmartOrder.OLDEST, limit = 50),
+            SmartRules(limit = 0),
+            SmartRules(stars = 1, played = PlayedRule.NEVER, order = SmartOrder.RATING),
+            SmartRules(played = PlayedRule.LATELY, playedNumber = 7, order = SmartOrder.PLAYS),
+            SmartRules(played = PlayedRule.OFTEN, playedNumber = 10, order = SmartOrder.ADDED),
+            SmartRules(ownOrder = "artist.titleSort:desc,album.year"),
+            SmartRules(ownOrder = ""),
+        ).forEach { assertEquals("3" to it, SmartRules.read(kept(it.address("3")))) }
+        // As other apps write them: with "track.", "and" and a group around it all.
+        val theirs = "/library/sections/3/all?type=10&sort=titleSort&push=1&track.userRating>>=7&and=1&push=1&track.lastViewedAt<<=-90d&or=1&track.viewCount=0&pop=1&pop=1"
+        val r = SmartRules(4, played = PlayedRule.IDLE, playedNumber = 90, ownOrder = "titleSort", limit = 0)
+        assertEquals("3" to r, SmartRules.read(kept(theirs)))
+        assertEquals("3" to r, SmartRules.read("server://abc/com.plexapp.plugins.library$theirs"))
+    }
+
+    @Test
+    fun rulesItCantShowAreRefused() {
+        listOf(
+            "type=9", "type=10&artist.id=5", "type=10&userRating>>=6", "type=10&userRating=8", "type=10&album.genre=4,5", "type=10&album.genre=4&album.genre=5",
+            "type=10&addedAt>>=-3mon", "type=10&lastViewedAt<<=-90d", "type=10&viewCount=0&viewCount>>=4", "type=10&push=1&userRating>>=7&or=1&addedAt>>=-30d&pop=1",
+            "type=10&push=1&lastViewedAt<<=-90d&or=1&viewCount=0&pop=1&or=1&userRating>>=7", "type=10&push=1&userRating>>=7&pop=1&push=1&addedAt>>=-30d&pop=1",
+        ).forEach { assertEquals(it, null, SmartRules.read(kept("/library/sections/3/all?$it"))) }
+        assertEquals(null, SmartRules.read(""))
+    }
+
+    @Test
+    fun aSmartPlaylistGetsOtherRules() = FakePlex {
+        when (it.route) {
+            "GET /playlists/77" -> list(listOf("""{"content":"${kept("/library/sections/1/all?type=10&sort=random&userRating>>=9&album.genre=7&limit=25")}"}"""))
+            "GET /playlists/78" -> list(listOf("""{"content":"${kept("/library/sections/2/all?type=10")}"}"""))
+            "GET /library/sections/1/genre" -> """{"MediaContainer":{"Directory":[{"key":"7","title":"Folk"}]}}"""
+            "GET /identity" -> """{"MediaContainer":{"machineIdentifier":"abc"}}"""
+            "PUT /playlists/77/items" -> "{}"
+            else -> null
+        }
+    }.use {
+        val lists = Playlists(it.client())
+        val r = lists.smartRules("77")
+        assertEquals("Folk, 5 stars", r.name)
+        assertThrows(PlexException::class.java) { lists.smartRules("78") }
+        lists.changeSmart("77", r.copy(stars = 4))
+        assertEquals("server://abc/com.plexapp.plugins.library/library/sections/1/all?type=10&sort=random&userRating>>=7&album.genre=7&limit=25", it.asked.last().param("uri"))
     }
 
     @Test

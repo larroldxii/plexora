@@ -194,6 +194,7 @@ private fun Whole(model: AppModel) {
         model.adding?.let { AddToPlaylist(model, it) }
         model.artOf?.let { ArtPicker(model, it) { model.artOf = null } }
         if (model.smartNew) SmartRulesDialog(model) { model.smartNew = false }
+        model.smartEdit?.let { (p, rules) -> SmartRulesDialog(model, p, rules) { model.smartEdit = null } }
         model.downloading?.let { PickQuality(model, it) }
         model.sharing?.let { ShareSheet(model, it) { model.sharing = null } }
         if (model.casting) CastSheet(model) { model.casting = false }
