@@ -79,19 +79,24 @@ async function lyrLoad(t) {
   const ask = (online) => invoke('track_lyrics', { q, online }).then((l) => l || null);
   const show = () => { if (((NP.open && (LYR.on || NP.tab === 'lyrics')) || $('#nwLyr')) && curTrack() && lyrKey(curTrack()) === k) lyrPaint(); };
   let l = null, err = '', shown;
+  // The ones saved with a download show at once, and stay until all is known.
+  const kept = t.key && OFF.files.has(t.key) ? await invoke('saved_lyrics', { key: t.key }).catch(() => null) : null;
+  const mine = kept?.lyrics || null;
+  if (mine) { LYR.cache.set(k, { l: mine, done: false }); show(); shown = mine; }
   try { l = await ask(false); } catch (e) { err = String(e); }
   // Nothing synced in Plex or the song's file: LRCLIB may have some. What was found shows meanwhile.
-  if (!l?.synced && S.settings?.lyrics_online !== false) {
-    if (l) { LYR.cache.set(k, { l, done: false }); show(); shown = l; }
+  if (!l?.synced && !mine?.synced && !mine?.instrumental && S.settings?.lyrics_online !== false) {
+    if (l && !mine) { LYR.cache.set(k, { l, done: false }); show(); shown = l; }
     try {
       const o = await ask(true);
       if (o && (!l || (o.synced && !l.synced))) l = o;
     } catch (e) { if (!err) err = String(e); }
   }
-  if (l || !err) LYR.cache.set(k, { l, done: true }); else LYR.errors.set(k, err);
+  if (mine && (!l || (mine.synced && !l.synced))) l = mine;
+  if (l || kept || !err) LYR.cache.set(k, { l, done: true }); else LYR.errors.set(k, err);
   if (LYR.cache.size > 200) LYR.cache.delete(LYR.cache.keys().next().value);
   LYR.loading.delete(k);
-  if (l !== shown) show();
+  if (JSON.stringify(l) !== JSON.stringify(shown)) show(); // (the same words again don't jump)
 }
 function lyrHtml(t) {
   const k = lyrKey(t);

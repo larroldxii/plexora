@@ -207,6 +207,51 @@ for (const name of ['desktop', 'wide', 'phone']) {
     });
     for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, moving lyrics: ${e}`);
   }
+  // A downloaded song's lyrics are the ones saved with it: at once, and with no connection.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      const was = [P.queue, P.idx, LYR.on];
+      const real = TAURI.core.invoke;
+      const lyr = (text, synced = true) => ({ synced, instrumental: false, source: 'Plex', lines: [{ ms: synced ? 0 : null, text }] });
+      const saved = { 81: { lyrics: lyr('Kept words'), online: true }, 82: { lyrics: null, online: true }, 83: { lyrics: lyr('Old words'), online: false } };
+      let asks = [], answer;
+      TAURI.core.invoke = (cmd, args) => {
+        if (cmd === 'saved_lyrics') return Promise.resolve(saved[args.key] || null);
+        if (cmd === 'track_lyrics') { asks.push(args.online); return new Promise((ok, no) => { answer = { ok, no }; }); }
+        return real(cmd, args);
+      };
+      const play = (key) => { asks = []; P.queue = [{ key, title: `Song ${key}`, artist: 'Artist', album: 'Album', stream_url: `http://x/${key}`, codec: 'flac', duration: 200 }]; P.idx = 0; openNowPlaying(); lyrPaint(); return wait(); };
+      const text = () => document.querySelector('#npLyr')?.textContent || '';
+      for (const k of ['81', '82', '83']) OFF.files.set(k, `C:\\${k}.flac`);
+      LYR.on = true;
+      await play('81');
+      is('the saved ones do not show at once', text().includes('Kept words'));
+      answer.no('Can\'t reach Plex'); await wait();
+      is('they go when Plex is away', text().includes('Kept words') && asks.join() === 'false');
+      await play('82');
+      answer.no('Can\'t reach Plex'); await wait();
+      answer.no('Couldn\'t reach LRCLIB'); await wait();
+      is('a song known to have none shows an error', text().includes('No lyrics for this song'));
+      await play('83');
+      answer.ok(lyr('New words')); await wait();
+      is('newer ones from Plex do not take their place', text().includes('New words') && !text().includes('Old words'));
+      await play('84');
+      answer.no('Can\'t reach Plex'); await wait();
+      answer.no('Couldn\'t reach LRCLIB'); await wait();
+      is('a song that is not downloaded shows no error', text().includes('Couldn\'t look for lyrics'));
+      closeNowPlaying();
+      for (const k of ['81', '82', '83']) OFF.files.delete(k);
+      TAURI.core.invoke = real;
+      [P.queue, P.idx, LYR.on] = was;
+      await wait();
+      return out;
+    });
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, saved lyrics: ${e}`);
+  }
   // The signal path: each step of the song playing, and what it comes to.
   {
     const before = errs.length;

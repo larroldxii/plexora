@@ -24,7 +24,12 @@ impl Sandbox {
         let music = base.join("music");
         fs::create_dir_all(&music).unwrap();
         let core = Core::open(base.join("data")).unwrap();
-        core.update_settings(|s| s.library_path = music.to_string_lossy().into_owned()).unwrap();
+        core.update_settings(|s| {
+            s.library_path = music.to_string_lossy().into_owned();
+            // (tests don't ask the real LRCLIB)
+            s.lyrics_online = false;
+        })
+        .unwrap();
         Sandbox { base, music, core: Some(core) }
     }
 

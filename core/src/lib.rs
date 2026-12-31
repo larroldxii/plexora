@@ -110,6 +110,8 @@ pub struct Core {
     pub(crate) mixing: mix::Store,
     /// plex.tv's address (a stand-in server's in tests).
     pub(crate) plextv: String,
+    /// LRCLIB's address (a stand-in's in tests).
+    pub(crate) lrclib: String,
     /// A check of the library folder for new music is running (see library_check).
     pub(crate) lib_checking: AtomicBool,
     /// Album folders just imported, and when Plex was asked to scan them: once Plex has added
@@ -186,6 +188,7 @@ impl Core {
             plex_found_at: Mutex::new(None),
             plex_tried: Mutex::new(Vec::new()),
             plextv: "https://plex.tv".to_string(),
+            lrclib: lyrics::LRCLIB.to_string(),
             lib_checking: AtomicBool::new(false),
             plex_cover_wait: Mutex::new(Vec::new()),
             offline: offline::OfflineCtl::default(),

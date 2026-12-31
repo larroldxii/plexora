@@ -10,8 +10,10 @@
 //!    sent the song's title, artist, album and length.
 //!
 //! Plain lyrics found on the way are kept in case nothing synced turns up.
+//!
+//! Downloaded songs keep theirs beside their files (see offline.rs), for when there's no connection.
 
-use crate::plex::s;
+use crate::plex::{s, PlexTrack};
 use crate::{util, Core};
 use anyhow::{bail, Context, Result};
 use lofty::config::ParseOptions;
@@ -23,7 +25,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 
-const LRCLIB: &str = "https://lrclib.net/api";
+pub(crate) const LRCLIB: &str = "https://lrclib.net/api";
 /// A lookup that takes longer than this isn't worth waiting for: the song is already playing.
 const TIMEOUT: Duration = Duration::from_secs(12);
 /// Songs whose lyrics are remembered for this session.
@@ -31,7 +33,7 @@ const CACHE_MAX: usize = 300;
 /// Lyrics files bigger than this aren't lyrics.
 const MAX_FILE: u64 = 512 * 1024;
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct LyricLine {
     /// When the line starts, in milliseconds from the start of the song (synced lyrics only).
     pub ms: Option<u64>,
@@ -39,7 +41,8 @@ pub struct LyricLine {
     pub text: String,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
 pub struct Lyrics {
     pub lines: Vec<LyricLine>,
     pub synced: bool,
@@ -64,6 +67,35 @@ pub struct LyricsQuery {
     pub in_library: bool,
 }
 
+impl From<&PlexTrack> for LyricsQuery {
+    fn from(t: &PlexTrack) -> Self {
+        LyricsQuery {
+            key: t.key.clone(),
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            album: t.album.clone(),
+            duration: t.duration as f64,
+            local_path: t.local_path.clone(),
+            in_library: t.in_library,
+        }
+    }
+}
+
+/// What answers at the server's address isn't Plex (a Wi-Fi sign-in page, say).
+#[derive(Debug)]
+struct NotPlex;
+impl std::fmt::Display for NotPlex {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Plex sent something unexpected")
+    }
+}
+impl std::error::Error for NotPlex {}
+
+/// The server couldn't be reached at all, so the next song can't be asked about either.
+pub(crate) fn out_of_reach(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<reqwest::Error>() || c.is::<NotPlex>())
+}
+
 impl Core {
     /// The song's lyrics, or None if none were found. Two steps, so what's at hand shows at once:
     /// `online` false looks in Plex and the song's file; `online` true asks LRCLIB (None when
@@ -82,23 +114,19 @@ impl Core {
         let found = if online {
             self.lrclib_lyrics(q)?
         } else {
-            let mut best: Option<Lyrics> = None;
-            let mut error = None;
-            if !q.key.is_empty() {
-                match self.plex_lyrics(&q.key) {
-                    Ok(l) => keep(&mut best, l),
-                    Err(e) => error = Some(e),
-                }
-            }
-            if !synced(&best) && q.in_library && !q.local_path.is_empty() && !cfg!(target_os = "android") {
-                keep(&mut best, file_lyrics(Path::new(&q.local_path)));
-            }
+            let (best, error) = self.lyrics_at_hand(q, false);
             if let Some(e) = error {
+                if let Some(l) = &best {
+                    self.offline_lyrics_found(q, l, false);
+                }
                 // Plex out of reach: not remembered, so the next look asks it again.
                 return if best.is_some() { Ok(best) } else { Err(e) };
             }
             best
         };
+        if let Some(l) = &found {
+            self.offline_lyrics_found(q, l, online);
+        }
         let mut c = util::lock(&self.lyrics_cache);
         if c.len() >= CACHE_MAX {
             c.clear();
@@ -107,10 +135,34 @@ impl Core {
         Ok(found)
     }
 
-    /// Plex's lyrics for the song (key = ratingKey), synced ones first.
-    fn plex_lyrics(&self, key: &str) -> Result<Option<Lyrics>> {
+    /// The lyrics Plex or the song's file has, and why Plex couldn't be asked, if it couldn't.
+    /// `check_title`: see plex_lyrics.
+    pub(crate) fn lyrics_at_hand(&self, q: &LyricsQuery, check_title: bool) -> (Option<Lyrics>, Option<anyhow::Error>) {
+        let mut best: Option<Lyrics> = None;
+        let mut error = None;
+        if !q.key.is_empty() {
+            match self.plex_lyrics(&q.key, check_title.then_some(q.title.as_str())) {
+                Ok(l) => keep(&mut best, l),
+                Err(e) => error = Some(e),
+            }
+        }
+        if !synced(&best) && q.in_library && !q.local_path.is_empty() && !cfg!(target_os = "android") {
+            keep(&mut best, file_lyrics(Path::new(&q.local_path)));
+        }
+        (best, error)
+    }
+
+    /// Plex's lyrics for the song (key = ratingKey), synced ones first. With `title`, only if that's
+    /// what Plex calls it: another server has other songs under the same numbers.
+    fn plex_lyrics(&self, key: &str, title: Option<&str>) -> Result<Option<Lyrics>> {
         let v = self.plex_get(&format!("/library/metadata/{key}"), &[("includeLyrics", "1".into())])?;
+        if !v["MediaContainer"].is_object() {
+            return Err(NotPlex.into());
+        }
         let meta = &v["MediaContainer"]["Metadata"][0];
+        if title.is_some_and(|t| t != s(&meta["title"])) {
+            bail!("Plex has another song under that number");
+        }
         let mut streams: Vec<&Value> = meta["Media"]
             .as_array()
             .into_iter()
@@ -121,6 +173,7 @@ impl Core {
             .collect();
         streams.sort_by_key(|x| !stream_timed(x));
         let mut best = None;
+        let mut failed = None;
         for st in streams {
             let path = match s(&st["key"]) {
                 k if !k.is_empty() => k,
@@ -129,7 +182,13 @@ impl Core {
                     _ => continue,
                 },
             };
-            let Ok(body) = self.plex_text(&path, TIMEOUT) else { continue };
+            let body = match self.plex_text(&path, TIMEOUT) {
+                Ok(b) => b,
+                Err(e) => {
+                    failed = Some(e);
+                    continue;
+                }
+            };
             let mut l = parse_any(&body);
             if l.lines.is_empty() {
                 continue;
@@ -140,19 +199,23 @@ impl Core {
                 break;
             }
         }
-        Ok(best)
+        // Lyrics that couldn't be read aren't the same as none.
+        match failed {
+            Some(e) if best.is_none() => Err(e),
+            _ => Ok(best),
+        }
     }
 
     /// LRCLIB: the exact song (title, artist, album and length) first, then a search by title
     /// and artist for the closest in length.
-    fn lrclib_lyrics(&self, q: &LyricsQuery) -> Result<Option<Lyrics>> {
+    pub(crate) fn lrclib_lyrics(&self, q: &LyricsQuery) -> Result<Option<Lyrics>> {
         let mut best = None;
         let secs = q.duration.round() as u64;
         if secs > 0 && !q.album.trim().is_empty() {
             let secs = secs.to_string();
             let resp = self
                 .http
-                .get(format!("{LRCLIB}/get"))
+                .get(format!("{}/get", self.lrclib))
                 .timeout(TIMEOUT)
                 .query(&[
                     ("track_name", q.title.trim()),
@@ -176,7 +239,7 @@ impl Core {
         }
         let resp = self
             .http
-            .get(format!("{LRCLIB}/search"))
+            .get(format!("{}/search", self.lrclib))
             .timeout(TIMEOUT)
             .query(&[("track_name", clean_title(&q.title).as_str()), ("artist_name", q.artist.trim())])
             .send()
@@ -208,12 +271,12 @@ impl Core {
     }
 }
 
-fn synced(l: &Option<Lyrics>) -> bool {
+pub(crate) fn synced(l: &Option<Lyrics>) -> bool {
     l.as_ref().is_some_and(|l| l.synced)
 }
 
 /// Keep `found` if it's the first lyrics, or synced where the ones so far aren't.
-fn keep(best: &mut Option<Lyrics>, found: Option<Lyrics>) {
+pub(crate) fn keep(best: &mut Option<Lyrics>, found: Option<Lyrics>) {
     let Some(l) = found else { return };
     if l.lines.is_empty() && !l.instrumental {
         return;

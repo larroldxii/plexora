@@ -13,7 +13,7 @@ use mh::importer::{ImportGroup, ImportResult};
 use mh::library::{AlbumDetail, AlbumSummary, FolderArtResult, ScanSummary, TrackRow};
 use mh::lyrics::{Lyrics, LyricsQuery};
 use mh::musicbrainz::MbRelease;
-use mh::offline::{DownloadResult, OfflineAsk, OfflineState};
+use mh::offline::{DownloadResult, OfflineAsk, OfflineState, SavedLyrics};
 use mh::organize::{Move, OrganizeResult};
 use mh::plexlib::{BrowseValue, RecentAlbum};
 use mh::player::{output::OutputInfo, Player, Status as PlayerStatus, TrackReq};
@@ -901,6 +901,12 @@ async fn plex_track(state: State<'_, AppState>, key: String) -> Res<PlexTrack> {
     work(&state, move |c| c.plex_track(&key)).await
 }
 
+/// The lyrics saved with a downloaded song (null when it isn't one, or they haven't been looked for).
+#[tauri::command]
+async fn saved_lyrics(state: State<'_, AppState>, key: String) -> Res<Option<SavedLyrics>> {
+    work(&state, move |c| Ok(c.offline_lyrics(&key))).await
+}
+
 /// The lyrics of a song (null when there are none): from Plex and the song's file, or with
 /// `online` from LRCLIB.
 #[tauri::command]
@@ -1380,6 +1386,13 @@ fn start_background(app: AppHandle, core: Arc<Core>) {
         std::thread::sleep(Duration::from_secs(30));
         c.plex_cover_followup();
     });
+    // Lyrics for downloaded songs that have none yet: soon after starting, after each download, and
+    // now and then (the connection may be back).
+    let c = core.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(20));
+        c.offline_lyrics_tick();
+    });
     // Watch the import folder when auto-import is on.
     std::thread::spawn(move || {
         let emit = emitter(&app);
@@ -1563,6 +1576,7 @@ pub fn run() {
             plex_track,
             plex_prefer_best,
             track_lyrics,
+            saved_lyrics,
             plex_dj_pick,
             plex_playlist_rename,
             plex_playlist_delete,
