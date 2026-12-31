@@ -366,6 +366,12 @@ class MusicPlayer(
         out.play()
     }
 
+    /** After the last song, back to the first, for what plays on without [toggle]. A queue read back can be at its very end too. */
+    fun rewindIfOver() {
+        val atEnd = queue.next() == null && durationMs > 0 && positionMs >= durationMs - 1000
+        if (out.playbackState == Player.STATE_ENDED || atEnd && !out.playWhenReady) out.seekTo(0, 0)
+    }
+
     /** The music stops and the queue empties. */
     fun stop() {
         castHome(play = false)
