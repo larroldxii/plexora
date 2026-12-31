@@ -114,16 +114,30 @@ class HeadsetButtonTest {
         assertNull(press(KeyEvent.KEYCODE_MEDIA_PAUSE))
     }
 
-    @Test
-    fun staysPausedWhenAndroidKeepsItSilent() {
+    /**
+     * Android refuses the sound. Told before the usual notification is up, the service closes again;
+     * told after, it stays, paused. Android has to have seen a notification either way, or it ends the app.
+     */
+    private fun refused(early: Boolean) {
         left(1, 42_000)
         shadowOf(app.getSystemService(AudioManager::class.java)).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
         run(press(KeyEvent.KEYCODE_MEDIA_PLAY)!!)
+        if (early) {
+            shadowOf(Looper.getMainLooper()).runOneTask()
+            Thread.sleep(300)
+        }
         shadowOf(Looper.getMainLooper()).idleFor(4, TimeUnit.SECONDS)
         assertFalse(player.state.value.playing)
-        // Android has to have seen a notification, or it ends the app.
-        assertNotNull(shadowOf(service!!.get()).lastForegroundNotification)
+        val s = shadowOf(service!!.get())
+        val stays = service!!.get().isPlaybackOngoing && s.lastForegroundNotification != null
+        assertTrue(stays || s.isForegroundStopped && s.isStoppedBySelf)
     }
+
+    @Test
+    fun copesWhenAndroidKeepsItSilent() = refused(early = false)
+
+    @Test
+    fun copesWhenAndroidSaysSoAtOnce() = refused(early = true)
 
     @Test
     fun closesAgainWhenNothingPlays() {
