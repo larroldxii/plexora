@@ -71,10 +71,36 @@ class PlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == Intent.ACTION_MEDIA_BUTTON && !isPlaybackOngoing) {
+            main.removeCallbacks(giveUp)
+            main.postDelayed(giveUp, GIVE_UP_MS)
+        }
         if (intent?.action != SHUFFLE_LIBRARY) return super.onStartCommand(intent, flags, startId)
         shuffleLibrary()
         return START_NOT_STICKY
     }
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * A button started this, but the music didn't, as when Android refuses it before it has begun. Android
+     * ends an app whose service doesn't show a notification in time, so it's shown, and taken away again.
+     */
+    private val giveUp = Runnable {
+        val parts = (application as PlexoraApp).parts
+        if (isPlaybackOngoing || parts.player.out.playWhenReady || PlayingTile.starting) return@Runnable
+        parts.log.add("headset", "The music didn't start from a button.")
+        try {
+            foreground("Plexora")
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (e: IllegalStateException) {
+            parts.log.add("headset", "$e")
+        }
+        stopSelf()
+    }
+
+    private fun foreground(title: String) =
+        ServiceCompat.startForeground(this, NOTIFICATION, waiting(title), if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
 
     /**
      * Shuffles the whole library, for the Quick Settings tile. Android wants a notification within
@@ -85,7 +111,7 @@ class PlaybackService : MediaLibraryService() {
         val parts = (application as PlexoraApp).parts
         val player = parts.player
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION, waiting(), if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+            foreground("Shuffling your library…")
         } catch (e: IllegalStateException) {
             parts.log.add("tile", "$e")
             return stopSelf()
@@ -100,7 +126,7 @@ class PlaybackService : MediaLibraryService() {
                 parts.log.add("tile", "$e")
                 emptyList<Track>() to (e.message ?: "Can't reach your Plex server.")
             }
-            Handler(Looper.getMainLooper()).post {
+            main.post {
                 starting(false)
                 // (destroyed meanwhile, or something was picked in the app)
                 if (session == null) return@post
@@ -121,13 +147,13 @@ class PlaybackService : MediaLibraryService() {
         PlayingTile.refresh(this)
     }
 
-    private fun waiting(): Notification {
+    private fun waiting(title: String): Notification {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, getString(androidx.media3.session.R.string.default_notification_channel_name), NotificationManager.IMPORTANCE_LOW),
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_plexora)
-            .setContentTitle("Shuffling your library…")
+            .setContentTitle(title)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setShowWhen(false)
             .build()
@@ -140,6 +166,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(giveUp)
         (application as PlexoraApp).parts.player.onSwitch = {}
         session?.release()
         session = null
@@ -149,6 +176,9 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         const val SHUFFLE_LIBRARY = "com.plexora.app.SHUFFLE_LIBRARY"
+
+        /** Android gives a service 5 seconds to show its notification, or 10 since Android 12. */
+        private const val GIVE_UP_MS = 3000L
 
         // The playback notification's own, so that it takes over.
         private const val NOTIFICATION = DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID

@@ -32,7 +32,7 @@ It runs on Android 8 and later, on phones and tablets, both 64-bit and older 32-
 
 1. **Plex:** open ☰ → **Plex**, choose *Sign in with Plex* and approve in the browser, then come back. Pick your server (the **Local** address while you're at home) and your music library.
 2. **Library:** your albums, artists and songs load from Plex. Long-press for options, or tap an album to open it.
-3. **Playback:** the music keeps playing with the screen off. Control it from the lock screen, the notification or your headphones. *Close* on the notification stops it. It pauses for phone calls and picks up again after, pauses when headphones are unplugged or Bluetooth disconnects, and stops when another app starts playing music.
+3. **Playback:** the music keeps playing with the screen off. Control it from the lock screen, the notification or your headphones. *Close* on the notification stops it. It pauses for phone calls and picks up again after, pauses when headphones are unplugged or Bluetooth disconnects, and stops when another app starts playing music. If Android has closed Plexora since, your headphones' play button starts it again where the music was, as long as nothing else has played in between.
 
 ## First run on Windows
 
