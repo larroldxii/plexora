@@ -1,14 +1,18 @@
 //! A seekable byte stream over HTTP for the decoder. The file is fetched in blocks with Range
 //! requests by a background thread that reads ahead, so playback starts as soon as the first
 //! blocks arrive and a seek jumps straight to the right place instead of downloading up to it.
+//!
+//! When the server goes away part-way through a file, the thread keeps asking for the rest until
+//! it's back; `Feed` tells the engine how things stand, so it can wait without reading.
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, Context, Result};
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{CONTENT_LENGTH, CONTENT_RANGE, RANGE};
+use reqwest::StatusCode;
 
 const BLOCK: usize = 256 * 1024;
 /// Once a file holds more than this in memory, blocks far behind the reader are dropped (and
@@ -16,6 +20,51 @@ const BLOCK: usize = 256 * 1024;
 const KEEP_BYTES: usize = 192 * 1024 * 1024;
 /// How long a read waits for the network before giving up on the song.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How many times in a row the rest of a file is asked for before giving up: about an hour's worth.
+const TRIES: u32 = 240;
+
+/// How long to wait before asking a server that didn't answer again.
+pub fn retry_wait(tries: u32) -> Duration {
+    Duration::from_secs(if tries > 24 { 15 } else { u64::from(tries.clamp(1, 5)) })
+}
+
+/// Given a link, looks for the Plex server and returns the link at the address it answers at now.
+pub type Relink = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
+/// How songs are fetched.
+#[derive(Clone)]
+pub struct Net {
+    /// For Plex's conversions, which may pause for a while.
+    pub http: Client,
+    /// For files: gives up sooner on a connection that has gone quiet.
+    pub quick: Client,
+    pub relink: Relink,
+}
+
+impl Net {
+    /// Just a client: links are used as they are.
+    pub fn plain(http: &Client) -> Net {
+        Net { http: http.clone(), quick: http.clone(), relink: Arc::new(|u| u.to_string()) }
+    }
+}
+
+/// Why a song couldn't be opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fail {
+    /// It's the song: trying again won't help.
+    Song,
+    /// The server is there but not ready (it's starting, say).
+    Busy,
+    /// The server took too long over it.
+    Slow,
+    /// The server can't be reached.
+    Away,
+}
+
+/// The server answered that it can't right now (502, 503 or 504).
+fn not_ready(s: StatusCode) -> bool {
+    matches!(s.as_u16(), 502..=504)
+}
 
 struct State {
     blocks: Vec<Option<Box<[u8]>>>,
@@ -29,6 +78,10 @@ struct State {
     /// A live conversion reached its end (its length is known from then on).
     finished: bool,
     error: Option<String>,
+    /// The server has stopped answering, and the rest is being asked for again and again.
+    lost: bool,
+    /// The reader wanted something that the server didn't send.
+    cut: bool,
     closed: bool,
 }
 
@@ -81,6 +134,44 @@ impl Inner {
     }
 }
 
+/// How a song's stream is doing, for the engine.
+#[derive(Clone)]
+pub struct Feed(Arc<Inner>);
+
+impl Feed {
+    /// Whether the next `margin` bytes can be read without waiting (or there's no use in waiting).
+    pub fn ready(&self, margin: u64) -> bool {
+        let st = self.0.lock();
+        if st.error.is_some() || st.finished {
+            return true;
+        }
+        let need = st.len.map_or(st.want + margin, |l| l.min(st.want + margin));
+        let mut b = st.want as usize / BLOCK;
+        while ((b * BLOCK) as u64) < need {
+            if !st.has(b) {
+                return false;
+            }
+            b += 1;
+        }
+        true
+    }
+    /// The server doesn't answer.
+    pub fn lost(&self) -> bool {
+        self.0.lock().lost
+    }
+    /// The song broke off because of the connection, rather than ending.
+    pub fn cut(&self) -> bool {
+        self.0.lock().cut
+    }
+    /// Any part of it can be asked for on its own, so it carries on by itself.
+    pub fn ranged(&self) -> bool {
+        self.0.lock().ranged
+    }
+    pub(super) fn mend(&self) {
+        self.0.lock().cut = false;
+    }
+}
+
 pub struct HttpSource {
     inner: Arc<Inner>,
     pos: u64,
@@ -93,15 +184,20 @@ pub struct SourceInfo {
 
 impl HttpSource {
     /// Starts fetching `url`. Returns once the server has answered (so a bad link fails here).
-    pub fn open(client: &Client, url: &str) -> Result<(HttpSource, SourceInfo)> {
+    /// `live`: it's a conversion, made as it's sent.
+    pub fn open(net: &Net, url: &str, live: bool) -> Result<(HttpSource, SourceInfo), (Fail, anyhow::Error)> {
+        let client = if live { &net.http } else { &net.quick };
         let resp = client
             .get(url)
             .header(RANGE, "bytes=0-")
             .send()
-            .context("Can't reach the Plex server")?;
+            .map_err(|e| {
+                let why = if e.is_builder() { Fail::Song } else if e.is_timeout() && !e.is_connect() { Fail::Slow } else { Fail::Away };
+                (why, anyhow::Error::new(e).context("Can't reach the Plex server"))
+            })?;
         let status = resp.status();
         if !status.is_success() {
-            bail!("Plex answered {status} for this song");
+            return Err((if not_ready(status) { Fail::Busy } else { Fail::Song }, anyhow!("Plex answered {status} for this song")));
         }
         let ranged = status.as_u16() == 206;
         let len = if ranged {
@@ -128,15 +224,22 @@ impl HttpSource {
             stored: 0,
             finished: false,
             error: None,
+            lost: false,
+            cut: false,
             closed: false,
         };
         let inner = Arc::new(Inner { st: Mutex::new(st), cv: Condvar::new() });
-        let (i2, c2, u2) = (inner.clone(), client.clone(), url.to_string());
+        let (i2, c2, r2, u2) = (inner.clone(), client.clone(), net.relink.clone(), url.to_string());
         std::thread::Builder::new()
             .name("player-fetch".into())
-            .spawn(move || download(i2, c2, u2, resp))
-            .context("Couldn't start a download thread")?;
+            .spawn(move || download(i2, c2, r2, u2, resp))
+            .context("Couldn't start a download thread")
+            .map_err(|e| (Fail::Song, e))?;
         Ok((HttpSource { inner, pos: 0 }, SourceInfo { content_type }))
+    }
+
+    pub fn feed(&self) -> Feed {
+        Feed(self.inner.clone())
     }
 }
 
@@ -156,7 +259,7 @@ fn read_block(resp: &mut Response, buf: &mut Vec<u8>) -> io::Result<()> {
     Ok(())
 }
 
-fn download(inner: Arc<Inner>, client: Client, url: String, first: Response) {
+fn download(inner: Arc<Inner>, client: Client, relink: Relink, mut url: String, first: Response) {
     let fail = |msg: String| {
         let mut st = inner.lock();
         st.error = Some(msg);
@@ -177,7 +280,9 @@ fn download(inner: Arc<Inner>, client: Client, url: String, first: Response) {
             let more = match res {
                 Err(e) => {
                     failures += 1;
-                    if failures > 3 || !st.ranged {
+                    st.lost = true;
+                    inner.cv.notify_all();
+                    if !st.ranged {
                         drop(st);
                         fail(format!("Lost the connection to Plex: {e}"));
                         return;
@@ -186,6 +291,7 @@ fn download(inner: Arc<Inner>, client: Client, url: String, first: Response) {
                 }
                 Ok(()) => {
                     failures = 0;
+                    st.lost = false;
                     let got = buf.len();
                     if got > 0 {
                         st.store(b, std::mem::replace(&mut buf, Vec::with_capacity(BLOCK)));
@@ -232,21 +338,37 @@ fn download(inner: Arc<Inner>, client: Client, url: String, first: Response) {
             }
         };
         if failures > 0 {
-            std::thread::sleep(Duration::from_millis(400 * u64::from(failures)));
+            let until = Instant::now() + retry_wait(failures);
+            let mut st = inner.lock();
+            while !st.closed && Instant::now() < until {
+                let left = until.saturating_duration_since(Instant::now());
+                st = inner.cv.wait_timeout(st, left).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+            }
+            if st.closed {
+                return;
+            }
+        }
+        if failures > 1 {
+            url = relink(&url);
         }
         match client.get(&url).header(RANGE, format!("bytes={}-", start * BLOCK)).send() {
             Ok(r) if r.status().as_u16() == 206 => {
                 resp = Some(r);
                 b = start;
             }
-            Ok(r) => {
+            Ok(r) if !not_ready(r.status()) => {
                 fail(format!("Plex answered {} when asked for part of the song", r.status()));
                 return;
             }
-            Err(e) => {
+            r => {
                 failures += 1;
-                if failures > 3 {
-                    fail(format!("Lost the connection to Plex: {e}"));
+                inner.lock().lost = true;
+                inner.cv.notify_all();
+                if failures > TRIES {
+                    fail(match r {
+                        Ok(r) => format!("Plex answered {}", r.status()),
+                        Err(e) => format!("Lost the connection to Plex: {e}"),
+                    });
                     return;
                 }
             }
@@ -278,6 +400,7 @@ impl Read for HttpSource {
                     let n = (block.len() - off).min(out.len());
                     out[..n].copy_from_slice(&block[off..off + n]);
                     self.pos += n as u64;
+                    st.want = self.pos;
                     return Ok(n);
                 }
                 if st.finished {
@@ -287,10 +410,16 @@ impl Read for HttpSource {
             if st.finished && st.len.is_some_and(|l| self.pos >= l) {
                 return Ok(0);
             }
+            let now = Instant::now();
+            if st.error.is_some() || st.lost || now >= deadline {
+                st.cut = true;
+            }
             if let Some(e) = &st.error {
                 return Err(io::Error::new(io::ErrorKind::Other, e.clone()));
             }
-            let now = Instant::now();
+            if st.lost {
+                return Err(io::Error::new(io::ErrorKind::Other, "Lost the connection to Plex"));
+            }
             if now >= deadline {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "Plex stopped sending the song"));
             }

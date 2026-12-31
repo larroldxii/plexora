@@ -274,7 +274,7 @@ function advanced() {
 function togglePlay() {
   if (!curTrack()) { shuffleLibrary(); return; }
   // A song that failed to load (e.g. one restored from last time): try it again, properly.
-  if (P.audio.error) { loadTrack(true); return; }
+  if (P.audio.error) { loadTrack(true, P.audio.error.lost ? P.audio.error.at : 0); return; }
   if (P.audio.paused) P.audio.play().catch(() => {}); else P.audio.pause();
 }
 // Shuffled here, or by the one that sent the queue (which then is in the order to play).
@@ -1065,9 +1065,31 @@ onAudio('error', () => {
   const t = curTrack();
   if (!t || P.audio.s.id !== P.curId) return;
   if (P.idle) return; // tried when Play is pressed, with the message then
+  // The server has been away for so long that the engine gave up: the next song would do no better.
+  if (P.audio.error?.lost) { awaySaid = false; toast('Can\'t reach your Plex server. Press play to try again.', 'error', 8000); return; }
   const why = P.audio.error?.message ? ` ${P.audio.error.message}.` : ' Is the Plex server reachable?';
   toast(`Couldn't play "${t.title}".${why}`, 'error', 8000);
   setTimeout(() => (BUILD.on ? BUILD.on.skip(t) : nextTrack(false)), 1000);
+});
+// The server stopped answering: the engine waits and carries on from the same spot by itself. Said
+// once each time, when music is wanted and it's more than a hiccup.
+let awayTimer = 0;
+let awaySaid = false;
+function awaySoon() {
+  clearTimeout(awayTimer);
+  if (!P.audio.away || awaySaid) return;
+  awayTimer = setTimeout(() => {
+    if (!P.audio.away || awaySaid || P.audio.paused) return;
+    awaySaid = true;
+    toast('Can\'t reach your Plex server. The music carries on when it\'s back.', 'warn', 8000);
+  }, 3000);
+}
+onAudio('away', awaySoon);
+onAudio('play', awaySoon);
+onAudio('back', () => {
+  clearTimeout(awayTimer);
+  awaySaid = false;
+  plexFollow(); // (it may be at another address now: the rest of the queue goes there too)
 });
 /* ---------- remote control: Plexamp and the Plex apps drive Plexora (core/src/remote.rs) ----------
    Their commands arrive as "remote" events; what they show (the song, where it is, shuffle and

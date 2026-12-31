@@ -16,6 +16,10 @@ use serde::Serialize;
 /// Samples kept for the visualizers (the analyser's window).
 pub const VIZ_LEN: usize = 4096;
 
+/// The name of the tests' pretend sound card.
+#[cfg(test)]
+pub const TEST: &str = "test";
+
 pub struct Shared {
     /// Interleaved samples waiting to be played.
     pub buf: VecDeque<f32>,
@@ -41,6 +45,24 @@ pub struct Shared {
 }
 
 impl Shared {
+    fn new(channels: usize, rate: u32, volume: f32) -> Shared {
+        Shared {
+            buf: VecDeque::with_capacity(rate as usize * channels),
+            channels,
+            rate,
+            playing: false,
+            gate: 0.0,
+            volume,
+            vol: volume,
+            played: 0,
+            pushed: 0,
+            viz: vec![0.0; VIZ_LEN],
+            viz_pos: 0,
+            failed: None,
+            eq: None,
+            lag: 0.0,
+        }
+    }
     pub fn queued(&self) -> u64 {
         self.pushed.saturating_sub(self.played)
     }
@@ -68,7 +90,8 @@ pub struct OutputInfo {
 }
 
 pub struct Output {
-    stream: cpal::Stream,
+    /// (None: the tests' pretend sound card)
+    stream: Option<cpal::Stream>,
     pub shared: Arc<Mutex<Shared>>,
     pub name: String,
     pub channels: usize,
@@ -165,6 +188,10 @@ fn build<T: SizedSample + FromSample<f32>>(
 impl Output {
     /// Opens the output called `name` (or Windows' default when it's None or gone).
     pub fn open(name: Option<&str>, volume: f32) -> Result<Output> {
+        #[cfg(test)]
+        if name == Some(TEST) {
+            return Ok(Output::pretend(volume));
+        }
         let host = cpal::default_host();
         let device = name
             .and_then(|n| host.output_devices().ok()?.find(|d| d.name().ok().as_deref() == Some(n)))
@@ -183,22 +210,7 @@ impl Output {
         let config: cpal::StreamConfig = supported.config();
         let channels = config.channels as usize;
         let rate = config.sample_rate.0;
-        let shared = Arc::new(Mutex::new(Shared {
-            buf: VecDeque::with_capacity(rate as usize * channels),
-            channels,
-            rate,
-            playing: false,
-            gate: 0.0,
-            volume,
-            vol: volume,
-            played: 0,
-            pushed: 0,
-            viz: vec![0.0; VIZ_LEN],
-            viz_pos: 0,
-            failed: None,
-            eq: None,
-            lag: 0.0,
-        }));
+        let shared = Arc::new(Mutex::new(Shared::new(channels, rate, volume)));
         let stream = match format {
             SampleFormat::F32 => build::<f32>(&device, &config, shared.clone()),
             SampleFormat::I16 => build::<i16>(&device, &config, shared.clone()),
@@ -209,7 +221,23 @@ impl Output {
         }
         .with_context(|| format!("Can't open {dev_name}"))?;
         stream.play().with_context(|| format!("Can't start {dev_name}"))?;
-        Ok(Output { stream, shared, name: dev_name, channels, rate, bits, running: true })
+        Ok(Output { stream: Some(stream), shared, name: dev_name, channels, rate, bits, running: true })
+    }
+
+    /// Takes what's queued as a sound card would, ten times as fast.
+    #[cfg(test)]
+    fn pretend(volume: f32) -> Output {
+        let shared = Arc::new(Mutex::new(Shared::new(2, 44_100, volume)));
+        let card = Arc::downgrade(&shared);
+        std::thread::spawn(move || {
+            let mut data = vec![0.0f32; 882 * 2];
+            while let Some(s) = card.upgrade() {
+                fill(&mut data, &s);
+                drop(s);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        });
+        Output { stream: None, shared, name: TEST.into(), channels: 2, rate: 44_100, bits: 16, running: true }
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Shared> {
@@ -222,7 +250,7 @@ impl Output {
         if on == self.running {
             return;
         }
-        let ok = if on { self.stream.play().is_ok() } else { self.stream.pause().is_ok() };
+        let ok = self.stream.as_ref().map_or(true, |s| if on { s.play().is_ok() } else { s.pause().is_ok() });
         if ok {
             self.running = on;
         }

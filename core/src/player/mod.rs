@@ -31,7 +31,7 @@ use blend::Blend;
 use fade::{Edges, Mode, Plan};
 use level::{Level, LevelMode, Loudness};
 use output::{Output, OutputInfo, VIZ_LEN};
-use source::HttpSource;
+use source::{retry_wait, Fail, Feed, HttpSource, Net};
 use voice::Voice;
 
 use crate::mix::{self, Facts, Handover};
@@ -88,6 +88,9 @@ pub struct Status {
     pub kbps: u32,
     /// The song after it is there, ready to follow.
     pub ready: bool,
+    /// The music has stopped because the Plex server doesn't answer ("loading": it carries on by
+    /// itself once it does; "error": that was given up).
+    pub lost: bool,
     /// Two songs overlap right now.
     pub fading: bool,
     pub output: String,
@@ -149,6 +152,13 @@ struct Opened {
     handover: Option<Handover>,
 }
 
+/// Why a song couldn't be opened, in words too.
+#[derive(Debug)]
+struct Failed {
+    why: Fail,
+    text: String,
+}
+
 enum Msg {
     Load { req: TrackReq, start: f64, play: bool, next: Option<TrackReq> },
     Next(Option<TrackReq>),
@@ -162,7 +172,7 @@ enum Msg {
     Options { mode: Mode, secs: f64 },
     Level(LevelMode),
     Eq(eq::EqSettings),
-    Loaded { gen: u64, slot: Slot, req: TrackReq, res: Result<Opened, String> },
+    Loaded { gen: u64, slot: Slot, req: TrackReq, res: Result<Opened, Failed> },
 }
 
 /// What's known about a song for the status line (kept with the marks, since the song itself
@@ -264,6 +274,8 @@ struct Mixer {
     fade_start: Option<u64>,
     plan: Plan,
     marks: VecDeque<Mark>,
+    /// The song stands still until more of it arrives.
+    waiting: bool,
     tmp_a: Vec<f32>,
     tmp_b: Vec<f32>,
 }
@@ -295,6 +307,7 @@ impl Mixer {
             fade_start: None,
             plan: Plan::GAPLESS,
             marks: VecDeque::new(),
+            waiting: false,
             tmp_a: Vec::new(),
             tmp_b: Vec::new(),
         }
@@ -308,6 +321,24 @@ impl Mixer {
         self.fade_start = None;
         self.plan = Plan::GAPLESS;
         self.marks.clear();
+        self.waiting = false;
+    }
+
+    /// Whether what's playing would have to wait for the server.
+    fn starved(&self) -> bool {
+        let short = |t: &Option<Track>| t.as_ref().is_some_and(|t| !t.voice.ready());
+        short(&self.cur) || self.fade.is_some() && short(&self.next)
+    }
+
+    /// The song playing broke off because the server went away.
+    fn cut(&self) -> bool {
+        self.fade.is_none() && self.cur.as_ref().is_some_and(|c| c.voice.cut())
+    }
+
+    /// The streams of what's playing.
+    fn feeds(&self) -> impl Iterator<Item = &Feed> {
+        let next = self.next.as_ref().filter(|_| self.fade.is_some());
+        self.cur.iter().chain(next).filter_map(|t| t.voice.feed.as_ref())
     }
 
     fn mark_song(&mut self, at: u64, t: &Track) {
@@ -409,8 +440,13 @@ impl Mixer {
         // Whether it may go past full scale. A song played as it is isn't limited: its own loudest
         // samples are to come out as they are in the file.
         let mut hot = false;
+        self.waiting = false;
         while filled < n {
             if self.cur.is_none() {
+                break;
+            }
+            if self.starved() {
+                self.waiting = true;
                 break;
             }
             if self.fade.as_ref().is_some_and(|f| f.blend.is_some()) {
@@ -469,6 +505,12 @@ impl Mixer {
                 Some(fs) if self.next.is_some() => fs.saturating_sub(cur_pos),
                 _ => u64::MAX,
             };
+            if limit == 0 && self.next.as_ref().is_some_and(|nx| !nx.voice.ready()) {
+                // Nothing of the next song is here yet: this one plays to its end instead.
+                self.fade_start = None;
+                self.plan = Plan::GAPLESS;
+                continue;
+            }
             if limit == 0 {
                 // The overlap begins: from here the next song is the one "playing".
                 let at = pushed + filled as u64;
@@ -487,6 +529,9 @@ impl Mixer {
             cur.apply_level(lm, &mut out[filled * ch..(filled + got) * ch], ch);
             hot |= !cur.untouched();
             filled += got;
+            if got < k && self.cut() {
+                break; // the engine opens it again from here
+            }
             if got < k {
                 // This song has ended. Straight on to the next one if it's ready (gapless).
                 if let Some(mut nx) = self.next.take() {
@@ -586,10 +631,27 @@ const IDLE_RELEASE: Duration = Duration::from_secs(30);
 /// The volume while ducked under another app's short sound (about -14 dB, as Android ducks).
 const DUCK_GAIN: f32 = 0.2;
 
+/// How long the music waits for a server that can't be reached before it stops for good, and for
+/// one that answers but isn't ready.
+const LOST_LIMIT: Duration = Duration::from_secs(3600);
+const BUSY_LIMIT: Duration = Duration::from_secs(120);
+/// A conversion that has sent nothing for this long is asked for again.
+const STALL_LIMIT: Duration = Duration::from_secs(20);
+
+/// A song that couldn't be played.
+struct Broken {
+    id: u64,
+    text: String,
+    /// It's the server that couldn't be reached.
+    lost: bool,
+    /// How far into the song it was.
+    pos: f64,
+}
+
 struct Engine {
     rx: Receiver<Msg>,
     tx: Sender<Msg>,
-    client: Client,
+    net: Net,
     ramps: RampFetch,
     facts: FactsFetch,
     emit: EmitFn,
@@ -615,7 +677,21 @@ struct Engine {
     next_req: Option<TrackReq>,
     /// A next song asked for during an overlap, applied once it's over.
     next_after_fade: Option<Option<TrackReq>>,
-    error: Option<(u64, String)>,
+    error: Option<Broken>,
+    /// Since when the music has been waiting for a server that doesn't answer.
+    lost_since: Option<Instant>,
+    /// Since when it's been answering that it isn't ready.
+    busy_since: Option<Instant>,
+    /// Since when it's been waiting for more of the song, for whatever reason.
+    stalled_since: Option<Instant>,
+    /// How often the song to play now couldn't be opened for want of the server, and when to try again.
+    tries: u32,
+    retry_at: Option<Instant>,
+    /// The same for the next song.
+    next_tries: u32,
+    next_retry_at: Option<Instant>,
+    /// Where a song last broke off (its id, seconds), and how often in a row there.
+    broke: (u64, f64, u32),
     idle_since: Option<Instant>,
     last_check: Instant,
     /// The output's delay in seconds, evened out: it goes up and down with each chunk.
@@ -637,33 +713,41 @@ fn url_ext(url: &str) -> String {
 
 /// Opens a song: the original file, or Plex's MP3 conversion if that fails (or can't be decoded),
 /// with why the original wasn't played. The other way round when the conversion is what's wanted.
-fn open_track(client: &Client, req: &TrackReq, start: f64, rate: u32, ch: usize) -> Result<(Voice, Option<String>), String> {
-    let open = |url: &str, seek: f64, starts_at: f64| -> anyhow::Result<Voice> {
+fn open_track(net: &Net, req: &TrackReq, start: f64, rate: u32, ch: usize) -> Result<(Voice, Option<String>), Failed> {
+    let open = |url: &str, live: bool, seek: f64, starts_at: f64| -> Result<Voice, Failed> {
+        let fail = |why: Fail, e: anyhow::Error| Failed { why, text: format!("{e:#}") };
         let ext = url_ext(url);
-        let src: Box<dyn symphonia::core::io::MediaSource> = if url.starts_with("http://") || url.starts_with("https://") {
-            Box::new(HttpSource::open(client, url)?.0)
+        if url.starts_with("http://") || url.starts_with("https://") {
+            let src = HttpSource::open(net, url, live).map_err(|(why, e)| fail(why, e))?.0;
+            let feed = src.feed();
+            let mut v = Voice::open(Box::new(src), &ext, seek, starts_at, rate, ch).map_err(|e| fail(if feed.lost() { Fail::Away } else if feed.cut() { Fail::Slow } else { Fail::Song }, e))?;
+            v.feed = Some(feed);
+            Ok(v)
         } else {
-            Box::new(std::fs::File::open(url).map_err(|e| anyhow::anyhow!("Can't open {url}: {e}"))?)
-        };
-        Voice::open(src, &ext, seek, starts_at, rate, ch)
+            let src = std::fs::File::open(url).map_err(|e| fail(Fail::Song, anyhow::anyhow!("Can't open {url}: {e}")))?;
+            Voice::open(Box::new(src), &ext, seek, starts_at, rate, ch).map_err(|e| fail(Fail::Song, e))
+        }
     };
     if req.kbps > 0 && !req.fallback_url.is_empty() {
         // (a song Plexora can't play itself has nothing after this: its own error is the one to show)
         let small = TrackReq { url: String::new(), kbps: 0, ..req.clone() };
-        match open_track(client, &small, start, rate, ch) {
+        match open_track(net, &small, start, rate, ch) {
             Ok((mut v, _)) => {
                 v.desc = format!("MP3 {}", req.kbps);
                 return Ok((v, Some(String::new())));
             }
-            Err(e) if req.url.is_empty() => return Err(e),
-            Err(_) => return open_track(client, &TrackReq { fallback_url: String::new(), kbps: 0, ..req.clone() }, start, rate, ch),
+            Err(e) if req.url.is_empty() || e.why == Fail::Away => return Err(e),
+            Err(_) => return open_track(net, &TrackReq { fallback_url: String::new(), kbps: 0, ..req.clone() }, start, rate, ch),
         }
     }
     let mut err = String::new();
+    let mut because = Fail::Song;
     if !req.url.is_empty() {
-        match open(&req.url, start, 0.0) {
+        match open(&req.url, false, start, 0.0) {
             Ok(v) => return Ok((v, None)),
-            Err(e) => err = format!("{e:#}"),
+            // (the conversion would come from the same place)
+            Err(e) if e.why == Fail::Away => return Err(e),
+            Err(e) => (err, because) = (e.text, e.why),
         }
     }
     let why = if req.url.is_empty() { "Plexora doesn't play this format itself".to_string() } else { err.clone() };
@@ -676,24 +760,29 @@ fn open_track(client: &Client, req: &TrackReq, start: f64, rate: u32, ch: usize)
             req.fallback_url.clone()
         };
         let at = if start > 0.5 { start.floor() } else { 0.0 };
-        match open(&url, 0.0, at) {
+        match open(&url, true, 0.0, at) {
             Ok(mut v) => {
                 v.desc = "MP3 320 (converted by Plex)".into();
                 return Ok((v, Some(why)));
             }
             Err(e) => {
                 if err.is_empty() {
-                    err = format!("{e:#}");
+                    err = e.text;
                 }
+                because = match (because, e.why) {
+                    (Fail::Song, b) => b,
+                    (a, Fail::Song) => a,
+                    (_, b) => b,
+                };
             }
         }
     }
-    Err(if err.is_empty() { "Nothing to play".into() } else { err })
+    Err(Failed { why: because, text: if err.is_empty() { "Nothing to play".into() } else { err } })
 }
 
 /// Hears the start and the end of a song, for mixing it (see mix.rs).
 pub fn listen(client: &Client, req: &TrackReq) -> anyhow::Result<mix::Heard> {
-    let (mut v, _) = open_track(client, req, 0.0, mix::RATE, 1).map_err(|e| anyhow::anyhow!(e))?;
+    let (mut v, _) = open_track(&Net::plain(client), req, 0.0, mix::RATE, 1).map_err(|e| anyhow::anyhow!(e.text))?;
     let edge = (mix::EDGE * mix::RATE as f64) as usize;
     let mut head = vec![0.0f32; edge];
     let n = v.read(&mut head);
@@ -725,20 +814,29 @@ pub fn listen(client: &Client, req: &TrackReq) -> anyhow::Result<mix::Heard> {
 }
 
 impl Engine {
-    fn spawn_open(&self, slot: Slot, gen: u64, req: TrackReq, start: f64) {
-        let (Some(out), tx, client, ramps, facts) = (self.out.as_ref(), self.tx.clone(), self.client.clone(), self.ramps.clone(), self.facts.clone()) else {
+    /// `tries`: how often the server hasn't answered for it already.
+    fn spawn_open(&self, slot: Slot, gen: u64, mut req: TrackReq, start: f64, tries: u32) {
+        let (Some(out), tx, net, ramps, facts) = (self.out.as_ref(), self.tx.clone(), self.net.clone(), self.ramps.clone(), self.facts.clone()) else {
             return;
         };
         let (rate, ch) = (out.rate, out.channels);
         // The song it's mixed with, when it's to be.
         let before = req.mix.filter(|m| slot == Slot::Next && m.style != mix::Style::Off).and_then(|m| Some((self.before_next()?, m)));
         let _ = std::thread::Builder::new().name("player-open".into()).spawn(move || {
+            if tries > 1 {
+                // It may have moved to another address.
+                for url in [&mut req.url, &mut req.fallback_url] {
+                    if url.starts_with("http") {
+                        *url = (net.relink)(url);
+                    }
+                }
+            }
             let handover = |listen: bool| {
                 let (a, m) = before.as_ref()?;
                 mix::handover(&facts(a, listen)?, &facts(&req, listen)?, *m)
             };
             let open = |h: Option<Handover>| {
-                let res = open_track(&client, &req, h.map_or(start, |h| h.in_at), rate, ch).map(|(voice, converted)| {
+                let res = open_track(&net, &req, h.map_or(start, |h| h.in_at), rate, ch).map(|(voice, converted)| {
                     let a = if req.key.is_empty() { None } else { ramps(&req.key) };
                     let edges = a.as_ref().map(|a| Edges::from_plex(&a.start_ramp, &a.end_ramp)).unwrap_or_default();
                     let level = a.as_ref().map(Level::from).unwrap_or_default();
@@ -805,7 +903,7 @@ impl Engine {
             }
             Err(e) => {
                 let id = self.loading.as_ref().map_or(0, |l| l.0.id);
-                self.error = Some((id, format!("{e:#}")));
+                self.error = Some(Broken { id, text: format!("{e:#}"), lost: false, pos: 0.0 });
                 false
             }
         }
@@ -837,10 +935,12 @@ impl Engine {
         self.next_req = req.clone();
         self.mix.next = None;
         self.mix.next_pending = false;
+        self.next_tries = 0;
+        self.next_retry_at = None;
         if let Some(r) = req {
             if self.out.is_some() {
                 self.mix.next_pending = true;
-                self.spawn_open(Slot::Next, self.next_gen, r, 0.0);
+                self.spawn_open(Slot::Next, self.next_gen, r, 0.0, 0);
             }
         }
         self.mix.replan();
@@ -864,6 +964,8 @@ impl Engine {
                 self.next_gen += 1;
                 self.next_req = None;
                 self.next_after_fade = None;
+                self.next_retry_at = None;
+                self.settle();
                 self.flush();
                 self.mix.clear();
                 self.loading = Some((req.clone(), start));
@@ -873,7 +975,7 @@ impl Engine {
                     return;
                 }
                 self.set_playing(play);
-                self.spawn_open(Slot::Cur, self.cur_gen, req, start);
+                self.spawn_open(Slot::Cur, self.cur_gen, req, start, 0);
                 if next.is_some() {
                     self.request_next(next);
                 }
@@ -882,9 +984,10 @@ impl Engine {
                 if gen != self.cur_gen {
                     return;
                 }
-                self.loading = None;
+                let start = self.loading.take().map_or(0.0, |l| l.1);
                 match res {
                     Ok(o) => {
+                        self.settle();
                         let len_secs = o.voice.len.map_or(req.duration, |l| l as f64 / o.voice.rate() as f64);
                         let info = Arc::new(Info::new(&req, &o.voice, o.level, o.converted, len_secs));
                         let t = Track::new(req, o.voice, o.edges, o.level, info);
@@ -896,7 +999,25 @@ impl Engine {
                         let playing = self.playing;
                         self.set_playing(playing);
                     }
-                    Err(e) => self.error = Some((req.id, e)),
+                    Err(e) => {
+                        let now = Instant::now();
+                        let away = now - *self.lost_since.get_or_insert(now);
+                        self.busy_since = self.busy_since.filter(|_| e.why == Fail::Busy).or((e.why == Fail::Busy).then_some(now));
+                        let (wait, lost) = match e.why {
+                            Fail::Song => (false, false),
+                            Fail::Busy => (self.busy_since.is_some_and(|t| now - t < BUSY_LIMIT), false),
+                            Fail::Slow | Fail::Away => (away < LOST_LIMIT, true),
+                        };
+                        if wait {
+                            // The server's away: keep trying, and carry on from there once it's back.
+                            self.tries += 1;
+                            self.retry_at = Some(now + retry_wait(self.tries));
+                            self.loading = Some((req, start));
+                        } else {
+                            self.settle();
+                            self.error = Some(Broken { id: req.id, text: e.text, lost, pos: start });
+                        }
+                    }
                 }
             }
             Msg::Loaded { gen, slot: Slot::Next, req, res } => {
@@ -909,6 +1030,12 @@ impl Engine {
                     return;
                 }
                 self.mix.next_pending = false;
+                if let Err(e) = &res {
+                    if e.why != Fail::Song && self.next_tries < 240 {
+                        self.next_tries += 1;
+                        self.next_retry_at = Some(Instant::now() + retry_wait(self.next_tries));
+                    }
+                }
                 if let Ok(o) = res {
                     let len_secs = o.voice.len.map_or(req.duration, |l| l as f64 / o.voice.rate() as f64);
                     let info = Arc::new(Info::new(&req, &o.voice, o.level, o.converted, len_secs));
@@ -942,7 +1069,9 @@ impl Engine {
                 self.next_gen += 1;
                 self.loading = None;
                 self.next_req = None;
+                self.next_retry_at = None;
                 self.error = None;
+                self.settle();
                 self.flush();
                 self.mix.clear();
                 self.set_playing(false);
@@ -978,12 +1107,98 @@ impl Engine {
         }
     }
 
+    /// Not waiting for the server (any more).
+    fn settle(&mut self) {
+        self.lost_since = None;
+        self.busy_since = None;
+        self.stalled_since = None;
+        self.tries = 0;
+        self.retry_at = None;
+    }
+
+    /// Everything that's here of the song has been heard, and there's more to come.
+    fn stalled(&self) -> bool {
+        self.mix.waiting && self.out.as_ref().is_some_and(|o| o.lock().queued() == 0)
+    }
+
+    /// Follows how the music waits for the server, and tries again when it's time to.
+    fn mind_server(&mut self) {
+        let now = Instant::now();
+        if self.retry_at.is_some_and(|t| now >= t) {
+            self.retry_at = None;
+            if let Some((req, start)) = self.loading.clone() {
+                self.spawn_open(Slot::Cur, self.cur_gen, req, start, self.tries);
+            }
+        }
+        if self.next_retry_at.is_some_and(|t| now >= t) {
+            self.next_retry_at = None;
+            if let (Some(req), None, None) = (self.next_req.clone(), &self.mix.next, &self.mix.fade) {
+                self.spawn_open(Slot::Next, self.next_gen, req, 0.0, self.next_tries);
+            }
+        }
+        if self.loading.is_some() || !self.playing {
+            return;
+        }
+        if !self.stalled() {
+            self.stalled_since = None;
+            self.lost_since = None;
+            if self.mix.cut() && self.out.as_ref().is_some_and(|o| o.lock().queued() == 0) {
+                self.open_again();
+            }
+            return;
+        }
+        let since = *self.stalled_since.get_or_insert(now);
+        if self.mix.feeds().any(Feed::lost) {
+            if now - *self.lost_since.get_or_insert(now) >= LOST_LIMIT {
+                let (id, pos) = self.heard_song().map(|(r, p)| (r.id, p)).unwrap_or_default();
+                self.cur_gen += 1;
+                self.request_next(None);
+                self.flush();
+                self.mix.clear();
+                self.settle();
+                self.error = Some(Broken { id, text: "Lost the connection to Plex".into(), lost: true, pos });
+            }
+        } else {
+            self.lost_since = None;
+            if now - since >= STALL_LIMIT && self.mix.feeds().any(|f| !f.ranged()) {
+                self.open_again();
+            }
+        }
+    }
+
+    /// The song heard, and how many seconds into it.
+    fn heard_song(&mut self) -> Option<(TrackReq, f64)> {
+        let (mark, played) = self.heard();
+        let m = mark.filter(|m| m.kind == MarkKind::Song)?;
+        Some((m.info.as_ref()?.req.clone(), (m.pos + played.saturating_sub(m.at)) as f64 / self.mix.rate as f64))
+    }
+
+    /// The song's stream broke off: opens it again and carries on from the same spot.
+    fn open_again(&mut self) {
+        let Some((req, pos)) = self.heard_song() else { return };
+        let (id, at, times) = self.broke;
+        let times = if id == req.id && (pos - at).abs() < 1.5 { times + 1 } else { 1 };
+        self.broke = (req.id, pos, times);
+        if times > 3 {
+            // The server answers, but never gets past this point.
+            self.broke = (0, 0.0, 0);
+            self.request_next(None);
+            self.flush();
+            self.mix.clear();
+            self.error = Some(Broken { id: req.id, text: "Plex keeps breaking off at the same spot".into(), lost: false, pos });
+            return;
+        }
+        let (play, next) = (self.playing, self.next_req.clone());
+        self.handle(Msg::Load { req, start: pos, play, next });
+    }
+
     fn seek(&mut self, t: f64) {
         if let Some((req, _)) = self.loading.take() {
             // Still opening: open it again at the new spot.
             self.cur_gen += 1;
+            self.retry_at = None;
             self.loading = Some((req.clone(), t));
-            self.spawn_open(Slot::Cur, self.cur_gen, req, t);
+            self.spawn_open(Slot::Cur, self.cur_gen, req, t, self.tries);
             return;
         }
         // During an overlap the song being heard is the incoming one: finish the handover first.
@@ -1143,12 +1358,15 @@ impl Engine {
             s.album = i.req.album.clone();
             s.art_url = i.req.art_url.clone();
         };
-        if let Some((id, e)) = &self.error {
+        if let Some(b) = &self.error {
             s.state = "error".into();
-            s.id = *id;
-            s.error = e.clone();
+            s.id = b.id;
+            s.error = b.text.clone();
+            s.lost = b.lost;
+            s.pos = b.pos;
         } else if let Some((req, start)) = &self.loading {
             s.state = "loading".into();
+            s.lost = self.lost_since.is_some();
             s.id = req.id;
             s.key = req.key.clone();
             s.pos = *start;
@@ -1175,8 +1393,12 @@ impl Engine {
         } else {
             s.state = "idle".into();
         }
+        if s.state == "playing" && self.stalled() {
+            s.state = "loading".into();
+            s.lost = self.lost_since.is_some();
+        }
         s.ready = self.mix.next.is_some();
-        let sig = format!("{}|{}|{}|{}|{}|{}|{}|{}|{}", s.ready, s.id, s.state, s.error, s.format, s.output, s.fading, s.signal.eq, s.signal.level);
+        let sig = format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", s.lost, s.ready, s.id, s.state, s.error, s.format, s.output, s.fading, s.signal.eq, s.signal.level);
         let now = Instant::now();
         let periodic = s.state == "playing" && now.duration_since(self.last_emit) >= Duration::from_millis(250);
         if sig != self.last_sig || periodic {
@@ -1206,6 +1428,7 @@ impl Engine {
                 self.handle(m);
             }
             self.fill();
+            self.mind_server();
             self.housekeeping();
             self.publish();
         }
@@ -1222,7 +1445,7 @@ pub struct Player {
 impl Player {
     /// Starts the engine thread. `ramps` looks up Plex's loudness analysis for a song; `emit`
     /// sends status events to the UI. `facts` is for mixing.
-    pub fn start(client: Client, ramps: RampFetch, facts: FactsFetch, emit: EmitFn) -> Player {
+    pub fn start(net: Net, ramps: RampFetch, facts: FactsFetch, emit: EmitFn) -> Player {
         let (tx, rx) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status { state: "idle".into(), ..Default::default() }));
         let out = Arc::new(Mutex::new(None));
@@ -1231,7 +1454,7 @@ impl Player {
         let make = move || Engine {
             rx,
             tx: tx2,
-            client,
+            net,
             ramps,
             facts,
             emit,
@@ -1252,6 +1475,14 @@ impl Player {
             next_req: None,
             next_after_fade: None,
             error: None,
+            lost_since: None,
+            busy_since: None,
+            stalled_since: None,
+            tries: 0,
+            retry_at: None,
+            next_tries: 0,
+            next_retry_at: None,
+            broke: (0, 0.0, 0),
             idle_since: None,
             last_check: Instant::now(),
             delay: 0.0,
