@@ -315,7 +315,7 @@ function newPlaylist(e) {
   npMenuAt(b, [
     { icon: 'playlist', label: 'New playlist…', hint: 'Name it, then add songs yourself', run: plainNew },
     { icon: 'related', label: 'Song by song…', hint: 'Pick a song, then add or skip others like it', run: buildPick },
-    { icon: 'sparkle', label: 'Smart playlist…', hint: 'Set the rules, Plex keeps it filled', run: smartNew },
+    { icon: 'sparkle', label: 'Smart playlist…', hint: 'Set the rules, Plex keeps it filled', run: () => smartNew() },
     { icon: 'album', label: 'From albums…', hint: 'Pick them on the Albums page', run: newPlaylistHint },
   ]);
 }
@@ -550,6 +550,7 @@ class EngineAudio extends EventTarget {
     this.vol = 1;
     this.error = null;
     this.seeking = null; // { t, at }: a seek on its way to the engine
+    this.away = false; // the Plex server stopped answering, and the music hasn't gone on since
     listen('player', (e) => this.status(e.payload));
   }
   get paused() { return !this.want; }
@@ -608,11 +609,13 @@ class EngineAudio extends EventTarget {
     this.at = performance.now();
     if (s.id !== prev.id && s.id) this.emit('advance');
     if (s.state === 'error' && (prev.state !== 'error' || s.id !== prev.id)) {
-      this.error = { message: s.error };
+      this.error = { message: s.error, lost: !!s.lost, at: s.pos };
       this.want = false;
       this.emit('error');
     }
     if (s.state === 'ended' && prev.state !== 'ended') { this.want = false; this.emit('ended'); }
+    if (s.lost && s.state === 'loading' && !this.away) { this.away = true; this.emit('away'); }
+    if (s.state === 'playing' && this.away) { this.away = false; this.emit('back'); }
     if (s.state === 'playing' && prev.state !== 'playing') this.emit('playing');
     if (s.converted !== prev.converted || s.format !== prev.format || s.dur !== prev.dur) this.emit('loadedmetadata');
     this.emit('timeupdate');

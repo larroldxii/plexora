@@ -8,7 +8,12 @@
 //! A download doesn't take the app's job slot (begin_job): it runs alongside the library refresh
 //! and the rest, one download at a time, and can be cancelled. Running it again for the same
 //! playlist brings it up to date: new songs are fetched, songs no longer in any download go.
+//!
+//! Each song's lyrics are saved beside it ("lyrics-<ratingKey>.json"), as the Android app does.
+//! Songs downloaded before that, or while the lyrics couldn't be looked up, get theirs later, in
+//! the background (offline_lyrics_tick).
 
+use crate::lyrics::{keep, out_of_reach, synced, Lyrics, LyricsQuery};
 use crate::plex::PlexTrack;
 use crate::{util, Core, Emit};
 use anyhow::{bail, Context, Result};
@@ -18,7 +23,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DIR: &str = "offline";
 const MANIFEST: &str = "offline.json";
@@ -31,6 +36,38 @@ pub struct OfflineCtl {
     busy: Mutex<String>,
     cancel: AtomicBool,
     lock: Mutex<()>,
+    lyrics: Mutex<LyricsLook>,
+}
+
+/// After this many misses in a row LRCLIB is left alone until the next look.
+const MISSES: u32 = 3;
+/// How often songs without lyrics are looked for, and when one whose lyrics couldn't be read from
+/// Plex (it's there, but doesn't have the song, say) is tried again.
+const LOOK_EVERY: Duration = Duration::from_secs(30 * 60);
+const TRY_AGAIN: Duration = Duration::from_secs(60 * 60);
+/// When a song that had no lyrics is looked up again: someone may have added them (seconds).
+const LOOK_AGAIN: u64 = 30 * 24 * 60 * 60;
+
+/// How the search for downloaded songs' lyrics stands.
+#[derive(Default)]
+struct LyricsLook {
+    /// Songs with nothing more to look for, so their files aren't read each time.
+    settled: HashSet<String>,
+    /// Songs that couldn't be looked up properly, and when that was.
+    unsure: HashMap<String, Instant>,
+    /// How many times in a row LRCLIB couldn't be asked.
+    missed: u32,
+    /// The last look (None: one is due).
+    looked: Option<Instant>,
+}
+
+/// A song's lyrics as they're kept with it. No `lyrics` means that there were none.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct SavedLyrics {
+    pub lyrics: Option<Lyrics>,
+    /// LRCLIB was asked too.
+    pub online: bool,
 }
 
 /// Something kept on this device: a playlist, an album or a song (see its key).
@@ -176,6 +213,15 @@ fn safe_name(key: &str) -> String {
     key.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect()
 }
 
+/// The file in offline/ that keeps a song's lyrics.
+fn lyrics_name(key: &str) -> String {
+    format!("lyrics-{}.json", safe_name(key))
+}
+
+fn read_lyrics(path: &Path) -> Option<SavedLyrics> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
 /// Plex lists the song but has no file for it (404 or 410: moved or deleted on the server).
 fn no_file(e: &anyhow::Error) -> bool {
     e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()).is_some_and(|s| matches!(s.as_u16(), 404 | 410))
@@ -184,6 +230,7 @@ fn no_file(e: &anyhow::Error) -> bool {
 /// Deletes saved songs that no download has any more, and leftovers of broken downloads.
 fn prune(m: &mut Manifest, dir: &Path) {
     let wanted: HashSet<&str> = m.playlists.iter().flat_map(|p| p.tracks.iter().map(|t| t.key.as_str())).collect();
+    let words: HashSet<String> = wanted.iter().map(|k| lyrics_name(k)).collect();
     let gone: Vec<String> = m.files.keys().filter(|k| !wanted.contains(k.as_str())).cloned().collect();
     for k in gone {
         if let Some(f) = m.files.remove(&k) {
@@ -194,7 +241,7 @@ fn prune(m: &mut Manifest, dir: &Path) {
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if !kept.contains(name.as_str()) {
+            if !kept.contains(name.as_str()) && !words.contains(&name) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -329,6 +376,7 @@ impl Core {
         }
         let _idle = Idle(self);
         self.offline.cancel.store(false, Ordering::SeqCst);
+        util::lock(&self.offline.lyrics).missed = 0;
         let mp3 = quality == "mp3";
         let quality = if mp3 { "mp3" } else { "original" };
         let tracks = self.offline_songs(key)?;
@@ -393,6 +441,10 @@ impl Core {
                             }
                         }
                     })?;
+                    // (songs that were here already get theirs in the background: new songs don't wait)
+                    if !self.offline.cancel.load(Ordering::SeqCst) && self.lacks_lyrics(&t.key) {
+                        let _ = self.find_offline_lyrics(t);
+                    }
                 }
                 Err(e) => {
                     if self.offline.cancel.load(Ordering::SeqCst) {
@@ -423,8 +475,140 @@ impl Core {
             }
             prune(m, &dir);
         })?;
+        util::lock(&self.offline.lyrics).looked = None;
         emit("offline", serde_json::json!({ "key": key, "finished": true }));
         Ok(res)
+    }
+
+    // ---------- lyrics ----------
+
+    /// The lyrics saved with a downloaded song.
+    pub fn offline_lyrics(&self, key: &str) -> Option<SavedLyrics> {
+        read_lyrics(&self.offline_dir().join(lyrics_name(key)))
+    }
+
+    /// Finds the lyrics of downloaded songs that have none yet, when a look is due. Called now and
+    /// then, from one thread.
+    pub fn offline_lyrics_tick(&self) {
+        let due = util::lock(&self.offline.lyrics).looked.is_none_or(|t| t.elapsed() >= LOOK_EVERY);
+        if due && !self.offline_busy() {
+            self.save_offline_lyrics();
+        }
+    }
+
+    /// One look through the downloaded songs. It makes way for a download, which has another look
+    /// made when it's done.
+    fn save_offline_lyrics(&self) {
+        {
+            let mut look = util::lock(&self.offline.lyrics);
+            look.missed = 0;
+            look.looked = Some(Instant::now());
+        }
+        let m = {
+            let _g = util::lock(&self.offline.lock);
+            self.offline_read()
+        };
+        let mut seen = HashSet::new();
+        for t in m.playlists.iter().flat_map(|p| &p.tracks) {
+            if !m.files.contains_key(&t.key) || !seen.insert(&t.key) || !self.lacks_lyrics(&t.key) {
+                continue;
+            }
+            // (with no server, the rest wait for the next look)
+            if self.offline_busy() || !self.find_offline_lyrics(t) {
+                return;
+            }
+        }
+    }
+
+    /// The song's lyrics are still to be looked for.
+    fn lacks_lyrics(&self, key: &str) -> bool {
+        let path = self.offline_dir().join(lyrics_name(key));
+        let missed = {
+            let look = util::lock(&self.offline.lyrics);
+            if look.settled.contains(key) && path.is_file() || look.unsure.get(key).is_some_and(|t| t.elapsed() < TRY_AGAIN) {
+                return false;
+            }
+            look.missed
+        };
+        let Some(saved) = read_lyrics(&path) else { return true };
+        let l = &saved.lyrics;
+        let lacks = if l.as_ref().is_some_and(|l| l.synced || l.instrumental) {
+            false
+        } else if self.settings().lyrics_online && !saved.online && missed < MISSES {
+            true
+        } else {
+            let at = std::fs::metadata(&path).map(|md| util::mtime_secs(&md)).unwrap_or(0);
+            l.is_none() && util::now_secs().saturating_sub(at) > LOOK_AGAIN
+        };
+        // (one without is looked up again some day, so it isn't settled)
+        if !lacks && (synced(l) || saved.online && l.is_some()) {
+            util::lock(&self.offline.lyrics).settled.insert(key.to_string());
+        }
+        lacks
+    }
+
+    /// Looks for a downloaded song's lyrics as the player does (Plex and the song's file, then LRCLIB
+    /// when those aren't synced) and saves them. What can't be asked now is asked another time.
+    /// False when Plex is out of reach.
+    fn find_offline_lyrics(&self, t: &PlexTrack) -> bool {
+        let q = LyricsQuery::from(t);
+        let (mut best, error) = self.lyrics_at_hand(&q, true);
+        if error.as_ref().is_some_and(out_of_reach) {
+            return false;
+        }
+        let mut unsure = error.is_some();
+        let mut asked = false;
+        if !synced(&best) && self.settings().lyrics_online {
+            // (LRCLIB can't be asked about a song with no title or artist)
+            if q.title.trim().is_empty() || q.artist.trim().is_empty() {
+                asked = true;
+            } else if util::lock(&self.offline.lyrics).missed < MISSES {
+                let found = self.lrclib_lyrics(&q);
+                asked = found.is_ok();
+                let mut look = util::lock(&self.offline.lyrics);
+                look.missed = if asked { 0 } else { look.missed + 1 };
+                keep(&mut best, found.unwrap_or(None));
+            }
+        }
+        if unsure && best.is_none() {
+            util::lock(&self.offline.lyrics).unsure.insert(t.key.clone(), Instant::now());
+        }
+        unsure |= !asked && !synced(&best) && self.settings().lyrics_online;
+        if best.is_some() || !unsure {
+            self.keep_lyrics(&t.key, None, &SavedLyrics { lyrics: best, online: asked });
+        }
+        true
+    }
+
+    /// Lyrics the player found: they replace the ones saved with the song, if it's downloaded and
+    /// they're no worse.
+    pub(crate) fn offline_lyrics_found(&self, q: &LyricsQuery, found: &Lyrics, online: bool) {
+        // (most songs aren't downloaded, and those that are have had theirs looked for)
+        if q.key.is_empty() {
+            return;
+        }
+        let Some(old) = self.offline_lyrics(&q.key) else { return };
+        // Plex's come before LRCLIB's, unless only LRCLIB's are synced.
+        let (mut best, other) = if online { (old.lyrics.clone(), Some(found.clone())) } else { (Some(found.clone()), old.lyrics.clone()) };
+        keep(&mut best, other);
+        let new = SavedLyrics { lyrics: best, online: online || old.online };
+        if new != old {
+            self.keep_lyrics(&q.key, Some(&q.title), &new);
+        }
+    }
+
+    /// Writes a downloaded song's lyrics beside it. With `title`, only if that's the song's.
+    fn keep_lyrics(&self, key: &str, title: Option<&str>, l: &SavedLyrics) {
+        let _g = util::lock(&self.offline.lock);
+        // (its download may have been removed meanwhile)
+        let m = self.offline_read();
+        if !m.playlists.iter().flat_map(|p| &p.tracks).any(|t| t.key == key && title.is_none_or(|x| x == t.title)) {
+            return;
+        }
+        let saved = serde_json::to_vec(l).map_err(anyhow::Error::from).and_then(|b| Ok(util::write_atomic(&self.offline_dir().join(lyrics_name(key)), &b)?));
+        if let Err(e) = saved {
+            crate::log::error(&format!("offline lyrics: {e:#}"));
+        }
     }
 
     /// Songs are being downloaded now.
@@ -633,5 +817,144 @@ mod tests {
         // Signed in again with a new sign-in: the saved links use it.
         core.update_settings(|s| s.plex.server_token = "newerTOKEN456".into()).unwrap();
         assert!(core.offline_tracks("p").unwrap()[0].stream_url.ends_with("X-Plex-Token=newerTOKEN456"));
+    }
+
+    /// A server with songs 1 to 4 in playlist 9, whose LRCLIB it is too. Plex has lyrics for 1
+    /// (synced) and 2 (plain), LRCLIB for 2 and 3 (synced); there are none for 4. What's in
+    /// `broken` doesn't work: "plex" (its lyrics files), "lrclib".
+    fn sung(name: &str) -> (crate::testkit::Sandbox, std::sync::Arc<Mutex<Vec<crate::testkit::Asked>>>, std::sync::Arc<Mutex<HashSet<&'static str>>>) {
+        use serde_json::json;
+        let broken: std::sync::Arc<Mutex<HashSet<&'static str>>> = Default::default();
+        let is_broken = broken.clone();
+        let song = |n: &str| {
+            let words = if n == "1" || n == "2" { json!([{ "streamType": 4, "key": format!("/library/streams/{n}"), "codec": "lrc" }]) } else { json!([]) };
+            json!({ "ratingKey": n, "title": format!("Song {n}"), "grandparentTitle": "Ann", "parentTitle": "First", "duration": 200000,
+                "Media": [{ "audioCodec": "flac", "Part": [{ "key": format!("/library/parts/{n}/file.flac"), "file": format!("/music/{n}.flac"), "Stream": words }] }] })
+        };
+        let (mut bx, asked) = crate::testkit::plex(name, move |a| {
+            let broken = |what| is_broken.lock().unwrap().contains(what);
+            let list = |v: Vec<serde_json::Value>| Some(json!({ "MediaContainer": { "Metadata": v } }).to_string());
+            match a.path.as_str() {
+                "/playlists/9/items" => list(["1", "2", "3", "4"].map(song).to_vec()),
+                "/library/streams/1" if !broken("plex") => Some("[00:01.00]Plex 1".into()),
+                "/library/streams/2" if !broken("plex") => Some("Plex 2".into()),
+                "/search" if broken("lrclib") => Some("<html>Welcome to our Wi-Fi</html>".into()),
+                "/search" => Some(match a.get("track_name").as_deref() {
+                    Some(t @ ("Song 2" | "Song 3")) => json!([{ "syncedLyrics": format!("[00:01.00]LRCLIB {t}") }]).to_string(),
+                    _ => "[]".into(),
+                }),
+                p if p.starts_with("/library/parts/") => Some("music".into()),
+                p => p.strip_prefix("/library/metadata/").and_then(|n| list(vec![song(n)])),
+            }
+        });
+        let url = bx.core().settings().plex.server_url;
+        bx.core.as_mut().unwrap().lrclib = url;
+        bx.core().update_settings(|s| s.lyrics_online = true).unwrap();
+        (bx, asked, broken)
+    }
+
+    fn words(core: &Core, key: &str) -> Option<String> {
+        Some(core.offline_lyrics(key)?.lyrics?.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(", "))
+    }
+
+    fn forget_lyrics(core: &Core) {
+        for n in 1..=4 {
+            let _ = std::fs::remove_file(core.offline_dir().join(lyrics_name(&n.to_string())));
+        }
+        *util::lock(&core.offline.lyrics) = LyricsLook::default();
+    }
+
+    #[test]
+    fn lyrics_are_saved_with_the_songs_and_go_with_them() {
+        let (bx, asked, _) = sung("offline-lyrics");
+        let core = bx.core();
+        core.offline_download(&ask("9", "Mine", 4), &crate::testkit::quiet()).unwrap();
+        assert_eq!(words(core, "1").as_deref(), Some("Plex 1"));
+        assert_eq!(words(core, "2").as_deref(), Some("LRCLIB Song 2"));
+        assert_eq!(words(core, "3").as_deref(), Some("LRCLIB Song 3"));
+        assert_eq!(core.offline_lyrics("4"), Some(SavedLyrics { lyrics: None, online: true }));
+        assert_eq!(core.offline_state().size, 20, "only songs are counted");
+        // Nothing is looked up again, nor after a restart.
+        asked.lock().unwrap().clear();
+        core.offline_lyrics_tick();
+        *util::lock(&core.offline.lyrics) = LyricsLook::default();
+        core.offline_lyrics_tick();
+        assert!(asked.lock().unwrap().is_empty());
+        core.offline_remove("9").unwrap();
+        assert_eq!(std::fs::read_dir(core.offline_dir()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn songs_downloaded_before_get_their_lyrics() {
+        let (bx, asked, _) = sung("offline-lyrics-later");
+        let core = bx.core();
+        core.offline_download(&ask("9", "Mine", 4), &crate::testkit::quiet()).unwrap();
+        forget_lyrics(core);
+        asked.lock().unwrap().clear();
+        core.offline_lyrics_tick();
+        assert_eq!((words(core, "1").as_deref(), words(core, "3").as_deref()), (Some("Plex 1"), Some("LRCLIB Song 3")));
+        assert!(!asked.lock().unwrap().iter().any(|a| a.path.starts_with("/library/parts/")), "no song is fetched again");
+        // Another server's songs have the same numbers: theirs aren't taken.
+        forget_lyrics(core);
+        core.offline_edit(|m| m.playlists[0].tracks[0].title = "Something else".into()).unwrap();
+        core.offline_lyrics_tick();
+        assert_eq!(words(core, "1"), None);
+        assert_eq!(words(core, "3").as_deref(), Some("LRCLIB Song 3"));
+    }
+
+    #[test]
+    fn lyrics_that_couldnt_be_looked_up_are_another_time() {
+        let (bx, asked, broken) = sung("offline-lyrics-broken");
+        let core = bx.core();
+        broken.lock().unwrap().extend(["plex", "lrclib"]);
+        let r = core.offline_download(&ask("9", "Mine", 4), &crate::testkit::quiet()).unwrap();
+        assert_eq!((r.downloaded, r.failed), (4, 0), "the songs come all the same");
+        assert!((1..=4).all(|n| core.offline_lyrics(&n.to_string()).is_none()));
+        assert_eq!(asked.lock().unwrap().iter().filter(|a| a.path == "/search").count(), 3, "LRCLIB is left alone after a few misses");
+        broken.lock().unwrap().clear();
+        core.offline_lyrics_tick();
+        assert_eq!(words(core, "3").as_deref(), Some("LRCLIB Song 3"));
+        // Plex couldn't give 1's: that one waits longer.
+        assert_eq!(core.offline_lyrics("1"), None);
+        util::lock(&core.offline.lyrics).unsure.clear();
+        util::lock(&core.offline.lyrics).looked = None;
+        core.offline_lyrics_tick();
+        assert_eq!(words(core, "1").as_deref(), Some("Plex 1"));
+        // Plex away: nothing is taken for having none.
+        forget_lyrics(core);
+        core.update_settings(|s| s.plex.server_url = "http://127.0.0.1:9".into()).unwrap();
+        core.offline_lyrics_tick();
+        assert!((1..=4).all(|n| core.offline_lyrics(&n.to_string()).is_none()));
+    }
+
+    #[test]
+    fn lrclib_is_asked_only_when_turned_on() {
+        let (bx, asked, _) = sung("offline-lyrics-off");
+        let core = bx.core();
+        core.update_settings(|s| s.lyrics_online = false).unwrap();
+        core.offline_download(&ask("9", "Mine", 4), &crate::testkit::quiet()).unwrap();
+        assert!(!asked.lock().unwrap().iter().any(|a| a.path == "/search"));
+        assert_eq!(words(core, "2").as_deref(), Some("Plex 2"));
+        core.update_settings(|s| s.lyrics_online = true).unwrap();
+        core.offline_lyrics_tick();
+        assert_eq!(words(core, "2").as_deref(), Some("LRCLIB Song 2"));
+    }
+
+    #[test]
+    fn lyrics_the_player_finds_replace_the_saved_ones() {
+        let (bx, _, _) = sung("offline-lyrics-player");
+        let core = bx.core();
+        core.offline_download(&ask("9", "Mine", 4), &crate::testkit::quiet()).unwrap();
+        let q = |n: &str| LyricsQuery { key: n.into(), title: format!("Song {n}"), artist: "Ann".into(), ..Default::default() };
+        let old = SavedLyrics { lyrics: Some(Lyrics { lines: vec![], synced: true, ..Default::default() }), online: false };
+        core.keep_lyrics("1", None, &old);
+        core.track_lyrics(&q("1"), false).unwrap();
+        assert_eq!(words(core, "1").as_deref(), Some("Plex 1"));
+        // Plex's plain ones don't take the place of LRCLIB's synced ones.
+        core.track_lyrics(&q("2"), false).unwrap();
+        assert_eq!(words(core, "2").as_deref(), Some("LRCLIB Song 2"));
+        core.offline_remove("9").unwrap();
+        core.keep_lyrics("1", None, &old);
+        assert_eq!(core.offline_lyrics("1"), None);
     }
 }

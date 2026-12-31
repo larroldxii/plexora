@@ -13,7 +13,7 @@ use mh::importer::{ImportGroup, ImportResult};
 use mh::library::{AlbumDetail, AlbumSummary, FolderArtResult, ScanSummary, TrackRow};
 use mh::lyrics::{Lyrics, LyricsQuery};
 use mh::musicbrainz::MbRelease;
-use mh::offline::{DownloadResult, OfflineAsk, OfflineState};
+use mh::offline::{DownloadResult, OfflineAsk, OfflineState, SavedLyrics};
 use mh::organize::{Move, OrganizeResult};
 use mh::plexlib::{BrowseValue, RecentAlbum};
 use mh::player::{output::OutputInfo, Player, Status as PlayerStatus, TrackReq};
@@ -26,7 +26,9 @@ use mh::profiles::Profile;
 use mh::settings::{DeviceConfig, Settings};
 use mh::sync::{SyncResult, SyncSummary};
 use mh::tags::TagEdit;
+use mh::wishbox::{SETUP, WISHLIST};
 use mh::Core;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -856,18 +858,48 @@ async fn plex_smart_new(state: State<'_, AppState>, title: String, rules: mh::sm
 }
 
 #[tauri::command]
+async fn plex_smart_rules(state: State<'_, AppState>, key: String) -> Res<mh::smart::SmartRules> {
+    work(&state, move |c| c.plex_smart_rules(&key)).await
+}
+
+#[tauri::command]
+async fn plex_smart_change(state: State<'_, AppState>, key: String, rules: mh::smart::SmartRules) -> Res<()> {
+    work(&state, move |c| c.plex_smart_change(&key, &rules)).await
+}
+
+#[tauri::command]
 async fn wish_box_read(state: State<'_, AppState>) -> Res<Option<String>> {
-    work(&state, |c| c.wish_box_read()).await
+    work(&state, |c| c.kept_read(&WISHLIST)).await
 }
 
 #[tauri::command]
 async fn wish_box_write(state: State<'_, AppState>, list: String, create: bool) -> Res<bool> {
-    work(&state, move |c| c.wish_box_write(&list, create)).await
+    work(&state, move |c| c.kept_write(&WISHLIST, &list, create)).await
 }
 
 #[tauri::command]
 async fn wish_box_end(state: State<'_, AppState>) -> Res<()> {
-    work(&state, |c| c.wish_box_end()).await
+    work(&state, |c| c.kept_end(&WISHLIST)).await
+}
+
+#[tauri::command]
+async fn setup_box_read(state: State<'_, AppState>) -> Res<Option<String>> {
+    work(&state, |c| c.kept_read(&SETUP)).await
+}
+
+#[tauri::command]
+async fn setup_box_write(state: State<'_, AppState>, setup: String, create: bool) -> Res<bool> {
+    work(&state, move |c| c.kept_write(&SETUP, &setup, create)).await
+}
+
+#[tauri::command]
+async fn setup_box_end(state: State<'_, AppState>) -> Res<()> {
+    work(&state, |c| c.kept_end(&SETUP)).await
+}
+
+#[tauri::command]
+async fn setup_album_ids(state: State<'_, AppState>) -> Res<HashMap<String, String>> {
+    work(&state, |c| c.setup_album_ids()).await
 }
 
 #[tauri::command]
@@ -899,6 +931,12 @@ async fn plex_prefer_best(state: State<'_, AppState>) -> Res<bool> {
 #[tauri::command]
 async fn plex_track(state: State<'_, AppState>, key: String) -> Res<PlexTrack> {
     work(&state, move |c| c.plex_track(&key)).await
+}
+
+/// The lyrics saved with a downloaded song (null when it isn't one, or they haven't been looked for).
+#[tauri::command]
+async fn saved_lyrics(state: State<'_, AppState>, key: String) -> Res<Option<SavedLyrics>> {
+    work(&state, move |c| Ok(c.offline_lyrics(&key))).await
 }
 
 /// The lyrics of a song (null when there are none): from Plex and the song's file, or with
@@ -1380,6 +1418,13 @@ fn start_background(app: AppHandle, core: Arc<Core>) {
         std::thread::sleep(Duration::from_secs(30));
         c.plex_cover_followup();
     });
+    // Lyrics for downloaded songs that have none yet: soon after starting, after each download, and
+    // now and then (the connection may be back).
+    let c = core.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(20));
+        c.offline_lyrics_tick();
+    });
     // Watch the import folder when auto-import is on.
     std::thread::spawn(move || {
         let emit = emitter(&app);
@@ -1416,7 +1461,7 @@ pub fn run() {
             mh::log::add("note", &format!("Plexora {APP_VERSION} started"));
             let (c2, c3) = (core.clone(), core.clone());
             let player = Arc::new(Player::start(
-                core.http.clone(),
+                core.song_net()?,
                 Arc::new(move |key: &str| c2.plex_loudness(key)),
                 Arc::new(move |req: &TrackReq, listen: bool| c3.mix_facts(req, listen)),
                 Arc::new(emitter(app.handle())),
@@ -1554,15 +1599,22 @@ pub fn run() {
             plex_playlist_new,
             plex_smart_count,
             plex_smart_new,
+            plex_smart_rules,
+            plex_smart_change,
             wish_box_read,
             wish_box_write,
             wish_box_end,
+            setup_box_read,
+            setup_box_write,
+            setup_box_end,
+            setup_album_ids,
             plex_related,
             plex_artist,
             plex_album_info,
             plex_track,
             plex_prefer_best,
             track_lyrics,
+            saved_lyrics,
             plex_dj_pick,
             plex_playlist_rename,
             plex_playlist_delete,

@@ -281,6 +281,16 @@ fn known_home_urls(st: &Settings) -> Vec<String> {
     v
 }
 
+/// A link to the server, at the address it's at now; None for one to another server (a friend's).
+fn rebase(st: &Settings, link: &str) -> Option<String> {
+    let trim = |u: &str| u.trim().trim_end_matches('/').to_string();
+    let now = trim(&st.plex.server_url);
+    let mut known = known_home_urls(st);
+    known.extend([trim(&st.plex.server_url_before), now.clone()]);
+    let path = known.iter().filter(|u| !u.is_empty()).find_map(|u| link.strip_prefix(u.as_str()).filter(|p| p.starts_with('/')))?;
+    Some(format!("{now}{path}"))
+}
+
 /// Keep a home address that the server answered at (the newest four).
 fn remember_home(s: &mut Settings, url: &str) {
     let url = url.trim().trim_end_matches('/').to_string();
@@ -821,6 +831,27 @@ impl Core {
         };
         self.switch_server(server.as_ref(), &uris[i], cands[i].1)?;
         Ok(uris[i].clone())
+    }
+
+    /// How the player fetches songs. When the server stops answering, it's looked for, and the
+    /// song's link follows it to the address it answers at.
+    pub fn song_net(self: &std::sync::Arc<Self>) -> Result<crate::player::source::Net> {
+        let core = self.clone();
+        Ok(crate::player::source::Net {
+            http: self.http.clone(),
+            // (time enough for a drive to spin up)
+            quick: reqwest::blocking::Client::builder()
+                .user_agent(format!("Plexora/{}", crate::version()))
+                .connect_timeout(Duration::from_secs(8))
+                .timeout(Duration::from_secs(30))
+                .build()?,
+            relink: std::sync::Arc::new(move |url| {
+                if rebase(&core.settings(), url).is_some() {
+                    let _ = core.plex_find_server();
+                }
+                rebase(&core.settings(), url).unwrap_or_else(|| url.to_string())
+            }),
+        })
     }
 
     /// When the saved address isn't the kind wanted most (see rank: through Plex's relay, which
@@ -2373,6 +2404,19 @@ mod tests {
         assert_eq!(core.plex_to_local(song), r"\\NAS\Plex\Music\FLAC Library\Videoclub\Euphories\13 - SMS.flac");
         drop(core);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_link_follows_the_server_but_not_a_friends() {
+        let mut s = Settings::default();
+        s.plex.server_url = "https://far.example:32400/".into();
+        s.plex.server_url_before = "https://older.example:32400".into();
+        s.plex.home_urls = vec!["http://192.168.1.20:32400".into()];
+        for from in ["https://far.example:32400", "https://older.example:32400", "http://192.168.1.20:32400"] {
+            assert_eq!(rebase(&s, &format!("{from}/library/parts/1/a.flac?x=1")).unwrap(), "https://far.example:32400/library/parts/1/a.flac?x=1");
+        }
+        assert_eq!(rebase(&s, "https://friend.example:32400/library/parts/1/a.flac"), None);
+        assert_eq!(rebase(&s, "http://192.168.1.20:324001/a"), None);
     }
 
     #[test]

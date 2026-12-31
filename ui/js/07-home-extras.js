@@ -435,7 +435,8 @@ setInterval(() => {
 
 /* ---------- Pinned ----------
    Albums, artists, playlists, genres, moods, styles and years pinned to Home (Pin to Home in their
-   ⋮ menu, or the pin on their page), newest first; kept on this device. */
+   ⋮ menu, or the pin on their page), newest first; kept on this device, and on your others when they
+   share their setup (13-settings.js). */
 const PINS = { list: [] };
 try {
   const p = JSON.parse(localStorage.getItem('mh-pins') || '[]');
@@ -443,6 +444,7 @@ try {
 } catch { /* none yet */ }
 function pinsSave() {
   try { localStorage.setItem('mh-pins', JSON.stringify(PINS.list)); } catch { /* this session only */ }
+  setupPush();
 }
 const isPinned = (t, id) => PINS.list.some((x) => x.t === t && x.id === id);
 // Pin or unpin { t, id, name, sub?, icon? }; Pinned comes on on Home if it was off.

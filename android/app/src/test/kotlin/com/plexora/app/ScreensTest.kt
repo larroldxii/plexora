@@ -61,6 +61,7 @@ import com.plexora.core.MixStyle
 import com.plexora.core.curves
 import com.plexora.core.EqSettings
 import com.plexora.core.Music
+import com.plexora.core.Pinned
 import com.plexora.core.Repeat
 import com.plexora.core.Track
 import org.junit.Assert.assertEquals
@@ -1050,6 +1051,26 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertTrue(made, "smart=1" in made && "title=5%20stars" in made && "userRating" in made)
     }
 
+    protected fun smartRules() {
+        atHome()
+        compose.runOnIdle { compose.activity.model().run { open(Page.PlaylistPage((playlists.value as Load.Ready).value.single { it.key == "902" })) } }
+        waitFor("SMART PLAYLIST")
+        onButton("More").performClick()
+        waitFor("Edit rules…")
+        compose.onNodeWithText("Edit rules…").performScrollTo().performClick()
+        waitFor("37 songs fit.")
+        for (now in listOf("Rating: Any", "Genre: Folk", "Added: In the last 60 days", "Songs: 75", "Order: As set in Plex")) onButton(now).assertExists()
+        onButton("Rating: Any").performScrollTo().performClick()
+        waitFor("4 stars and up")
+        compose.onNodeWithText("4 stars and up").performClick()
+        waitFor("37 songs fit.")
+        picture("17-smart-edit")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        waitFor("Changed the rules of \"Running\".")
+        val put = plex.asked.single { it.startsWith("PUT /playlists/902") }
+        assertTrue(put, "/items?uri=" in put && listOf("titleSort", "userRating", "album.genre", "-60d", "limit").all { it in put })
+    }
+
     protected fun stats() {
         atHome()
         go("Your stats")
@@ -1875,6 +1896,12 @@ class SmartPlaylistTest : ScreenTest("closed") {
 }
 
 @Config(qualifiers = CLOSED)
+class SmartRulesTest : ScreenTest("closed") {
+    @Test
+    fun rulesAreChanged() = smartRules()
+}
+
+@Config(qualifiers = CLOSED)
 class StatsTest : ScreenTest("closed") {
     @Test
     fun theYearIsCountedAndShared() = stats()
@@ -1974,6 +2001,60 @@ class MoveInFailsTest : ScreenTest("closed", left = { File(it.parentFile!!, "set
         atHome()
         assertTrue(ApplicationProvider.getApplicationContext<TestApp>().parts.old.waiting)
         assertFalse(compose.activity.model().movingIn)
+    }
+}
+
+/** The user's other devices share their setup: this one is asked to join in, and goes along with them. */
+@Config(qualifiers = CLOSED)
+class SameSetupTest : ScreenTest("closed", before = { it.parts.kept.keep(pins = listOf(Pinned.artist("Vela Park"))) }) {
+    init {
+        plex.setup = packed("""{"v":1,"i":{"c:accent":["#ec4899",1800000000],"n:album:plex:103":[["Glasshouse","Odd Weather",""],1800000000],"n":[["album:plex:103"],1800000000],"m:901":[1,1800000000],"s:1003":[-250,1800000000]}}""")
+    }
+
+    private fun packed(text: String): String {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.DeflaterOutputStream(out).use { it.write(text.toByteArray()) }
+        return "Kept. plexora-setup:1:" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray())
+    }
+
+    private fun kept() = java.util.zip.InflaterInputStream(java.util.Base64.getUrlDecoder().decode(plex.setup!!.substringAfter("plexora-setup:1:")).inputStream()).readBytes().decodeToString()
+
+    @Test
+    fun thisDeviceJoinsIn() {
+        val model = compose.activity.model()
+        waitFor("Use your setup here too?")
+        picture("63-setup-offer")
+        assertEquals("nothing changes until it's said", "#2f6fed", model.look.accent)
+        compose.onNodeWithText("Use it here").performClick()
+        waitFor("Your setup is kept the same on your devices.")
+        compose.runOnIdle {
+            assertEquals("#ec4899", model.look.accent)
+            assertEquals(listOf("Vela Park", "Glasshouse"), model.pins.map { it.name })
+            assertTrue(model.mixed.on("901"))
+            assertEquals(mapOf("1003" to -250), model.lyricShifts)
+        }
+        assertTrue(kept(), "n:artist:Vela Park" in kept())
+        // A change made here goes along by itself, and the kept playlist isn't among the others.
+        compose.runOnIdle { model.customize { it.copy(accent = "#22c55e") } }
+        compose.waitUntil(8_000) { compose.waitForIdle(); "#22c55e" in kept() }
+        compose.runOnIdle { assertTrue((model.playlists.value as? Load.Ready)?.value.orEmpty().none { it.title == "Plexora Setup" }) }
+        // Another device's comes when Plexora is opened again.
+        plex.setup = packed(kept().replace(Regex("\"s:1003\":\\[-250,\\d+]"), "\"s:1003\":[500,1900000000]"))
+        compose.runOnIdle { model.matchSetup() }
+        compose.waitUntil(8_000) { compose.waitForIdle(); model.lyricShifts["1003"] == 500 }
+        compose.runOnIdle { model.open(Page.Settings("backup")) }
+        waitFor("Your setup")
+        picture("64-setup")
+        compose.onNodeWithText("On").performClick()
+        waitFor("Same setup everywhere")
+        picture("65-setup-on")
+        compose.onNodeWithText("Turn off everywhere").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); plex.setup == null && model.sharedSetup.value.shared == null }
+        waitFor("Turn on")
+        compose.onNodeWithText("Turn on").performClick()
+        waitFor("Same setup everywhere?")
+        picture("66-setup-turn-on")
+        compose.runOnIdle { assertEquals("#22c55e", model.look.accent) }
     }
 }
 

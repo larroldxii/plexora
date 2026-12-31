@@ -53,7 +53,7 @@ const stub = `
 
 // Pages that open without an album, artist, playlist or device to show.
 const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'plex', 'settings',
-  ...['playback', 'songs', 'remote', 'spotify', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
+  ...['playback', 'songs', 'remote', 'spotify', 'backup', 'updates', 'diagnostics'].map((x) => `settings:${x}`), 'customize',
   ...['colours', 'looks', 'popups', 'layout', 'navigation', 'mini', 'player', 'buttons', 'banner', 'home', 'library', 'pages'].map((x) => `customize:${x}`), 'friends', 'wishlist', 'duplicates', 'stats', 'recap', 'eq', ...['recent', 'most', 'rated'].map((x) => `browse:${x}`)];
 const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
 
@@ -103,6 +103,95 @@ for (const name of ['desktop', 'wide', 'phone']) {
     if (!(await page.evaluate(() => !!document.querySelector('.drawer #edSave')))) errs.push('Edit does not open the tag editor');
     await page.evaluate(() => { closeDrawer(); S.source = 'none'; S.albums = []; S.albumById = new Map(); });
     for (const e of errs.splice(before)) problems.push(`${name}, a folder album: ${e}`);
+  }
+  // The same setup on all devices: what's chosen here and on another device is put together, the newest
+  // counting for each thing. (SetupTest.kt has the same for Android, with the same kept text.)
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const { core } = window.__TAURI__;
+      const was = core.invoke;
+      let kept = null, writes = 0, down = false;
+      core.invoke = (cmd, args) => {
+        if (down && cmd.startsWith('setup_')) return Promise.reject('No answer.');
+        if (cmd === 'setup_box_read') return Promise.resolve(kept);
+        if (cmd === 'setup_box_write') { if (kept === null && !args.create) return Promise.resolve(false); kept = args.setup; writes++; return Promise.resolve(true); }
+        if (cmd === 'setup_box_end') { kept = null; return Promise.resolve(); }
+        if (cmd === 'setup_album_ids') return Promise.resolve({ 'A/One': 'plex:201', 'A/Two': 'plex:202' });
+        return was(cmd, args);
+      };
+      const i = () => JSON.parse(kept).i;
+      const other = (change) => { const k = JSON.parse(kept); const t = Math.max(...Object.values(k.i).map((e) => e[1])) + 5; for (const [key, v] of Object.entries(change)) k.i[key] = [v, t]; kept = JSON.stringify(k); };
+      const all = [S.source, S.albumById, S.settings.plex, structuredClone(CUSTOM)];
+      S.settings.plex = { server_url: 'http://x', server_id: 'one' };
+      S.source = 'local';
+      S.albumById = new Map([['A/One', {}], ['A/Two', {}]]);
+      const colour = CUSTOM.accent;
+      PINS.list = [{ t: 'album', id: 'A/One', name: 'One', sub: 'A', icon: '' }, { t: 'album', id: 'A/Lost', name: 'Lost', sub: '', icon: '' }, { t: 'playlist', id: 'new-1', name: 'Draft', sub: '', icon: '' }];
+      FAVS.pl = ['7', '8'];
+      MIX.lists = { 7: { on: true, own: { '1>2': { style: 'cut', beats: 0 } } } };
+      LYR_SHIFT.clear(); LYR_SHIFT.set('5', 250);
+      NP_PICK.clear();
+      is('it is made unasked', await setupSync() === false && kept === null);
+      // Turned on here first.
+      is('it does not turn on', await setupSync(true) && SETUP.set === '1' && writes === 1);
+      is('a folder album has no Plex number', JSON.stringify(i()['n:album:plex:201']?.[0]) === '["One","A",""]' && JSON.stringify(i().n[0]) === '["album:plex:201"]');
+      is('what only this device has is shared', !Object.keys(i()).some((k) => /Lost|new-/.test(k)));
+      await setupSync();
+      is('it is written with nothing changed', writes === 1);
+      // Another device's changes come here.
+      other({ 'c:accent': '#ff0000', 'p:bg': '#101010', 'p:future': 'x', 'n:album:plex:202': ['Two', 'A', ''], 'n:artist:Björk': ['Björk', 'Björk', ''], n: ['artist:Björk', 'album:plex:202', 'album:plex:201'], 'a:k:9': 'black', 's:5': null, 's:6': -500, 'm:7': null, 'm:8': 1, 'f:pl:7': null, 'f:pl': ['8'], 'f:al:plex:202': 1, 'f:al': ['plex:202'] });
+      const text = kept;
+      await setupSync();
+      is('colours do not come', CUSTOM.accent === '#ff0000' && CUSTOM.colors.bg === '#101010' && NP_PICK.get('k:9') === 'black' && document.documentElement.style.getPropertyValue('--blue') === '#ff0000');
+      is(`pins: ${PINS.list.map((p) => p.id)}`, PINS.list.map((p) => p.id).join() === 'A/Lost,new-1,Björk,A/Two,A/One');
+      is('favourites do not come', FAVS.pl.join() === '8' && FAVS.al.join() === 'A/Two');
+      is('mixes do not come', !mixOn('7') && mixOn('8') && MIX.lists[7].own['1>2'].style === 'cut');
+      is('lyrics timing does not come', !LYR_SHIFT.has('5') && LYR_SHIFT.get('6') === -500);
+      is('what came is taken for a change made here', kept === text && !setupStamp() && writes === 1);
+      is('it is not kept on the device', JSON.parse(localStorage.getItem('mh-pins')).length === 5 && JSON.parse(localStorage.getItem('mh-custom')).accent === '#ff0000');
+      // Changed here with Plex away, and something else there: both count.
+      down = true;
+      pinToggle({ t: 'album', id: 'A/Two', name: 'Two' }, false);
+      mixSet('9', (l) => { l.on = true; });
+      is('it says it worked', await setupSync().then(() => false, () => true) && !!SETUP.error);
+      down = false;
+      other({ 'c:accent': '#00ff00' });
+      SETUP.map = null;
+      await setupSync();
+      is('both sides are not put together', CUSTOM.accent === '#00ff00' && i()['n:album:plex:202'][0] === null && i()['m:9'][0] === 1 && i()['p:future'][0] === 'x' && writes === 2);
+      // The library folder can't be matched with Plex for now: nothing is taken off elsewhere.
+      SETUP.map = {};
+      await setupSync();
+      is('a folder album is lost', i()['n:album:plex:201'][0] !== null && writes === 2);
+      // A device joining in: its colours go, the rest is put together.
+      setupSet('');
+      setCustom((x) => { x.accent = '#0000ff'; x.colors = { panel: '#222222' }; });
+      PINS.list = [{ t: 'artist', id: 'Mine', name: 'Mine', sub: '', icon: '' }];
+      await setupStart();
+      is('it does not ask to join', !!document.querySelector('#suYes'));
+      document.querySelector('#suYes')?.click();
+      await new Promise((r) => setTimeout(r, 100));
+      is('joining in keeps its colours', SETUP.set === '1' && CUSTOM.accent === '#00ff00' && !CUSTOM.colors.panel && CUSTOM.colors.bg === '#101010' && !S.modal);
+      is(`joining in: ${PINS.list.map((p) => p.id)}`, PINS.list.map((p) => p.id).join() === 'Mine,Björk,A/One' && !!i()['n:artist:Mine'][0]);
+      // Settings shows it; ended on another device, everything stays here.
+      await go('settings:backup');
+      await new Promise((r) => setTimeout(r, 200));
+      is('Settings does not show it', document.querySelector('#stSetup')?.textContent === 'On' && /Matched/.test(document.querySelector('#stSetupNow').textContent));
+      kept = null;
+      S.settings.plex = { server_url: 'http://x', server_id: 'one' }; // (the page read the settings again)
+      await setupSync();
+      is('it goes on after it was ended', SETUP.set === '' && kept === null && PINS.list.length === 3 && document.querySelector('#stSetup')?.textContent === 'Turn on');
+      core.invoke = was;
+      [S.source, S.albumById, S.settings.plex] = all;
+      setCustom(() => { CUSTOM = all[3]; });
+      PINS.list = []; FAVS.pl = []; FAVS.al = []; MIX.lists = {}; LYR_SHIFT.clear(); NP_PICK.clear();
+      is('the colours were not put back', CUSTOM.accent === colour);
+      return out;
+    }).catch((e) => [e.message]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, the same setup: ${e}`);
   }
   // Duplicates: copies are set to Delete, one always stays, and only those are deleted once it's confirmed.
   {
@@ -206,6 +295,51 @@ for (const name of ['desktop', 'wide', 'phone']) {
       return out;
     });
     for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, moving lyrics: ${e}`);
+  }
+  // A downloaded song's lyrics are the ones saved with it: at once, and with no connection.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      const was = [P.queue, P.idx, LYR.on];
+      const real = TAURI.core.invoke;
+      const lyr = (text, synced = true) => ({ synced, instrumental: false, source: 'Plex', lines: [{ ms: synced ? 0 : null, text }] });
+      const saved = { 81: { lyrics: lyr('Kept words'), online: true }, 82: { lyrics: null, online: true }, 83: { lyrics: lyr('Old words'), online: false } };
+      let asks = [], answer;
+      TAURI.core.invoke = (cmd, args) => {
+        if (cmd === 'saved_lyrics') return Promise.resolve(saved[args.key] || null);
+        if (cmd === 'track_lyrics') { asks.push(args.online); return new Promise((ok, no) => { answer = { ok, no }; }); }
+        return real(cmd, args);
+      };
+      const play = (key) => { asks = []; P.queue = [{ key, title: `Song ${key}`, artist: 'Artist', album: 'Album', stream_url: `http://x/${key}`, codec: 'flac', duration: 200 }]; P.idx = 0; openNowPlaying(); lyrPaint(); return wait(); };
+      const text = () => document.querySelector('#npLyr')?.textContent || '';
+      for (const k of ['81', '82', '83']) OFF.files.set(k, `C:\\${k}.flac`);
+      LYR.on = true;
+      await play('81');
+      is('the saved ones do not show at once', text().includes('Kept words'));
+      answer.no('Can\'t reach Plex'); await wait();
+      is('they go when Plex is away', text().includes('Kept words') && asks.join() === 'false');
+      await play('82');
+      answer.no('Can\'t reach Plex'); await wait();
+      answer.no('Couldn\'t reach LRCLIB'); await wait();
+      is('a song known to have none shows an error', text().includes('No lyrics for this song'));
+      await play('83');
+      answer.ok(lyr('New words')); await wait();
+      is('newer ones from Plex do not take their place', text().includes('New words') && !text().includes('Old words'));
+      await play('84');
+      answer.no('Can\'t reach Plex'); await wait();
+      answer.no('Couldn\'t reach LRCLIB'); await wait();
+      is('a song that is not downloaded shows no error', text().includes('Couldn\'t look for lyrics'));
+      closeNowPlaying();
+      for (const k of ['81', '82', '83']) OFF.files.delete(k);
+      TAURI.core.invoke = real;
+      [P.queue, P.idx, LYR.on] = was;
+      await wait();
+      return out;
+    });
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, saved lyrics: ${e}`);
   }
   // The signal path: each step of the song playing, and what it comes to.
   {
@@ -602,6 +736,62 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { CAST.on = false; CAST.player = null; CAST.session = 0; P.shuffle = false; P.repeat = 'off'; P.remote = null; renderDock(); });
     for (const e of errs.splice(before)) problems.push(`${name}, shuffle while casting: ${e}`);
   }
+  // A smart playlist's rules are changed: the window opens with the ones it has, also ones that aren't among the choices.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [], core = window.__TAURI__.core, was = core.invoke, asked = [];
+      const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+      const is = (what, x) => { if (x !== true) out.push(`${what} (${JSON.stringify(x)})`); };
+      const plexWas = S.settings.plex, genres = BROWSE.values.genre, lists = S.plexPlaylists;
+      let title = 'Folk, 5 stars';
+      const rules = { stars: 5, genre: '8', year_from: 0, year_to: 1999, played: 'idle', played_days: 60, plays: 0, added_days: 0, order: 'own', own_order: 'titleSort', limit: 75 };
+      S.settings.plex = { server_url: 'http://x.test', section_key: '1' };
+      BROWSE.values.genre = null;
+      core.invoke = (cmd, a) => {
+        if (cmd.startsWith('plex_smart') || cmd === 'plex_playlist_rename') asked.push([cmd, a]);
+        if (cmd === 'plex_smart_rules') return a.key === '78' ? Promise.reject('It has other rules') : Promise.resolve({ ...rules });
+        if (cmd === 'plex_smart_count') return Promise.resolve(12);
+        if (cmd === 'plex_playlist_rename') { title = a.title; return Promise.resolve(null); }
+        if (cmd === 'plex_browse_values') return Promise.resolve([{ key: '7', title: 'Pop' }, { key: '8', title: 'Folk' }]);
+        if (cmd === 'plex_playlist_tracks') return Promise.resolve([]);
+        if (cmd === 'plex_playlists') return Promise.resolve([{ key: '77', title, summary: '', count: 3, duration: 9, smart: true, art_url: '', updated: 0 }]);
+        return was(cmd, a);
+      };
+      const now = () => ['smRate', 'smPlayed', 'smGenre', 'smFrom', 'smTo', 'smAdded', 'smLimit', 'smOrder'].map((id) => $(`#${id}`).value).join();
+      const rate = async (v) => { $('#smRate').value = v; $('#smRate').dispatchEvent(new Event('input', { bubbles: true })); await wait(500); $('#smGo').click(); await wait(200); };
+      try {
+        await loadPlaylists();
+        go('playlist:77'); await wait(200);
+        $('#plMore').click(); await wait();
+        [...$$('button')].find((b) => b.textContent.includes('Edit rules')).click(); await wait(200);
+        is('the rules it has', now() === '5,idle:60,8,,1999,0,75,own' || now());
+        is('said in words', $('#smPlayed').selectedOptions[0].textContent === 'Not in the last 60 days' && $('#smOrder').selectedOptions[0].textContent === 'As set in Plex');
+        is('a name of its own stays', $('#smName').value === 'Folk, 5 stars');
+        await rate('4');
+        const sent = asked.find((x) => x[0] === 'plex_smart_change')?.[1];
+        is('the new rules', !!sent && sent.key === '77' && Object.keys(rules).every((k) => sent.rules[k] === (k === 'stars' ? 4 : rules[k])) || sent);
+        is('and only those', !asked.some((x) => x[0] === 'plex_playlist_rename' || x[0] === 'plex_smart_new') && !S.modal);
+        // One named after its rules is named after the new ones.
+        title = 'Folk, Up to 1999, 5 stars, Not played lately';
+        await smartEdit({ key: '77', title }); await wait();
+        is('no name of its own', $('#smName').value === '');
+        await rate('0');
+        is('named after the new rules', title === 'Folk, Up to 1999, Not played lately' || title);
+        await smartEdit({ key: '78', title: 'Theirs' });
+        is('one with other rules says so', !S.modal && $('#toasts').textContent.includes('It has other rules'));
+        smartNew(); await wait();
+        is('a new one starts with none', now() === '0,,,,,0,100,random' || now());
+        closeModal();
+      } catch (e) { out.push(String(e.stack || e)); }
+      core.invoke = was; S.settings.plex = plexWas; BROWSE.values.genre = genres; S.plexPlaylists = lists;
+      $('#toasts').innerHTML = '';
+      go('home'); await wait();
+      return out;
+    });
+    for (const x of got) problems.push(`${name}, smart playlist rules: ${x}`);
+    for (const e of errs.splice(before)) problems.push(`${name}, smart playlist rules: ${e}`);
+  }
   // A playlist built song by song: each song repeats until it's added or skipped, the playlist is made
   // with the first one added, and what was playing is back at the end.
   {
@@ -758,6 +948,20 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { closeModal(); MINIWIN.on = true; playTracks([{ key: '1', title: 'Song 1', artist: 'Artist', duration: 200, stream_url: 'http://x.test/a', codec: 'flac' }], 0, false); });
     await page.waitForTimeout(150);
     await is('the mini player is not told what is playing', () => window.__told.some(([n, p]) => n === 'mini-state' && p.title === 'Song 1' && p.playing));
+    // The server stops answering: the song waits, says so once, and nothing is skipped; given up, Play picks it up.
+    await page.evaluate(() => {
+      document.querySelector('#toasts').innerHTML = '';
+      playTracks([1, 2].map((n) => ({ key: `${n}`, title: `Song ${n}`, artist: 'Artist', duration: 200, stream_url: `http://x.test/${n}`, codec: 'flac' })), 0, false);
+      window.__say = (state, more) => window.__on.player({ payload: { id: P.curId, state, pos: 42, dur: 200, lost: false, error: '', ...more } });
+      window.__say('playing');
+      window.__say('loading', { lost: true });
+    });
+    await page.waitForTimeout(3300);
+    await is('a dropout is not said, or the song does not stay', () => document.querySelector('#toasts').textContent.includes('carries on when') && P.idx === 0 && !P.audio.paused && P.audio.currentTime === 42);
+    await page.evaluate(() => { window.__say('playing'); window.__say('error', { lost: true, error: 'x' }); });
+    await page.waitForTimeout(1200);
+    await is('a song given up for want of the server is skipped', () => P.idx === 0 && P.audio.paused);
+    await is('Play does not pick it up where it was', () => { togglePlay(); return P.idx === 0 && !P.audio.paused && P.audio.s.pos === 42; });
     await is('the player bar has no Mini player button', () => !!document.querySelector('#pMini'));
     for (const e of errs.splice(before)) problems.push(`${name}, downloads, links and the mini player: ${e}`);
   }

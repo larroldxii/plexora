@@ -35,7 +35,7 @@ abstract class PlayingWidget : AppWidgetProvider() {
         val player = { (context.applicationContext as PlexoraApp).parts.player }
         when (intent.action) {
             PREVIOUS -> player().previous()
-            PAUSE -> player().exo.pause()
+            PAUSE -> player().out.pause()
             NEXT -> player().next()
             else -> super.onReceive(context, intent)
         }

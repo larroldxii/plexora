@@ -115,6 +115,15 @@
             </intent-filter>
         </service>
 
+        <!-- A headset's play button once the service above is gone. Media3 finds it by its action. -->
+        <receiver
+            android:name=".HeadsetButton"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <!-- Music in a car (CarMenus.kt): what the app is there, and its icon beside what plays. -->
         <meta-data
             android:name="com.google.android.gms.car.application"

@@ -59,8 +59,7 @@ class PlayingTile : TileService() {
 
     /** Wakes the playback service as a headset's play button does. */
     private fun goOn(player: MusicPlayer): Intent {
-        // (after the last song, from the first again)
-        if (player.out.playbackState == Player.STATE_ENDED) player.out.seekTo(0, 0)
+        player.rewindIfOver()
         return Intent(Intent.ACTION_MEDIA_BUTTON).setClass(this, PlaybackService::class.java)
             .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
     }

@@ -367,6 +367,7 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
                 }
                 add(pinItem(model, Pinned.playlist(p)))
                 add(MenuItem(Icons.Palette, "Background and glass…", about = "For every playlist", stays = true) { ask = Ask.LOOK })
+                if (p.smart) add(MenuItem(Icons.Sparkle, "Edit rules…") { model.editRules(p) })
                 add(MenuItem(Icons.Edit, "Rename…", stays = true) { ask = Ask.RENAME })
                 add(MenuItem(Icons.Edit, if (p.summary.isEmpty()) "Add a description…" else "Edit description…", stays = true) { ask = Ask.DESCRIBE })
                 if (!p.isDraft) add(MenuItem(Icons.Image, "Change cover…") { model.artOf = ArtOf(ArtKind.PLAYLIST, p.key, p.title) })
@@ -576,16 +577,26 @@ private val played = listOf(
     Choice(PlayedRule.OFTEN to 10, "10 times or more"),
     Choice(PlayedRule.OFTEN to 25, "25 times or more"),
 )
+private fun playedName(p: Pair<PlayedRule, Int>) = when (p.first) {
+    PlayedRule.IDLE -> "Not in the last ${count(p.second, "day")}"
+    PlayedRule.LATELY -> "In the last ${count(p.second, "day")}"
+    else -> "${count(p.second, "time")} or more"
+}
 private val added = listOf(Choice(0, "Any time"), Choice(30, "In the last month"), Choice(90, "In the last 3 months"), Choice(365, "In the last year"))
 private val limits = listOf(25, 50, 100, 200).map { Choice(it, "$it") } + Choice(0, "All of them")
 
-/** Rules for a playlist that Plex fills by itself, with how many songs fit them. */
+/** The choices with the one a playlist has now, when it isn't among them (set in another Plex app). */
+private fun <T> List<Choice<T>>.with(value: T, name: (T) -> String) = if (any { it.value == value }) this else this + Choice(value, name(value))
+
+/** Rules for a playlist that Plex fills by itself, with how many songs fit them: a new one, or [of], which has the rules [was]. */
 @Composable
-fun SmartRulesDialog(model: AppModel, onClose: () -> Unit) {
-    var r by remember { mutableStateOf(SmartRules()) }
-    var from by rememberSaveable { mutableStateOf("") }
-    var to by rememberSaveable { mutableStateOf("") }
-    var name by rememberSaveable { mutableStateOf("") }
+fun SmartRulesDialog(model: AppModel, of: Playlist? = null, was: SmartRules = SmartRules(), onClose: () -> Unit) {
+    var r by remember { mutableStateOf(was) }
+    fun shown(year: Int) = if (year > 0) "$year" else ""
+    var from by rememberSaveable { mutableStateOf(shown(was.fromYear)) }
+    var to by rememberSaveable { mutableStateOf(shown(was.toYear)) }
+    // (one named after its rules goes on being; any other name stays)
+    var name by rememberSaveable { mutableStateOf(of?.title?.takeIf { it != was.name }.orEmpty()) }
     val genres by model.load("genres") { model.parts.library.genres() }.collectAsState()
     fun year(s: String) = s.toIntOrNull()?.takeIf { it in 1900..2100 } ?: 0
     val rules = r.copy(fromYear = year(from), toYear = year(to))
@@ -607,15 +618,18 @@ fun SmartRulesDialog(model: AppModel, onClose: () -> Unit) {
         n == 0 -> "No songs fit these rules right now."
         else -> "${count(n, "song")} ${if (n == 1) "fits" else "fit"}${if (rules.limit in 1 until n) "; the playlist holds ${rules.limit}" else ""}."
     }
-    Modal("New smart playlist", onClose, foot = {
+    Modal(if (of == null) "New smart playlist" else "Edit rules", onClose, foot = {
         Words(said, Modifier.weight(1f), 13f, color = Colors.text2)
         Btn("Cancel", kind = Kind.GHOST, onClick = onClose)
-        Btn("Create playlist", kind = Kind.PRIMARY, enabled = n > 0) { model.createSmart(name.trim().ifEmpty { rules.name }, rules) }
+        Btn(if (of == null) "Create playlist" else "Save", kind = Kind.PRIMARY, enabled = n > 0) {
+            val title = name.trim().ifEmpty { rules.name }
+            if (of == null) model.createSmart(title, rules) else model.changeSmart(of, title, rules)
+        }
     }) {
         Words("Set the rules. Plex puts in every song that fits and keeps it up to date.", Modifier.padding(bottom = 6.dp), color = Colors.text2)
-        Setting("Rating") { Select("Rating", ratings, r.stars) { r = r.copy(stars = it) } }
-        Setting("Played") { Select("Played", played, r.played to r.playedNumber) { (rule, number) -> r = r.copy(played = rule, playedNumber = number) } }
-        Setting("Genre") { Select("Genre", listOf(Choice<Genre?>(null, "Any")) + (genres as? Load.Ready)?.value.orEmpty().map { Choice(it, it.title) }, r.genre) { r = r.copy(genre = it) } }
+        Setting("Rating") { Select("Rating", ratings.with(was.stars) { if (it == 1) "1 star and up" else "$it stars and up" }, r.stars) { r = r.copy(stars = it) } }
+        Setting("Played") { Select("Played", played.with(was.played to was.playedNumber, ::playedName), r.played to r.playedNumber) { (rule, number) -> r = r.copy(played = rule, playedNumber = number) } }
+        Setting("Genre") { Select("Genre", (listOf(Choice<Genre?>(null, "Any")) + (genres as? Load.Ready)?.value.orEmpty().map { Choice<Genre?>(it, it.title) }).with(was.genre) { it?.title.orEmpty() }, r.genre) { r = r.copy(genre = it) } }
         Setting("Years") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Field(from, { from = it.take(4) }, Modifier.width(96.dp), "From", "From year", number = true)
@@ -623,11 +637,14 @@ fun SmartRulesDialog(model: AppModel, onClose: () -> Unit) {
                 Field(to, { to = it.take(4) }, Modifier.width(96.dp), "To", "To year", number = true)
             }
         }
-        Setting("Added") { Select("Added", added, r.addedDays) { r = r.copy(addedDays = it) } }
+        Setting("Added") { Select("Added", added.with(was.addedDays) { "In the last ${count(it, "day")}" }, r.addedDays) { r = r.copy(addedDays = it) } }
         Setting("Songs") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Select("Songs", limits, r.limit) { r = r.copy(limit = it) }
-                Select("Order", SmartOrder.entries.map { Choice(it, it.title) }, r.order) { r = r.copy(order = it) }
+                Select("Songs", limits.with(was.limit) { "$it" }, r.limit) { r = r.copy(limit = it) }
+                val orders = SmartOrder.entries.map { Choice<SmartOrder?>(it, it.title) }
+                Select("Order", if (was.ownOrder == null) orders else orders + Choice(null, "As set in Plex"), r.order.takeIf { r.ownOrder == null }) {
+                    r = if (it == null) r.copy(ownOrder = was.ownOrder) else r.copy(order = it, ownOrder = null)
+                }
             }
         }
         Setting("Name", last = true) { Field(name, { name = it.take(100) }, Modifier.fillMaxWidth(), rules.name, "Name") }

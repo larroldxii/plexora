@@ -11,7 +11,7 @@ class Playlists internal constructor(private val plex: PlexClient, private val t
     constructor(plex: PlexClient) : this(plex, null)
 
     /** The ones to show: some are only where Plexora keeps things. */
-    fun all(): List<Playlist> = raw().filterNot { Wishlist.isBox(it.title, it.summary) || Friends.isSession(it) }
+    fun all(): List<Playlist> = raw().filterNot { PlexBox.isOne(it.title, it.summary) || Friends.isSession(it) }
 
     internal fun raw(): List<Playlist> = plex.itemsOf(get("/playlists", "playlistType" to "audio"))
         .map {
@@ -179,9 +179,27 @@ class Playlists internal constructor(private val plex: PlexClient, private val t
 
     /** Makes a playlist that Plex fills by these rules, and gives its key. */
     fun createSmart(title: String, r: SmartRules): String {
-        val uri = "server://${machineId()}/com.plexapp.plugins.library${r.address(plex.section)}"
-        return call("POST", "/playlists", "type" to "audio", "title" to named(title), "smart" to "1", "uri" to uri)
+        return call("POST", "/playlists", "type" to "audio", "title" to named(title), "smart" to "1", "uri" to smartUri(r))
             .metadata.firstOrNull()["ratingKey"].text.ifEmpty { throw PlexException("Plex didn't make the playlist.") }
+    }
+
+    private fun smartUri(r: SmartRules): String {
+        val at = r.address(plex.section)
+        return "server://${machineId()}/com.plexapp.plugins.library$at"
+    }
+
+    /** The rules a smart playlist has now. */
+    fun smartRules(key: String): SmartRules {
+        val (section, r) = SmartRules.read(get("/playlists/${id(key)}").metadata.firstOrNull()["content"].text)
+            ?: throw PlexException("This playlist has rules that Plexora can't show. Change them in Plex.")
+        if (section != plex.section) throw PlexException("This playlist is filled from another library in Plex. Switch to that library to change its rules.")
+        val genre = r.genre ?: return r
+        return r.copy(genre = plex.genres().find { it.key == genre.key } ?: genre.copy(title = "The one it has now"))
+    }
+
+    /** Gives a smart playlist other rules. Its name, cover and description stay. */
+    fun changeSmart(key: String, r: SmartRules) {
+        call("PUT", "/playlists/${id(key)}/items", "uri" to smartUri(r))
     }
 
     /** Deletes the playlist for good (its songs stay in the library). */

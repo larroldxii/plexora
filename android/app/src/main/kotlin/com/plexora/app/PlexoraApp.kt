@@ -43,6 +43,7 @@ import com.plexora.core.Playlists
 import com.plexora.core.PlexClient
 import com.plexora.core.SecretBox
 import com.plexora.core.SettingsStore
+import com.plexora.core.SetupSync
 import com.plexora.core.SoundStore
 import com.plexora.core.Spotify
 import com.plexora.core.Updates
@@ -98,6 +99,7 @@ class Parts(
     val wishlist = Wishlist(plex, links, library, File(app.filesDir, "wishlist.json"))
     val looks = LookStore(File(app.filesDir, "look.json"))
     val kept = KeptStore(File(app.filesDir, "kept.json"))
+    val setup = SetupSync(plex, File(app.filesDir, "setup.json"), { settings.plex.serverId })
     val menu = MusicMenu(library, playlists, downloads, mixes, playedLately, kept)
 
     /** What went wrong, for Settings → Diagnostics. */

@@ -25,6 +25,9 @@ class SamplePlex : AutoCloseable {
     private val artists = albums.map { it.second }.distinct()
     private val playlists = linkedMapOf(900 to "Late drive", 901 to "Sunday morning", 902 to "Running")
     val inPlaylist = CopyOnWriteArrayList((1..14).map { 1000 + it * 7 % 120 })
+    /** What Plexora keeps in the description of a playlist of its own, 904. */
+    @Volatile var setup: String? = null
+    private fun setupList() = """{"ratingKey":"904","title":"Plexora Setup","leafCount":1,"summary":${kotlinx.serialization.json.JsonPrimitive(setup)}}"""
     /** What the friend's session says, for someone listening along. */
     @Volatile var session: String? = null
     /** What each friend's playlist says, by the friend's sign-in and its key. */
@@ -210,6 +213,12 @@ class SamplePlex : AutoCloseable {
                 listOfNotNull(friendPlays).map { song(it).replaceFirst("{", """{"type":"track","viewOffset":30000,"User":{"id":"502","title":"Noor"},"Player":{"state":"playing","title":"Noor's phone"},""") },
             )
             u.encodedPath == "/playlists/950" -> session?.let { list(listOf(sessionList(it))) }.let { if (r.method == "PUT") MockResponse() else it ?: none }
+            u.encodedPath == "/playlists/904" && setup != null -> when (r.method) {
+                "PUT" -> MockResponse().also { setup = u.queryParameter("summary") }
+                "DELETE" -> MockResponse().also { setup = null }
+                else -> list(listOf(setupList()))
+            }
+            u.encodedPath == "/playlists" && r.method == "POST" && u.queryParameter("title") == "Plexora Setup" -> list(listOf("""{"ratingKey":"904"}""")).also { setup = "" }
             u.encodedPath == "/:/timeline" -> MockResponse()
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/avatar.png" -> cover("7", 200)
@@ -247,7 +256,7 @@ class SamplePlex : AutoCloseable {
             r.method == "DELETE" && u.encodedPath.startsWith("/library/metadata/") && p.size == 3 -> MockResponse().also { deleted += p[2].toInt(); inPlaylist -= p[2].toInt() }
             u.queryParameter("checkFiles") == "1" -> list((p[2].split(',').map(String::toInt) - deleted.toSet()).map(::filed))
             u.encodedPath == "/playlists" && r.method == "GET" -> list(
-                playlists.map { (k, t) -> """{"ratingKey":"$k","title":"$t","leafCount":${inPlaylist.size},"duration":3400000,"smart":${k == 902},"thumb":"/cover/${k - 890}","updatedAt":$k}""" } + listOfNotNull(session?.let(::sessionList)),
+                playlists.map { (k, t) -> """{"ratingKey":"$k","title":"$t","leafCount":${inPlaylist.size},"duration":3400000,"smart":${k == 902},"thumb":"/cover/${k - 890}","updatedAt":$k}""" } + listOfNotNull(session?.let(::sessionList), setup?.let { setupList() }),
             )
             u.encodedPath == "/playlists" && r.method == "POST" -> {
                 playlists[903] = u.queryParameter("title")!!
@@ -263,6 +272,8 @@ class SamplePlex : AutoCloseable {
                 (20..24).map { """{"ratingKey":"${if (it == 20) "upload" else "media"}://posters/$it","thumb":"/cover/$it","selected":${it == 20}}""" },
             )
             p[0] == "playlists" && p.last() == "items" && r.method == "GET" -> list(inPlaylist.map { song(doubles[it]?.of ?: it, it + 5000).replaceFirst("\"ratingKey\":\"${doubles[it]?.of}\"", "\"ratingKey\":\"$it\"") })
+            u.encodedPath == "/playlists/902" && r.method == "GET" -> list(listOf("""{"ratingKey":"902","content":"library://x/directory/%2Flibrary%2Fsections%2F1%2Fall%3Ftype%3D10%26sort%3DtitleSort%26album%2Egenre%3D8%26addedAt%3E%3E%3D-60d%26limit%3D75"}"""))
+            u.encodedPath == "/playlists/902/items" && r.method == "PUT" -> MockResponse()
             p[0] == "playlists" && p.last() == "items" && r.method == "PUT" -> {
                 inPlaylist += u.queryParameter("uri")!!.substringAfterLast('/').split(',').map(String::toInt)
                 MockResponse()

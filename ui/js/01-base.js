@@ -241,6 +241,7 @@ function homeLookClean(x) {
 let CUSTOM = loadCustom();
 function saveCustom() {
   try { localStorage.setItem('mh-custom', JSON.stringify(CUSTOM)); } catch { /* kept for this session */ }
+  setupPush();
 }
 // [hue 0..360, saturation 0..100, lightness 0..100] of a #rrggbb colour.
 // (Here rather than with the visualizers that also use it: the colours are set as the page loads,

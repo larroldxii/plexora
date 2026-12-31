@@ -6,13 +6,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.util.Base64
-import java.util.zip.DataFormatException
-import java.util.zip.Deflater
-import java.util.zip.Inflater
 import kotlin.math.roundToLong
 
 /** A song or an album that's wished for. */
@@ -157,6 +152,7 @@ class Wishlist(private val plex: PlexClient, private val links: Links, private v
     // ---------- the same list on all devices ----------
 
     private val syncing = Any()
+    private val box = PlexBox(plex, BOX)
 
     /** What the kept list and this one last were, so that nothing is written when nothing changed. */
     private var last = ""
@@ -172,7 +168,7 @@ class Wishlist(private val plex: PlexClient, private val links: Links, private v
 
     /** This device keeps a list of its own again. [everywhere], the shared one is deleted. */
     fun unshare(everywhere: Boolean) = synchronized(syncing) {
-        if (everywhere) box()?.let { plex.call("DELETE", "/playlists/${it.first}") }
+        if (everywhere) box.end()
         last = ""
         change { it.copy(shared = if (everywhere) null else false, gone = emptyMap()) }
         Unit
@@ -180,7 +176,7 @@ class Wishlist(private val plex: PlexClient, private val links: Links, private v
 
     /** Another of the user's devices has turned it on, and nothing was chosen here yet: this one joins in. */
     fun join(): Boolean {
-        if (_state.value.shared != null || box() == null) return false
+        if (_state.value.shared != null || box.find() == null) return false
         share()
         return true
     }
@@ -191,12 +187,12 @@ class Wishlist(private val plex: PlexClient, private val links: Links, private v
      */
     fun sync(create: Boolean = false): Boolean = synchronized(syncing) {
         if (_state.value.shared != true && !create) return true
-        val had = box()
+        val had = box.find()
         if (had == null && !create) {
             unshare(everywhere = true)
             return false
         }
-        val got = had?.let { unpack(it.second) }
+        val got = had?.let { BOX.unpack(it.second) }
         val kept = got?.let {
             try {
                 json.parseToJsonElement(it) as? JsonObject
@@ -209,18 +205,12 @@ class Wishlist(private val plex: PlexClient, private val links: Links, private v
         val lean = kept["lean"].long == 1L
         var mine = pack(merged, lean)
         if (mine != got) {
-            val key = had?.first ?: make()
             try {
-                try {
-                    write(key, mine)
-                } catch (e: PlexException) {
-                    if (lean || e is NoServerException) throw e
-                    mine = pack(merged, true)
-                    write(key, mine)
-                }
+                box.write(had?.first, mine)
             } catch (e: PlexException) {
-                if (had == null) plex.call("DELETE", "/playlists/$key")
-                throw e
+                if (lean || e is NoServerException) throw e
+                mine = pack(merged, true)
+                box.write(had?.first, mine)
             }
         }
         last = mine
@@ -252,36 +242,11 @@ class Wishlist(private val plex: PlexClient, private val links: Links, private v
         return s.copy(list = mine.values.sortedByDescending { it.at }, gone = gone)
     }
 
-    /** The playlist's key and description; the oldest, should there be two. */
-    private fun box(): Pair<String, String>? {
-        val v = plex.get("/playlists", "playlistType" to "audio")
-        // An answer that isn't a list of playlists doesn't mean it's gone.
-        if (v["MediaContainer"] !is JsonObject) throw PlexException("Plex didn't send its playlists.")
-        return v.metadata.filter { isBox(it["title"].text, it["summary"].text) && it["ratingKey"].number != null }
-            .minByOrNull { it["ratingKey"].long }?.let { it["ratingKey"].text to it["summary"].text }
-    }
-
-    private fun make(): String {
-        val song = plex.get("/library/sections/${plex.section}/all", "type" to "10", "X-Plex-Container-Start" to "0", "X-Plex-Container-Size" to "1")
-            .metadata.firstOrNull()["ratingKey"].text.ifEmpty { throw PlexException("Your Plex library has no songs yet.") }
-        return Playlists(plex).create(TITLE, listOf(song))
-    }
-
-    /** Writes the description and checks that Plex kept all of it. */
-    private fun write(key: String, list: String) {
-        val text = "$INTRO $MARK${squeeze(list)}"
-        plex.call("PUT", "/playlists/$key", "summary" to text)
-        if (plex.get("/playlists/$key").metadata.firstOrNull()["summary"].text.trim() != text) throw PlexException("Plex didn't keep the whole Wishlist.")
-    }
-
     internal companion object {
-        const val TITLE = "Plexora Wishlist"
-        private const val MARK = "plexora-wish:1:"
-        private const val INTRO = "Keeps your Wishlist the same in Plexora on all your devices. Deleting this playlist stops that."
+        val BOX = PlexBox.What(
+            "Plexora Wishlist", "plexora-wish:1:", "Keeps your Wishlist the same in Plexora on all your devices. Deleting this playlist stops that.", "Wishlist",
+        )
         private const val GONE_FOR = 180 * 86_400_000L
-        private const val MOST = 4 * 1024 * 1024
-
-        fun isBox(title: String, summary: String) = title == TITLE && MARK in summary
 
         /**
          * The list as it's kept, always written the same way so that two that match compare equal.
@@ -297,38 +262,6 @@ class Wishlist(private val plex: PlexClient, private val links: Links, private v
             }
             val g = s.gone.toSortedMap().mapValues { JsonPrimitive(it.value) }
             return JsonObject(linkedMapOf("v" to JsonPrimitive(1), "lean" to JsonPrimitive(if (lean) 1 else 0), "w" to JsonArray(w), "g" to JsonObject(g))).toString()
-        }
-
-        internal fun squeeze(text: String): String {
-            val d = Deflater(Deflater.BEST_COMPRESSION)
-            d.setInput(text.toByteArray())
-            d.finish()
-            val out = ByteArrayOutputStream()
-            val b = ByteArray(8192)
-            while (!d.finished()) out.write(b, 0, d.deflate(b))
-            d.end()
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray())
-        }
-
-        internal fun unpack(summary: String): String {
-            val i = Inflater()
-            try {
-                i.setInput(Base64.getUrlDecoder().decode(summary.substringAfter(MARK).trim()))
-                val out = ByteArrayOutputStream()
-                val b = ByteArray(8192)
-                while (!i.finished() && out.size() < MOST) {
-                    val n = i.inflate(b)
-                    if (n == 0 && (i.needsInput() || i.needsDictionary())) break
-                    out.write(b, 0, n)
-                }
-                return out.toByteArray().decodeToString()
-            } catch (e: IllegalArgumentException) {
-                throw PlexException("The kept Wishlist can't be read.", e)
-            } catch (e: DataFormatException) {
-                throw PlexException("The kept Wishlist can't be read.", e)
-            } finally {
-                i.end()
-            }
         }
     }
 }

@@ -2,6 +2,7 @@
 
 use super::*;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A 16-bit stereo WAV of `frames` frames, each sample from `f(frame, channel)`.
 fn wav(path: &Path, rate: u32, frames: usize, f: impl Fn(usize, usize) -> f32) {
@@ -286,17 +287,17 @@ fn a_smaller_copy_is_played_when_wanted() {
     let client = Client::new();
     let half = |v: &Voice| v.len.unwrap() == 22_050;
     let mut req = TrackReq { url: path(&orig), fallback_url: path(&small), ..Default::default() };
-    let (v, why) = open_track(&client, &req, 0.0, 44_100, 2).unwrap();
+    let (v, why) = open_track(&Net::plain(&client), &req, 0.0, 44_100, 2).unwrap();
     assert!(!half(&v) && why.is_none(), "the original unless asked");
     req.kbps = 192;
-    let (v, why) = open_track(&client, &req, 0.0, 44_100, 2).unwrap();
+    let (v, why) = open_track(&Net::plain(&client), &req, 0.0, 44_100, 2).unwrap();
     assert!(half(&v) && v.desc == "MP3 192" && why.as_deref() == Some(""));
     // Plex can't make it: the original.
     req.fallback_url = path(&tmp("q-none.wav"));
-    let (v, why) = open_track(&client, &req, 0.0, 44_100, 2).unwrap();
+    let (v, why) = open_track(&Net::plain(&client), &req, 0.0, 44_100, 2).unwrap();
     assert!(!half(&v) && why.is_none());
     req.url.clear();
-    assert!(open_track(&client, &req, 0.0, 44_100, 2).is_err());
+    assert!(open_track(&Net::plain(&client), &req, 0.0, 44_100, 2).is_err());
 }
 
 #[test]
@@ -409,4 +410,223 @@ fn songs_to_be_mixed_that_are_unknown_fade_and_off_just_follows() {
         m.replan();
         assert_eq!(run(&mut m).0.len() / 2, frames, "{style:?}");
     }
+}
+
+/// A Plex server with one 60-second song at every address, that can go away and come back: files
+/// at /file/, and conversions at /live/ (sent without a length, from a second when asked).
+struct FakePlex {
+    addr: String,
+    st: Arc<Mutex<FakeState>>,
+}
+
+#[derive(Default)]
+struct FakeState {
+    down: bool,
+    /// Answers "503" instead.
+    starting: bool,
+    /// Goes away this many bytes into song 1.
+    break_at: Option<usize>,
+    asked: Vec<String>,
+}
+
+const SONG_SECS: usize = 60;
+
+impl FakePlex {
+    fn new() -> FakePlex {
+        let path = tmp(&format!("dropout-{}.wav", FAKES.fetch_add(1, Ordering::SeqCst)));
+        wav(&path, 44_100, 44_100 * SONG_SECS, |i, _| (i / 44_100) as f32 / 100.0);
+        let song = Arc::new(std::fs::read(&path).unwrap());
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", l.local_addr().unwrap());
+        let st = Arc::new(Mutex::new(FakeState::default()));
+        let s2 = st.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                let (st, song) = (s2.clone(), song.clone());
+                std::thread::spawn(move || {
+                    let _ = FakePlex::answer(c, &st, &song);
+                });
+            }
+        });
+        FakePlex { addr, st }
+    }
+
+    fn answer(mut c: std::net::TcpStream, st: &Mutex<FakeState>, song: &[u8]) -> std::io::Result<()> {
+        use std::io::{Read, Write};
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if c.read(&mut b)? == 0 {
+                return Ok(());
+            }
+            head.push(b[0]);
+        }
+        let head = String::from_utf8_lossy(&head).to_lowercase();
+        let path = head.split(' ').nth(1).unwrap_or("").to_string();
+        {
+            let mut s = st.lock().unwrap();
+            if s.down {
+                return Ok(()); // (hangs up)
+            }
+            s.asked.push(path.clone());
+            if s.starting {
+                return c.write_all(b"HTTP/1.1 503 Starting\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            }
+        }
+        if path.contains("gone") {
+            return c.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        }
+        let live = path.starts_with("/live/");
+        let mut body = song.to_vec();
+        let mut from = 0;
+        if live {
+            let secs: usize = path.split("offset=").nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            body.drain(44..44 + secs * 44_100 * 4);
+            write!(c, "HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n")?;
+        } else {
+            from = head.split("bytes=").nth(1).and_then(|s| s.split('-').next()?.parse().ok()).unwrap_or(0);
+            let n = body.len();
+            write!(c, "HTTP/1.1 206 Partial\r\ncontent-range: bytes {from}-{}/{n}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", n - 1, n - from)?;
+        }
+        for (i, part) in body[from..].chunks(32 * 1024).enumerate() {
+            {
+                let mut s = st.lock().unwrap();
+                if path.contains("/1.") && s.break_at.is_some_and(|b| from + i * 32 * 1024 >= b) {
+                    s.break_at = None;
+                    s.down = true;
+                }
+                if s.down {
+                    return Ok(());
+                }
+            }
+            if live {
+                write!(c, "{:x}\r\n", part.len())?;
+            }
+            c.write_all(part)?;
+            if live {
+                c.write_all(b"\r\n")?;
+            }
+        }
+        if live {
+            c.write_all(b"0\r\n\r\n")?;
+        }
+        Ok(())
+    }
+
+    fn set(&self, f: impl FnOnce(&mut FakeState)) {
+        f(&mut self.st.lock().unwrap());
+    }
+
+    fn song(&self, id: u64, kind: &str) -> TrackReq {
+        let url = format!("{}/{kind}/{id}.wav", self.addr);
+        let (url, fallback_url) = if kind == "live" { (String::new(), url) } else { (url, String::new()) };
+        TrackReq { id, url, fallback_url, duration: SONG_SECS as f64, ..Default::default() }
+    }
+}
+
+static FAKES: AtomicU64 = AtomicU64::new(0);
+
+/// A player with the pretend sound card, and every state it told the page: (song, state, lost).
+fn pretend_player(relink: source::Relink) -> (Player, Arc<Mutex<Vec<(u64, String, bool)>>>) {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let t2 = told.clone();
+    let emit: EmitFn = Arc::new(move |_, v| {
+        let now = (v["id"].as_u64().unwrap(), v["state"].as_str().unwrap().to_string(), v["lost"].as_bool().unwrap());
+        let mut t = t2.lock().unwrap();
+        if t.last() != Some(&now) {
+            t.push(now);
+        }
+    });
+    let p = Player::start(Net { relink, ..Net::plain(&Client::new()) }, Arc::new(|_| None), Arc::new(|_, _| None), emit);
+    p.set_output(Some(output::TEST.into()));
+    p.set_options("gapless", 0.0);
+    (p, told)
+}
+
+fn wait_for(p: &Player, what: &str, ok: impl Fn(&Status) -> bool) -> Status {
+    let end = Instant::now() + Duration::from_secs(40);
+    loop {
+        let s = p.status();
+        if ok(&s) {
+            return s;
+        }
+        assert!(Instant::now() < end, "{what}: {s:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn as_is() -> source::Relink {
+    Arc::new(|u| u.to_string())
+}
+
+/// Plays into a break, waits there, and has the server come back.
+fn breaks_and_carries_on(kind: &str) {
+    let plex = FakePlex::new();
+    plex.set(|s| s.break_at = Some(3_000_000)); // 17 seconds in
+    let (p, told) = pretend_player(as_is());
+    p.load(plex.song(1, kind), 0.0, true, Some(plex.song(2, kind)));
+    let at = wait_for(&p, "it waits", |s| s.state == "loading" && s.lost && s.pos > 5.0).pos;
+    assert!(at > 13.0 && at < 17.1, "what had arrived has played: {at}");
+    std::thread::sleep(Duration::from_millis(2500));
+    let s = p.status();
+    assert!(s.id == 1 && s.state == "loading" && s.lost && (s.pos - at).abs() < 0.01, "it stays there: {s:?}");
+    // It still does as it's told.
+    p.pause();
+    p.play();
+    plex.set(|s| s.down = false);
+    let s = wait_for(&p, "it goes on", |s| s.state == "playing");
+    assert!(s.id == 1 && s.pos > at - 1.1 && s.pos < at + 1.5, "from {at}: {s:?}");
+    wait_for(&p, "and on to the next", |s| s.id == 2 && s.state == "playing");
+    let told = told.lock().unwrap();
+    assert!(told.iter().all(|t| t.1 != "error" && t.1 != "ended"), "{told:?}");
+}
+
+#[test]
+fn a_song_carries_on_where_it_was_when_the_server_is_back() {
+    breaks_and_carries_on("file");
+}
+
+#[test]
+fn so_does_one_plex_converts() {
+    breaks_and_carries_on("live");
+}
+
+#[test]
+fn a_song_started_with_the_server_away_waits_for_it() {
+    let plex = FakePlex::new();
+    plex.set(|s| s.down = true);
+    let (p, told) = pretend_player(as_is());
+    p.load(plex.song(1, "file"), 20.0, true, Some(plex.song(2, "file")));
+    wait_for(&p, "it waits", |s| s.state == "loading" && s.lost);
+    // Jumping elsewhere meanwhile is fine; and while the server starts, it isn't ready.
+    p.seek(30.0);
+    plex.set(|s| (s.down, s.starting) = (false, true));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(p.status().state, "loading");
+    plex.set(|s| s.starting = false);
+    let s = wait_for(&p, "it plays", |s| s.state == "playing");
+    assert!(s.id == 1 && s.pos >= 30.0 && s.pos < 32.0, "{s:?}");
+    wait_for(&p, "the next is ready after all", |s| s.ready || s.id == 2);
+    assert!(told.lock().unwrap().iter().all(|t| t.1 != "error"));
+    // A song that isn't there is still an error, at once.
+    p.load(TrackReq { id: 3, url: format!("{}/file/gone.wav", plex.addr), ..Default::default() }, 0.0, true, None);
+    let s = wait_for(&p, "it says so", |s| s.id == 3 && s.state == "error");
+    assert!(!s.lost && s.error.contains("404"), "{s:?}");
+}
+
+#[test]
+fn a_song_follows_the_server_to_another_address() {
+    let (old, new) = (FakePlex::new(), FakePlex::new());
+    old.set(|s| s.break_at = Some(3_000_000));
+    let (from, to) = (old.addr.clone(), new.addr.clone());
+    let (p, _) = pretend_player(Arc::new(move |u| u.replace(&from, &to)));
+    p.load(old.song(1, "file"), 0.0, true, None);
+    let at = wait_for(&p, "it waits", |s| s.state == "loading" && s.lost && s.pos > 5.0).pos;
+    let s = wait_for(&p, "it goes on", |s| s.state == "playing" && s.pos > at + 0.5);
+    assert!(s.id == 1 && s.pos < at + 2.0, "{s:?}");
+    assert!(!new.st.lock().unwrap().asked.is_empty());
+    // Jumping past what's here with nobody there: it waits at the new spot.
+    new.set(|s| s.down = true);
+    p.seek(1.0);
+    wait_for(&p, "it's back at the start", |s| s.pos < 5.0);
 }

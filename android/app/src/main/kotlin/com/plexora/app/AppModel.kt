@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.core.content.edit
@@ -27,6 +28,7 @@ import com.plexora.core.AutoDownload
 import com.plexora.core.Backup
 import com.plexora.core.Browsed
 import com.plexora.core.Copied
+import com.plexora.core.DeviceSetup
 import com.plexora.core.Download
 import com.plexora.core.DownloadKind
 import com.plexora.core.Draft
@@ -45,6 +47,7 @@ import com.plexora.core.Release
 import com.plexora.core.SavedLook
 import com.plexora.core.Searched
 import com.plexora.core.Service
+import com.plexora.core.SetupSync
 import com.plexora.core.SmartRules
 import com.plexora.core.Track
 import com.plexora.core.isDraft
@@ -63,6 +66,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -1333,6 +1337,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (made != null) open(Page.PlaylistPage(made))
     }
 
+    /** The smart playlist whose rules are being changed, and the ones it has. */
+    var smartEdit by mutableStateOf<Pair<Playlist, SmartRules>?>(null)
+
+    fun editRules(p: Playlist) = act { smartEdit = p to io { parts.playlists.smartRules(p.key) } }
+
+    fun changeSmart(p: Playlist, title: String, rules: SmartRules) = act {
+        io { parts.playlists.changeSmart(p.key, rules) }
+        if (title != p.title) {
+            io { parts.playlists.rename(p.key, title) }
+            changePage(p.copy(title = title))
+        }
+        playlistChanged(p.key)
+        smartEdit = null
+        say("Changed the rules of \"$title\".")
+    }
+
     // ---------- pictures ----------
 
     /** What's getting another cover or photo, while one is picked. */
@@ -1476,6 +1496,75 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: IOException) {
                 // (tried again at the next change, or when Plexora is next opened)
+            }
+        }
+    }
+
+    // ---------- the same setup on all devices ----------
+
+    val sharedSetup get() = parts.setup.state
+
+    /** The other devices share their setup: asked whether this one joins in. */
+    var setupOffered by mutableStateOf(false)
+        private set
+
+    private fun setupHere() = DeviceSetup(look, visualColor, pins, favourites, albumColors, lyricShifts, mixed)
+
+    /** What the other devices chose, put to use. */
+    private fun useSetup(s: DeviceSetup) {
+        if (s.look != look) customize { s.look }
+        if (s.visualColor != visualColor) colorVisuals(s.visualColor)
+        if (s.pins != pins) keepPins(s.pins)
+        if (s.favourites != favourites) keepFavourites(s.favourites)
+        if (s.colors != albumColors) keepAlbumColors(s.colors)
+        if (s.shifts != lyricShifts) keepShifts(s.shifts)
+        if (s.mixed != mixed) mix(s.mixed)
+    }
+
+    /** Keeps this device's setup the same as the others' from now on. */
+    suspend fun shareSetup() {
+        parts.setup.sync(create = true, ::setupHere, ::useSetup)
+        setupOffered = false
+    }
+
+    /** Asked again at the next start. */
+    fun laterSetup() {
+        setupOffered = false
+    }
+
+    suspend fun unshareSetup(everywhere: Boolean) {
+        parts.setup.unshare(everywhere)
+        setupOffered = false
+    }
+
+    /** Brings this device's setup and the others' together, when it's shared. [soon]: not when that was just done. */
+    fun matchSetup(soon: Boolean = false) {
+        if (setup != Setup.DONE || sharedSetup.value.shared != true || soon && System.currentTimeMillis() - parts.setup.tried < 60_000) return
+        viewModelScope.launch {
+            try {
+                if (parts.setup.sync(here = ::setupHere, use = ::useSetup) == SetupSync.Went.ENDED) {
+                    say("Your setup isn't shared between your devices any more: its playlist was deleted from Plex. Everything stays as it is here.")
+                }
+            } catch (e: IOException) {
+                // (tried again at the next change, or when Plexora is next opened)
+            }
+        }
+    }
+
+    /** At start: together with the others, or asks to join in when they share theirs. Colours would be replaced, so it asks. */
+    private fun startSetup() {
+        matchSetup()
+        viewModelScope.launch {
+            try {
+                if (setup == Setup.DONE && parts.setup.offered()) setupOffered = true
+            } catch (e: IOException) {
+                // (the next time)
+            }
+        }
+        viewModelScope.launch {
+            snapshotFlow(::setupHere).conflate().collect {
+                delay(2000) // (a colour being picked, say)
+                if (parts.setup.changed(::setupHere)) matchSetup()
             }
         }
     }
@@ -1674,6 +1763,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (setup == Setup.DONE) together.tidy()
         parts.downloader.go()
         shareWishes(join = true)
+        startSetup()
         if (updating) lookForUpdate()
         if (movingIn) moveIn()
         parts.downloader.onNetwork = { if (offline && setup == Setup.DONE) refreshLibrary(asked = false) }

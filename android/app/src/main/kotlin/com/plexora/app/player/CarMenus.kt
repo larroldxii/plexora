@@ -186,6 +186,13 @@ class CarMenus(private val app: Context, private val parts: Parts) : MediaLibrar
         return done
     }
 
+    /**
+     * What there was last time: for the card Android keeps in Quick Settings once the app is closed, and
+     * for play without anything loaded. (Usually the player has it already, and this isn't asked.)
+     */
+    override fun onPlaybackResumption(session: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
+        parts.player.handAgain()?.let { Futures.immediateFuture(it) } ?: Futures.immediateFailedFuture(UnsupportedOperationException("There's nothing to go on with."))
+
     private fun asked(words: String, extras: Bundle?): Asked {
         fun said(key: String) = extras?.getString(key).orEmpty().trim()
         val a = Asked(words.trim(), said(MediaStore.EXTRA_MEDIA_ARTIST), said(MediaStore.EXTRA_MEDIA_ALBUM), said(MediaStore.EXTRA_MEDIA_TITLE), said(MediaStore.EXTRA_MEDIA_PLAYLIST), said(MediaStore.EXTRA_MEDIA_GENRE))

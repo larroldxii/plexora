@@ -4,6 +4,7 @@
 
 use anyhow::{bail, Context, Result};
 use rubato::{FftFixedInOut, Resampler};
+use super::source::Feed;
 use symphonia::core::audio::{Channels, SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymError;
@@ -280,6 +281,8 @@ pub struct Voice {
     pub bits: u32,
     /// "FLAC", "MP3"…
     pub codec: String,
+    /// Where it comes from, when that's the server.
+    pub feed: Option<Feed>,
 }
 
 fn codec_name(params: &symphonia::core::codecs::CodecParameters) -> String {
@@ -386,6 +389,7 @@ impl Voice {
             channels,
             bits,
             codec,
+            feed: None,
         };
         if seek_to > 0.05 {
             v.seek(seek_to)?;
@@ -401,6 +405,20 @@ impl Voice {
     /// could come out over full scale, and none that's there already (as decoding MP3 can give).
     pub fn untouched(&self) -> bool {
         self.bits > 0 && self.in_rate == self.out_rate && self.in_ch > 0 && self.matrix.chunks(self.in_ch).all(|m| m.iter().map(|g| g.abs()).sum::<f32>() <= 1.0)
+    }
+
+    /// Whether a short read won't have to wait for the server: there's enough of the file here for
+    /// it, with what the decoder reads ahead (or it's as far as it goes).
+    pub fn ready(&self) -> bool {
+        let Some(feed) = self.feed.as_ref().filter(|_| !self.eof) else { return true };
+        // 0.15 s of it uncompressed.
+        let bytes = self.in_rate as u64 * self.channels.max(1) as u64 * u64::from(self.bits.max(16) / 8) * 3 / 20;
+        feed.ready((bytes + 32 * 1024).clamp(48 * 1024, 256 * 1024))
+    }
+
+    /// The song broke off because the server went away, rather than ending.
+    pub fn cut(&self) -> bool {
+        self.eof && self.feed.as_ref().is_some_and(Feed::cut)
     }
 
     /// Finished: decoded to the end and everything handed out.
@@ -472,6 +490,9 @@ impl Voice {
 
     /// Jumps to `secs` into the song.
     pub fn seek(&mut self, secs: f64) -> Result<()> {
+        if let Some(f) = &self.feed {
+            f.mend();
+        }
         let to = SeekTo::Time { time: Time::from(secs.max(0.0)), track_id: Some(self.track_id) };
         let s = self.format.seek(SeekMode::Accurate, to).context("Can't jump to that point in this song")?;
         self.decoder.reset();
