@@ -964,6 +964,16 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.evaluate(() => { closeModal(); MINIWIN.on = true; playTracks([{ key: '1', title: 'Song 1', artist: 'Artist', duration: 200, stream_url: 'http://x.test/a', codec: 'flac' }], 0, false); });
     await page.waitForTimeout(150);
     await is('the mini player is not told what is playing', () => window.__told.some(([n, p]) => n === 'mini-state' && p.title === 'Song 1' && p.playing));
+    // Keeping Plexora by the clock: saved, and its icon is told what's playing, also without the mini player.
+    await page.evaluate(() => {
+      const core = window.__TAURI__.core, was = core.invoke;
+      core.invoke = (cmd, args) => (cmd === 'save_settings' ? Promise.resolve(args.settings) : was(cmd, args));
+      MINIWIN.on = false; window.__told.length = 0; miniTell(true); go('settings:playback');
+    });
+    await page.waitForTimeout(200);
+    await is('the icon by the clock is told while it is off', () => !window.__told.length && !document.querySelector('#stTray').checked);
+    await tap('#stTray');
+    await is('the icon by the clock is not told what is playing', () => S.settings.close_to_tray === true && window.__told.some(([n, p]) => n === 'mini-state' && p.title === 'Song 1'));
     // The server stops answering: the song waits, says so once, and nothing is skipped; given up, Play picks it up.
     await page.evaluate(() => {
       document.querySelector('#toasts').innerHTML = '';

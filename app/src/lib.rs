@@ -29,9 +29,11 @@ use mh::tags::TagEdit;
 use mh::wishbox::{SETUP, WISHLIST};
 use mh::Core;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Listener, Manager, State};
 
 struct AppState {
     core: Arc<Core>,
@@ -372,8 +374,12 @@ async fn get_settings(state: State<'_, AppState>) -> Res<Settings> {
 }
 
 #[tauri::command]
-async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Res<Settings> {
-    work(&state, move |c| c.save_settings(settings)).await
+async fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> Res<Settings> {
+    let saved = work(&state, move |c| c.save_settings(settings)).await?;
+    if let Err(e) = tray_set(&app, saved.close_to_tray) {
+        mh::log::error(&format!("The icon by the clock: {e}"));
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -1292,11 +1298,20 @@ async fn mini_close(app: AppHandle) -> Res<()> {
     }
 }
 
-/// However the mini player is closed, Plexora's window comes back; and closing that one closes both.
+/// However the mini player is closed, Plexora's window comes back; and closing that one closes both,
+/// or puts both away by the clock.
 fn window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
     use tauri::WindowEvent::{CloseRequested, Destroyed};
     let app = w.app_handle();
     match (w.label(), e) {
+        ("main", CloseRequested { api, .. }) if tray_on(app) => {
+            if w.hide().is_ok() {
+                api.prevent_close();
+                if let Some(mini) = app.get_webview_window(MINI) {
+                    let _ = mini.close();
+                }
+            }
+        }
         (MINI, CloseRequested { .. }) => {
             if let (Ok(p), Some(state)) = (w.outer_position(), app.try_state::<AppState>()) {
                 let _ = std::fs::write(state.core.data_dir.join(MINI_FILE), serde_json::json!([p.x, p.y]).to_string());
@@ -1304,7 +1319,8 @@ fn window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
         }
         (MINI, Destroyed) => {
             let _ = app.emit("mini-closed", ());
-            if let Some(main) = app.get_webview_window("main") {
+            // (not when it closed because that one was put away)
+            if let Some(main) = app.get_webview_window("main").filter(|m| m.is_visible().unwrap_or(true)) {
                 let _ = main.unminimize();
                 let _ = main.set_focus();
             }
@@ -1315,6 +1331,151 @@ fn window_event(w: &tauri::Window, e: &tauri::WindowEvent) {
             }
         }
         _ => {}
+    }
+}
+
+/// Brings Plexora's window up, from wherever it is: by the clock, in the taskbar, or put away for the mini player.
+fn show_main(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+    if let Some(mini) = app.get_webview_window(MINI) {
+        let _ = mini.close();
+    }
+}
+
+// ---------- the icon by the clock (Settings → Playback → Closing the window) ----------
+
+const TRAY: &str = "plexora";
+
+/// The icon's menu. The icon itself is kept by Tauri (`tray_by_id`), which takes it away at the end:
+/// held here too, it would stay behind by the clock.
+struct Tray {
+    /// It shows. Once made, it's only hidden and shown: made again, its menu would do everything twice.
+    on: bool,
+    song: MenuItem<tauri::Wry>,
+    play: MenuItem<tauri::Wry>,
+    previous: MenuItem<tauri::Wry>,
+    next: MenuItem<tauri::Wry>,
+    /// What they say now.
+    says: Option<TraySays>,
+}
+
+/// None until the icon is first wanted.
+#[derive(Default)]
+struct TrayState(Mutex<Option<Tray>>);
+
+/// What the page says is playing ("mini-state", also sent to the mini player).
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct Playing {
+    title: String,
+    artist: String,
+    playing: bool,
+}
+
+#[derive(PartialEq, Clone, Debug)]
+struct TraySays {
+    song: String,
+    play: &'static str,
+    tip: String,
+    /// There's a song to play, pause or skip.
+    any: bool,
+}
+
+fn tray_says(p: &Playing) -> TraySays {
+    let any = !p.title.is_empty();
+    let mut song = [p.title.as_str(), p.artist.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+    if song.chars().count() > 60 {
+        song = song.chars().take(59).collect::<String>().trim_end().to_string() + "…";
+    }
+    TraySays {
+        tip: if any { format!("Plexora: {song}") } else { "Plexora".into() },
+        // (a menu underlines the letter after a single &)
+        song: if any { song.replace('&', "&&") } else { "Nothing playing".into() },
+        play: if p.playing { "Pause" } else { "Play" },
+        any,
+    }
+}
+
+fn tray_on(app: &AppHandle) -> bool {
+    app.try_state::<TrayState>().is_some_and(|t| mh::util::lock(&t.0).as_ref().is_some_and(|t| t.on))
+}
+
+/// Shows the icon by the clock, or takes it away.
+fn tray_set(app: &AppHandle, on: bool) -> tauri::Result<()> {
+    let state = app.state::<TrayState>();
+    if on == tray_on(app) {
+        return Ok(());
+    }
+    if let Some(icon) = app.tray_by_id(TRAY) {
+        icon.set_visible(on)?;
+        if let Some(t) = mh::util::lock(&state.0).as_mut() {
+            t.on = on;
+        }
+        return Ok(());
+    }
+    let says = tray_says(&Playing::default());
+    let item = |id: &str, text: &str, on: bool| MenuItem::with_id(app, id, text, on, None::<&str>);
+    let song = item("song", &says.song, false)?;
+    let play = item("toggle", says.play, false)?;
+    let next = item("next", "Next", false)?;
+    let previous = item("previous", "Previous", false)?;
+    let line = || PredefinedMenuItem::separator(app);
+    let menu = Menu::with_items(
+        app,
+        &[&song, &line()?, &play, &next, &previous, &line()?, &item("open", "Open Plexora", true)?, &item("quit", "Quit", true)?],
+    )?;
+    let mut icon = TrayIconBuilder::with_id(TRAY)
+        .tooltip(&says.tip)
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, e| match e.id().as_ref() {
+            "open" => show_main(app),
+            // The same as closing the window without the icon.
+            "quit" => {
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.destroy();
+                }
+            }
+            action @ ("toggle" | "next" | "previous") => {
+                let _ = app.emit("media-key", serde_json::json!({ "action": action }));
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|icon, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                show_main(icon.app_handle());
+            }
+        });
+    if let Some(i) = app.default_window_icon() {
+        icon = icon.icon(i.clone());
+    }
+    icon.build(app)?;
+    *mh::util::lock(&state.0) = Some(Tray { on: true, song, play, previous, next, says: None });
+    Ok(())
+}
+
+/// What's playing, to the icon's menu and the words shown over it.
+fn tray_tell(app: &AppHandle, p: &Playing) {
+    let says = tray_says(p);
+    let state = app.state::<TrayState>();
+    // (the lock isn't held while the menu changes: that waits for the window's own thread, which takes it too)
+    let (song, play, previous, next) = {
+        let mut t = mh::util::lock(&state.0);
+        let Some(t) = t.as_mut().filter(|t| t.says.as_ref() != Some(&says)) else { return };
+        t.says = Some(says.clone());
+        (t.song.clone(), t.play.clone(), t.previous.clone(), t.next.clone())
+    };
+    let _ = song.set_text(&says.song);
+    let _ = play.set_text(says.play);
+    for i in [&play, &previous, &next] {
+        let _ = i.set_enabled(says.any);
+    }
+    if let Some(icon) = app.tray_by_id(TRAY) {
+        let _ = icon.set_tooltip(Some(&says.tip));
     }
 }
 
@@ -1448,6 +1609,8 @@ pub fn run() {
         }
     }
     tauri::Builder::default()
+        // First, so that a second Plexora ends before it opens anything: it shows the first one's window.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             mh::set_version(APP_VERSION);
@@ -1477,6 +1640,12 @@ pub fn run() {
             }
             let cast = Cast::new(core.clone(), Arc::new(emitter(app.handle())));
             app.manage(AppState { core: core.clone(), player: player.clone(), remote, cast, sleep: SleepTimer::default() });
+            app.manage(TrayState::default());
+            if let Err(e) = tray_set(app.handle(), core.settings().close_to_tray) {
+                mh::log::error(&format!("The icon by the clock: {e}"));
+            }
+            let a = app.handle().clone();
+            app.listen_any("mini-state", move |e| tray_tell(&a, &serde_json::from_str(e.payload()).unwrap_or_default()));
             #[cfg(windows)]
             if let Some(w) = app.get_webview_window("main") {
                 style_title_bar(&w);
@@ -1671,7 +1840,20 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::mini_place;
+    use super::{mini_place, tray_says, Playing};
+
+    #[test]
+    fn the_icon_by_the_clock_says_whats_playing() {
+        let says = |title: &str, artist: &str, playing| tray_says(&Playing { title: title.into(), artist: artist.into(), playing });
+        let s = says("Me & You", "Cassie", true);
+        assert_eq!((s.song.as_str(), s.tip.as_str(), s.play, s.any), ("Me && You · Cassie", "Plexora: Me & You · Cassie", "Pause", true));
+        assert_eq!(says("Song", "", false).tip, "Plexora: Song");
+        assert_eq!(says("Song", "", false).play, "Play");
+        let long = says(&"é".repeat(80), "Someone", true);
+        assert_eq!((long.song.chars().count(), long.song.ends_with('…')), (60, true));
+        let none = says("", "", false);
+        assert_eq!((none.song.as_str(), none.tip.as_str(), none.any), ("Nothing playing", "Plexora", false));
+    }
 
     #[test]
     fn the_mini_player_opens_on_a_screen() {

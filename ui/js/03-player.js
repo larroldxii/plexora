@@ -1572,10 +1572,10 @@ function openMini() {
   if (NP.open) closeNowPlaying();
   call('mini_open').catch(() => {});
 }
-// What's playing, to the mini player: when that changes, and now and then for how far it is (the
-// window counts on by itself between).
+// What's playing, to the mini player and the icon by the clock (tray_tell in app/src/lib.rs): when
+// that changes, and now and then for how far it is (the window counts on by itself between).
 function miniTell(now = false) {
-  if (!MINIWIN.on) return;
+  if (!MINIWIN.on && !S.settings?.close_to_tray) return;
   const t = curTrack();
   const m = t ? { title: t.title, artist: t.artist, art: t.art_url || '', playing: !P.audio.paused, liked: ratingOf(t) >= 9, canLike: !!t.key, pos: P.audio.currentTime || 0, dur: trackDuration() || 0 } : {};
   const sig = [t ? P.curId : '', m.title, m.playing, m.liked, m.dur].join('|');

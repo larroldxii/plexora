@@ -19,13 +19,15 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 plexora-core = { path = "../core" }
 # Desktop file dialogs.
 rfd = "0.15"
+# Starting Plexora again opens the window of the one that's running.
+tauri-plugin-single-instance = "2"
 
 # Windows media keys and the volume flyout's "now playing" (the audio engine plays outside the web view).
 [target.'cfg(windows)'.dependencies]
