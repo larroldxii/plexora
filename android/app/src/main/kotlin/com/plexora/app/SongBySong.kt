@@ -1,6 +1,7 @@
 package com.plexora.app
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.plexora.core.Playlist
@@ -46,6 +47,16 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
     var over by mutableStateOf(false)
         private set
 
+    /** The songs skipped: [undo] brings them back, the last one first. */
+    private val skipped = mutableStateListOf<Track>()
+
+    /** The songs that were on when that happened: they come next, the last one first. */
+    private val ahead = ArrayList<Track>()
+
+    /** Whether any was skipped, and whether it can be brought back now. */
+    val hasSkipped get() = skipped.isNotEmpty()
+    val canUndo get() = !busy && hasSkipped
+
     /** Whether there's a song to add or skip now. */
     val can get() = !busy && now != null && !over && problem.isEmpty()
 
@@ -82,11 +93,13 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
         next()
     }
 
+    /** Another one. The one that's on is skipped, if it wasn't added. */
     fun next() {
+        now?.let { if (!isKept(it) && it.key != skipped.lastOrNull()?.key) skipped += it }
         busy = true
         problem = ""
         model.act {
-            val t = try {
+            val t = ahead.removeLastOrNull() ?: try {
                 model.io { picker.next() }
             } catch (e: IOException) {
                 problem = e.message ?: "Plex didn't answer."
@@ -103,6 +116,20 @@ class SongBySong(private val model: AppModel, val seed: Track, val title: String
                 if (!shown) show(t)
             }
         }
+    }
+
+    private fun isKept(t: Track) = kept.any { it.key == t.key }
+
+    /** The song skipped last is back, to add or skip again. The one that's on comes after it. */
+    fun undo() {
+        if (!canUndo) return
+        val t = skipped.removeAt(skipped.lastIndex)
+        // (when no other was found, the one skipped is still on)
+        now?.let { if (!isKept(it) && it.key != t.key) ahead += it }
+        problem = ""
+        over = false
+        now = t
+        model.player.tryOut(t)
     }
 
     private fun show(t: Track) {

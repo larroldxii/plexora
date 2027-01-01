@@ -1436,6 +1436,8 @@ function buildStart(seed, title, to = null, have = [seed]) {
   const tries = to ? [...have].sort(() => Math.random() - 0.5) : [seed]; // whose likes are looked for, the last first
   const together = to ? 4 : 1; // (several of a playlist's songs, or it would be all like one of them)
   const asked = new Set(); // the songs whose likes were looked for
+  const skipped = []; // (Undo skip brings them back, the last one first)
+  const ahead = []; // the songs that were on when that happened: they come next, the last one first
   let pool = [], now = null, key = to?.key || '', busy = true, over = false, problem = '', saving = null;
   const was = { queue: P.queue, idx: P.idx, back: P.back, fwd: P.fwd, order: P.order, shuffle: P.shuffle, repeat: P.repeat, from: P.from, time: P.idle ? SAVED.time : P.audio.currentTime || 0 };
   // It's all in the full-screen player, opened with the first song. Put away, it goes on in the player
@@ -1457,7 +1459,8 @@ function buildStart(seed, title, to = null, have = [seed]) {
   // left it skips it. The cover goes along, and can be swiped too (npSwipe).
   me.html = () => `<div class="np-btns sb-btns" id="sbnTrack"><button class="sb-side" id="sbnNo"></button><div class="main"><i></i>
       <button class="round" id="npPlay" title="Play or pause (Space)" aria-label="Play or pause">${ic(P.audio.paused ? 'play' : 'pause')}</button><i></i></div>
-      <button class="sb-side" id="sbnYes" title="Add" aria-label="Add">${ic('plus')}<em>Add</em></button></div>`;
+      <button class="sb-side" id="sbnYes" title="Add" aria-label="Add">${ic('plus')}<em>Add</em></button>
+      <button class="sb-undo" id="sbnUndo" hidden>${ic('undo')}Undo skip</button></div>`;
   // At the top left, over the cover: which playlist it is, with its cover, and End. The songs added so far are beside
   // the artist's name (me.kept).
   me.top = () => `<div class="sb-np"><div class="np-for"><i class="sb-pic" id="sbnPic" aria-hidden="true"></i><div><b>${esc(title)}</b><span id="sbnWhat">${key ? 'Adding to' : 'New playlist'}</span></div></div>
@@ -1465,6 +1468,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
   me.kept = () => '<div class="sb-kept" id="sbnKept" aria-hidden="true"></div>';
   const canAdd = () => !busy && !!now && !over && !problem;
   const canSkip = () => !busy && !over;
+  const canUndo = () => !busy && skipped.length > 0;
   let pick = 0; // from skipped (-1) to added (1): where the cover and the play button are
   let choosing = false;
   let shown = 0;
@@ -1503,12 +1507,24 @@ function buildStart(seed, title, to = null, have = [seed]) {
     const tried = now?.key;
     place(to, 240);
     await new Promise((r) => { setTimeout(r, 240); });
-    if (on()) await (to > 0 ? add() : next());
+    if (on()) await (to > 0 ? add() : skip());
     choosing = false;
     if (!on()) return;
     if (!now || now.key === tried) { place(0, 260); return; }
     place(0);
     $('#np .np-art')?.animate([{ opacity: 0 }, { opacity: 1 }], 320);
+  };
+  // The song skipped last is back, from the side it went to.
+  me.undo = () => {
+    if (choosing || !canUndo()) return;
+    const t = skipped.pop();
+    if (now && !added.some((x) => x.key === now.key)) ahead.push(now);
+    over = false;
+    problem = '';
+    tryOut(t);
+    place(-1);
+    void $('#np')?.offsetWidth; // (it starts from there)
+    place(0, 320);
   };
   // A mouse or a finger drags it: `span` is the whole way.
   const slide = (e, span, far) => {
@@ -1561,6 +1577,11 @@ function buildStart(seed, title, to = null, have = [seed]) {
     $('#sbnWhat').textContent = say || (key ? 'Adding to' : 'New playlist');
     no.disabled = !canSkip();
     $('#sbnYes').disabled = !canAdd();
+    const undo = $('#sbnUndo');
+    undo.hidden = !skipped.length;
+    undo.disabled = !canUndo();
+    undo.title = skipped.length ? `Bring back “${skipped.at(-1).title}” (Ctrl+Z)` : '';
+    undo.onclick = me.undo;
     no.onclick = () => choose(-1);
     $('#sbnYes').onclick = () => choose(1);
     $('#sbnDone').onclick = () => me.end(true);
@@ -1609,9 +1630,14 @@ function buildStart(seed, title, to = null, have = [seed]) {
       if (pool.length) return;
     }
   };
+  const skip = () => {
+    if (now) skipped.push(now);
+    return next();
+  };
   async function next() {
     busy = true;
     problem = '';
+    if (ahead.length) { busy = false; tryOut(ahead.pop()); return; }
     if (!pool.length) {
       draw();
       try { await refill(); } catch (e) { problem = String(e); }
@@ -1625,10 +1651,14 @@ function buildStart(seed, title, to = null, have = [seed]) {
       draw();
       return;
     }
-    now = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
-    seen.add(now.key);
-    names.add(nameOf(now));
-    pool = pool.filter((t) => !names.has(nameOf(t)));
+    const t = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+    seen.add(t.key);
+    names.add(nameOf(t));
+    pool = pool.filter((x) => !names.has(nameOf(x)));
+    tryOut(t);
+  }
+  function tryOut(t) {
+    now = t;
     P.repeat = 'one';
     me.now = now;
     playTracks([now], 0, false);
@@ -1653,7 +1683,7 @@ function buildStart(seed, title, to = null, have = [seed]) {
     saving = null;
     if (on()) await next();
   };
-  // A song that won't play is skipped.
+  // A song that won't play is skipped. (Undo doesn't bring it back: it still wouldn't.)
   me.skip = (t) => { if (on() && !busy && t.key === now?.key) next(); };
   // Something else was played meanwhile, from Plexamp for one: that goes on.
   me.check = () => { if (me.now && curTrack()?.key !== me.now.key) me.end(false); };
@@ -1698,6 +1728,11 @@ function buildStart(seed, title, to = null, have = [seed]) {
 }
 for (const e of ['play', 'timeupdate']) onAudio(e, () => BUILD.on?.check());
 addEventListener('resize', () => { if (NP.open) BUILD.on?.paint(); });
+document.addEventListener('keydown', (e) => {
+  if (!BUILD.on || !NP.open || S.modal || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z' || e.target.closest?.('input, textarea, [contenteditable]')) return;
+  e.preventDefault();
+  BUILD.on.undo();
+});
 /* ---------- smart playlists ----------
    Rules, with how many songs fit them as they're set (core/src/smart.rs). Plex keeps the playlist
    filled by itself, in every Plex app. */

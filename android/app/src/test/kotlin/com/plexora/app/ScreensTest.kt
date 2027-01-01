@@ -891,6 +891,20 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         compose.onNodeWithContentDescription("Skip").performClick()
         val b = trying(a)
         assertTrue(plex.asked.none { it.startsWith("POST /playlists") })
+        // Undone, it's back, and the one that was on comes after it.
+        fun undo() {
+            compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("Undo skip") and hasClickAction()) }
+            compose.mainClock.advanceTimeBy(1000)
+            compose.onNodeWithContentDescription("Undo skip").performClick()
+        }
+        compose.mainClock.advanceTimeBy(1000)
+        picture("73-build-undo")
+        undo()
+        assertEquals(a, trying(b))
+        compose.mainClock.advanceTimeBy(1000)
+        assertFalse(there(hasContentDescription("Undo skip")))
+        compose.onNodeWithContentDescription("Skip").performClick()
+        assertEquals(b, trying(a))
         compose.onNodeWithContentDescription("Add").performClick()
         val c = trying(b)
         kept(2)
@@ -930,6 +944,17 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         val h = trying(g)
         compose.waitUntil(8_000) { compose.waitForIdle(); there(hasContentDescription("5 songs in the playlist")) }
         drag(cover.center, -cover.width * 0.4f, "77-build-swipe-away")
+        trying(h)
+        // The ones skipped come back one by one, the last first, though songs were added in between.
+        undo()
+        assertEquals(h, trying())
+        undo()
+        assertEquals(e, trying(h))
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNode(hasContentDescription("Skip") and hasClickAction()).performClick()
+        assertEquals(h, trying(e))
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNode(hasContentDescription("Skip") and hasClickAction()).performClick()
         val i = trying(h)
         // And the play button slid along its track.
         compose.mainClock.advanceTimeBy(1000)
