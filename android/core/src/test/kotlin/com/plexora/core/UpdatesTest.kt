@@ -3,9 +3,11 @@ package com.plexora.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.security.MessageDigest
 
 class UpdatesTest {
     private val day = 24 * 3600_000L
@@ -41,5 +43,32 @@ class UpdatesTest {
         File(dir, "updates.json").delete()
         assertNull(updates("0.4.0").news(fresh = true))
         assertNull(updates("0.4.0").news(fresh = false))
+    }
+
+    @Test
+    fun anUpdateIsKeptOnlyWhenItsTheRightFile() = FakePlex { r -> if (r.requestUrl!!.encodedPath.endsWith("/Plexora-0.5.0.apk")) "the new app" else null }.use {
+        val dir = tempDir()
+        fun updates(v: String) = Updates(it.online(it.client()), File(dir, "updates.json"), v)
+        val sha = MessageDigest.getInstance("SHA-256").digest("the new app".toByteArray()).joinToString("") { b -> "%02x".format(b) }
+        val good = Release("0.5.0", "Better", "https://p", "https://github.com/larroldxii/plexora/releases/download/v0.5.0/Plexora-0.5.0.apk", 11, sha)
+        assertTrue(good.checkable)
+        assertFalse(good.copy(sha256 = "").checkable || good.copy(size = 0).checkable || good.copy(download = "https://github.com/other/plexora/releases/download/a.apk").checkable)
+        // Another file, one that's cut short or too long, or none: nothing stays behind.
+        for (bad in listOf(good.copy(sha256 = sha.reversed()), good.copy(size = 12), good.copy(size = 5), good.copy(download = good.download + "x"))) {
+            assertThrows(PlexException::class.java) { updates("0.4.0").fetch(bad) }
+            assertEquals(emptyList<String>(), File(dir, "update").list()!!.toList())
+            assertNull(updates("0.4.0").waiting())
+        }
+        val at = ArrayList<Int>()
+        assertEquals("the new app", updates("0.4.0").fetch(good) { p -> at += p }.readText())
+        assertEquals(100, at.last())
+        // It waits, also after a restart, and isn't downloaded twice.
+        assertEquals(good, updates("0.4.0").waiting())
+        val asked = it.asked.size
+        updates("0.4.0").fetch(good)
+        assertEquals(asked, it.asked.size)
+        // Once it's installed, it goes.
+        assertNull(updates("0.5.0").waiting())
+        assertFalse(File(dir, "update").exists())
     }
 }

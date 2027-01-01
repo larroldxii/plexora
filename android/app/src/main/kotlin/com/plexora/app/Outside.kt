@@ -1,12 +1,15 @@
 package com.plexora.app
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
+import java.io.File
 
 /** Opens Android's share sheet with a text. */
 fun shareText(context: Context, text: String) =
@@ -14,7 +17,19 @@ fun shareText(context: Context, text: String) =
 
 /** Opens a link in its app, or the browser. False when there's nothing to open it with. */
 fun openLink(context: Context, link: String): Boolean = try {
-    context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()))
+    context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()).addFlags(if (context is Activity) 0 else Intent.FLAG_ACTIVITY_NEW_TASK))
+    true
+} catch (e: ActivityNotFoundException) {
+    false
+}
+
+/**
+ * Android asks whether to install this APK, and the first time, whether Plexora may install apps at
+ * all. It only goes over this app when it's signed with the same key. False when nothing can install it.
+ */
+fun installApk(activity: Activity, apk: File): Boolean = try {
+    val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.files", apk)
+    activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     true
 } catch (e: ActivityNotFoundException) {
     false

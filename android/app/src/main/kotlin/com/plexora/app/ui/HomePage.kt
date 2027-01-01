@@ -163,6 +163,7 @@ fun HomePage(model: AppModel) {
     val scope = rememberCoroutineScope()
     // (a list keeps its place when something comes in above it)
     LaunchedEffect(look.banner) { if (look.banner && scroll.firstVisibleItemIndex == 1) scroll.scrollToItem(0) }
+    LaunchedEffect(model.update != null) { if (model.update != null && !look.banner && scroll.firstVisibleItemIndex <= 1 && scroll.firstVisibleItemScrollOffset == 0) scroll.scrollToItem(0) }
     Paged(
         model, "Home", icon = Icons.Home, beside = true, under = under,
         actions = if (!look.banner) null else ({
