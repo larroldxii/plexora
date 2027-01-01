@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -452,7 +453,7 @@ private fun Stage(model: AppModel, state: PlayerState, t: Track, tone: PlayerTon
         val corner = model.spots("top")
         val high = fit.top + if (visual != null) 14.dp else if (fit.low) 70.dp else 92.dp
         if (fit.lay != Lay.SIDE) Box(Modifier.sheetFades(true).fillMaxWidth().height(high).background(shade))
-        model.building?.let { BuildTop(it, t, tucked, fit, if (fit.tall) (44 * corner.size.coerceAtMost(3)).dp else 0.dp) }
+        model.building?.let { BuildTop(it, model, swipe, t, tucked, fit, if (fit.tall) (44 * corner.size.coerceAtMost(3)).dp else 0.dp) }
         Box(Modifier.sheetFades(true).fillMaxWidth().padding(top = fit.top + if (fit.w <= 760.dp) 10.dp else 18.dp, start = if (fit.w <= 760.dp) 8.dp else 24.dp, end = if (fit.w <= 760.dp) 8.dp else 24.dp)) {
             if (model.building == null) AnimatedVisibility(tucked, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(600, 300)), exit = fadeOut(tween(400))) {
                 Column(Modifier.padding(horizontal = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -520,7 +521,22 @@ private class Swipe {
             model.player.state.first { it.track?.key == b.now?.key }
             fresh.snapTo(0f)
             pick.snapTo(0f)
-            fresh.animateTo(1f, tween(320))
+        } finally {
+            choosing = false
+        }
+        fresh.animateTo(1f, tween(320))
+    }
+
+    /** The song skipped last is back, from the side it went to. */
+    suspend fun undo(b: SongBySong, model: AppModel) {
+        if (choosing || !b.canUndo) return
+        choosing = true
+        try {
+            b.undo()
+            model.player.state.first { it.track?.key == b.now?.key }
+            fresh.snapTo(1f)
+            pick.snapTo(-1f)
+            pick.animateTo(0f, tween(320, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
         } finally {
             choosing = false
         }
@@ -807,15 +823,39 @@ private fun Buttons(model: AppModel, state: PlayerState, fit: Fit, tone: PlayerT
  */
 @Composable
 private fun BuildButtons(b: SongBySong, model: AppModel, state: PlayerState, fit: Fit, tone: PlayerTone, swipe: Swipe) = Box(Modifier.fillMaxWidth(), Alignment.Center) {
+    val scope = rememberCoroutineScope()
     val round = if (fit.low) 48.dp else if (fit.tall) fit.by(64f, 11 * fit.vw, 110f) else fit.by(62f, 5.6f * fit.vw, 96f)
     Column(Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
         PickTrack(b, model, state, tone, swipe, round, Modifier.fillMaxWidth())
         // (their names; where there's no room, only the signs)
-        if (!fit.low) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).sheetFades().clearAndSetSemantics {}, Arrangement.SpaceBetween) {
-            for (name in listOf(b.skips, "Add")) Box(Modifier.width(round), Alignment.Center) {
-                Words(name, Modifier.wrapContentWidth(unbounded = true), 13f, 600, Color.White.copy(alpha = 0.8f), 1)
+        if (!fit.low) Box(Modifier.fillMaxWidth().sheetFades(), Alignment.Center) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).clearAndSetSemantics {}, Arrangement.SpaceBetween) {
+                for (name in listOf(b.skips, "Add")) Box(Modifier.width(round), Alignment.Center) {
+                    Words(name, Modifier.wrapContentWidth(unbounded = true), 13f, 600, Color.White.copy(alpha = 0.8f), 1)
+                }
             }
+            // (taller than the names, without moving what's above when it comes)
+            if (b.hasSkipped) UndoSkip(b, Modifier.matchParentSize().wrapContentSize(unbounded = true).offset(y = 6.dp)) { scope.launch { swipe.undo(b, model) } }
         }
+    }
+}
+
+/**
+ * Brings back the song skipped last: under the play button, or only its sign at the top where there's no room there.
+ * (It's gone once none are left, so the cover's way back can't be moved from in here.)
+ */
+@Composable
+private fun UndoSkip(b: SongBySong, modifier: Modifier = Modifier, sign: Boolean = false, onClick: () -> Unit) {
+    val ink = Color.White.copy(alpha = 0.85f)
+    Row(
+        modifier.clip(CircleShape).background(if (sign) onCover else Color.White.copy(alpha = 0.12f))
+            .clickable(b.canUndo, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Undo skip" }
+            .then(if (sign) Modifier.padding(9.dp) else Modifier.padding(start = 11.dp, end = 14.dp, top = 7.dp, bottom = 7.dp)),
+        Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Undo, null, Modifier.size(if (sign) 18.dp else 15.dp), ink)
+        if (!sign) Words("Undo skip", Modifier.clearAndSetSemantics {}, 13f, 600, ink, 1)
     }
 }
 
@@ -824,7 +864,8 @@ private fun BuildButtons(b: SongBySong, model: AppModel, state: PlayerState, fit
  * below is folded away), and End. [end] is kept free beside them.
  */
 @Composable
-private fun BuildTop(b: SongBySong, t: Track, tucked: Boolean, fit: Fit, end: Dp) {
+private fun BuildTop(b: SongBySong, model: AppModel, swipe: Swipe, t: Track, tucked: Boolean, fit: Fit, end: Dp) {
+    val scope = rememberCoroutineScope()
     val dark = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 2f), 14f))
     val side = if (fit.tall) fit.w * 0.07f else 24.dp
     Row(
@@ -842,6 +883,7 @@ private fun BuildTop(b: SongBySong, t: Track, tucked: Boolean, fit: Fit, end: Dp
                 }
             }
         }
+        if (fit.low && b.hasSkipped) UndoSkip(b, sign = true) { scope.launch { swipe.undo(b, model) } }
         Words("End", Modifier.clip(CircleShape).background(onCover).clickable(role = Role.Button, onClick = b::finish).padding(horizontal = 18.dp, vertical = 9.dp), 14f, 650, Color.White, 1)
     }
 }

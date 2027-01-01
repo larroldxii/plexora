@@ -832,6 +832,15 @@ for (const name of ['desktop', 'wide', 'phone']) {
         $('#sbnNo').click(); await wait(400);
         const second = curTrack().key;
         is('skipped, and nothing made yet', second !== first && !asked.some((x) => x[0] === 'plex_playlist_from'));
+        // Undone, it's back, and the one that was on comes after it.
+        const likes = asked.length;
+        $('#sbnUndo').click(); await wait();
+        is('a skip undone', curTrack().key === first && P.repeat === 'one' && $('#sbnUndo').hidden && !$('#sbnYes').disabled);
+        $('#sbnNo').click(); await wait(400);
+        is('then the one that was on', curTrack().key === second && asked.length === likes);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })); await wait();
+        is('undone with Ctrl+Z', curTrack().key === first);
+        $('#sbnNo').click(); await wait(400);
         fail = true;
         $('#sbnYes').click(); await wait(400);
         is('one that could not be added stays', curTrack().key === second && !$('#sbnYes').disabled);
@@ -864,6 +873,13 @@ for (const name of ['desktop', 'wide', 'phone']) {
         // And the play button, slid to the left, skips it.
         await drag($('#npPlay'), -$('#sbnTrack').clientWidth * 0.35);
         is('until there are none', $('#sbnSay').textContent.includes('no more songs') && $('#sbnNo').disabled && $('#sbnYes').disabled);
+        // Of the two skipped, the last is back first; then the other, after a song was added in between.
+        $('#sbnUndo').click(); await wait();
+        is('back when there are no more', curTrack().key === '5' && !P.audio.paused && !$('#sbnYes').disabled && $('#sbnWhat').textContent === 'Adding to');
+        $('#sbnUndo').click(); await wait();
+        is('and the one before it', curTrack().key === first && $('#sbnUndo').hidden);
+        $('#sbnNo').click(); await wait(400);
+        is('the last one again', curTrack().key === '5');
         $('#sbnDone').click(); await wait(200);
         is('its page opens', S.route === 'playlist:77' && !NP.open);
         is('what was playing is back', P.queue.map((t) => t.key).join() === '20,21' && P.idx === 1 && P.repeat === 'off' && P.idle && !BUILD.on);
