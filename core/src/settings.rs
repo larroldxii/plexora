@@ -45,6 +45,8 @@ pub struct Settings {
     pub mb_contact: String,
     /// Look up lyrics on LRCLIB (lrclib.net) when Plex and the song's file have none.
     pub lyrics_online: bool,
+    /// Windows: closing the window puts Plexora by the clock, where the music goes on.
+    pub close_to_tray: bool,
     pub plex: PlexSettings,
     pub spotify: SpotifySettings,
     pub devices: BTreeMap<String, DeviceConfig>,
@@ -67,6 +69,7 @@ impl Default for Settings {
             convert_threads: 0,
             mb_contact: String::new(),
             lyrics_online: true,
+            close_to_tray: false,
             plex: PlexSettings::default(),
             spotify: SpotifySettings::default(),
             devices: BTreeMap::new(),

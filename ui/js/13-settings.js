@@ -588,7 +588,10 @@ async function viewSettings() {
       <div class="prow"><span class="k">Equalizer</span><div><div class="ctl"><button class="btn" id="stEq">${ic('eq')}${EQ.on ? esc(eqName()) : 'Off'}</button></div>
         <div class="hint">Ten bands from deep bass to the highest treble, with presets and presets of your own.</div></div></div>
       <div class="prow desktop-only"><label for="stOut">Output</label><div><div class="ctl"><select id="stOut"><option value="">System default</option></select></div>
-        <div class="hint">Pick a Voicemeeter input to give music its own fader without changing your Windows default: with Banana or Potato, "Voicemeeter AUX Input" keeps music on its own strip. For hi-res, set Voicemeeter's Preferred Main SampleRate (Menu > System Settings) to 96 or 192 kHz and give the input the same rate in Windows Sound settings; music is converted to the output's rate.<br>Surround music (5.1, 7.1) plays on its own speakers when the output is set up for them (Windows Sound settings > the output > Speaker setup); on a stereo output it's folded down to two speakers.</div></div></div>`)}`,
+        <div class="hint">Pick a Voicemeeter input to give music its own fader without changing your Windows default: with Banana or Potato, "Voicemeeter AUX Input" keeps music on its own strip. For hi-res, set Voicemeeter's Preferred Main SampleRate (Menu > System Settings) to 96 or 192 kHz and give the input the same rate in Windows Sound settings; music is converted to the output's rate.<br>Surround music (5.1, 7.1) plays on its own speakers when the output is set up for them (Windows Sound settings > the output > Speaker setup); on a stereo output it's folded down to two speakers.</div></div></div>`)}
+    ${IS_ANDROID ? '' : grp('Closing the window', 'What the X in the corner does. Changes apply straight away.', `
+      <div class="prow"><span class="k">Keep playing</span><div><label class="check"><input type="checkbox" id="stTray" ${s.close_to_tray ? 'checked' : ''}> Keep Plexora running by the clock when I close it</label>
+        <div class="hint">The music goes on, and an icon by the clock has Play, Next and Previous. Click it to open Plexora again, or right-click it and choose Quit to close Plexora for good. Windows may keep the icon behind the small arrow there: drag it out to always see it.</div></div></div>`)}`,
     songs: () => `
     ${grp('Ratings and lyrics', 'Changes apply straight away.', `
       <div class="prow"><label for="stRatings">Song ratings</label><div><div class="ctl"><select id="stRatings">
@@ -697,6 +700,11 @@ async function viewSettings() {
         if (el) el.onchange = () => { PLAYBACK[k] = +el.value; applyPlayback(true); planNext(); };
       }
       $('#stEq').onclick = () => go('eq');
+      if ($('#stTray')) {
+        $('#stTray').onchange = async (e) => {
+          try { await saveSettings((x) => { x.close_to_tray = e.target.checked; }); miniTell(true); } catch { e.target.checked = !e.target.checked; }
+        };
+      }
       $('#stFade').oninput = showTrans;
       $('#stFade').onchange = () => { PLAYBACK.secs = +$('#stFade').value; applyPlayback(true); };
     },
