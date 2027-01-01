@@ -189,7 +189,11 @@ internal fun UpdateRow(model: AppModel, r: Release) {
             Words("Plexora ${r.version} is out", size = 15.5f, weight = 600)
             if (r.notes.isNotEmpty()) Words(r.notes, Modifier.padding(top = 2.dp), 13f, color = Colors.text2, lines = 6)
         }
-        Btn("Download", kind = Kind.PRIMARY, small = true) {
+        if (r.checkable) {
+            val at = model.updateAt
+            Btn(if (at != null) "Downloading $at%" else if (model.updateHere) "Install" else "Update", kind = Kind.PRIMARY, small = true, enabled = at == null) { model.installUpdate(r) }
+        } else Btn("Download", kind = Kind.PRIMARY, small = true) {
+            // (GitHub doesn't say what the file should be, so Plexora couldn't check it)
             if (openLink(context, r.download.ifEmpty { r.page })) model.say("Once it has downloaded, open it to install the update. Your settings are kept.")
             else model.say("There's no browser to download it with.")
         }

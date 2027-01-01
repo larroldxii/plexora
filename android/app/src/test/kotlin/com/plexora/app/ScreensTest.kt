@@ -66,6 +66,7 @@ import com.plexora.core.Repeat
 import com.plexora.core.Track
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -1175,7 +1176,7 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
     }
 
     /** Taps something on a page that may have to be scrolled to. */
-    private fun press(vararg texts: String) {
+    protected fun press(vararg texts: String) {
         // (whatever floats over it there)
         compose.onAllNodes(texts.map(::hasText).reduce(SemanticsMatcher::or) and hasClickAction()).onLast().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
@@ -1785,6 +1786,37 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("Standard Quality")
         press("To use less data, as set in Settings.")
         compose.waitUntil(5_000) { compose.waitForIdle(); model.page == Page.Settings("playback") }
+    }
+}
+
+@Config(qualifiers = CLOSED)
+class UpdateTest : ScreenTest("closed") {
+    @Test
+    fun anUpdateIsDownloadedAndInstalled() {
+        atHome()
+        val model = compose.activity.model()
+        compose.runOnIdle { model.lookForUpdateNow() }
+        waitFor("Update")
+        picture("60-update")
+        // (what it asked as it opened)
+        while (shadowOf(compose.activity).nextStartedActivity != null) Unit
+        // What arrives broken isn't installed.
+        press("Update")
+        waitFor("The download didn't arrive whole. Try again.")
+        waitFor("Update")
+        assertNull(shadowOf(compose.activity).nextStartedActivity)
+        press("Update")
+        waitFor("Install")
+        picture("61-install")
+        var ask: Intent? = null
+        compose.waitUntil(5_000) { compose.waitForIdle(); ask = ask ?: shadowOf(compose.activity).nextStartedActivity; ask != null }
+        assertEquals("application/vnd.android.package-archive", ask!!.type)
+        assertTrue(ask!!.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals(NEW_APP, compose.activity.contentResolver.openInputStream(ask!!.data!!)!!.use { it.readBytes().decodeToString() })
+        // Android's question was turned down: it's asked again without another download.
+        press("Install")
+        compose.waitUntil(5_000) { compose.waitForIdle(); shadowOf(compose.activity).nextStartedActivity != null }
+        assertEquals(2, plex.asked.count { "Plexora-9.0.0.apk" in it })
     }
 }
 

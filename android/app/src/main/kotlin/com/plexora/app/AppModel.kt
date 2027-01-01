@@ -54,6 +54,7 @@ import com.plexora.core.isDraft
 import com.plexora.core.music
 import com.plexora.core.wishId
 import com.plexora.core.with
+import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
@@ -1713,15 +1714,59 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 news = io { parts.updates.news(fresh = setup == Setup.SIGN_IN) }
-                update = io { parts.updates.lookDaily() }
             } catch (e: IOException) {
                 // (offline: the next time it's opened)
+            }
+            // (one that's downloaded is offered until it's installed, also when the app was closed for it)
+            val waiting = io { parts.updates.waiting() }
+            updateHere = waiting != null
+            update = waiting
+            try {
+                io { parts.updates.lookDaily() }?.let { found(it) }
+            } catch (e: IOException) {
+                // (as above)
+            }
+        }
+    }
+
+    private suspend fun found(r: Release?) {
+        updateHere = r != null && io { parts.updates.file(r) != null }
+        update = r
+    }
+
+    /** How many percent of it are downloaded, while it is being. */
+    var updateAt by mutableStateOf<Int?>(null)
+        private set
+
+    /** It's downloaded, and only has to be installed. */
+    var updateHere by mutableStateOf(false)
+        private set
+
+    private val _installs = Channel<File>(Channel.CONFLATED)
+
+    /** An update to ask Android to install. MainActivity does once it's on screen: Android shows nothing from an app that isn't. */
+    val installs = _installs.receiveAsFlow()
+
+    /** Downloads it, if it isn't yet, and has Android ask whether to install it. */
+    fun installUpdate(r: Release) {
+        if (updateAt != null) return
+        updateAt = 0
+        viewModelScope.launch {
+            try {
+                val file = io { parts.updates.fetch(r) { updateAt = it } }
+                updateHere = true
+                _installs.send(file)
+            } catch (e: IOException) {
+                note(e)
+                say(e.message ?: "The update couldn't be downloaded.", "Use the browser") { openLink(getApplication(), r.download) }
+            } finally {
+                updateAt = null
             }
         }
     }
 
     fun lookForUpdateNow() = act {
-        update = io { parts.updates.look() }
+        found(io { parts.updates.look() })
         if (update == null) say("This is the newest version.")
     }
 

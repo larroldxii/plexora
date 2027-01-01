@@ -4,9 +4,12 @@ import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
@@ -15,6 +18,9 @@ import java.util.concurrent.TimeUnit
  */
 class Online(plex: PlexClient, private val version: String, private val hosts: (String) -> String = { it }) {
     private val web = plex.http.newBuilder().callTimeout(60, TimeUnit.SECONDS).build()
+
+    /** For files: a slow connection takes a while. */
+    private val slow = web.newBuilder().callTimeout(1, TimeUnit.HOURS).build()
 
     /** When each site may be asked again (System.nanoTime), so that they aren't asked too often. */
     private val turns = HashMap<String, Long>()
@@ -61,10 +67,43 @@ class Online(plex: PlexClient, private val version: String, private val hosts: (
         }
     }
 
-    private fun <T> get(url: HttpUrl, who: String, read: (Response) -> T): T {
+    /** Fetches a file to [to], telling [at] how many bytes are here. It's only kept when it has this size and SHA-256. */
+    internal fun download(who: String, address: String, size: Long, sha256: String, to: File, at: (Long) -> Unit) {
+        var whole = false
+        try {
+            get(hosts(address).toHttpUrl(), who, slow) { r ->
+                val body = r.body?.source() ?: throw PlexException("$who sent nothing")
+                val hash = MessageDigest.getInstance("SHA-256")
+                val some = ByteArray(64 * 1024)
+                var have = 0L
+                saving { to.outputStream() }.use { out ->
+                    while (have <= size) {
+                        val n = body.read(some)
+                        if (n < 0) break
+                        have += n
+                        hash.update(some, 0, n)
+                        saving { out.write(some, 0, n) }
+                        at(have)
+                    }
+                }
+                whole = have == size && hash.digest().joinToString("") { "%02x".format(it) } == sha256
+            }
+        } finally {
+            if (!whole) to.delete()
+        }
+        if (!whole) throw PlexException("The download didn't arrive whole. Try again.")
+    }
+
+    private fun <T> saving(work: () -> T): T = try {
+        work()
+    } catch (e: IOException) {
+        throw PlexException("It couldn't be saved. Is there room on the phone?", e)
+    }
+
+    private fun <T> get(url: HttpUrl, who: String, client: OkHttpClient = web, read: (Response) -> T): T {
         val request = Request.Builder().url(url).header("User-Agent", "$PRODUCT/$version").build()
         try {
-            web.newCall(request).execute().use {
+            client.newCall(request).execute().use {
                 if (it.code == 403 || it.code == 429) {
                     if (who in GAPS) synchronized(turns) { turns[who] = System.nanoTime() + TimeUnit.MINUTES.toNanos(1) }
                     throw slowDown(who)

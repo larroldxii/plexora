@@ -46,6 +46,11 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.watchFriends() } }
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.watchNetwork() } }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                model.installs.collect { if (!installApk(this@MainActivity, it)) model.say("This phone has nothing to install it with.") }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

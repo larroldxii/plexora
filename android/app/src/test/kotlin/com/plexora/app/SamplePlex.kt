@@ -12,8 +12,12 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
+import okio.ByteString.Companion.encodeUtf8
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
+
+/** What the newest version's APK holds. */
+const val NEW_APP = "the new app"
 
 /** A pretend Plex server with made-up music, whose covers are drawn here. */
 class SamplePlex : AutoCloseable {
@@ -162,6 +166,12 @@ class SamplePlex : AutoCloseable {
         val none = MockResponse().setResponseCode(404)
         r.getHeader("X-Plex-Token")?.takeIf { it.startsWith("friend") }?.let { return friends(it, r) }
         return when {
+            u.encodedPath == "/api.github.com/repos/larroldxii/plexora/releases/latest" -> MockResponse().setBody(
+                """{"tag_name":"v9.0.0","html_url":"https://p","body":"Songs start faster, and the widget shows the next one.","assets":[{"name":"Plexora-9.0.0.apk","size":${NEW_APP.length},
+                "digest":"sha256:${NEW_APP.encodeUtf8().sha256().hex()}","browser_download_url":"https://github.com/larroldxii/plexora/releases/download/v9.0.0/Plexora-9.0.0.apk"}]}""",
+            )
+            // (broken the first time)
+            u.encodedPath == "/github.com/larroldxii/plexora/releases/download/v9.0.0/Plexora-9.0.0.apk" -> MockResponse().setBody(if (asked.count { u.encodedPath in it } == 1) "half" else NEW_APP)
             u.encodedPath == "/api.deezer.com/playlist/77" -> MockResponse().setBody("""{"title":"Kitchen dancing","creator":{"name":"Noor"},"nb_tracks":5}""")
             u.encodedPath == "/api.deezer.com/playlist/77/tracks" -> MockResponse().setBody(
                 listOf("Blue Hour" to "Juno Field", "Paper Boats" to "Mara Quill", "Tin Moon" to "Ada Lark", "Undertow" to "Vela Park", "Cold Tea" to "The Pylons")

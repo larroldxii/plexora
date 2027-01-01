@@ -107,7 +107,7 @@ class Parts(
 
     /** Every sign-in there is: these never go into a file or the log. */
     fun signIns() = settings.plex.run { listOf(token, serverToken, playerToken) } + settings.spotify.refreshToken
-    val updates = Updates(online, File(app.filesDir, "updates.json"), BuildConfig.VERSION_NAME, old = BuildConfig.OLD)
+    val updates = Updates(online, File(app.filesDir, "updates.json"), BuildConfig.VERSION_NAME, old = BuildConfig.OLD, folder = File(app.cacheDir, "update"))
     val casting = Casting(plex)
     val player by lazy {
         MusicPlayer(app, plex, File(app.filesDir, "queue.json"), downloads, sound, loudness, playedLately, GuestDj(plex, File(app.filesDir, "dj.json")), casting, missed, mixFacts, mixed, sink)
