@@ -615,6 +615,27 @@ fn a_song_started_with_the_server_away_waits_for_it() {
 }
 
 #[test]
+fn says_when_the_next_song_cannot_be_had() {
+    let plex = FakePlex::new();
+    plex.set(|s| s.down = true);
+    let file = tmp("here.wav");
+    wav(&file, 44_100, 44_100 * 5, |_, _| 0.1);
+    let here = |id| TrackReq { id, url: file.to_string_lossy().into_owned(), duration: 5.0, ..Default::default() };
+    let (p, _) = pretend_player(as_is());
+    p.load(here(1), 0.0, true, Some(plex.song(2, "file")));
+    wait_for(&p, "the next is out of reach", |s| s.id == 1 && s.state == "playing" && s.next_lost && !s.lost);
+    // Another one is, instead.
+    p.set_next(Some(here(3)));
+    wait_for(&p, "that one is ready", |s| s.ready && !s.next_lost);
+    wait_for(&p, "and follows", |s| s.id == 3 && s.state == "playing");
+    // It's tried until the server is back.
+    p.set_next(Some(plex.song(4, "file")));
+    wait_for(&p, "out of reach", |s| s.next_lost);
+    plex.set(|s| s.down = false);
+    wait_for(&p, "there after all", |s| s.ready && !s.next_lost);
+}
+
+#[test]
 fn a_song_follows_the_server_to_another_address() {
     let (old, new) = (FakePlex::new(), FakePlex::new());
     old.set(|s| s.break_at = Some(3_000_000));

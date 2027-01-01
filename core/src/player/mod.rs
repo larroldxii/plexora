@@ -91,6 +91,8 @@ pub struct Status {
     /// The music has stopped because the Plex server doesn't answer ("loading": it carries on by
     /// itself once it does; "error": that was given up).
     pub lost: bool,
+    /// The song after this one can't be had: the Plex server doesn't answer. It keeps being tried.
+    pub next_lost: bool,
     /// Two songs overlap right now.
     pub fading: bool,
     pub output: String,
@@ -690,6 +692,8 @@ struct Engine {
     /// The same for the next song.
     next_tries: u32,
     next_retry_at: Option<Instant>,
+    /// The server couldn't be reached for the next song when it was last tried.
+    next_lost: bool,
     /// Where a song last broke off (its id, seconds), and how often in a row there.
     broke: (u64, f64, u32),
     idle_since: Option<Instant>,
@@ -937,6 +941,7 @@ impl Engine {
         self.mix.next_pending = false;
         self.next_tries = 0;
         self.next_retry_at = None;
+        self.next_lost = false;
         if let Some(r) = req {
             if self.out.is_some() {
                 self.mix.next_pending = true;
@@ -965,6 +970,7 @@ impl Engine {
                 self.next_req = None;
                 self.next_after_fade = None;
                 self.next_retry_at = None;
+                self.next_lost = false;
                 self.settle();
                 self.flush();
                 self.mix.clear();
@@ -1030,6 +1036,7 @@ impl Engine {
                     return;
                 }
                 self.mix.next_pending = false;
+                self.next_lost = res.as_ref().is_err_and(|e| matches!(e.why, Fail::Away | Fail::Slow));
                 if let Err(e) = &res {
                     if e.why != Fail::Song && self.next_tries < 240 {
                         self.next_tries += 1;
@@ -1070,6 +1077,7 @@ impl Engine {
                 self.loading = None;
                 self.next_req = None;
                 self.next_retry_at = None;
+                self.next_lost = false;
                 self.error = None;
                 self.settle();
                 self.flush();
@@ -1398,7 +1406,8 @@ impl Engine {
             s.lost = self.lost_since.is_some();
         }
         s.ready = self.mix.next.is_some();
-        let sig = format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", s.lost, s.ready, s.id, s.state, s.error, s.format, s.output, s.fading, s.signal.eq, s.signal.level);
+        s.next_lost = self.next_lost;
+        let sig = format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", s.lost, s.next_lost, s.ready, s.id, s.state, s.error, s.format, s.output, s.fading, s.signal.eq, s.signal.level);
         let now = Instant::now();
         let periodic = s.state == "playing" && now.duration_since(self.last_emit) >= Duration::from_millis(250);
         if sig != self.last_sig || periodic {
@@ -1482,6 +1491,7 @@ impl Player {
             retry_at: None,
             next_tries: 0,
             next_retry_at: None,
+            next_lost: false,
             broke: (0, 0.0, 0),
             idle_since: None,
             last_check: Instant::now(),

@@ -387,11 +387,11 @@ class MusicPlayer(
     }
 
     fun next() {
-        queue.next()?.let { goTo(it) }
+        comingUp()?.let { goTo(it) }
     }
 
     /** Back to the song's start, or in its first seconds, to the song before. */
-    fun previous() = if (positionMs > 3000) seek(0) else goTo(queue.previous())
+    fun previous() = if (positionMs > 3000) seek(0) else back()
 
     fun jump(id: Long) {
         goTo(queue.jump(id))
@@ -424,7 +424,7 @@ class MusicPlayer(
     fun putBack(was: Queue, id: Long) = edit(queue.putBack(was, id))
 
     /** To the song before, wherever this one has got to. */
-    fun back() = goTo(queue.previous())
+    fun back() = goTo(if (away()) queue.previousHere(::here) ?: queue.previous() else queue.previous())
     fun move(from: Int, to: Int) = edit(queue.move(from, to))
     fun clearUpNext() = edit(queue.clearUpNext())
     fun toggleShuffle() {
@@ -605,14 +605,21 @@ class MusicPlayer(
     /** Has the end of this song overlap the next one, when it's nearly there and they should. */
     private fun planFade() {
         val now = queue.current ?: return
-        val q = queue.next()
+        val q = comingUp()
         val next = q?.current
         if (next == null || next.id == now.id || queue.repeat == Repeat.ONE || _state.value.sleepAtEnd || out !== exo) {
             mix = null
             return
         }
         if (!exo.isPlaying) return
-        val ask = mixed.lists.between(queue.from, now.track, next.track)
+        // (it can't be had: this song plays to its end)
+        if (away() && !here(next.track)) {
+            mix = null
+            if (!fader.busy) fader.drop()
+            return
+        }
+        // (a mix is with the song right after it, not one further on)
+        val ask = if (q.index == queue.next()?.index) mixed.lists.between(queue.from, now.track, next.track) else null
         val (fa, fb) = listOf(now, next).map { mixFacts.value[it.track.key] }
         if (ask != null && fa != null && fb != null) return planMix(now, next, Handover.between(fa, fb, ask), fa.len)
         mix = null
@@ -622,7 +629,7 @@ class MusicPlayer(
         val fade = (if (ask != null) Fade.over(now.track, next.track, sound) else Fade.between(now.track, next.track, analysis(now.track), analysis(next.track), sound)) ?: return
         fader.plan(item(now.id, now.track), durationMs - (fade.overlap * 1000).toLong(), fade) {
             // (the queue may have changed since)
-            val then = queue.takeIf { it.current?.id == now.id }?.next()?.takeIf { it.current?.id == next.id }
+            val then = comingUp().takeIf { queue.current?.id == now.id }?.takeIf { it.current?.id == next.id }
             if (then != null) moveTo(then)
             then != null
         }
@@ -884,7 +891,12 @@ class MusicPlayer(
     /** The server stopped answering, and nothing has come from it since. */
     @Volatile internal var lost = false
         private set
+
+    /** Since when, and when it was last found out. */
+    @Volatile private var lostSince = 0L
+    @Volatile private var lostAt = 0L
     private var stuckSince = 0L
+    private var saidSkip = false
     private var saidLost = false
 
     /**
@@ -897,6 +909,8 @@ class MusicPlayer(
 
         override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             if (!unreachable(info.exception)) return if (info.errorCount > 3) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+            lostAt = SystemClock.elapsedRealtime()
+            if (!lost) lostSince = lostAt
             lost = true
             return when {
                 info.errorCount > 240 -> C.TIME_UNSET
@@ -909,15 +923,49 @@ class MusicPlayer(
     private fun unreachable(e: IOException) = e is HttpDataSource.HttpDataSourceException &&
         e.reason in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 
+    /** The server has been away for more than a moment, and still was when it was last tried. */
+    private fun away(): Boolean {
+        val at = SystemClock.elapsedRealtime()
+        return out === exo && lost && at - lostAt < STILL_LOST_MS && at - lostSince >= if (network.activeNetwork == null) AWAY_MS / 3 else AWAY_MS
+    }
+
+    /** The song plays from this device. */
+    private fun here(t: Track) = t.key !in converted && downloads.file(t.key) != null
+
+    /**
+     * The next song that plays without the server. None when this one is to be repeated (or tried out),
+     * or when a friend says what plays.
+     */
+    private fun nextHere(): Queue? = if (queue.repeat == Repeat.ONE || djRests) null else queue.nextHere(::here)
+
+    /** Where the queue goes next: while the server is away, past the songs that only it has, if there's one here. */
+    private fun comingUp(): Queue? {
+        val next = queue.next()
+        return if (next?.current == null || !away() || here(next.current!!.track)) next else nextHere() ?: next
+    }
+
+    /** Stuck at a song that only the server has, while it's away: on to the next one that's here. */
+    private fun skipLost() {
+        if (!lost) saidSkip = false
+        if (!away() || !exo.playWhenReady || exo.playbackState != Player.STATE_BUFFERING || fader.busy) return
+        if (here(queue.current?.track ?: return)) return
+        val q = nextHere() ?: return
+        if (!saidSkip) onMessage("Can't reach your Plex server. Only downloaded songs play until it's back.")
+        saidSkip = true
+        stuckSince = 0
+        moveTo(q)
+    }
+
     /** Says so, once, when the music has stopped for want of the server. */
     private fun checkLost(at: Long) {
+        skipLost()
         if (out !== exo || !lost || !exo.playWhenReady || exo.playbackState != Player.STATE_BUFFERING) {
             stuckSince = 0
             if (exo.playbackState == Player.STATE_READY) saidLost = false
             return
         }
         if (stuckSince == 0L) stuckSince = at
-        if (saidLost || at - stuckSince < 3000) return
+        if (saidLost || at - stuckSince < 3000 || nextHere() != null) return
         saidLost = true
         onMessage("Can't reach your Plex server. The music carries on when it's back.")
     }
@@ -1000,6 +1048,8 @@ class MusicPlayer(
                 loading = out.playWhenReady && out.playbackState == Player.STATE_BUFFERING,
                 conversion = conversion(),
             )
+            // (straight away, when the song before it has just ended)
+            if (lost && out.playbackState == Player.STATE_BUFFERING) main.post { skipLost() }
         }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
@@ -1099,6 +1149,12 @@ class MusicPlayer(
         /** How long the next song may take before a mix is played without waiting for it any longer. */
         const val READY_MS = 12_000L
         const val ASK_AGAIN_MS = 60_000L
+
+        /** How long the server is waited for before songs that only it has are passed over (a third of it with no network at all). */
+        const val AWAY_MS = 9_000L
+
+        /** It's tried every 15 seconds or so, and may take a while not to answer. */
+        const val STILL_LOST_MS = 30_000L
         val MUSIC: AudioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         const val FADE_MS = 15_000
     }

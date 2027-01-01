@@ -233,21 +233,28 @@ function computeNext() {
     P.next = null;
     return { changed: had, req: null };
   }
-  const key = `${P.idx}|${P.queue.length}|${P.shuffle}|${P.repeat}|${P.fwd.length}|${P.curId}|${streamQ()}|${JSON.stringify(mixInto(P.queue[upcoming(true)?.idx]))}`;
+  const key = `${P.awayFor === P.curId}|${P.idx}|${P.queue.length}|${P.shuffle}|${P.repeat}|${P.fwd.length}|${P.curId}|${streamQ()}|${JSON.stringify(mixInto(P.queue[upcoming(true)?.idx]))}`;
   if (P.next && P.next.key === key && (!P.next.track || P.queue[P.next.idx] === P.next.track)) return { changed: false, req: null };
-  const u = upcoming(true);
+  const u = (P.awayFor === P.curId && awayNext()) || upcoming(true);
   const t = u ? P.queue[u.idx] : null;
   if (!t) {
     P.next = { key, idx: -1, track: null, id: 0 };
     return { changed: had, req: null };
   }
   P.next = { ...u, key, track: t, id: ++P.seq };
-  return { changed: true, req: { ...trackReq(t, P.next.id), mix: mixInto(t) } };
+  return { changed: true, req: { ...trackReq(t, P.next.id), mix: u.past ? null : mixInto(t) } };
 }
 function planNext() {
   if (CAST.on) return; // the other player knows its queue
   const r = computeNext();
   if (r.changed) invoke('player_next', { req: r.req }).catch(() => {});
+}
+// What's left of the songs to play once the one `u` names is on (see upcoming and awayNext).
+function pathTo(u, t) {
+  if (u.fwd !== undefined) P.fwd.length = u.fwd;
+  if (!u.past || !P.shuffle) return;
+  const k = P.order.indexOf(t);
+  P.order.splice(0, k < 0 ? P.order.length : k); // (none: a new order starts)
 }
 // The engine moved on to the song it was told comes next (gaplessly, or fading into it).
 function advanced() {
@@ -258,7 +265,7 @@ function advanced() {
     P.back.push(cur);
     if (P.back.length > HISTORY_MAX) P.back.shift();
   }
-  if (n.fwd !== undefined) P.fwd.length = n.fwd;
+  pathTo(n, n.track);
   P.idx = P.queue[n.idx] === n.track ? n.idx : Math.max(0, P.queue.indexOf(n.track));
   orderDrop(curTrack());
   P.curId = n.id;
@@ -593,11 +600,12 @@ function nextTrack(auto) {
   if (!P.queue.length) return;
   if (CAST.on) { if (!auto) { CAST.want = null; castCmd('skipNext'); } return; }
   const planned = P.next?.track && P.queue[P.next.idx] === P.next.track && (auto || P.repeat !== 'one') ? P.next : null;
-  const u = planned || upcoming(auto);
+  // (the server is away, and that one is only there)
+  const u = (P.audio.s.next_lost && P.audio.s.id === P.curId && awayLong() && awayNext()) || planned || upcoming(auto);
   // The end of the queue: back to the start of this song, paused. (Not while a playlist is being
   // built: the song plays until it's added or skipped.)
   if (!u) { loadTrack(!!BUILD.on); return; }
-  if (u.fwd !== undefined) P.fwd.length = u.fwd;
+  pathTo(u, P.queue[u.idx]);
   goTo(u.idx);
 }
 // Previous: back to the start of the song if it's past 3 seconds, otherwise the song that played
@@ -1066,31 +1074,93 @@ onAudio('error', () => {
   if (!t || P.audio.s.id !== P.curId) return;
   if (P.idle) return; // tried when Play is pressed, with the message then
   // The server has been away for so long that the engine gave up: the next song would do no better.
-  if (P.audio.error?.lost) { awaySaid = false; toast('Can\'t reach your Plex server. Press play to try again.', 'error', 8000); return; }
+  if (P.audio.error?.lost) { AWAY.said = false; toast('Can\'t reach your Plex server. Press play to try again.', 'error', 8000); return; }
   const why = P.audio.error?.message ? ` ${P.audio.error.message}.` : ' Is the Plex server reachable?';
   toast(`Couldn't play "${t.title}".${why}`, 'error', 8000);
   setTimeout(() => (BUILD.on ? BUILD.on.skip(t) : nextTrack(false)), 1000);
 });
-// The server stopped answering: the engine waits and carries on from the same spot by itself. Said
-// once each time, when music is wanted and it's more than a hiccup.
-let awayTimer = 0;
-let awaySaid = false;
-function awaySoon() {
-  clearTimeout(awayTimer);
-  if (!P.audio.away || awaySaid) return;
-  awayTimer = setTimeout(() => {
-    if (!P.audio.away || awaySaid || P.audio.paused) return;
-    awaySaid = true;
-    toast('Can\'t reach your Plex server. The music carries on when it\'s back.', 'warn', 8000);
-  }, 3000);
+/* The server stopped answering: the engine waits and carries on from the same spot by itself. When
+   it's more than a hiccup and a downloaded song is to come, the queue goes on to that one instead,
+   past the songs only the server has. Each is said once. (MusicPlayer.kt has the same for Android.) */
+// since: when the server was first found away (0: it answers, as far as is known).
+const AWAY = { since: 0, timer: 0, said: false, saidSkip: false };
+const songHere = (t) => !!t?.key && OFF.files.has(t.key);
+// How long it's waited for before songs are passed over: less with no network at all.
+const awayLimit = () => (navigator.onLine === false ? 3000 : 9000);
+const awayLong = () => AWAY.since > 0 && Date.now() - AWAY.since >= awayLimit();
+// The next downloaded song, like upcoming(): { idx, fwd, past? }, or null when there's none, when this
+// song is to be repeated, or when a friend says what plays.
+function awayNext() {
+  if (CAST.on || P.repeat === 'one' || SLEEP.end || BUILD.on || TG.follow || LIVE.follow) return null;
+  for (let k = P.fwd.length - 1; k >= 0; k--) {
+    const i = P.queue.indexOf(P.fwd[k]);
+    if (i >= 0 && i !== P.idx && songHere(P.queue[i])) return { idx: i, fwd: k };
+  }
+  const here = (i) => i !== P.idx && songHere(P.queue[i]);
+  const all = P.queue.map((_, i) => i);
+  let i;
+  if (P.shuffle && P.queue.length > 1) {
+    i = shuffleOrder().find(here);
+    if (i === undefined) { const a = all.filter(here); i = a[Math.floor(Math.random() * a.length)]; } // (shuffle plays on)
+  } else i = [...all.slice(P.idx + 1), ...(P.repeat === 'all' ? all.slice(0, P.idx) : [])].find(here);
+  return i === undefined ? null : { idx: i, fwd: 0, past: true };
 }
-onAudio('away', awaySoon);
-onAudio('play', awaySoon);
-onAudio('back', () => {
-  clearTimeout(awayTimer);
-  awaySaid = false;
+function awaySaidSkip() {
+  if (AWAY.saidSkip) return;
+  AWAY.saidSkip = true;
+  toast('Can\'t reach your Plex server. Only downloaded songs play until it\'s back.', 'warn', 8000);
+}
+// The music is stuck for want of the server: goes on to a downloaded song, or says that it waits.
+function awayCheck() {
+  clearTimeout(AWAY.timer);
+  const s = P.audio.s;
+  if (CAST.on || P.idle || P.audio.paused || !s.lost || s.state !== 'loading' || s.id !== P.curId) return;
+  const u = songHere(curTrack()) ? null : awayNext();
+  if (!u) {
+    if (!AWAY.said) AWAY.timer = setTimeout(awayWaits, 3000);
+    return;
+  }
+  const left = AWAY.since + awayLimit() - Date.now();
+  if (left > 0) { AWAY.timer = setTimeout(awayCheck, left + 20); return; }
+  awaySaidSkip();
+  const t = P.queue[u.idx];
+  pathTo(u, t);
+  // (one that never got to play isn't what Previous goes back to)
+  if (P.audio.currentTime > 0) goTo(u.idx); else { P.idx = u.idx; loadTrack(true); }
+}
+function awayWaits() {
+  const s = P.audio.s;
+  if (AWAY.said || P.audio.paused || !s.lost || s.state !== 'loading') return;
+  AWAY.said = true;
+  toast('Can\'t reach your Plex server. The music carries on when it\'s back.', 'warn', 8000);
+}
+// Follows what the engine says of the server.
+function awayNote() {
+  const s = P.audio.s;
+  if (CAST.on || s.id !== P.curId) return;
+  if (!s.lost && !s.next_lost) {
+    if (AWAY.since && s.ready && P.next?.track && !songHere(P.next.track)) awayOver();
+    return;
+  }
+  AWAY.since ||= Date.now();
+  // The next song may still come in time. If not, near the end of this one a downloaded one takes its place.
+  if (s.state !== 'playing' || !s.next_lost || P.awayFor === P.curId || !awayLong()) return;
+  if (!(s.dur > 0) || s.dur - s.pos > 30 || !awayNext()) return;
+  P.awayFor = P.curId;
+  awaySaidSkip();
+  planNext();
+}
+// It answers again.
+function awayOver() {
+  if (!AWAY.since) return;
+  clearTimeout(AWAY.timer);
+  Object.assign(AWAY, { since: 0, said: false, saidSkip: false });
   plexFollow(); // (it may be at another address now: the rest of the queue goes there too)
-});
+}
+onAudio('timeupdate', awayNote);
+onAudio('away', () => { awayNote(); awayCheck(); });
+onAudio('play', awayCheck);
+onAudio('playing', () => { if (!P.audio.s.next_lost && !songHere(curTrack())) awayOver(); });
 /* ---------- remote control: Plexamp and the Plex apps drive Plexora (core/src/remote.rs) ----------
    Their commands arrive as "remote" events; what they show (the song, where it is, shuffle and
    repeat, the Plex play queue) is reported back from the engine plus syncRemote() below. */
