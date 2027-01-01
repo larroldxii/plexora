@@ -578,7 +578,8 @@ class EngineAudio extends EventTarget {
     this.error = null;
     this.want = play;
     this.seeking = null;
-    this.s = { ...this.s, id: req.id, state: 'loading', pos: start, dur: req.duration || 0 };
+    this.s = { ...this.s, id: req.id, state: 'loading', pos: start, dur: req.duration || 0, lost: false, next_lost: false };
+    this.away = false;
     this.at = performance.now();
     invoke('player_load', { req, start, play, next }).catch(() => {});
     this.emit(play ? 'play' : 'pause');
@@ -615,7 +616,7 @@ class EngineAudio extends EventTarget {
     }
     if (s.state === 'ended' && prev.state !== 'ended') { this.want = false; this.emit('ended'); }
     if (s.lost && s.state === 'loading' && !this.away) { this.away = true; this.emit('away'); }
-    if (s.state === 'playing' && this.away) { this.away = false; this.emit('back'); }
+    if (s.state === 'playing') this.away = false;
     if (s.state === 'playing' && prev.state !== 'playing') this.emit('playing');
     if (s.converted !== prev.converted || s.format !== prev.format || s.dur !== prev.dur) this.emit('loadedmetadata');
     this.emit('timeupdate');

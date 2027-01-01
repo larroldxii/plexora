@@ -77,6 +77,18 @@ class QueueTest {
     }
 
     @Test
+    fun findsTheSongsThatAreHere() {
+        val q = Queue().play(songs, 2)
+        fun here(vararg keys: Int): (Track) -> Boolean = { it.key.toInt() in keys }
+        assertEquals(5, q.nextHere(here(1, 3, 5, 6))!!.on())
+        assertNull(q.nextHere(here(1, 3)))
+        assertEquals(1, q.copy(repeat = Repeat.ALL).nextHere(here(1, 3))!!.on())
+        assertNull(q.copy(repeat = Repeat.ALL).nextHere(here(3)))
+        assertEquals(1, q.previousHere(here(1, 3, 5))!!.on())
+        assertNull(q.previousHere(here(3, 5)))
+    }
+
+    @Test
     fun isKeptAsItWas() {
         val q = Queue().play(songs, 2).shuffle(Random(1)).copy(repeat = Repeat.ALL)
         val back = json.decodeFromString<Queue>(json.encodeToString(Queue.serializer(), q))

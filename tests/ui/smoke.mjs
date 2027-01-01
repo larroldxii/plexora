@@ -962,6 +962,38 @@ for (const name of ['desktop', 'wide', 'phone']) {
     await page.waitForTimeout(1200);
     await is('a song given up for want of the server is skipped', () => P.idx === 0 && P.audio.paused);
     await is('Play does not pick it up where it was', () => { togglePlay(); return P.idx === 0 && !P.audio.paused && P.audio.s.pos === 42; });
+    // With downloaded songs to come, it goes on to those instead: 2, 4 and 5 are on this device.
+    const on = (k) => `curTrack().key === '${k}' && !P.audio.paused`;
+    await page.evaluate(() => {
+      document.querySelector('#toasts').innerHTML = '';
+      AWAY.since = 0; AWAY.said = AWAY.saidSkip = false;
+      window.__files = OFF.files;
+      OFF.files = new Map(['2', '4', '5'].map((k) => [k, `C:\\${k}.flac`]));
+      window.__list = (shuffle) => playTracks([1, 2, 3, 4, 5, 6].map((n) => ({ key: `${n}`, title: `Song ${n}`, artist: 'Artist', duration: 200, stream_url: `http://x.test/${n}`, codec: 'flac' })), 0, shuffle);
+      window.__list(false);
+      window.__say('loading', { pos: 0, lost: true });
+    });
+    await is('a song is passed over at once', `${on(1)} && AWAY.since > 0`);
+    await page.evaluate(() => { AWAY.since -= 9000; P.audio.play(); });
+    await is('the next downloaded song does not play', `${on(2)} && !P.back.length && document.querySelector('#toasts').textContent.includes('Only downloaded songs')`);
+    await page.evaluate(() => window.__say('playing', { pos: 100, next_lost: true }));
+    await is('the song after it is given up too soon', () => P.next.track.key === '3');
+    await page.evaluate(() => window.__say('playing', { pos: 175, next_lost: true }));
+    await is('a downloaded song is not lined up', () => P.next.track.key === '4');
+    await page.evaluate(() => window.__say('playing', { id: P.next.id, pos: 1, ready: true }));
+    await is('it does not follow', `${on(4)} && P.back.map((t) => t.key).join() === '2' && P.next.track.key === '5' && AWAY.since > 0`);
+    await page.evaluate(() => { window.__say('playing', { id: P.next.id, pos: 1, next_lost: true }); nextTrack(false); });
+    await is('the last one is left though nothing after it is here', on(6));
+    await page.evaluate(() => window.__say('loading', { pos: 0, lost: true }));
+    await is('it does not wait at the end', `${on(6)} && AWAY.timer > 0`);
+    await page.evaluate(() => window.__say('playing', { pos: 1 }));
+    await is('the server is not seen to be back', () => !AWAY.since);
+    // Shuffled, and with a song that repeats.
+    await page.evaluate(() => { window.__list(true); P.idx = 0; P.order = [3, 5, 2, 4].map((n) => P.queue[n - 1]); window.__say('loading', { pos: 0, lost: true }); AWAY.since -= 9000; P.audio.play(); });
+    await is('the shuffle order is not kept to', `${on(5)} && P.order.map((t) => t.key).join() === '2,4'`);
+    await page.evaluate(() => { window.__list(false); P.shuffle = false; P.repeat = 'one'; window.__say('loading', { pos: 0, lost: true }); AWAY.since -= 9000; P.audio.play(); });
+    await is('a song that repeats is passed over', on(1));
+    await page.evaluate(() => { P.repeat = 'off'; OFF.files = window.__files; AWAY.since = 0; });
     await is('the player bar has no Mini player button', () => !!document.querySelector('#pMini'));
     for (const e of errs.splice(before)) problems.push(`${name}, downloads, links and the mini player: ${e}`);
   }

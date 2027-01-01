@@ -52,7 +52,7 @@ class DropoutTest {
         return done()
     }
 
-    private fun songs(codec: String) = List(2) {
+    private fun songs(codec: String, count: Int = 2) = List(count) {
         Track(key = "${2000 + it}", title = "Song $it", artist = "x", albumKey = "7", codec = codec, part = "/library/parts/$it/a.wav", durationMs = 20_000)
     }
 
@@ -103,10 +103,66 @@ class DropoutTest {
         assertTrue(plex.asked.toString(), plex.asked.any { "offset=" in it })
     }
 
+    private fun download(vararg keys: Int) {
+        val app = ApplicationProvider.getApplicationContext<TestApp>()
+        val dir = File(app.filesDir, "downloads/sample").apply { mkdirs() }
+        for (k in keys) dir.resolve("$k.original.wav").writeBytes(plex.wav(20).readByteArray())
+    }
+
+    private val on get() = player.state.value.track?.key
+
+    @Test
+    fun songsOnlyTheServerHasArePassedOver() {
+        download(2000, 2002, 2004)
+        plex.down = true
+        player.play(songs("pcm", 6))
+        // Known to be away by the time the first one ends: no waiting.
+        assertTrue("on to the next one here", play(30) { on == "2002" && player.exo.isPlaying })
+        assertEquals(listOf("Can't reach your Plex server. Only downloaded songs play until it's back."), said)
+        assertTrue("and the next", play(30) { on == "2004" && player.exo.isPlaying })
+        // None after that: it waits there, and goes on once the server is back.
+        assertTrue("it waits", play(30) { on == "2005" })
+        play(20) { false }
+        assertEquals("2005", on)
+        assertEquals(Player.STATE_BUFFERING, player.exo.playbackState)
+        assertEquals("Can't reach your Plex server. The music carries on when it's back.", said.last())
+        assertEquals(2, said.size)
+        player.back()
+        assertEquals("2004", on)
+        player.next()
+        plex.down = false
+        assertTrue("it's back", play(40) { on == "2005" && player.exo.isPlaying })
+    }
+
+    @Test
+    fun oneStartedWithTheServerAwayIsWaitedForAMoment() {
+        download(2002)
+        plex.down = true
+        player.play(songs("pcm", 4))
+        play(5) { false }
+        assertEquals("2000", on)
+        assertTrue("then it's passed over", play(15) { on == "2002" && player.exo.isPlaying })
+        // Back in time for the next: nothing is skipped any more.
+        plex.down = false
+        assertTrue(play(40) { on == "2003" && player.exo.isPlaying })
+        assertEquals(listOf("Can't reach your Plex server. Only downloaded songs play until it's back."), said)
+    }
+
+    @Test
+    fun oneThatRepeatsIsWaitedFor() {
+        download(2001)
+        plex.down = true
+        player.play(songs("pcm"))
+        player.repeat(com.plexora.core.Repeat.ONE)
+        play(25) { false }
+        assertEquals("2000", on)
+        assertEquals(listOf("Can't reach your Plex server. The music carries on when it's back."), said)
+    }
+
     @Test
     fun aPlayTheServerMissedIsSentLater() {
         val app = ApplicationProvider.getApplicationContext<TestApp>()
-        File(app.filesDir, "downloads/sample").apply { mkdirs() }.resolve("2000.original.wav").writeBytes(plex.wav(20).readByteArray())
+        download(2000)
         plex.down = true
         player.play(songs("pcm").take(1))
         assertTrue("it plays", play(30) { player.positionMs > 19_000 })

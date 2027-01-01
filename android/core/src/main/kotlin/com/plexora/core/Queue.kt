@@ -155,6 +155,15 @@ data class Queue(
         else -> null
     }
 
+    /** The next song that's [here], past any that aren't; null when there's none to come. */
+    fun nextHere(here: (Track) -> Boolean): Queue? =
+        ((index + 1..items.lastIndex) + if (repeat == Repeat.ALL) 0 until index else IntRange.EMPTY)
+            .firstOrNull { here(items[it].track) }?.let { copy(index = it) }
+
+    /** The last song before this one that's [here]. */
+    fun previousHere(here: (Track) -> Boolean): Queue? =
+        (index - 1 downTo 0).firstOrNull { here(items[it].track) }?.let { copy(index = it) }
+
     fun previous(): Queue = when {
         index > 0 -> copy(index = index - 1)
         repeat == Repeat.ALL && items.isNotEmpty() -> copy(index = items.lastIndex)
