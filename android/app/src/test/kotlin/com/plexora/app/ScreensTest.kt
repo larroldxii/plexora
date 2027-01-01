@@ -1797,6 +1797,7 @@ class UpdateTest : ScreenTest("closed") {
         val model = compose.activity.model()
         compose.runOnIdle { model.lookForUpdateNow() }
         waitFor("Update")
+        compose.onNodeWithText("Update").assertIsDisplayed()
         picture("60-update")
         // (what it asked as it opened)
         while (shadowOf(compose.activity).nextStartedActivity != null) Unit
