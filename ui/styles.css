@@ -2120,6 +2120,11 @@ body.hb-on:not(.hb-solid) .topbar .hb-tool { color: #fff; filter: drop-shadow(0 
 .hs-dots { width: 34px; height: 34px; color: var(--text-2); }
 .hs-wait { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 14px; padding: 8px 0; }
 /* A section with nothing in it yet: one quiet line, not a box (it shouldn't outweigh the music). */
+.hs-body.hs-list .hcard.nm > .nm-wish { flex: none; width: 36px; }
+.nm-wish { border: 0; padding: 0; margin: 0; color: var(--text); cursor: pointer; }
+.album .nm-wish { position: absolute; right: 8px; top: 8px; z-index: 2; }
+.album .nm-wish:not(.on) { background: #000a; color: #fff; }
+.nm-wish:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .hs-empty { display: flex; align-items: center; gap: 10px; padding: 0; color: var(--text-3); font-size: 13.5px; }
 .hs-empty > svg.i { width: 18px; height: 18px; flex: none; color: var(--text-3); }
 .hs-empty p { margin: 0; flex: 1; min-width: 0; }

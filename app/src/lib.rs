@@ -1152,6 +1152,13 @@ async fn share_search(state: State<'_, AppState>, q: String) -> Res<Vec<mh::shar
     work(&state, move |c| c.share_search(&q)).await
 }
 
+/// New albums by these artists (the favourites) that aren't in the library. `look`: asks Deezer about
+/// the ones it wasn't asked about lately.
+#[tauri::command]
+async fn new_music(state: State<'_, AppState>, artists: Vec<String>, look: bool) -> Res<mh::newmusic::NewMusic> {
+    work(&state, move |c| c.new_music(&artists, look)).await
+}
+
 /// The wishlist as the page has it, kept in wish.json.
 #[tauri::command]
 async fn wish_watch(state: State<'_, AppState>, list: serde_json::Value) -> Res<()> {
@@ -1819,6 +1826,7 @@ pub fn run() {
             link_media,
             share_open,
             share_search,
+            new_music,
             wish_watch,
             share_have,
             spotify_status,

@@ -23,6 +23,7 @@ mod missedplays;
 pub mod mix;
 pub mod musicbrainz;
 pub mod newid;
+pub mod newmusic;
 pub mod nowplaying;
 pub mod offline;
 pub mod organize;

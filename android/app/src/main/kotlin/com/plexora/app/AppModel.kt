@@ -40,6 +40,7 @@ import com.plexora.core.Look
 import com.plexora.core.Mix
 import com.plexora.core.MixedLists
 import com.plexora.core.Music
+import com.plexora.core.NewAlbums
 import com.plexora.core.NoServerException
 import com.plexora.core.Pinned
 import com.plexora.core.Playlist
@@ -1409,6 +1410,44 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val was = player.heard.value
         player.replaceHeard(emptyList())
         say("History cleared.") { player.replaceHeard(was) }
+    }
+
+    // ---------- new from the favourite artists ----------
+
+    /** Whether Deezer may be asked. */
+    var newMusicOn by mutableStateOf(parts.settings.newMusic)
+        private set
+
+    /** What's out by the favourite artists that isn't in the library (null: not looked yet). */
+    var newAlbums by mutableStateOf<NewAlbums?>(null)
+        private set
+    private var findingNew: Job? = null
+
+    /** Shows what's known of it, and asks for the rest when it's time. Only Home's section calls this, while it's shown. */
+    fun findNewAlbums() {
+        if (!newMusicOn || favourites.ar.isEmpty() || findingNew?.isActive == true) return
+        findingNew = viewModelScope.launch {
+            do {
+                val artists = favourites.ar
+                newAlbums = try {
+                    val known = io { parts.newMusic.by(artists, look = false) }
+                    if (known.due && known.albums.isNotEmpty()) newAlbums = known
+                    if (known.due) io { parts.newMusic.by(artists, look = true) } else known
+                } catch (e: IOException) {
+                    (newAlbums ?: NewAlbums()).copy(error = e.message.orEmpty())
+                }
+            } while (newMusicOn && favourites.ar.isNotEmpty() && artists != favourites.ar)
+            if (!newMusicOn) newAlbums = null
+        }
+    }
+
+    /** Turns it on or off, its section on Home with it. Off, what was found is forgotten. */
+    fun showNewMusic(on: Boolean) = act {
+        io { parts.settings.setNewMusic(on) }
+        newMusicOn = on
+        newAlbums = null
+        customize { l -> l.copy(home = l.home.map { if (it.id == "newMusic") it.copy(on = on) else it }) }
+        if (!on) io { parts.newMusic.by(emptyList(), look = false) }
     }
 
     // ---------- links and the Wishlist ----------

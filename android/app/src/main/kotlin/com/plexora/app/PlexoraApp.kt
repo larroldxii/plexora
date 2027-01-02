@@ -36,6 +36,7 @@ import com.plexora.core.MixFinder
 import com.plexora.core.MixedStore
 import com.plexora.core.Mixes
 import com.plexora.core.MusicMenu
+import com.plexora.core.NewMusic
 import com.plexora.core.Online
 import com.plexora.core.PlayHistory
 import com.plexora.core.PlayedLately
@@ -97,6 +98,7 @@ class Parts(
     val links = Links(online, library, spotify)
     val friends = Friends(plex)
     val wishlist = Wishlist(plex, links, library, File(app.filesDir, "wishlist.json"))
+    val newMusic = NewMusic(settings, links, library, File(app.filesDir, "newmusic.json"))
     val looks = LookStore(File(app.filesDir, "look.json"))
     val kept = KeptStore(File(app.filesDir, "kept.json"))
     val setup = SetupSync(plex, File(app.filesDir, "setup.json"), { settings.plex.serverId })

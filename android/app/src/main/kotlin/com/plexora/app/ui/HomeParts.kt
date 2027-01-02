@@ -27,6 +27,7 @@ private val sections = mapOf(
     "played" to HomeSection(Icons.History, "Recently played", "song"),
     "playlists" to HomeSection(Icons.Playlist, "Playlists", "playlist", all = Page.Playlists),
     "favArtists" to HomeSection(Icons.Artist, "Favourite artists", "artist"),
+    "newMusic" to HomeSection(Icons.Bell, "New from your favourite artists", "new", "New from your favourite artists (albums you don't have yet)"),
     "again" to HomeSection(Icons.Clock, "Albums you played lately", "album"),
     "most" to HomeSection(Icons.Tracks, "Most played", "song", "Most played songs", Page.TopSongs("most")),
     "rated" to HomeSection(Icons.Star, "Top rated", "song", "Top rated songs", Page.TopSongs("rated")),
@@ -40,7 +41,7 @@ fun homeSection(id: String): HomeSection = sections.getValue(id)
 /** How a section is laid out: as the user set it, and for the rest as its kind comes (HOME_LOOK). */
 class HomeLook(p: HomePart, narrow: Boolean) {
     private val kind = homeSection(p.id).kind
-    val row = p.look?.let { it == "row" } ?: (kind in listOf("flow", "album", "artist", "song", "mix"))
+    val row = p.look?.let { it == "row" } ?: (kind in listOf("flow", "album", "artist", "new", "song", "mix"))
     val list = p.card?.let { it == "list" } ?: (kind in listOf("quick", "playlist", "song", "short", "friend"))
     val rows = p.rows ?: when (kind) { "quick" -> if (narrow) 4 else 2; "playlist", "song", "friend" -> 4; "short" -> 6; "pin" -> 2; else -> 1 }
     val cols = p.cols ?: 0

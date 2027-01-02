@@ -62,6 +62,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -71,16 +72,22 @@ import com.plexora.app.Cover
 import com.plexora.app.LibraryTab
 import com.plexora.app.Load
 import com.plexora.app.Page
+import com.plexora.app.openLink
 import com.plexora.core.Album
 import com.plexora.core.DownloadKind
 import com.plexora.core.HomePart
 import com.plexora.core.Listening
 import com.plexora.core.Mix
+import com.plexora.core.Music
+import com.plexora.core.NewAlbum
 import com.plexora.core.Pinned
 import com.plexora.core.Playlist
 import com.plexora.core.Track
+import com.plexora.core.wishId
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import kotlin.math.ceil
 import kotlin.random.Random
 
@@ -94,6 +101,8 @@ internal class Card(
     val saved: Boolean = false,
     /** A song, with its stars where that's what the section is about. */
     val song: Track? = null, val stars: Int = 0,
+    /** An album to get: a button puts it on the Wishlist. */
+    val wish: Music? = null,
     val menu: (@Composable (() -> Unit) -> Unit)? = null,
     val open: () -> Unit,
 )
@@ -112,6 +121,62 @@ private fun artistCard(model: AppModel, name: String, albums: List<Album>) = (al
 
 private fun songCards(model: AppModel, list: List<Track>, id: String, ratings: Map<String, Int>) = list.mapIndexed { i, t ->
     Card("song${t.key}", t.title, t.artist + if (id == "most") " · ${count(t.plays, "play")}" else "", t.thumb, song = t, stars = if (id == "rated") ratings[t.key] ?: t.rating else 0, menu = { SongMenu(model, t, onClose = it) }) { model.player.play(list, i) }
+}
+
+/** What Deezer is sent, and when: said wherever it can be turned on. */
+internal const val NEW_MUSIC_SENT = "Plexora asks Deezer, a music service, about once a day. Deezer is sent the names of your favourite (♥) artists, and nothing about you or your library."
+
+private fun newCard(model: AppModel, a: NewAlbum) =
+    Card("new${a.artist}|${a.title}|${a.url}", a.title, listOf(outOn(a.date), a.artist).filter { it.isNotEmpty() }.joinToString(" • "), a.cover, Icons.Album, wish = a.music, menu = { NewMenu(model, a, it) }) { if (a.url.isNotEmpty()) model.openShared(a.url) }
+
+@Composable
+private fun NewMenu(model: AppModel, a: NewAlbum, onClose: () -> Unit) {
+    val wishes by model.wishes.collectAsState()
+    val context = LocalContext.current
+    Menu(a.title, a.artist, buildList {
+        add(wishItem(model, a.music, a.music in wishes))
+        if (a.url.isNotEmpty()) add(MenuItem(Icons.Globe, "Open in Deezer") { openLink(context, a.url) })
+    }, onClose, a.cover)
+}
+
+private fun wishItem(model: AppModel, m: Music, on: Boolean) =
+    MenuItem(if (on) Icons.Check else Icons.Bookmark, if (on) "Take off your Wishlist" else "Add to your Wishlist") { if (on) model.unwish(setOf(m.wishId)) else model.wish(listOf(m)) }
+
+/** "4 Dec", or "Out 30 Jan" when it's still to come. (No year: they're all from the last one.) */
+internal fun outOn(date: String, today: LocalDate = LocalDate.now()): String {
+    val d = try { LocalDate.parse(date) } catch (e: DateTimeParseException) { return "" }
+    val text = d.format(DateTimeFormatter.ofPattern("d MMM"))
+    return if (d > today) "Out $text" else text
+}
+
+/** The round button that puts a card's album on the Wishlist, or takes it off. */
+@Composable
+private fun WishButton(model: AppModel, m: Music, modifier: Modifier = Modifier) {
+    val wishes by model.wishes.collectAsState()
+    val item = wishItem(model, m, m in wishes)
+    val on = m in wishes
+    Box(modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = null, role = Role.Button, onClick = item.onClick), Alignment.Center) {
+        Box(Modifier.size(36.dp).background(if (on) Color.White else Color(0xAA000000), CircleShape), Alignment.Center) {
+            Icon(item.icon, "${item.text}: ${m.title}", Modifier.size(18.dp), if (on) Color(0xFF111111) else Color.White)
+        }
+    }
+}
+
+/** What the section says when it has no new albums to show. */
+@Composable
+private fun NoNewAlbums(model: AppModel, side: Dp, onEdit: (HomeEdit) -> Unit) {
+    val error = model.newAlbums?.error.orEmpty()
+    val (text, button) = when {
+        !model.newMusicOn -> "See new albums by your ♥ artists that you don't have yet. $NEW_MUSIC_SENT" to "Turn on"
+        model.favourites.ar.isEmpty() -> "No favourite artists yet: tap ♥ on their page." to "Choose"
+        error.isNotEmpty() -> "Couldn't look for new albums. $error${if (error.last() in ".?!") "" else "."}" to ""
+        else -> "Nothing new in the last year that you don't have." to ""
+    }
+    Row(Modifier.padding(horizontal = side), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Icon(if (button == "Choose") Icons.Heart else Icons.Bell, null, Modifier.size(18.dp), Colors.text3)
+        Words(text, Modifier.weight(1f), 13.5f, color = Colors.text3)
+        if (button.isNotEmpty()) Btn(button, small = true) { if (button == "Turn on") model.showNewMusic(true) else onEdit(HomeEdit.Favourites(true)) }
+    }
 }
 
 /** What's pinned, while it's in the library. */
@@ -228,6 +293,10 @@ private fun cardsOf(model: AppModel, id: String, n: Int, list: Boolean, all: Lis
         "playlists" -> lists.map(::card)
         "downloaded" -> here.mapNotNull { k -> lists.find { it.key == k } ?: downloads.items.find { it.key == k }?.let { Playlist(it.key, it.title, it.tracks.size, it.tracks.sumOf { t -> t.durationMs } / 1000, it.smart, it.thumb, "", 0) } }.map(::card)
         "favArtists" -> model.favourites.ar.mapNotNull { name -> all.filter { it.artist == name }.ifEmpty { null }?.let { artistCard(model, name, it) } }
+        "newMusic" -> {
+            LaunchedEffect(model.newMusicOn, model.favourites.ar, all) { model.findNewAlbums() }
+            if (!model.newMusicOn || model.favourites.ar.isEmpty()) emptyList() else model.newAlbums?.albums?.map { newCard(model, it) }
+        }
         "pinned" -> model.pins.mapNotNull { pinCard(model, it, all, lists) }
         "again", "played" -> {
             val heard by model.player.heard.collectAsState()
@@ -319,16 +388,17 @@ private fun Section(model: AppModel, part: HomePart, all: List<Album>, lists: Li
                     "pinned" -> "Nothing pinned yet: use Pin to Home in any ⋮ menu."
                     else -> null
                 }
-                if (cards?.isEmpty() == true && none == null) return@BoxWithConstraints
+                if (cards?.isEmpty() == true && none == null && def.kind != "new") return@BoxWithConstraints
                 Column {
                     Head()
-                    if (cards == null) Wait("Reading your songs…")
+                    if (cards == null) Wait(if (def.kind == "new") "Looking for new albums…" else "Reading your songs…")
+                    else if (cards.isEmpty() && def.kind == "new") NoNewAlbums(model, side, onEdit)
                     else if (cards.isEmpty()) Row(Modifier.padding(horizontal = side), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                         Icon(if (part.id == "pinned") Icons.Pin else Icons.Heart, null, Modifier.size(18.dp), Colors.text3)
                         Words(none.orEmpty(), Modifier.weight(1f), 13.5f, color = Colors.text3)
                         if (part.id != "pinned") Btn("Choose", small = true) { onEdit(HomeEdit.Favourites(part.id == "favArtists")) }
                     } else Laid(l, wide, cards, { it.key }, def.kind == "quick") { c, w ->
-                        if (def.kind == "quick") QuickCard(c, l) else if (!l.list) CoverCard(model, c, l) else if (c.song != null) SongCard(model, c, l, w) else ListCard(c, l, w, false)
+                        if (def.kind == "quick") QuickCard(c, l) else if (!l.list) CoverCard(model, c, l) else if (c.song != null) SongCard(model, c, l, w) else ListCard(c, l, w, false, model)
                     }
                 }
             }
@@ -410,6 +480,7 @@ private fun CoverCard(model: AppModel, c: Card, l: HomeLook) {
         Box(if (c.round) Modifier.fillMaxWidth((l.tall / l.wide).coerceAtMost(1f)).aspectRatio(1f) else Modifier.fillMaxWidth().aspectRatio(l.wide / l.tall)) {
             Pic(c, 400, if (c.round) 400.dp else 4.dp, Modifier.fillMaxSize())
             if (c.saved) DownloadedMark(Modifier.align(Alignment.BottomEnd).padding(8.dp))
+            if (c.wish != null) WishButton(model, c.wish, Modifier.align(Alignment.TopEnd))
         }
         Inked(if (c.song != null && player.track?.key == c.song.key) Colors.accentText else Colors.text) { CardWords(c.title, c.about, align) }
     }
@@ -418,7 +489,7 @@ private fun CoverCard(model: AppModel, c: Card, l: HomeLook) {
 
 /** A card with a small picture (.hcard). Its words go under the picture when there's no room beside it. */
 @Composable
-private fun ListCard(c: Card, l: HomeLook, width: Dp, short: Boolean) {
+private fun ListCard(c: Card, l: HomeLook, width: Dp, short: Boolean, model: AppModel? = null) {
     val (hold, menu) = held(c)
     val snug = l.row || l.cols in 2..3 || width < 420.dp && !LocalNarrow.current
     val pad = if (snug) 8.dp else 10.dp
@@ -436,7 +507,7 @@ private fun ListCard(c: Card, l: HomeLook, width: Dp, short: Boolean) {
             if (c.about.isNotEmpty()) Words(c.about, size = 13.5f, color = Colors.text2, lines = if (short) 2 else 1)
         }
     }
-    if (beside) Row(modifier, Arrangement.spacedBy(gap), Alignment.CenterVertically) { picture(); words(Modifier.weight(1f)) }
+    if (beside) Row(modifier, Arrangement.spacedBy(gap), Alignment.CenterVertically) { picture(); words(Modifier.weight(1f)); if (model != null && c.wish != null) WishButton(model, c.wish) }
     else Column(modifier, Arrangement.spacedBy(8.dp)) { picture(); words(Modifier) }
     menu()
 }

@@ -341,6 +341,52 @@ for (const name of ['desktop', 'wide', 'phone']) {
     });
     for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, saved lyrics: ${e}`);
   }
+  // New albums by the favourite artists: nothing is asked until it's turned on, and one goes on the Wishlist.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const wait = () => new Promise((r) => setTimeout(r, 60));
+      const was = [S.source, S.albums, S.albumById, FAVS.ar, WISH.list, structuredClone(CUSTOM.home), S.settings];
+      const real = TAURI.core.invoke;
+      const asks = [];
+      TAURI.core.invoke = (cmd, args) => {
+        if (cmd === 'save_settings') return Promise.resolve(structuredClone(args.settings));
+        if (cmd !== 'new_music') return real(cmd, args);
+        asks.push(args.look);
+        return Promise.resolve(args.look ? { albums: [{ title: 'Small <One>', artist: 'Artist', date: '2999-01-30', cover: '', url: 'https://www.deezer.com/album/1' }], due: false, error: '' } : { albums: [], due: true, error: '' });
+      };
+      S.source = 'local';
+      S.albums = [{ id: 'a', artist: 'Artist', album: 'Album', year: 2001, genre: '', tracks: 1, has_art: false }];
+      S.albumById = new Map(S.albums.map((a) => [a.id, a]));
+      FAVS.ar = ['Artist'];
+      WISH.list = [];
+      const sec = () => document.querySelector('.hs[data-sec="newMusic"]');
+      is('it is on Home before it is turned on', !CUSTOM.home.find((s) => s.id === 'newMusic').on);
+      setCustom((c) => { c.home.find((s) => s.id === 'newMusic').on = true; });
+      go('home'); await wait();
+      is('it does not say who is sent what', sec()?.textContent.includes('Deezer is sent the names'));
+      is('it asks before it is turned on', !asks.length);
+      sec()?.querySelector('[data-new-on]')?.click(); await wait();
+      is('it does not look once', S.settings.new_music && asks.join() === 'false,true');
+      is('the album is not shown', sec()?.textContent.includes('Small <One>') && sec().textContent.includes('Out '));
+      sec()?.querySelector('[data-new-wish]')?.click(); await wait();
+      is('it does not go on the Wishlist', WISH.list.length === 1 && WISH.list[0].kind === 'album' && sec()?.querySelector('[data-new-wish]').classList.contains('on'));
+      sec()?.querySelector('[data-new-wish]')?.click(); await wait();
+      is('it does not come off', !WISH.list.length);
+      await newMusicSet(false); await wait();
+      is('it stays when turned off', !S.settings.new_music && !sec() && asks.length === 3 && !asks[2]);
+      TAURI.core.invoke = real;
+      [S.source, S.albums, S.albumById, FAVS.ar, WISH.list] = was;
+      S.settings = was[6];
+      setCustom((c) => { c.home = was[5]; });
+      wishSave();
+      go('home'); await wait();
+      return out;
+    }).catch((e) => [e.message]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, new music: ${e}`);
+  }
   // The signal path: each step of the song playing, and what it comes to.
   {
     const before = errs.length;
