@@ -19,6 +19,7 @@ import com.plexora.app.player.phoneSink
 import com.plexora.core.Artwork
 import com.plexora.core.Casting
 import com.plexora.core.DownloadKind
+import com.plexora.core.DeletedPlaylists
 import com.plexora.core.Downloads
 import com.plexora.core.Duplicates
 import com.plexora.core.Friends
@@ -72,6 +73,7 @@ class Parts(
     val connected get() = settings.plex.run { base.isNotEmpty() && sectionKey.isNotEmpty() }
     val library = Library(plex, File(app.filesDir, "albums.json"), File(app.filesDir, "songs.json"))
     val playlists = Playlists(plex, File(app.filesDir, "playlists.json"))
+    val deleted = DeletedPlaylists(plex, playlists, File(app.filesDir, "deleted-playlists"))
     val duplicates = Duplicates(plex, library, playlists)
     val lyrics = LyricsFinder(plex, sites("https://lrclib.net/api"))
     val sound = SoundStore(File(app.filesDir, "sound.json"))

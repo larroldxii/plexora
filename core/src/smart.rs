@@ -97,7 +97,7 @@ fn address(section: &str, r: &SmartRules) -> Result<String> {
     Ok(format!("/library/sections/{section}/all?{}", q.join("&")))
 }
 
-fn decode(v: &str) -> String {
+pub(crate) fn decode(v: &str) -> String {
     let b = v.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

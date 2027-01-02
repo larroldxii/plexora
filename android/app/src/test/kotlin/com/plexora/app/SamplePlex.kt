@@ -288,7 +288,10 @@ class SamplePlex : AutoCloseable {
                 (20..24).map { """{"ratingKey":"${if (it == 20) "upload" else "media"}://posters/$it","thumb":"/cover/$it","selected":${it == 20}}""" },
             )
             p[0] == "playlists" && p.last() == "items" && r.method == "GET" -> list(inPlaylist.map { song(doubles[it]?.of ?: it, it + 5000).replaceFirst("\"ratingKey\":\"${doubles[it]?.of}\"", "\"ratingKey\":\"$it\"") })
-            u.encodedPath == "/playlists/902" && r.method == "GET" -> list(listOf("""{"ratingKey":"902","content":"library://x/directory/%2Flibrary%2Fsections%2F1%2Fall%3Ftype%3D10%26sort%3DtitleSort%26album%2Egenre%3D8%26addedAt%3E%3E%3D-60d%26limit%3D75"}"""))
+            p[0] == "playlists" && p.size == 2 && r.method == "DELETE" -> MockResponse().also { playlists.remove(p[1].toInt()) }
+            p[0] == "playlists" && p.size == 2 && r.method == "GET" && p[1].toInt() !in playlists -> none
+            p[0] == "playlists" && p.size == 2 && r.method == "GET" && p[1] != "902" -> list(listOf("""{"ratingKey":"${p[1]}","title":"${playlists[p[1].toInt()]}","leafCount":${inPlaylist.size}}"""))
+            u.encodedPath == "/playlists/902" && r.method == "GET" -> list(listOf("""{"ratingKey":"902","title":"Running","smart":true,"leafCount":14,"content":"library://x/directory/%2Flibrary%2Fsections%2F1%2Fall%3Ftype%3D10%26sort%3DtitleSort%26album%2Egenre%3D8%26addedAt%3E%3E%3D-60d%26limit%3D75"}"""))
             u.encodedPath == "/playlists/902/items" && r.method == "PUT" -> MockResponse()
             p[0] == "playlists" && p.last() == "items" && r.method == "PUT" -> {
                 inPlaylist += u.queryParameter("uri")!!.substringAfterLast('/').split(',').map(String::toInt)

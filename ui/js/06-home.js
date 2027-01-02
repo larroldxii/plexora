@@ -83,6 +83,7 @@ function recentSongs(n) {
   return out.slice(0, n);
 }
 async function loadPlaylists() {
+  await loadDeleted(); // (kept here: no waiting for Plex)
   const n = ++PL.n;
   clearTimeout(PL.timer);
   if (!S.settings?.plex?.server_url) { S.plexPlaylists = null; PL.is = ''; return; }

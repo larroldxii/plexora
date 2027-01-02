@@ -732,6 +732,46 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("That doesn't look like a Client ID. It's 32 letters and numbers, on your app's Settings page at Spotify.")
     }
 
+    /** A deleted playlist comes back with Undo, with its ♥, pin and mixing, and a smart one from the list of them, with its rules. */
+    protected fun deletedPlaylists() {
+        atHome()
+        val model = compose.activity.model()
+        fun lists() = (model.playlists.value as? Load.Ready)?.value.orEmpty().map { it.key to it.title }
+        compose.runOnIdle { model.openMain(Page.Playlists) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); lists().size == 3 }
+        assertFalse(there(hasText("Recently deleted")))
+        fun playlist(key: String) = (model.playlists.value as Load.Ready).value.first { it.key == key }
+        compose.runOnIdle {
+            model.pin(Pinned.playlist(playlist("900")))
+            model.keepFavourite(Pinned.playlist(playlist("900")))
+            model.mix(model.mixed.switched("900", true))
+            model.open(Page.PlaylistPage(playlist("900")))
+        }
+        waitFor("Play")
+        compose.runOnIdle { model.delete(playlist("900")) }
+        waitFor("Undo")
+        compose.waitUntil(8_000) { compose.waitForIdle(); lists().none { it.first == "900" } }
+        assertTrue(model.page is Page.Playlists)
+        picture("46-playlist-deleted")
+        tap("Undo")
+        compose.waitUntil(8_000) { compose.waitForIdle(); "903" to "Late drive" in lists() }
+        assertTrue(model.pins.any { it.id == "903" } && model.pins.none { it.id == "900" })
+        assertTrue("903" in model.favourites.pl && model.mixed.on("903"))
+        assertTrue(model.deleted.isEmpty())
+
+        compose.runOnIdle { model.delete(playlist("902")) }
+        compose.waitUntil(8_000) { compose.waitForIdle(); there(hasText("Recently deleted")) }
+        tap("Deleted \"Running\".") // (away: it's over the buttons on the open screen)
+        compose.waitForIdle()
+        tap("Recently deleted")
+        waitFor("Smart playlist • 30 days left")
+        picture("47-recently-deleted")
+        tap("Bring back")
+        waitFor("\"Running\" is back.")
+        assertTrue(plex.asked.any { it.startsWith("POST /playlists") && "smart=1" in it && "addedAt" in it })
+        compose.waitUntil(8_000) { compose.waitForIdle(); !there(hasText("Recently deleted")) }
+    }
+
     /** A playlist is copied to Spotify, saying which songs weren't found there. */
     protected fun copyToSpotify() {
         chooseCopy()
@@ -1984,6 +2024,18 @@ class LyricsTimingClosedTest : ScreenTest("closed") {
 class LyricsTimingOpenTest : ScreenTest("open") {
     @Test
     fun lyricsAreMoved() = moveLyrics()
+}
+
+@Config(qualifiers = CLOSED)
+class DeletedPlaylistsClosedTest : ScreenTest("closed") {
+    @Test
+    fun run() = deletedPlaylists()
+}
+
+@Config(qualifiers = OPEN)
+class DeletedPlaylistsOpenTest : ScreenTest("open") {
+    @Test
+    fun run() = deletedPlaylists()
 }
 
 @Config(qualifiers = CLOSED)

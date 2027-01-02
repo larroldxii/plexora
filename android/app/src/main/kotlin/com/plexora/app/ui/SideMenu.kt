@@ -118,7 +118,7 @@ internal fun NewPlaylistMenu(model: AppModel, onClose: () -> Unit) {
     if (naming) NameDialog("New playlist", "", "Create playlist", onClose) { model.newPlaylist(it) }
     else Menu(
         "New playlist", "",
-        listOf(
+        listOfNotNull(
             MenuItem(Icons.Playlist, "New playlist…", about = "Name it, then add songs yourself", stays = true) { naming = true },
             MenuItem(Icons.Related, "Song by song…", about = "Pick a song, then add or skip others like it") { model.buildPick = true },
             MenuItem(Icons.Sparkle, "Smart playlist…", about = "Set the rules, Plex keeps it filled") { model.smartNew = true },
@@ -127,6 +127,7 @@ internal fun NewPlaylistMenu(model: AppModel, onClose: () -> Unit) {
                 if (!narrow) model.chosen = emptyList()
                 model.say(if (narrow) "Long-press an album, then choose New Plex playlist." else "Select albums with the circle on each cover, then choose Create Plex playlist.")
             },
+            if (model.deleted.isEmpty()) null else MenuItem(Icons.Undo, "Recently deleted…", about = "Bring back a playlist you deleted") { model.deletedOpen = true },
         ),
         { if (!naming) onClose() },
     )

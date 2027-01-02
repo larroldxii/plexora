@@ -185,6 +185,12 @@ h2.sec-title:first-child { margin-top: 10px; }
 .hcard .tile svg.i { width: 26px; height: 26px; }
 .hcard b { display: block; font-weight: 600; font-size: 15px; }
 .hcard span { display: block; color: var(--text-2); font-size: 13.5px; }
+.del-row { display: flex; gap: 14px; align-items: center; padding: 10px 0; }
+.del-row > svg.i { width: 22px; height: 22px; flex: none; color: var(--text-2); }
+.del-row > div { flex: 1; min-width: 0; }
+.del-row b { display: block; font-weight: 600; }
+.del-row span { color: var(--text-2); font-size: 13.5px; }
+.del-row .btn { flex: none; }
 
 /* ---------- albums & artists ---------- */
 .lib-bar { display: flex; gap: 12px; align-items: center; margin: 4px 0 22px; flex-wrap: wrap; }

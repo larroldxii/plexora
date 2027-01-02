@@ -81,6 +81,7 @@ import com.plexora.app.PlaylistSort
 import com.plexora.app.writeTo
 import com.plexora.core.Album
 import com.plexora.core.ArtKind
+import com.plexora.core.DeletedPlaylist
 import com.plexora.core.Download
 import com.plexora.core.DownloadKind
 import com.plexora.core.Genre
@@ -108,6 +109,7 @@ import kotlinx.coroutines.delay
 fun PlaylistsPage(model: AppModel) {
     var making by remember { mutableStateOf(false) }
     Paged(model, "Playlists", icon = Icons.Playlist, actions = {
+        if (model.deleted.isNotEmpty()) Btn("Recently deleted", icon = Icons.Undo, kind = Kind.GHOST) { model.deletedOpen = true }
         Btn("New playlist", icon = Icons.Plus) { making = true }
     }) {
         val downloads by model.downloads.collectAsState()
@@ -167,7 +169,7 @@ fun PlaylistCard(model: AppModel, p: Playlist, modifier: Modifier = Modifier) {
         { menu = false },
     )
     if (renaming) NameDialog("Rename playlist", p.title, "Rename", { renaming = false; menu = false }) { model.rename(p, it) }
-    if (deleting) Sure("Delete this playlist?", "“${p.title}” is deleted from Plex. Its songs stay in your library.", "Delete", { deleting = false; menu = false }) { model.delete(p) }
+    if (deleting) Sure("Delete this playlist?", sureDelete(p), "Delete", { deleting = false; menu = false }) { model.delete(p) }
 }
 
 /** On the cover of something kept on this device (.dl-badge). */
@@ -385,7 +387,7 @@ fun PlaylistPageView(model: AppModel, given: Playlist) {
         Ask.SORT -> Menu("Sort by", "", PlaylistSort.entries.filter { it != PlaylistSort.MIX || mixing }.map { s -> MenuItem(if (s == sort) Icons.Check else Icons.Blank, s.title) { model.sorts[p.key] = s } }, done, p.thumb)
         Ask.RENAME -> NameDialog("Rename playlist", p.title, "Rename", done) { model.rename(p, it) }
         Ask.DESCRIBE -> NameDialog("Description", p.summary, "Save", done, "What's in this playlist", long = true, about = "Saved in Plex, so its other apps show it too. Leave it empty for none.") { model.describe(p, it) }
-        Ask.DELETE -> Sure("Delete this playlist?", "“${p.title}” is deleted from Plex. Its songs stay in your library.", "Delete", done) { model.delete(p) }
+        Ask.DELETE -> Sure("Delete this playlist?", sureDelete(p), "Delete", done) { model.delete(p) }
         Ask.ADD -> AddSongs(model, "Add songs", done) { model.addTo(p, it) }
         Ask.LOOK -> GlassLook(model, p.thumb, done)
     }
@@ -530,6 +532,26 @@ fun AnyColor(title: String, now: String, own: Boolean, set: (String) -> Unit) {
         if (own) Badge("In use", tone = BadgeTone.BLUE)
     }
     if (any) ColorDialog(title, now, { any = false }, onPick = set)
+}
+
+private fun sureDelete(p: Playlist) =
+    if (p.isDraft) "“${p.title}” has no songs yet. It can't be brought back."
+    else "“${p.title}” is deleted from Plex. Its songs stay in your library. You can bring it back on this device for ${DeletedPlaylist.DAYS} days."
+
+/** The playlists deleted on this device that can be brought back (showDeleted in ui/js/10-playlists.js). */
+@Composable
+internal fun DeletedSheet(model: AppModel, onClose: () -> Unit) = Modal("Recently deleted", onClose, wide = 520.dp) {
+    val all = model.deleted
+    Words(if (all.isEmpty()) "There are no deleted playlists to bring back." else "Playlists deleted in Plexora on this device. Each can be brought back for ${DeletedPlaylist.DAYS} days.", Modifier.padding(bottom = 8.dp), color = Colors.text2)
+    val now = System.currentTimeMillis() / 1000
+    for (d in all) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Icon(if (d.smart) Icons.Sparkle else Icons.Playlist, null, Modifier.size(22.dp), Colors.text2)
+        Column(Modifier.weight(1f)) {
+            Words(d.title, size = 15f, weight = 600, lines = 1)
+            Words("${if (d.smart) "Smart playlist" else count(d.count, "song")} • ${count(d.daysLeft(now), "day")} left", size = 13.5f, color = Colors.text2)
+        }
+        Btn(if (model.bringing == d.id) "Bringing back…" else "Bring back", enabled = model.bringing.isEmpty()) { model.bringBack(d) }
+    }
 }
 
 /** Asks before something that can't be undone, or is easily done by accident. */

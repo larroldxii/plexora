@@ -1120,7 +1120,7 @@ impl Core {
 
     /// Songs at the end of a playlist, a part at a time: a long list doesn't fit in one address. No
     /// song is twice in a part, as Plex would take it once.
-    fn playlist_append(&self, key: &str, keys: &[String]) -> Result<()> {
+    pub(crate) fn playlist_append(&self, key: &str, keys: &[String]) -> Result<()> {
         let mut parts: Vec<Vec<String>> = Vec::new();
         for k in keys {
             match parts.last_mut() {
@@ -1341,7 +1341,8 @@ impl Core {
         Ok(item_id)
     }
 
-    /// Deletes a playlist from Plex, for good (its songs stay in the library).
+    /// Deletes a playlist from Plex, for good (its songs stay in the library). One of the user's own
+    /// goes through plex_playlist_bin, so that it can come back.
     pub fn plex_playlist_delete(&self, key: &str) -> Result<()> {
         // Only ever one playlist: a key that isn't one would make another address of this.
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_digit()) {

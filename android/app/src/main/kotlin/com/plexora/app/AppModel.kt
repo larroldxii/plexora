@@ -29,6 +29,7 @@ import com.plexora.core.Backup
 import com.plexora.core.Browsed
 import com.plexora.core.Copied
 import com.plexora.core.DeviceSetup
+import com.plexora.core.DeletedPlaylist
 import com.plexora.core.Download
 import com.plexora.core.DownloadKind
 import com.plexora.core.Draft
@@ -1861,19 +1862,65 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun delete(p: Playlist) = act {
-        if (p.isDraft) changeDraft(p) { null }
-        else io {
-            parts.playlists.delete(p.key)
-            parts.downloads.remove("${DownloadKind.PLAYLIST}/${p.key}")
+        val kept = if (p.isDraft) {
+            changeDraft(p) { null }
+            null
+        } else io {
+            parts.deleted.delete(p.key).also { parts.downloads.remove("${DownloadKind.PLAYLIST}/${p.key}") }
         }
         changePages { if (it is Page.PlaylistPage && it.playlist.key == p.key) null else it }
-        say("Deleted \"${p.title}\".")
+        say("Deleted \"${p.title}\".", if (kept == null) null else ({ bringBack(kept) }))
+        readDeleted()
         reloadPlaylists()
+    }
+
+    /** Playlists deleted here that can be brought back, the last first. */
+    var deleted by mutableStateOf<List<DeletedPlaylist>>(emptyList())
+        private set
+
+    /** Whether they're listed. */
+    var deletedOpen by mutableStateOf(false)
+
+    /** The one that's being brought back. */
+    var bringing by mutableStateOf("")
+        private set
+
+    private suspend fun readDeleted() {
+        deleted = io { parts.deleted.all() }
+    }
+
+    fun refreshDeleted() = act { readDeleted() }
+
+    /** Makes it again. Plex gives it another key: what's kept by key here (its ♥, its pin, how it's mixed) moves over to that one. */
+    fun bringBack(d: DeletedPlaylist) {
+        if (bringing.isNotEmpty()) return
+        bringing = d.id
+        act {
+            try {
+                val r = io { parts.deleted.bringBack(d.id) }
+                if (pins.any { it.t == "playlist" && it.id == d.key }) keepPins(pins.map { if (it.t == "playlist" && it.id == d.key) it.copy(id = r.key) else it })
+                if (d.key in favourites.pl) keepFavourites(favourites.renamed(d.key, r.key))
+                if (d.key in mixed.lists) mix(mixed.renamed(d.key, r.key))
+                deletedOpen = false
+                val but = listOfNotNull(
+                    if (r.missing == 0) null else "${if (r.missing == 1) "1 song isn't" else "${"%,d".format(r.missing)} songs aren't"} in your library any more",
+                    if (r.cover) null else "Plex didn't take its cover",
+                ).joinToString(", and ")
+                say("\"${d.title}\" is back${if (but.isEmpty()) "" else ", but $but"}.", "Open") {
+                    act { io { parts.playlists.all() }.find { it.key == r.key }?.let { open(Page.PlaylistPage(it)) } }
+                }
+                reloadPlaylists()
+            } finally {
+                bringing = ""
+                readDeleted()
+            }
+        }
     }
 
     // Last, once everything above is there: some of it is used straight away.
     init {
         if (setup == Setup.DONE) refreshLibrary(asked = false)
+        refreshDeleted()
         parts.controlled.start()
         player.onMessage = ::say
         viewModelScope.launch { player.state.map { it.conversion }.distinctUntilChanged().collect { if (it?.needed == true) sayWhy(it) } }
