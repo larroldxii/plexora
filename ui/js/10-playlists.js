@@ -744,9 +744,9 @@ async function viewPlaylist(key) {
   ]);
   try {
     tracks = await call('plex_playlist_tracks', { key }, { quiet: !!kept });
-  } catch {
+  } catch (e) {
     tracks = kept ? await invoke('offline_tracks', { key }).catch(() => null) : null;
-    if (!tracks) { if (stillHere()) $('#plSongs').innerHTML = ''; return; }
+    if (!tracks) { if (stillHere()) $('#plSongs').innerHTML = /^Can't reach/.test(String(e)) ? '<p class="muted pl-away">Plex can\'t be reached, so the songs can\'t be listed now.</p>' : ''; return; }
     offline = true;
   }
   if (!stillHere()) return;
@@ -1261,7 +1261,7 @@ function draftsSave() {
 const draftEntry = (d) => ({ key: d.key, title: d.title, summary: d.summary || '', count: 0, duration: 0, smart: false, art_url: '', updated: 0 });
 async function draftCall(cmd, args) {
   const plex = TAURI.core.invoke;
-  if (cmd === 'plex_playlists') {
+  if (cmd.startsWith('plex_playlists')) {
     const l = await plex(cmd, args);
     return Array.isArray(l) ? [...DRAFTS.list.map(draftEntry), ...l] : l;
   }
@@ -1337,7 +1337,7 @@ function addSongs(p, one = null) {
   let shown = [];
   const draw = () => {
     const words = plPlain($('#asFind', m).value).split(/\s+/).filter(Boolean);
-    if (!S.tracks) { list.innerHTML = '<div class="spinner"></div>'; return; }
+    if (!S.tracks) { list.innerHTML = HS.failed ? `<p class="muted">${songsAway(SONGS.why)}, so your songs can't be listed now.</p>` : '<div class="spinner"></div>'; return; }
     if (words.length) {
       const first = (t) => (plPlain(t.title).startsWith(words[0]) ? 0 : 1);
       shown = S.tracks.filter((t) => { const s = plPlain(`${t.title} ${t.artist} ${t.album}`); return words.every((w) => s.includes(w)); })
@@ -1396,7 +1396,8 @@ function addSongs(p, one = null) {
   };
   draw();
   $('#asFind', m).focus();
-  if (!S.tracks) call('library_tracks').then((l) => { S.tracks = l; }).catch(() => { S.tracks = []; }).then(() => { if (m.isConnected) draw(); });
+  list.redraw = () => { if (!picked.size) draw(); }; // (newer songs: not under ones being picked)
+  libSongs();
 }
 /* ---------- a playlist built song by song ----------
    From a song: others like it play one at a time, in no particular order, each over and over until

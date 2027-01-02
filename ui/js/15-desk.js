@@ -49,8 +49,8 @@ function deskNav() {
     const favs = FAVS.pl.map((k) => all.find((p) => p.key === k)).filter(Boolean);
     const list = [...favs, ...all.filter((p) => !favs.includes(p))].slice(0, 300);
     const rows = list.map((p) => `<button class="dk-pl ${r === `playlist:${p.key}` ? 'on' : ''}" data-route="playlist:${esc(p.key)}" title="${esc(p.title)}"><span class="thumb"${bgArt(p.art_url)}>${p.art_url ? '' : ic('playlist')}</span><span class="lbl"><b>${esc(p.title)}</b><small>${plural(p.count || 0, 'song')}</small></span></button>`).join('')
-      || `<button class="dk-pl" data-route="plex"><span class="thumb">${ic('plex')}</span><span class="lbl"><b>${S.settings?.plex?.server_url ? 'No playlists yet' : 'Connect Plex'}</b></span></button>`;
-    return `<div class="dk-lists" data-nv="playlists"><div class="nav-label"><button class="dk-all" data-route="playlists">Your playlists</button><button id="navPlAdd" title="New Plex playlist from albums" aria-label="New playlist">${ic('plus')}</button>${x('playlists')}</div><div class="dk-pls">${rows}</div></div>`;
+      || `<button class="dk-pl" data-route="plex"><span class="thumb">${ic('plex')}</span><span class="lbl"><b>${plNavNone()}</b></span></button>`;
+    return `<div class="dk-lists" data-nv="playlists"><div class="nav-label"><button class="dk-all" data-route="playlists">Your playlists</button><button id="navPlAdd" title="New Plex playlist from albums" aria-label="New playlist">${ic('plus')}</button>${x('playlists')}</div>${plNavNote()}<div class="dk-pls">${rows}</div></div>`;
   };
   const devices = () => `<div class="dk-devs" data-nv="devices"><div class="nav-label">Devices<button id="navDevAdd" title="Add export folder" aria-label="Add export folder">${ic('plus')}</button>${x('devices')}</div>${S.devices.map((d) => {
     const used = d.total ? Math.round((100 * (d.total - d.free)) / d.total) : 0;

@@ -1,7 +1,11 @@
 package com.plexora.core
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import java.io.File
 import java.io.IOException
 
@@ -53,10 +57,19 @@ internal fun topSongs(songs: List<JsonElement>, n: Int): Pair<TopBy, List<Track>
     return by to songs.sortedWith(order).distinctBy { it["title"].text.trim().lowercase() }.take(n).map(::track)
 }
 
-/** The Plex music library. The album list is kept on disk, so the app opens with it at once. */
-class Library(private val plex: PlexClient, private val cache: File) {
+/**
+ * The Plex music library. The album list is kept on disk, so the app opens with it at once. So are
+ * the songs, in [songCache]: they're found by name before Plex has sent them again, and while it's away.
+ */
+class Library(private val plex: PlexClient, private val cache: File, private val songCache: File? = null) {
     @Serializable
     private data class Saved(val owner: String, val albums: List<Album>)
+
+    @Serializable
+    private data class SavedSongs(val owner: String, val songs: List<Track>)
+
+    /** (tens of thousands of songs: what's empty is left out) */
+    private val small = Json(json) { encodeDefaults = false }
 
     private var saved: Saved? = null
     private var songs: Pair<String, List<Track>>? = null
@@ -120,14 +133,46 @@ class Library(private val plex: PlexClient, private val cache: File) {
         val from = owner
         if (!refresh) synchronized(this) { songs?.takeIf { it.first == from }?.let { return it.second } }
         val list = plex.paged("/library/sections/${plex.section}/all", "type" to "10").map(::track)
-        synchronized(this) { songs = from to list }
+        // (not when another library was picked meanwhile)
+        if (from == owner) {
+            synchronized(this) { songs = from to list }
+            keep(SavedSongs(from, list))
+        }
         return list
     }
 
-    /** The songs are read again next time: some were deleted. */
-    @Synchronized
-    internal fun forgetSongs() {
-        songs = null
+    private val keeping = Any()
+
+    /** (an answer without any songs doesn't take the place of the list from last time) */
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun keep(s: SavedSongs) {
+        if (songCache == null || s.songs.isEmpty()) return
+        try {
+            synchronized(keeping) { writeAtomic(songCache) { small.encodeToStream(SavedSongs.serializer(), s, it) } }
+        } catch (e: IOException) {
+            // (no room, say: they're read from Plex next time)
+        }
+    }
+
+    /** Every song as last read, without asking Plex, or null when this library's haven't been read yet. */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun savedSongs(): List<Track>? {
+        val from = owner
+        synchronized(this) { songs?.takeIf { it.first == from }?.let { return it.second } }
+        return try {
+            synchronized(keeping) { songCache?.takeIf { it.exists() }?.inputStream()?.buffered()?.use { small.decodeFromStream(SavedSongs.serializer(), it) } }
+                ?.takeIf { it.owner == from }?.songs
+        } catch (e: IOException) {
+            null
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
+    /** The songs are read again next time: some were deleted, or you signed out. */
+    fun forgetSongs() {
+        synchronized(this) { songs = null }
+        synchronized(keeping) { songCache?.delete() }
     }
 
     /** Changes when songs are added: how many there are, and the newest one. */

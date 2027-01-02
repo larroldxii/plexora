@@ -58,6 +58,158 @@ const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'p
 const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
+// A drive that never answers doesn't keep the page empty; found in the end, its player is added.
+{
+  const page = await browser.newPage({ viewport: { width: 1120, height: 800 } });
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const file = join(ui, path === '/' ? 'index.html' : path);
+    if (!existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+    route.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+  });
+  await page.addInitScript(stub);
+  await page.addInitScript(() => {
+    const { core } = window.__TAURI__;
+    const was = core.invoke;
+    core.invoke = (cmd, args) => (cmd === 'list_devices' ? new Promise((r) => { window.__drives = r; }) : was(cmd, args));
+  });
+  await page.goto(`${ORIGIN}/`);
+  const drawn = await page.waitForFunction(() => document.querySelector('#nav')?.children.length > 0 && document.querySelector('#view')?.children.length > 0, null, { timeout: 8000 }).catch(() => null);
+  if (!drawn) problems.push('A drive that does not answer keeps the page empty');
+  else {
+    await page.evaluate(() => window.__drives([{ key: 'vol-1', root: 'X:\\', label: 'LATE', name: 'Late player', guess: 'generic', profile_id: 'generic', note: '', removable: true, folder_target: false, connected: true, free: 1, total: 2, configured: false, config: {} }]));
+    await page.waitForFunction(() => document.querySelector('#nav').textContent.includes('Late player'), null, { timeout: 5000 }).catch(() => problems.push('A player found late is not added to the menu'));
+  }
+  await page.close();
+}
+// Plex slow or away at the start: the page opens with the albums and playlists from last time, says so, and
+// has Plex's own once it answers.
+{
+  const page = await browser.newPage({ viewport: { width: 1120, height: 800 } });
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(e.stack || e.message));
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const file = join(ui, path === '/' ? 'index.html' : path);
+    if (!existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+    route.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+  });
+  await page.addInitScript(stub);
+  await page.addInitScript(() => {
+    const { core } = window.__TAURI__;
+    const was = core.invoke;
+    const list = (title) => [{ key: '7', title, count: 3, duration: 600, smart: false, art_url: '', summary: '', updated: 0 }];
+    window.__plex = { kept: list('From last time') };
+    window.__list = list;
+    core.invoke = (cmd, args) => {
+      if (cmd === 'get_settings') return was(cmd, args).then((s) => ({ ...s, plex: { server_url: 'http://x', server_id: 'one', token: 't', section_key: '1' } }));
+      if (cmd === 'plex_playlists_kept') return Promise.resolve(window.__plex.kept);
+      if (cmd === 'plex_playlists') return new Promise((ok, no) => { Object.assign(window.__plex, { ok, no }); });
+      if (cmd === 'library_albums') return new Promise((r) => { window.__plex.albums = r; });
+      if (cmd === 'plex_playlist_tracks') return Promise.reject("Can't reach Plex at http://x");
+      return was(cmd, args);
+    };
+  });
+  const has = (what, sel, text) => page.waitForFunction(([s, t]) => document.querySelector(s)?.textContent.includes(t), [sel, text], { timeout: 6000 }).catch(() => problems.push(`Plex away: ${what}`));
+  const t0 = Date.now();
+  await page.goto(`${ORIGIN}/`);
+  await has('the page stays empty', '#nav', 'From last time');
+  await has('it does not say that it waits for the albums', '#view', 'Waiting for Plex');
+  if (Date.now() - t0 > 4000) problems.push('Plex away: the page takes long to open');
+  await has('it does not say that Plex is slow', '#nav .nav-note', 'Waiting for Plex');
+  await page.evaluate(() => { window.__plex.albums([{ id: 'plex:1', artist: 'Artist', album: 'Late album', year: 2001, genre: '', tracks: 2, duration: 400, formats: [], has_art: false, added: 1 }]); window.__plex.no("Can't reach Plex at http://x"); });
+  await has('the albums do not show once they are there', '#view', 'Late album');
+  await has('the menu does not say that Plex is away', '#nav .nav-note', "Plex can't be reached");
+  await page.evaluate(() => go('playlists'));
+  await has('the Playlists page does not say that it is an old list', '#view .pl-note', 'from last time');
+  await page.evaluate(() => go('playlist:7'));
+  await has('a playlist does not say why it has no songs', '#plSongs', "can't be reached");
+  await page.evaluate(() => { go('playlists'); document.querySelector('#plAgain').click(); });
+  await page.evaluate(() => window.__plex.ok(window.__list('From Plex')));
+  await has('the new list does not show', '#view', 'From Plex');
+  await has('the new list is not in the menu', '#nav', 'From Plex');
+  if (await page.$('.nav-note, .pl-note')) problems.push('Plex away: it still says so when Plex is back');
+  // Never read before, and not there now.
+  await page.evaluate(() => { window.__plex.kept = null; S.plexPlaylists = null; loadPlaylists(); go('playlists'); });
+  await has('it does not say that it waits for the playlists', '#nav', 'Waiting for Plex');
+  await page.evaluate(() => window.__plex.no("Can't reach Plex at http://x"));
+  await has('it says there are no playlists', '#nav', "Plex can't be reached");
+  await has('the page does not say that Plex is away', '#view', "Plex can't be reached");
+  for (const e of errs) problems.push(`Plex away: ${e}`);
+  await page.close();
+}
+// Songs found by name with the ones from last time: before Plex has sent them, while it's away, and after.
+{
+  const page = await browser.newPage({ viewport: { width: 1120, height: 800 } });
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(e.stack || e.message));
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const file = join(ui, path === '/' ? 'index.html' : path);
+    if (!existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+    route.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+  });
+  await page.addInitScript(stub);
+  await page.addInitScript(() => {
+    const { core } = window.__TAURI__;
+    const was = core.invoke;
+    const song = (key, title) => ({ key, title, path: `/m/${key}.flac`, album_id: 'plex:1', artist: 'Mara Quill', album: 'Kitchen Radio', year: 2001, track: +key, disc: 1, duration: 200, codec: 'flac', sample_rate: 0, bit_depth: 0, bitrate: 0, size: 1, rating: 0, plays: 1, added: 1 });
+    window.__song = song;
+    window.__sg = { kept: [song('1', 'Undertow'), song('2', 'Ferry')], asked: 0, played: [] };
+    core.invoke = (cmd, args) => {
+      if (cmd === 'get_settings') return was(cmd, args).then((s) => ({ ...s, plex: { server_url: 'http://x', server_id: 'one', token: 't', section_key: '1' } }));
+      if (cmd === 'library_albums') return Promise.resolve([{ id: 'plex:1', artist: 'Mara Quill', album: 'Kitchen Radio', year: 2001, genre: '', tracks: 2, duration: 400, formats: [], has_art: false, added: 1 }]);
+      if (cmd === 'plex_tracks_kept') return Promise.resolve(window.__sg.kept);
+      if (cmd === 'library_tracks') { window.__sg.asked++; return new Promise((ok, no) => { Object.assign(window.__sg, { ok, no }); }); }
+      if (cmd === 'plex_album_tracks') return Promise.reject("Can't reach Plex at http://x");
+      if (cmd === 'offline_tracks') return Promise.resolve([{ key: '2', title: 'Ferry', artist: 'Mara Quill', duration: 200, art_url: '', stream_url: '', local_path: '' }]);
+      return was(cmd, args);
+    };
+  });
+  const wait = (what, fn, arg) => page.waitForFunction(fn, arg, { timeout: 6000 }).catch(() => problems.push(`Songs from last time: ${what}`));
+  const shows = (what, text) => wait(what, (t) => document.querySelector('#view').textContent.includes(t), text);
+  const find = (q) => page.evaluate((x) => { const i = document.querySelector('#tbSearch'); i.value = x; i.dispatchEvent(new Event('input')); }, q);
+  await page.goto(`${ORIGIN}/`);
+  await wait('the page does not start', () => typeof LINK !== 'undefined' && LINK.ready && S.albums.length === 1);
+  await page.evaluate(() => { go('search'); });
+  await find('under');
+  await shows('a song is not found before Plex answers', 'Undertow');
+  if (await page.$('#view .pl-note')) problems.push('Songs from last time: it says that Plex is away while it is only slow');
+  // Away: still found, and it says so. A downloaded one plays all the same.
+  await page.evaluate(() => window.__sg.no("Can't reach Plex at http://x"));
+  await shows('it does not say that they are from last time', "Plex can't be reached: these are your songs from last time.");
+  await shows('a song is not found with Plex away', 'Undertow');
+  await page.evaluate(() => { OFF.files.set('2', 'C:\\x\\2.mp3'); OFF.all = [{ key: '7', title: 'Mix' }]; window.__was = playTracks; window.playTracks = (l) => window.__sg.played.push(...l.map((t) => t.key)); });
+  await find('ferry');
+  await shows('the other song is not found', 'Ferry');
+  await page.evaluate(() => document.querySelector('#srSongs [data-si]').click());
+  await wait('a downloaded song found does not play with Plex away', () => window.__sg.played.join() === '2');
+  await page.evaluate(() => { go('tracks'); });
+  await shows('the Tracks page does not show them', 'Ferry');
+  await shows('the Tracks page does not say so', 'these are your songs from last time');
+  // Back: Plex's own take their place, without anything being asked for, and a change in the library is picked up.
+  await page.evaluate(() => { go('search'); S.q = ''; });
+  await find('new');
+  await page.evaluate(() => { window.__sg.ok([window.__song('1', 'Undertow'), window.__song('3', 'New tide')]); });
+  await shows('a new song is not found once Plex is back', 'New tide');
+  if (await page.$('#view .pl-note')) problems.push('Songs from last time: it still says so when Plex is back');
+  const asked = await page.evaluate(() => { const n = window.__sg.asked; loadAlbums(); loadAlbums(); return n; });
+  await wait('the songs are not read again when the library changes', (n) => window.__sg.asked === n + 1, asked);
+  await shows('the songs go away while they are read again', 'New tide');
+  await page.evaluate(() => window.__sg.ok([window.__song('4', 'New moon')]));
+  await shows('the songs read again do not show', 'New moon');
+  // Another library: not the old one's songs. Nothing kept, and Plex away.
+  await page.evaluate(async () => { window.__sg.kept = null; S.settings.plex.section_key = '2'; await loadAlbums(); go('search'); });
+  await wait("another library's songs are still there", () => S.tracks === null);
+  await page.evaluate(() => window.__sg.no("Can't reach Plex at http://x"));
+  await shows('it does not say why no songs are found', "so your songs can't be searched now");
+  await page.evaluate(() => { go('tracks'); });
+  await wait('the Tracks page does not ask again', (n) => window.__sg.asked > n + 2, asked);
+  await page.evaluate(() => window.__sg.no("Can't reach Plex at http://x"));
+  await shows('the Tracks page does not say that Plex is away', 'once your server answers');
+  for (const e of errs) problems.push(`Songs from last time: ${e}`);
+  await page.close();
+}
 for (const name of ['desktop', 'wide', 'phone']) {
   const phone = name === 'phone';
   const wide = name === 'wide'; // (the wide layout: ui/js/15-desk.js)

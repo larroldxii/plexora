@@ -15,17 +15,69 @@ function mixShuffle(arr, rnd = Math.random) {
 }
 // Today, as a number that changes at local midnight.
 const dayNum = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 864e5);
-// The library's songs (read once, as the Tracks page does): plays, ratings and lengths.
+/* ---------- the library's songs (S.tracks) ----------
+   Read once, when something first needs them. A library browsed in Plex: the ones from last time
+   come at once (kept by the app: plex_tracks_kept) and stay until Plex has sent them as they are now,
+   which takes a while in a big library, or for as long as it can't be reached. `n`: which reading is
+   the newest; `busy`: it's still going; `first`: it has nothing to show yet; `from`: the library
+   they're from; `why`: what went wrong the last time (the ones shown, if any, are from last time). */
+const SONGS = { n: 0, busy: false, first: null, from: '', why: '', timer: 0 };
+const songsFrom = () => { const p = S.settings?.plex || {}; return `${S.source}|${p.server_id || p.server_url || ''}|${p.section_key || ''}`; };
+// As soon as there are any; null when they can't be had. (songsShow draws the pages again when newer ones come.)
 function libSongs() {
-  if (S.tracks) return Promise.resolve(S.tracks);
-  if (!HS.loading) {
-    HS.loading = invoke('library_tracks')
-      .then((l) => { S.tracks = l || []; HS.failed = false; return S.tracks; })
-      .catch(() => { HS.failed = true; return null; })
-      .finally(() => { HS.loading = null; for (const id of ['recent', 'most', 'rated']) hsRedraw(id); });
+  if (S.tracks) {
+    if (SONGS.why && !SONGS.busy) songsRead();
+    return Promise.resolve(S.tracks);
   }
-  return HS.loading;
+  return SONGS.first || songsRead();
 }
+function songsRead() {
+  const n = ++SONGS.n;
+  const mine = () => n === SONGS.n;
+  clearTimeout(SONGS.timer);
+  SONGS.busy = true;
+  SONGS.from = songsFrom();
+  const kept = S.tracks || S.source !== 'plex' ? Promise.resolve(null)
+    : invoke('plex_tracks_kept').catch(() => null).then((l) => { if (mine() && !S.tracks && l?.length) { S.tracks = l; songsShow(); } return S.tracks; });
+  const now = invoke('library_tracks').then((l) => { if (mine()) { S.tracks = l || []; SONGS.why = ''; HS.failed = false; } }, async (e) => {
+    await kept;
+    if (!mine()) return;
+    HS.failed = !S.tracks;
+    SONGS.why = String(e) || 'Plex didn\'t answer.';
+  }).then(() => {
+    if (!mine()) return S.tracks;
+    SONGS.busy = false;
+    SONGS.first = null;
+    songsShow();
+    return S.tracks;
+  });
+  SONGS.first = kept.then((l) => l || now);
+  return SONGS.first;
+}
+// The albums were read again: the songs are too, if they're in use. Another library's make way at once.
+function songsStale() {
+  if (S.source === 'plex' && SONGS.from === songsFrom()) {
+    if (!S.tracks) return;
+    clearTimeout(SONGS.timer);
+    SONGS.timer = setTimeout(() => (SONGS.busy ? songsStale() : songsRead()), 1000);
+  } else songsForget();
+}
+function songsForget() {
+  clearTimeout(SONGS.timer);
+  Object.assign(SONGS, { n: SONGS.n + 1, busy: false, first: null, why: '' });
+  S.tracks = null;
+}
+// What shows songs, drawn again with the ones there are now.
+function songsShow() {
+  for (const id of ['recent', 'most', 'rated']) hsRedraw(id);
+  if (S.route === 'search') SR.redraw?.();
+  if ($('#asList')) $('#asList').redraw?.();
+  if ($('#trPage')) drawTracks(true);
+  else if ($('#trNone') && S.tracks) go(S.route, false);
+}
+// What's said where the songs can't be had, and above ones from last time.
+const songsAway = (why) => (/^Can't reach/.test(why) ? 'Plex can\'t be reached' : 'Plex didn\'t send the songs');
+const songsNote = () => (SONGS.why && S.tracks ? `${songsAway(SONGS.why)}: these are your songs from last time.${OFF.files.size ? ' Downloaded ones still play.' : ''}` : '');
 
 /* ---------- Mixes for you ----------
    Up to three mixes a day, each around a few of the artists you play most that share a genre:
@@ -1067,8 +1119,8 @@ async function autoDlTick() {
   AUTODL.running = true;
   try {
     // (the playlists as they are in Plex now: they were read as the app started)
-    const now = netKind() === 'none' ? null : await invoke('plex_playlists').catch(() => null);
-    if (Array.isArray(now)) S.plexPlaylists = now;
+    if (netKind() !== 'none') await loadPlaylists();
+    if (PL.is) return; // (Plex is away: that list is from last time)
     AUTODL.checked = Date.now();
     const tried = new Set(); // (each once: what failed waits for the next check, and the others get their turn)
     for (;;) {
@@ -1195,7 +1247,7 @@ function recentAdd(item) {
   recentSave();
 }
 // A search's result opened: kept in the recent ones, and the search with it.
-const SR = { pls: [], songs: [], asked: new Set() }; // what the results are now
+const SR = { pls: [], songs: [], asked: new Set(), redraw: null, shown: '' }; // what the results are now
 document.addEventListener('click', (e) => {
   if (S.route !== 'search' || !S.q.trim() || !view().contains(e.target)) return;
   const it = e.target.closest('[data-artist], .album[data-id], [data-pl], [data-si]');
@@ -1208,13 +1260,15 @@ document.addEventListener('click', (e) => {
 }, true);
 const SR_ORDER = new Intl.Collator();
 async function viewSearch() {
+  SR.redraw = null;
   topbar({ icon: 'search', title: 'Search', search: true, actions: IS_ANDROID ? '' : `<button class="btn" id="srLink" title="Open a link to a song, an album or a playlist">${ic('link')}<span>Open a link</span></button>` });
   if ($('#srLink')) $('#srLink').onclick = linkAsk;
   if (needLibrary()) return;
   const input = $('#tbSearch');
   input.placeholder = 'Artists, albums, songs, playlists';
-  const draw = () => {
-    if (!S.q.trim()) { searchStart(input, draw); return; }
+  // `again`: not for what was typed, but because there are other songs now.
+  const draw = (again = false) => {
+    if (!S.q.trim()) { if (!again) searchStart(input, draw); return; }
     const f = searchFinder();
     const has = f.finds;
     const best = (list, n, name) => list.map((x) => [x, f.rank(name(x)), String(name(x))]).sort((x, y) => x[1] - y[1] || SR_ORDER.compare(x[2], y[2])).slice(0, n).map((x) => x[0]);
@@ -1226,7 +1280,12 @@ async function viewSearch() {
     const songs = S.tracks ? best(S.tracks.filter((t) => has(songNames(t))), 60, (t) => t.title) : null;
     const artCell = (id, icon, tag = 'span') => { const url = id && S.art.get(id); return `<${tag} class="cover"${id ? ` data-art="${esc(id)}"` : ''}>${url ? `<img src="${esc(url)}" alt="">` : `<div class="ph">${ic(icon)}</div>`}</${tag}>`; };
     const none = !artists.length && !albums.length && !pls.length && songs && !songs.length;
-    view().innerHTML = none ? `<div class="empty"><div class="art">${ic('search')}</div><h2>Nothing matches</h2><p>No artist, album, song or playlist has “${esc(S.q.trim())}” in its name.</p></div>` : `
+    const note = songsNote();
+    // (the same results stay as they are: the page isn't drawn under the pointer for nothing)
+    const shown = JSON.stringify([S.q, note, HS.failed, artists.map((e) => [e[0], e[1].length]), albums.map((a) => a.id), pls.map((p) => p.key), songs && songs.map((t) => [t.path, t.title, t.artist, t.album, t.album_id])]);
+    if (again && shown === SR.shown) return;
+    SR.shown = shown;
+    view().innerHTML = none ? `<div class="empty"><div class="art">${ic('search')}</div><h2>Nothing matches</h2><p>No artist, album, song or playlist has “${esc(S.q.trim())}” in its name.</p>${note ? `<p>${note}</p>` : ''}</div>` : `
       ${f.typos ? `<p class="muted">Nothing is called exactly “${esc(S.q.trim())}”. These come close.</p>` : ''}
       ${artists.length ? `<h2 class="sec-title">Artists</h2><div class="shelf" id="srArtists">${artists.map(([name, als]) => {
         const a = als.find((x) => x.has_art) || als[0];
@@ -1234,7 +1293,7 @@ async function viewSearch() {
       }).join('')}</div>` : ''}
       ${albums.length ? `<h2 class="sec-title">Albums</h2><div class="shelf" id="srAlbums">${albums.map(albumCard).join('')}</div>` : ''}
       ${pls.length ? `<h2 class="sec-title">Playlists</h2>${playlistCards(pls)}` : ''}
-      <h2 class="sec-title">Songs</h2>${songs === null ? '<div class="spinner"></div>' : songs.length
+      <h2 class="sec-title">Songs</h2>${note ? `<p class="muted pl-note" role="status">${note}</p>` : ''}${songs === null ? (HS.failed ? `<p class="muted">${songsAway(SONGS.why)}, so your songs can't be searched now.</p>` : '<div class="spinner"></div>') : songs.length
         ? `<div class="sr-songs" id="srSongs">${songs.map((t, i) => `<div class="sr-song" data-si="${i}" tabindex="0">${artCell(t.album_id, 'tracks')}<span class="sr-t"><b class="ellipsis">${esc(t.title)}</b><small class="ellipsis">${esc([t.artist, t.album].filter(Boolean).join(' • '))}</small></span><span class="sr-d">${fmtDur(t.duration)}</span></div>`).join('')}</div>`
         : '<p class="muted">No songs match.</p>'}`;
     const v = view();
@@ -1249,7 +1308,7 @@ async function viewSearch() {
     bindRoutes(v);
     const sg = $('#srSongs', v);
     if (sg) {
-      const play = (e) => { const r = e.target.closest('[data-si]'); if (!r) return; const t = songs[+r.dataset.si]; playAlbum(t.album_id, 'play', { startPath: t.path }); };
+      const play = (e) => { const r = e.target.closest('[data-si]'); if (!r) return; const t = songs[+r.dataset.si]; playFound(t); };
       sg.onclick = play;
       sg.onkeydown = (e) => { if (e.key === 'Enter') play(e); };
       songDrag(sg, '.sr-song[data-si]', (row) => { const t = songs[+row.dataset.si]; if (t) playAlbum(t.album_id, 'next', { onlyPath: t.path }); }, null);
@@ -1265,9 +1324,18 @@ async function viewSearch() {
   input.onkeydown = (e) => { if (e.key === 'Enter' && input.value.trim()) { recentAdd({ k: 'q', id: input.value.trim().toLowerCase(), name: input.value.trim() }); input.blur(); } };
   draw();
   input.focus();
-  if (!S.tracks) {
-    call('library_tracks').then((list) => { S.tracks = list; }).catch(() => { S.tracks = []; }).then(() => { if (S.route === 'search') draw(); });
+  SR.redraw = () => draw(true);
+  libSongs();
+}
+// A song found: its album from there on. With Plex away and the album not downloaded, just the song, if that is.
+async function playFound(t) {
+  if (SONGS.why && OFF.files.has(t.key) && !offlineOf(`album:${t.album_id}`)) {
+    for (const x of OFF.all) {
+      const s = (await invoke('offline_tracks', { key: x.key }).catch(() => null))?.find((y) => y.key === t.key);
+      if (s) { playTracks([s], 0, false); return; }
+    }
   }
+  playAlbum(t.album_id, 'play', { startPath: t.path });
 }
 
 // Search with nothing typed: the recent searches and what was opened from them, then the genres
@@ -1677,14 +1745,20 @@ function viewPlaylists() {
   // No server: the downloaded ones.
   const offline = !S.plexPlaylists?.length && OFF.playlists.length > 0;
   const pls = offline ? OFF.playlists : S.plexPlaylists || [];
+  const again = () => { PL.is = ''; loadPlaylists(); go('playlists', false); };
   if (!pls.length) {
-    if (S.settings?.plex?.server_url) emptyState('playlist', 'No playlists yet', 'Playlists you make here or in Plex show up here.', 'New playlist', newPlaylist);
+    if (S.settings?.plex?.server_url && PL.is === 'away') emptyState('plex', PL.why ? 'Plex didn\'t send your playlists' : 'Plex can\'t be reached', PL.why ? esc(PL.why) : 'Your playlists show up here once your server answers. Plexora keeps trying.', 'Try again', again);
+    else if (S.settings?.plex?.server_url && !S.plexPlaylists) view().innerHTML = '<div class="empty" role="status"><div class="spinner"></div><h2>Waiting for Plex</h2><p>Your playlists show up here as soon as your server answers.</p></div>';
+    else if (S.settings?.plex?.server_url) emptyState('playlist', 'No playlists yet', 'Playlists you make here or in Plex show up here.', 'New playlist', newPlaylist);
     else emptyState('plex', 'Connect Plex', 'Your playlists come from your Plex server.', 'Connect Plex', () => go('plex'));
     return;
   }
-  view().innerHTML = `${offline ? '<p class="muted" style="margin:0 0 16px">Plex can\'t be reached: these are your downloaded playlists, which play from this device.</p>' : ''}
+  const why = PL.is === 'slow' ? 'Plex hasn\'t answered yet' : PL.why ? 'Plex didn\'t send your playlists' : 'Plex can\'t be reached';
+  const note = offline ? `${why}: these are your downloaded playlists, which play from this device.` : PL.is ? `${why}: this is your list from last time.${OFF.playlists.length ? ' Downloaded playlists still play.' : ''}` : '';
+  view().innerHTML = `${note ? `<p class="muted pl-note" role="status">${note}${PL.is === 'away' ? ' <button class="btn sm" id="plAgain">Try again</button>' : ''}</p>` : ''}
     ${playlistCards(pls)}`;
   bindRoutes(view());
+  if ($('#plAgain')) $('#plAgain').onclick = again;
   // Hold a playlist (or right-click it): its menu.
   view().oncontextmenu = (e) => {
     const key = e.target.closest('[data-pl]')?.dataset.pl;
@@ -1694,7 +1768,7 @@ function viewPlaylists() {
     contextMenu(e.clientX, e.clientY, [{ head: p.title },
       { icon: 'playlist', label: 'Open', run: () => go(`playlist:${key}`) },
       pinItem({ t: 'playlist', id: key, name: p.title }),
-      ...(offline ? [] : [{ icon: 'edit', label: 'Rename…', run: () => renamePlaylist(p) }, '-', { icon: 'trash', label: 'Delete playlist…', run: () => deletePlaylist(p) }]),
+      ...(offline || PL.is === 'away' ? [] : [{ icon: 'edit', label: 'Rename…', run: () => renamePlaylist(p) }, '-', { icon: 'trash', label: 'Delete playlist…', run: () => deletePlaylist(p) }]),
     ]);
   };
 }

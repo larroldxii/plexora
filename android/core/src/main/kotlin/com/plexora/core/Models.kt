@@ -48,6 +48,7 @@ data class Artist(
     val top: List<Track>,
 )
 
+@Serializable
 data class Playlist(
     val key: String,
     val title: String,
