@@ -373,7 +373,12 @@ async function init() {
   // answers now (checked alongside loading the library).
   HOME_AT = Date.now();
   const home = invoke('plex_prefer_best').catch(() => false);
-  await Promise.all([loadAlbums(), loadDevices(), loadImportBadge(), loadPlaylists(), loadOffline()]);
+  // The drives and the import folder only get a moment: one that doesn't answer would keep the whole
+  // page empty. Found later, they're added to what shows.
+  let drives = false;
+  const found = Promise.all([loadDevices(), loadImportBadge()]).then(() => { drives = true; });
+  await Promise.all([loadAlbums(), loadPlaylists(), loadOffline(), Promise.race([found, new Promise((r) => setTimeout(r, 1500))])]);
+  if (!drives) found.then(() => { renderNav(); if (!curTrack()) renderDock(); if (S.route === 'home') go('home', false); });
   // Loading may have found the Plex server at a new address (its old one stopped answering).
   const was = S.settings?.plex?.server_url;
   S.settings = await call('get_settings').catch(() => S.settings);

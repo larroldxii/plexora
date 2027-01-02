@@ -32,9 +32,47 @@ struct Mount {
     removable: bool,
 }
 
+/// Questions to drives that may never answer: a failing disk, or one that went away without Windows
+/// noticing, holds whoever asks for minutes. Each is asked on a thread of its own, and only waited
+/// for so long.
+#[cfg(any(windows, test))]
+struct Patient {
+    /// Drives (a bit for each letter) still being waited for. They aren't asked again meanwhile.
+    asked: std::sync::Mutex<u32>,
+    /// How many answered after all, too late.
+    late: std::sync::atomic::AtomicU32,
+}
+
+#[cfg(any(windows, test))]
+impl Patient {
+    const fn new() -> Self {
+        Patient { asked: std::sync::Mutex::new(0), late: std::sync::atomic::AtomicU32::new(0) }
+    }
+
+    fn ask<T: Send + 'static>(&'static self, drive: u32, wait: std::time::Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        {
+            let mut asked = util::lock(&self.asked);
+            if *asked & (1 << drive) != 0 {
+                return None;
+            }
+            *asked |= 1 << drive;
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        std::thread::spawn(move || {
+            let answer = f();
+            *util::lock(&self.asked) &= !(1 << drive);
+            // (nobody takes it any more: it came too late)
+            if tx.send(answer).is_err() {
+                self.late.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        rx.recv_timeout(wait).ok()
+    }
+}
+
 #[cfg(windows)]
 mod sys {
-    use super::Mount;
+    use super::{Mount, Patient};
     use std::path::{Path, PathBuf};
 
     #[link(name = "kernel32")]
@@ -54,6 +92,10 @@ mod sys {
         fn GetDiskFreeSpaceExW(dir: *const u16, free_to_caller: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
     }
 
+    static DRIVES: Patient = Patient::new();
+    /// Long enough for most disks that were asleep.
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
     const DRIVE_REMOVABLE: u32 = 2;
     const DRIVE_FIXED: u32 = 3;
 
@@ -62,7 +104,46 @@ mod sys {
     }
 
     pub fn signature() -> u64 {
-        unsafe { GetLogicalDrives() as u64 }
+        // A drive that answered too late counts as a change too, so that it's looked at again.
+        let late = DRIVES.late.load(std::sync::atomic::Ordering::Relaxed);
+        unsafe { GetLogicalDrives() as u64 | (late as u64) << 32 }
+    }
+
+    /// None for network shares, CD drives and empty card reader slots.
+    fn mount(letter: char) -> Option<Mount> {
+        let root = format!("{letter}:\\");
+        let w = wide(&root);
+        let kind = unsafe { GetDriveTypeW(w.as_ptr()) };
+        if kind != DRIVE_REMOVABLE && kind != DRIVE_FIXED {
+            return None;
+        }
+        let mut name = [0u16; 261];
+        let mut fs = [0u16; 261];
+        let mut serial = 0u32;
+        let mut max_comp = 0u32;
+        let mut flags = 0u32;
+        let ok = unsafe {
+            GetVolumeInformationW(
+                w.as_ptr(),
+                name.as_mut_ptr(),
+                name.len() as u32,
+                &mut serial,
+                &mut max_comp,
+                &mut flags,
+                fs.as_mut_ptr(),
+                fs.len() as u32,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        Some(Mount {
+            root: PathBuf::from(&root),
+            label: String::from_utf16_lossy(&name[..end]),
+            serial: format!("{serial:08X}"),
+            removable: kind == DRIVE_REMOVABLE,
+        })
     }
 
     pub fn mounts() -> Vec<Mount> {
@@ -77,39 +158,9 @@ mod sys {
             if format!("{letter}:") == system {
                 continue;
             }
-            let root = format!("{letter}:\\");
-            let w = wide(&root);
-            let kind = unsafe { GetDriveTypeW(w.as_ptr()) };
-            if kind != DRIVE_REMOVABLE && kind != DRIVE_FIXED {
-                continue; // network shares, CD drives, etc.
+            if let Some(Some(m)) = DRIVES.ask(i, WAIT, move || mount(letter)) {
+                out.push(m);
             }
-            let mut name = [0u16; 261];
-            let mut fs = [0u16; 261];
-            let mut serial = 0u32;
-            let mut max_comp = 0u32;
-            let mut flags = 0u32;
-            let ok = unsafe {
-                GetVolumeInformationW(
-                    w.as_ptr(),
-                    name.as_mut_ptr(),
-                    name.len() as u32,
-                    &mut serial,
-                    &mut max_comp,
-                    &mut flags,
-                    fs.as_mut_ptr(),
-                    fs.len() as u32,
-                )
-            };
-            if ok == 0 {
-                continue; // empty card reader slot, etc.
-            }
-            let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-            out.push(Mount {
-                root: PathBuf::from(&root),
-                label: String::from_utf16_lossy(&name[..end]),
-                serial: format!("{serial:08X}"),
-                removable: kind == DRIVE_REMOVABLE,
-            });
         }
         out
     }
@@ -362,5 +413,32 @@ impl Core {
             bail!("Export folders don't need ejecting.");
         }
         sys::eject(Path::new(&d.root))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Patient;
+    use std::sync::{atomic::Ordering::Relaxed, mpsc};
+    use std::time::{Duration, Instant};
+
+    /// (the answer is held back by the test, so nothing here depends on how fast the PC is)
+    #[test]
+    fn a_drive_that_does_not_answer_holds_nobody_up() {
+        static DRIVES: Patient = Patient::new();
+        let (short, long) = (Duration::from_millis(50), Duration::from_secs(20));
+        let (answer, held) = mpsc::channel::<()>();
+        assert_eq!(DRIVES.ask(3, short, move || held.recv().is_ok()), None, "it isn't waited for");
+        assert_eq!(DRIVES.ask(4, long, || "music"), Some("music"), "the others still answer");
+        assert_eq!(DRIVES.ask(3, long, || panic!("asked twice")), None::<()>, "nor asked again while it's silent");
+        assert_eq!(DRIVES.late.load(Relaxed), 0);
+
+        answer.send(()).unwrap();
+        let t = Instant::now();
+        while DRIVES.late.load(Relaxed) == 0 && t.elapsed() < long {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(DRIVES.late.load(Relaxed), 1, "its late answer is noticed");
+        assert_eq!(DRIVES.ask(3, long, || "back"), Some("back"), "and it's asked again");
     }
 }

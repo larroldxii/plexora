@@ -58,6 +58,30 @@ const ROUTES = ['home', 'albums', 'artists', 'tracks', 'playlists', 'search', 'p
 const DESKTOP_ONLY = ['library', 'import', 'cleanup', 'settings:library', 'settings:devices'];
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
+// A drive that never answers doesn't keep the page empty; found in the end, its player is added.
+{
+  const page = await browser.newPage({ viewport: { width: 1120, height: 800 } });
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const file = join(ui, path === '/' ? 'index.html' : path);
+    if (!existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+    route.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+  });
+  await page.addInitScript(stub);
+  await page.addInitScript(() => {
+    const { core } = window.__TAURI__;
+    const was = core.invoke;
+    core.invoke = (cmd, args) => (cmd === 'list_devices' ? new Promise((r) => { window.__drives = r; }) : was(cmd, args));
+  });
+  await page.goto(`${ORIGIN}/`);
+  const drawn = await page.waitForFunction(() => document.querySelector('#nav')?.children.length > 0 && document.querySelector('#view')?.children.length > 0, null, { timeout: 8000 }).catch(() => null);
+  if (!drawn) problems.push('A drive that does not answer keeps the page empty');
+  else {
+    await page.evaluate(() => window.__drives([{ key: 'vol-1', root: 'X:\\', label: 'LATE', name: 'Late player', guess: 'generic', profile_id: 'generic', note: '', removable: true, folder_target: false, connected: true, free: 1, total: 2, configured: false, config: {} }]));
+    await page.waitForFunction(() => document.querySelector('#nav').textContent.includes('Late player'), null, { timeout: 5000 }).catch(() => problems.push('A player found late is not added to the menu'));
+  }
+  await page.close();
+}
 for (const name of ['desktop', 'wide', 'phone']) {
   const phone = name === 'phone';
   const wide = name === 'wide'; // (the wide layout: ui/js/15-desk.js)
