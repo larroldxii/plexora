@@ -119,7 +119,7 @@ fun PlaylistsPage(model: AppModel) {
             val p = playlists
             when {
                 p is Load.Ready && p.value.isEmpty() -> Nothing(Icons.Playlist, "No playlists yet", "Playlists you make here or in Plex show up here.", Modifier.padding(LocalBars.current)) { Btn("New playlist", kind = Kind.PRIMARY) { making = true } }
-                p is Load.Ready -> PlaylistCards(p.value, { it.key }) { PlaylistCard(model, it) }
+                p is Load.Ready -> PlaylistCards(p.value, { it.key }, model.playlistsOld.let { if (it.isEmpty()) "" else "$it: this is your list from last time.${if (here.isEmpty()) "" else " Downloaded playlists still play."}" }) { PlaylistCard(model, it) }
                 p is Load.Failed && here.isNotEmpty() -> PlaylistCards(here, { it.id }, "Plex can't be reached: these are your downloaded playlists, which play from this device.") { DownloadRow(model, downloads, it) }
                 else -> Loaded(p, { model.reloadPlaylists() }, Modifier.padding(LocalBars.current)) {}
             }
@@ -162,6 +162,7 @@ fun PlaylistCard(model: AppModel, p: Playlist, modifier: Modifier = Modifier) {
         listOf(
             MenuItem(Icons.Playlist, "Open") { model.open(Page.PlaylistPage(p)) },
             pinItem(model, Pinned.playlist(p)),
+        ) + if (model.playlistsOld.isNotEmpty()) emptyList() else listOf(
             MenuItem(Icons.Edit, "Rename…", stays = true) { renaming = true },
             MenuItem(Icons.Trash, "Delete playlist…", stays = true) { deleting = true },
         ),
@@ -439,7 +440,7 @@ fun FindPill(value: String, set: (String) -> Unit, hint: String, back: Color, mo
 /** Songs from the library, looked for and ticked (addSongs), or just [one]. */
 @Composable
 fun AddSongs(model: AppModel, title: String, onClose: () -> Unit, one: Boolean = false, onAdd: (List<Track>) -> Unit) {
-    val songs by model.load("songs") { model.parts.library.songs() }.collectAsState()
+    val songs by model.songs.collectAsState()
     var find by remember { mutableStateOf("") }
     var picked by remember { mutableStateOf(emptyMap<String, Track>()) }
     val all = (songs as? Load.Ready)?.value

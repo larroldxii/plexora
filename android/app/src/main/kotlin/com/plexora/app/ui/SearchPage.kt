@@ -45,7 +45,10 @@ import java.text.Collator
 fun SearchPage(model: AppModel) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalFocusManager.current
-    LaunchedEffect(Unit) { if (model.finding.isEmpty()) focus.requestFocus() }
+    LaunchedEffect(Unit) {
+        if (model.finding.isEmpty()) focus.requestFocus()
+        model.retrySongs()
+    }
     Paged(model, "Search", icon = Icons.Search, actions = {
         val across = if (LocalNarrow.current) Modifier.weight(1f) else Modifier.width(260.dp)
         SearchBox(model.finding, { model.finding = it }, across.focusRequester(focus), "Artists, albums, songs, playlists") {
@@ -61,7 +64,7 @@ fun SearchPage(model: AppModel) {
 /** What to look for on the Search page and beside it: as it's typed, or with typos when nothing at all has that in its name (once the songs are there to tell). */
 @Composable
 internal fun searchFor(model: AppModel, q: String): Search {
-    val songs by model.load("songs") { model.parts.library.songs() }.collectAsState()
+    val songs by model.songs.collectAsState()
     val albums by model.albums.collectAsState()
     val playlists by model.playlists.collectAsState()
     return remember(q, songs, albums, playlists) {
@@ -75,8 +78,7 @@ internal fun searchFor(model: AppModel, q: String): Search {
 
 @Composable
 private fun Results(model: AppModel, q: String) {
-    val read = { model.parts.library.songs() }
-    val songs by model.load("songs", read = read).collectAsState()
+    val songs by model.songs.collectAsState()
     val albums by model.albums.collectAsState()
     val playlists by model.playlists.collectAsState()
     val order = remember { Collator.getInstance() }
@@ -90,7 +92,7 @@ private fun Results(model: AppModel, q: String) {
     val lists = remember(s, named) { named.filter { s.finds(it.title) }.best(8) { it.title } }
     val tracks = remember(s, library) { library?.filter { s.finds(it.names) }?.best(60) { it.title } }
     if (artists.isEmpty() && found.isEmpty() && lists.isEmpty() && tracks?.isEmpty() == true) {
-        Nothing(Icons.Search, "Nothing matches", "No artist, album, song or playlist has “${model.finding.trim()}” in its name.", Modifier.padding(LocalBars.current))
+        Nothing(Icons.Search, "Nothing matches", "No artist, album, song or playlist has “${model.finding.trim()}” in its name.${model.songsNote.let { if (it.isEmpty()) "" else "\n\n$it" }}", Modifier.padding(LocalBars.current))
         return
     }
     val edges = pageEdges()
@@ -111,9 +113,12 @@ private fun Results(model: AppModel, q: String) {
             item(key = "playlists") { Title("Playlists", Modifier.padding(horizontal = side), first = artists.isEmpty() && found.isEmpty()) }
             items(lists, key = { "playlist${it.key}" }) { PlaylistCard(model, it, Modifier.padding(start = side, end = side, bottom = 14.dp)) }
         }
-        item(key = "songs") { Title("Songs", Modifier.padding(horizontal = side)) }
+        item(key = "songs") {
+            Title("Songs", Modifier.padding(horizontal = side))
+            if (model.songsNote.isNotEmpty()) Words(model.songsNote, Modifier.padding(start = side, end = side, bottom = 10.dp), color = Colors.text2)
+        }
         when {
-            tracks == null -> item { Loaded(songs, { model.reload("songs", read) }) {} }
+            tracks == null -> item { Loaded(songs, { model.reloadSongs() }) {} }
             tracks.isEmpty() -> item { Words("No songs match.", Modifier.padding(horizontal = side), color = Colors.text2) }
             else -> itemsIndexed(tracks, key = { _, t -> t.key }) { _, t ->
                 FoundSong(model, t, Modifier.padding(horizontal = side - 8.dp)) {

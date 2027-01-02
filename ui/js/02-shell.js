@@ -275,9 +275,9 @@ function renderNav() {
     // No server: the downloaded ones.
     const pls = S.plexPlaylists?.length ? S.plexPlaylists : OFF.playlists;
     if (pls.length) {
-      h += pls.slice(0, 40).map((p) => `<button class="nav-item ${r === `playlist:${p.key}` ? 'active' : ''}" data-route="playlist:${esc(p.key)}"><span class="thumb"${bgArt(p.art_url)}>${p.art_url ? '' : ic('playlist')}</span><span class="lbl">${esc(p.title)}</span></button>`).join('');
+      h += plNavNote() + pls.slice(0, 40).map((p) => `<button class="nav-item ${r === `playlist:${p.key}` ? 'active' : ''}" data-route="playlist:${esc(p.key)}"><span class="thumb"${bgArt(p.art_url)}>${p.art_url ? '' : ic('playlist')}</span><span class="lbl">${esc(p.title)}</span></button>`).join('');
     } else {
-      h += `<button class="nav-item" data-route="plex"><span class="thumb">${ic('plex')}</span><span class="lbl dim">${S.settings?.plex?.server_url ? 'No playlists yet' : 'Connect Plex'}</span></button>`;
+      h += `<button class="nav-item" data-route="plex"><span class="thumb">${ic('plex')}</span><span class="lbl dim">${plNavNone()}</span></button>`;
     }
   }
   // Devices, Import and Cleanup work on files: Windows only.

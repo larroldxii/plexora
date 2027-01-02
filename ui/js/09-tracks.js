@@ -50,10 +50,13 @@ async function viewTracks(arg = '', set = '') {
   TR.set = set;
   const route = S.route;
   if (needLibrary()) return;
+  if (!S.tracks) view().innerHTML = '<div class="spinner"></div>';
+  await libSongs();
+  if (S.route !== route) return;
   if (!S.tracks) {
-    view().innerHTML = '<div class="spinner"></div>';
-    S.tracks = await call('library_tracks').catch(() => []);
-    if (S.route !== route) return;
+    emptyState('plex', songsAway(SONGS.why), 'Your songs show up here once your server answers.', 'Try again', () => go(route, false));
+    $('.empty', view()).id = 'trNone';
+    return;
   }
   if (!TR_SORTS.some(([k]) => k === S.tsort.key)) S.tsort = { key: 'title', dir: 1 };
   if (!S.tfilter) S.tfilter = new Set();
@@ -66,6 +69,7 @@ async function viewTracks(arg = '', set = '') {
     </div>
     <label class="tr-search">${ic('search')}<input type="search" id="trQ" placeholder="Search songs, artists and albums" aria-label="Search songs" value="${esc(def ? TR.q : S.q)}" autocomplete="off"></label>
     ${def ? '<div class="tr-gap"></div>' : '<div class="tr-chips" id="trChips"></div>'}
+    <p class="muted pl-note" id="trNote" role="status" hidden></p>
     <div class="tr-list" id="trList"></div>
     <nav class="tr-index" id="trIndex" aria-label="Jump to a letter" hidden></nav>
   </div>`;
@@ -154,6 +158,8 @@ function drawTracks(keepScroll = false) {
   const all = TR.all;
   const def = TR_SETS[TR.set];
   $('#trCount').textContent = `${n === all ? plural(n, 'song') : `${n.toLocaleString()} of ${plural(all, 'song')}`} · ${def?.words || TR_WORDS[S.tsort.key][S.tsort.dir > 0 ? 0 : 1]}`;
+  $('#trNote').textContent = songsNote();
+  $('#trNote').hidden = !songsNote();
   // Sort (the one in use lit), then the filters.
   if (!def) $('#trChips').innerHTML = `<div class="tr-sort" role="group" aria-label="Sort by">${TR_SORTS.map(([k, l]) => `<button data-tsort="${k}" class="${S.tsort.key === k ? 'on' : ''}" aria-pressed="${S.tsort.key === k}">${l}</button>`).join('')}</div>
     <span class="tr-sep" aria-hidden="true"></span>
@@ -248,7 +254,7 @@ function trBindList() {
 function trPlayAt(i) {
   const t = TR.list[i];
   if (!t) return;
-  if (!TR.set) { playAlbum(t.album_id, 'play', { startPath: t.path }); return; }
+  if (!TR.set) { playFound(t); return; }
   const from = i < 200 ? 0 : i; // (hsPlaySongs takes the first 200)
   hsPlaySongs(trKeyed(TR.list.slice(from, from + 200)), i - from);
 }

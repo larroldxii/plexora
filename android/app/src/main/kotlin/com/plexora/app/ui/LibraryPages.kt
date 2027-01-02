@@ -723,8 +723,8 @@ private sealed interface TrackRow {
 fun TracksPage(model: AppModel, set: String) {
     val def = songSets[set]
     Paged(model, def?.name ?: "Tracks", "Library", Icons.Tracks) {
-        val read = { model.parts.library.songs() }
-        val songs by model.load("songs", read = read).collectAsState()
+        val songs by model.songs.collectAsState()
+        LaunchedEffect(Unit) { model.retrySongs() }
         val ratings by model.ratings.collectAsState()
         var sort by rememberSaveable { mutableStateOf("title") }
         var up by rememberSaveable { mutableStateOf(true) }
@@ -732,7 +732,7 @@ fun TracksPage(model: AppModel, set: String) {
         var own by rememberSaveable { mutableStateOf("") }
         val finding = if (def == null) model.finding else own
         val q = finding.trim()
-        Loaded(songs, { model.reload("songs", read) }, Modifier.padding(LocalBars.current)) { all ->
+        Loaded(songs, { model.reloadSongs() }, Modifier.padding(LocalBars.current)) { all ->
             val rated = { t: Track -> ratings[t.key] ?: t.rating }
             val from = remember(all, set) { if (def == null) all else top(all, set) }
             val list = remember(from, q, sort, up, only) {
@@ -772,6 +772,7 @@ fun TracksPage(model: AppModel, set: String) {
                     item {
                         if (def != null) Spacer(Modifier.height(20.dp))
                         else Sorts(sort, only, { k -> if (k == sort) up = !up else { sort = k; up = true } }) { k -> only = if (k in only) only - k else only + k }
+                        if (model.songsNote.isNotEmpty()) Words(model.songsNote, Modifier.padding(vertical = 8.dp), color = Colors.text2)
                     }
                     if (list.isEmpty()) item { Words(if (def != null && from.isEmpty()) def.none else "No songs match.", Modifier.fillMaxWidth().padding(vertical = 56.dp), color = Colors.text2, align = TextAlign.Center) }
                     items(rows.size, key = { i -> when (val r = rows[i]) { is TrackRow.Head -> "head ${r.letter} $i"; is TrackRow.Song -> list[r.at].key } }, contentType = { rows[it] is TrackRow.Head }) { i ->

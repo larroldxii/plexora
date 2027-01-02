@@ -175,7 +175,9 @@ pub struct AlbumSummary {
 }
 
 /// One row of the Tracks table (kept small: big libraries have tens of thousands).
-#[derive(Serialize, Clone, Debug)]
+// (Read back too: a library browsed in Plex keeps its songs, see plexlib.rs.)
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct TrackRow {
     pub path: String,
     pub album_id: String,
