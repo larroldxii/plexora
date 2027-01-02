@@ -282,6 +282,26 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertTrue(plex.asked.last { "/move" in it }.let { "after" !in it })
     }
 
+    /** With Plex away, the playlists are the ones from last time, and say so until it's back. */
+    protected fun oldPlaylists() {
+        atHome()
+        val model = compose.activity.model()
+        compose.runOnIdle { model.openMain(Page.Playlists) }
+        waitFor("Sunday morning")
+        val note = "Plex can't be reached: this is your list from last time."
+        assertTrue(compose.onAllNodesWithText(note).fetchSemanticsNodes().isEmpty())
+        plex.down = true
+        compose.runOnIdle { model.forget() }
+        compose.runOnIdle { model.openMain(Page.Home); model.openMain(Page.Playlists) }
+        waitFor(note)
+        waitFor("Sunday morning")
+        picture("14-playlists-away")
+        plex.down = false
+        compose.runOnIdle { model.reloadPlaylists() }
+        compose.waitUntil(8_000) { compose.onAllNodesWithText(note).fetchSemanticsNodes().isEmpty() }
+        waitFor("Sunday morning")
+    }
+
     /** Downloads a playlist, then opens and plays it with the server gone. */
     protected fun downloadAndGoOffline() {
         val parts = ApplicationProvider.getApplicationContext<TestApp>().parts
@@ -1921,6 +1941,18 @@ class PlaylistUndoTest : ScreenTest("closed") {
 class DownloadTest : ScreenTest("open") {
     @Test
     fun aDownloadedPlaylistPlaysWithNoServer() = downloadAndGoOffline()
+}
+
+@Config(qualifiers = CLOSED)
+class PlaylistsAwayTest : ScreenTest("closed") {
+    @Test
+    fun thePlaylistsFromLastTimeAreShown() = oldPlaylists()
+}
+
+@Config(qualifiers = OPEN)
+class PlaylistsAwayOpenTest : ScreenTest("open") {
+    @Test
+    fun thePlaylistsFromLastTimeAreShown() = oldPlaylists()
 }
 
 @Config(qualifiers = CLOSED)

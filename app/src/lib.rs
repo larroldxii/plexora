@@ -755,6 +755,12 @@ async fn plex_playlists(state: State<'_, AppState>) -> Res<Vec<PlexPlaylist>> {
     work(&state, |c| c.plex_playlists()).await
 }
 
+/// The list from last time, without asking Plex.
+#[tauri::command]
+async fn plex_playlists_kept(state: State<'_, AppState>) -> Res<Option<Vec<PlexPlaylist>>> {
+    work(&state, |c| Ok(c.plex_playlists_kept())).await
+}
+
 #[tauri::command]
 async fn plex_playlist_tracks(state: State<'_, AppState>, key: String) -> Res<Vec<PlexTrack>> {
     work(&state, move |c| c.plex_playlist_tracks(&key)).await
@@ -1748,6 +1754,7 @@ pub fn run() {
             plex_scan,
             plex_empty_trash,
             plex_playlists,
+            plex_playlists_kept,
             plex_playlist_tracks,
             plex_browse_values,
             plex_browse_albums,

@@ -70,7 +70,7 @@ class Parts(
     /** Whether there's a library to play from. */
     val connected get() = settings.plex.run { base.isNotEmpty() && sectionKey.isNotEmpty() }
     val library = Library(plex, File(app.filesDir, "albums.json"))
-    val playlists = Playlists(plex)
+    val playlists = Playlists(plex, File(app.filesDir, "playlists.json"))
     val duplicates = Duplicates(plex, library, playlists)
     val lyrics = LyricsFinder(plex, sites("https://lrclib.net/api"))
     val sound = SoundStore(File(app.filesDir, "sound.json"))

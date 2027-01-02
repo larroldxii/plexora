@@ -868,11 +868,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var refreshing by mutableStateOf(false)
         private set
 
-    val playlists: StateFlow<Load<List<Playlist>>> get() = load("playlists", read = ::readPlaylists)
+    /** The ones from last time at once, then Plex's as they are now. */
+    val playlists: StateFlow<Load<List<Playlist>>> get() = load("playlists", if ("playlists" in loads) null else parts.playlists.saved()?.let(::withDrafts), ::readPlaylists)
     fun reloadPlaylists() = reload("playlists", ::readPlaylists)
 
+    /** Why the playlists are the ones from last time, when Plex didn't send them: to go before "this is your list from last time". */
+    var playlistsOld by mutableStateOf("")
+        private set
+
+    private fun withDrafts(all: List<Playlist>) = parts.kept.drafts.map(Draft::playlist) + all
+
+    private fun readPlaylists() = try {
+        withDrafts(freshPlaylists()).also { playlistsOld = "" }
+    } catch (e: IOException) {
+        val old = parts.playlists.saved()
+        playlistsOld = if (old == null) "" else if (e is NoServerException) "Plex can't be reached" else "Plex didn't send your playlists"
+        withDrafts(old ?: throw e).also { note(e) }
+    }
+
     /** Downloaded playlists that have changed are downloaded again. */
-    private fun readPlaylists() = parts.kept.drafts.map(Draft::playlist) + parts.playlists.all().also {
+    private fun freshPlaylists() = parts.playlists.all().also {
         parts.downloads.follow(it)
         val auto = parts.kept.auto
         if (auto.on) for (key in parts.kept.favourites.pl) {
@@ -922,6 +937,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             if (setup != Setup.DONE) return@collectLatest
             try {
                 io { if (!parts.plex.preferBest()) parts.plex.version() }
+                if (playlistsOld.isNotEmpty()) reloadPlaylists()
             } catch (e: IOException) {
                 // (offline: the next network is looked at again)
             }
@@ -1083,6 +1099,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         act {
             io {
                 parts.settings.signOut()
+                parts.playlists.forget()
                 parts.old.forget()
             }
             forget()

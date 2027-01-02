@@ -1067,8 +1067,8 @@ async function autoDlTick() {
   AUTODL.running = true;
   try {
     // (the playlists as they are in Plex now: they were read as the app started)
-    const now = netKind() === 'none' ? null : await invoke('plex_playlists').catch(() => null);
-    if (Array.isArray(now)) S.plexPlaylists = now;
+    if (netKind() !== 'none') await loadPlaylists();
+    if (PL.is) return; // (Plex is away: that list is from last time)
     AUTODL.checked = Date.now();
     const tried = new Set(); // (each once: what failed waits for the next check, and the others get their turn)
     for (;;) {
@@ -1677,14 +1677,20 @@ function viewPlaylists() {
   // No server: the downloaded ones.
   const offline = !S.plexPlaylists?.length && OFF.playlists.length > 0;
   const pls = offline ? OFF.playlists : S.plexPlaylists || [];
+  const again = () => { PL.is = ''; loadPlaylists(); go('playlists', false); };
   if (!pls.length) {
-    if (S.settings?.plex?.server_url) emptyState('playlist', 'No playlists yet', 'Playlists you make here or in Plex show up here.', 'New playlist', newPlaylist);
+    if (S.settings?.plex?.server_url && PL.is === 'away') emptyState('plex', PL.why ? 'Plex didn\'t send your playlists' : 'Plex can\'t be reached', PL.why ? esc(PL.why) : 'Your playlists show up here once your server answers. Plexora keeps trying.', 'Try again', again);
+    else if (S.settings?.plex?.server_url && !S.plexPlaylists) view().innerHTML = '<div class="empty" role="status"><div class="spinner"></div><h2>Waiting for Plex</h2><p>Your playlists show up here as soon as your server answers.</p></div>';
+    else if (S.settings?.plex?.server_url) emptyState('playlist', 'No playlists yet', 'Playlists you make here or in Plex show up here.', 'New playlist', newPlaylist);
     else emptyState('plex', 'Connect Plex', 'Your playlists come from your Plex server.', 'Connect Plex', () => go('plex'));
     return;
   }
-  view().innerHTML = `${offline ? '<p class="muted" style="margin:0 0 16px">Plex can\'t be reached: these are your downloaded playlists, which play from this device.</p>' : ''}
+  const why = PL.is === 'slow' ? 'Plex hasn\'t answered yet' : PL.why ? 'Plex didn\'t send your playlists' : 'Plex can\'t be reached';
+  const note = offline ? `${why}: these are your downloaded playlists, which play from this device.` : PL.is ? `${why}: this is your list from last time.${OFF.playlists.length ? ' Downloaded playlists still play.' : ''}` : '';
+  view().innerHTML = `${note ? `<p class="muted pl-note" role="status">${note}${PL.is === 'away' ? ' <button class="btn sm" id="plAgain">Try again</button>' : ''}</p>` : ''}
     ${playlistCards(pls)}`;
   bindRoutes(view());
+  if ($('#plAgain')) $('#plAgain').onclick = again;
   // Hold a playlist (or right-click it): its menu.
   view().oncontextmenu = (e) => {
     const key = e.target.closest('[data-pl]')?.dataset.pl;
@@ -1694,7 +1700,7 @@ function viewPlaylists() {
     contextMenu(e.clientX, e.clientY, [{ head: p.title },
       { icon: 'playlist', label: 'Open', run: () => go(`playlist:${key}`) },
       pinItem({ t: 'playlist', id: key, name: p.title }),
-      ...(offline ? [] : [{ icon: 'edit', label: 'Rename…', run: () => renamePlaylist(p) }, '-', { icon: 'trash', label: 'Delete playlist…', run: () => deletePlaylist(p) }]),
+      ...(offline || PL.is === 'away' ? [] : [{ icon: 'edit', label: 'Rename…', run: () => renamePlaylist(p) }, '-', { icon: 'trash', label: 'Delete playlist…', run: () => deletePlaylist(p) }]),
     ]);
   };
 }

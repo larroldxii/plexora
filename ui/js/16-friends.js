@@ -373,12 +373,19 @@ async function init() {
   // answers now (checked alongside loading the library).
   HOME_AT = Date.now();
   const home = invoke('plex_prefer_best').catch(() => false);
-  // The drives and the import folder only get a moment: one that doesn't answer would keep the whole
-  // page empty. Found later, they're added to what shows.
-  let drives = false;
-  const found = Promise.all([loadDevices(), loadImportBadge()]).then(() => { drives = true; });
-  await Promise.all([loadAlbums(), loadPlaylists(), loadOffline(), Promise.race([found, new Promise((r) => setTimeout(r, 1500))])]);
-  if (!drives) found.then(() => { renderNav(); if (!curTrack()) renderDock(); if (S.route === 'home') go('home', false); });
+  // What's kept on this device shows at once: the albums and playlists from last time. Plex, the drives
+  // and the import folder only get a moment: one that doesn't answer would keep the whole page empty.
+  // What comes later is added to what shows.
+  S.source = await invoke('library_source').catch(() => 'none');
+  if (S.settings?.plex?.server_url) S.plexPlaylists = await invoke('plex_playlists_kept').catch(() => null);
+  const parts = [
+    [loadAlbums(), () => { plexFollow(); if (!curTrack()) renderDock(); libShow(); }],
+    [loadPlaylists(), plexFollow], // (it draws them itself)
+    [loadOffline(), () => { renderNav(); if (['home', 'library', 'playlists', 'browse:downloaded'].includes(S.route)) go(S.route, false); }],
+    [Promise.all([loadDevices(), loadImportBadge()]), () => { renderNav(); if (!curTrack()) renderDock(); if (S.route === 'home') go('home', false); }],
+  ].map(([p, late]) => { const x = { p, late, done: false }; p.then(() => { x.done = true; }); return x; });
+  await Promise.race([Promise.all(parts.map((x) => x.p)), new Promise((r) => setTimeout(r, 600))]);
+  const albumsIn = parts[0].p;
   // Loading may have found the Plex server at a new address (its old one stopped answering).
   const was = S.settings?.plex?.server_url;
   S.settings = await call('get_settings').catch(() => S.settings);
@@ -389,6 +396,7 @@ async function init() {
   go(CUSTOM.start); // the start page picked on the Customize page (Home unless changed)
   // A link shared to Plexora that started it.
   LINK.ready = true;
+  for (const x of parts) if (!x.done) x.p.then(x.late);
   window.plexHubShared();
   window.plexHubGo();
   wishWatch();
@@ -401,7 +409,7 @@ async function init() {
   if (starsOn()) loadRatings();
   // A library browsed in Plex opens with the album list from last time; this picks up what's new
   // in Plex since ("library-changed" below redraws when anything is).
-  if (S.source === 'plex') invoke('scan_library').catch(() => {});
+  albumsIn.then(() => { if (S.source === 'plex') invoke('scan_library').catch(() => {}); });
   // Favourites kept downloaded: checked once things have settled.
   setTimeout(autoDlTick, 8000);
   // Something on the wishlist that has turned up.
@@ -468,11 +476,13 @@ async function init() {
   listen('library-changed', debounce(async () => {
     NP_ART.clear(); // covers may have changed (e.g. upgraded): fetch them again
     if (NP.open && curTrack()) npPaintArt($('#np .np-art'), curTrack());
+    const none = !S.albums.length;
     await loadAlbums();
     SETUP.map = null; // (asked again: setupSync)
     if (!curTrack()) renderDock();
     wishCheck();
-    if ((S.route === 'albums' || S.route.startsWith('artist:') || S.route.startsWith('album:')) && !S.drawer) renderGrid();
+    if (none && S.albums.length) libShow();
+    else if ((S.route === 'albums' || S.route.startsWith('artist:') || S.route.startsWith('album:')) && !S.drawer) renderGrid();
     else if (['home', 'artists', RECENT_ROUTE].includes(S.route) && !S.drawer && !S.modal) go(S.route, false);
   }, 400));
   listen('import-finished', async (e) => {

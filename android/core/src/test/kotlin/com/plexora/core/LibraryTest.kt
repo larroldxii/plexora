@@ -3,6 +3,7 @@ package com.plexora.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -124,6 +125,31 @@ class LibraryTest {
         assertEquals("Mine", p.title)
         assertEquals(true, p.smart)
         assertEquals("/c", p.thumb)
+    }
+
+    @Test
+    fun keepsThePlaylistsForWhenPlexIsAway() {
+        var up = true
+        FakePlex { r ->
+            if (!up) null
+            else if (r.method == "DELETE") ""
+            else list(listOf("""{"ratingKey":"1","title":"Mine","leafCount":3,"composite":"/c"}""", """{"ratingKey":"2","title":"Other"}"""))
+        }.use {
+            val file = File(tempDir(), "playlists.json")
+            val c = it.client()
+            assertNull(Playlists(c, file).saved())
+            val all = Playlists(c, file).all()
+            up = false
+            assertThrows(java.io.IOException::class.java) { Playlists(c, file).all() }
+            assertEquals(all, Playlists(c, file).saved())
+            up = true
+            Playlists(c, file).delete("2")
+            assertEquals(all.take(1), Playlists(c, file).saved())
+            c.settings.update { s -> s.copy(serverId = "another") }
+            assertNull(Playlists(c, file).saved())
+            Playlists(c, file).forget()
+            assertTrue(!file.exists())
+        }
     }
 
     @Test

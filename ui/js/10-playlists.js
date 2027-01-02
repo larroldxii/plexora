@@ -744,9 +744,9 @@ async function viewPlaylist(key) {
   ]);
   try {
     tracks = await call('plex_playlist_tracks', { key }, { quiet: !!kept });
-  } catch {
+  } catch (e) {
     tracks = kept ? await invoke('offline_tracks', { key }).catch(() => null) : null;
-    if (!tracks) { if (stillHere()) $('#plSongs').innerHTML = ''; return; }
+    if (!tracks) { if (stillHere()) $('#plSongs').innerHTML = /^Can't reach/.test(String(e)) ? '<p class="muted pl-away">Plex can\'t be reached, so the songs can\'t be listed now.</p>' : ''; return; }
     offline = true;
   }
   if (!stillHere()) return;
@@ -1261,7 +1261,7 @@ function draftsSave() {
 const draftEntry = (d) => ({ key: d.key, title: d.title, summary: d.summary || '', count: 0, duration: 0, smart: false, art_url: '', updated: 0 });
 async function draftCall(cmd, args) {
   const plex = TAURI.core.invoke;
-  if (cmd === 'plex_playlists') {
+  if (cmd.startsWith('plex_playlists')) {
     const l = await plex(cmd, args);
     return Array.isArray(l) ? [...DRAFTS.list.map(draftEntry), ...l] : l;
   }

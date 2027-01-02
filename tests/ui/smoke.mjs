@@ -82,6 +82,62 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true });
   }
   await page.close();
 }
+// Plex slow or away at the start: the page opens with the albums and playlists from last time, says so, and
+// has Plex's own once it answers.
+{
+  const page = await browser.newPage({ viewport: { width: 1120, height: 800 } });
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(e.stack || e.message));
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const file = join(ui, path === '/' ? 'index.html' : path);
+    if (!existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+    route.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+  });
+  await page.addInitScript(stub);
+  await page.addInitScript(() => {
+    const { core } = window.__TAURI__;
+    const was = core.invoke;
+    const list = (title) => [{ key: '7', title, count: 3, duration: 600, smart: false, art_url: '', summary: '', updated: 0 }];
+    window.__plex = { kept: list('From last time') };
+    window.__list = list;
+    core.invoke = (cmd, args) => {
+      if (cmd === 'get_settings') return was(cmd, args).then((s) => ({ ...s, plex: { server_url: 'http://x', server_id: 'one', token: 't', section_key: '1' } }));
+      if (cmd === 'plex_playlists_kept') return Promise.resolve(window.__plex.kept);
+      if (cmd === 'plex_playlists') return new Promise((ok, no) => { Object.assign(window.__plex, { ok, no }); });
+      if (cmd === 'library_albums') return new Promise((r) => { window.__plex.albums = r; });
+      if (cmd === 'plex_playlist_tracks') return Promise.reject("Can't reach Plex at http://x");
+      return was(cmd, args);
+    };
+  });
+  const has = (what, sel, text) => page.waitForFunction(([s, t]) => document.querySelector(s)?.textContent.includes(t), [sel, text], { timeout: 6000 }).catch(() => problems.push(`Plex away: ${what}`));
+  const t0 = Date.now();
+  await page.goto(`${ORIGIN}/`);
+  await has('the page stays empty', '#nav', 'From last time');
+  await has('it does not say that it waits for the albums', '#view', 'Waiting for Plex');
+  if (Date.now() - t0 > 4000) problems.push('Plex away: the page takes long to open');
+  await has('it does not say that Plex is slow', '#nav .nav-note', 'Waiting for Plex');
+  await page.evaluate(() => { window.__plex.albums([{ id: 'plex:1', artist: 'Artist', album: 'Late album', year: 2001, genre: '', tracks: 2, duration: 400, formats: [], has_art: false, added: 1 }]); window.__plex.no("Can't reach Plex at http://x"); });
+  await has('the albums do not show once they are there', '#view', 'Late album');
+  await has('the menu does not say that Plex is away', '#nav .nav-note', "Plex can't be reached");
+  await page.evaluate(() => go('playlists'));
+  await has('the Playlists page does not say that it is an old list', '#view .pl-note', 'from last time');
+  await page.evaluate(() => go('playlist:7'));
+  await has('a playlist does not say why it has no songs', '#plSongs', "can't be reached");
+  await page.evaluate(() => { go('playlists'); document.querySelector('#plAgain').click(); });
+  await page.evaluate(() => window.__plex.ok(window.__list('From Plex')));
+  await has('the new list does not show', '#view', 'From Plex');
+  await has('the new list is not in the menu', '#nav', 'From Plex');
+  if (await page.$('.nav-note, .pl-note')) problems.push('Plex away: it still says so when Plex is back');
+  // Never read before, and not there now.
+  await page.evaluate(() => { window.__plex.kept = null; S.plexPlaylists = null; loadPlaylists(); go('playlists'); });
+  await has('it does not say that it waits for the playlists', '#nav', 'Waiting for Plex');
+  await page.evaluate(() => window.__plex.no("Can't reach Plex at http://x"));
+  await has('it says there are no playlists', '#nav', "Plex can't be reached");
+  await has('the page does not say that Plex is away', '#view', "Plex can't be reached");
+  for (const e of errs) problems.push(`Plex away: ${e}`);
+  await page.close();
+}
 for (const name of ['desktop', 'wide', 'phone']) {
   const phone = name === 'phone';
   const wide = name === 'wide'; // (the wide layout: ui/js/15-desk.js)

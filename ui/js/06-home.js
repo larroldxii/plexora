@@ -1,9 +1,17 @@
 'use strict';
 /* Plexora's page, part 6 of 16 (index.html loads them in order): library data, album art, favourites and Home. */
 /* ---------- data ---------- */
+// Whether the albums are being asked for (`on`), which one that is counting from the start (`n`). A
+// library browsed in Plex for the first time has none kept: they only come once Plex answers.
+const LIB_WAIT = { on: false, n: 0 };
 async function loadAlbums() {
   S.source = await invoke('library_source').catch(() => 'none');
-  S.albums = S.source === 'none' ? [] : await call('library_albums', {}, { quiet: true }).catch(() => []);
+  const n = ++LIB_WAIT.n;
+  LIB_WAIT.on = S.source !== 'none';
+  const albums = S.source === 'none' ? [] : await call('library_albums', {}, { quiet: true }).catch(() => []);
+  if (n !== LIB_WAIT.n) return; // (asked again meanwhile)
+  LIB_WAIT.on = false;
+  S.albums = albums;
   S.albumById = new Map(S.albums.map((a) => [a.id, a]));
   S.albumByDir = null; // (made again when it's needed: albumIdOf)
   for (const id of [...S.sel]) if (!S.albumById.has(id)) S.sel.delete(id);
@@ -75,8 +83,63 @@ function recentSongs(n) {
   return out.slice(0, n);
 }
 async function loadPlaylists() {
-  if (!S.settings?.plex?.server_url) { S.plexPlaylists = null; return; }
-  S.plexPlaylists = await invoke('plex_playlists').catch(() => null);
+  const n = ++PL.n;
+  clearTimeout(PL.timer);
+  if (!S.settings?.plex?.server_url) { S.plexPlaylists = null; PL.is = ''; return; }
+  const slow = setTimeout(() => { if (n === PL.n && !PL.is) { PL.is = 'slow'; plShow(); } }, 4000);
+  try {
+    const list = await invoke('plex_playlists');
+    if (n !== PL.n) return;
+    const changed = JSON.stringify(list) !== JSON.stringify(S.plexPlaylists);
+    S.plexPlaylists = list;
+    const { is, tries } = PL;
+    PL.is = '';
+    PL.tries = 0;
+    if (tries) plexBack();
+    if (is || tries || n === 1) plShow(changed);
+  } catch (e) {
+    const kept = await invoke('plex_playlists_kept').catch(() => null);
+    if (n !== PL.n) return;
+    const changed = JSON.stringify(kept) !== JSON.stringify(S.plexPlaylists);
+    S.plexPlaylists = kept;
+    const { is } = PL;
+    PL.is = 'away';
+    PL.why = /^Can't reach/.test(String(e)) ? '' : String(e);
+    PL.timer = setTimeout(loadPlaylists, Math.min(300, 20 * 2 ** PL.tries++) * 1000);
+    if (is !== 'away' || changed) plShow(changed);
+  } finally { clearTimeout(slow); }
+}
+/* ---------- Plex slow or away ----------
+   The playlists from last time are shown (kept by the app: plex_playlists_kept) until Plex sends them,
+   with a word about it once it's slow or can't be reached. `is`: '', 'slow' or 'away'; `why`: what Plex
+   said, when it did answer; `n`: which asking is the newest. It's asked again by itself, less and less
+   often, and when the window comes back to the front. */
+const PL = { is: '', why: '', n: 0, tries: 0, timer: 0 };
+// In the menu, above the playlists.
+const plNavNote = () => (!PL.is || !(S.plexPlaylists?.length || OFF.playlists.length) ? ''
+  : `<p class="nav-note" role="status">${PL.is === 'slow' ? 'Waiting for Plex.' : PL.why ? 'Plex didn\'t send the list.' : 'Plex can\'t be reached.'} ${S.plexPlaylists?.length ? 'Your list from last time:' : 'Your downloads:'}</p>`);
+// In the menu, when there are none to show.
+const plNavNone = () => (!S.settings?.plex?.server_url ? 'Connect Plex' : PL.is === 'away' ? (PL.why ? 'Plex didn\'t send the list' : 'Plex can\'t be reached') : !S.plexPlaylists ? 'Waiting for Plex…' : 'No playlists yet');
+// What shows the playlists, drawn again: the page too when it's about them, or when the list `changed`.
+function plShow(changed = false) {
+  if (!LINK.ready) return; // (still starting: init draws)
+  renderNav();
+  if (S.drawer || S.menu) { setTimeout(plShow, 1500, changed); return; } // (drawing the page would close it)
+  if (S.route === 'playlists' || (changed && ['home', 'library'].includes(S.route)) || (!PL.is && $('#plSongs .pl-away'))) go(S.route, false);
+}
+// Plex answers again after it was away: what it couldn't be asked for meanwhile.
+function plexBack() {
+  if (!S.tracks?.length) S.tracks = null;
+  HS.failed = false;
+  plexFollow();
+  if (S.source === 'plex') invoke('scan_library').catch(() => {}); // ("library-changed" draws what's new)
+  if (starsOn()) loadRatings();
+}
+window.addEventListener('focus', () => { if (PL.is === 'away') loadPlaylists(); });
+// The pages made from the albums, once they're there.
+function libShow() {
+  if (S.drawer || S.menu) { setTimeout(libShow, 1500); return; }
+  if (['home', 'library', 'albums', 'artists', 'tracks', 'search'].includes(S.route) || /^(browse|album|artist):/.test(S.route)) go(S.route, false);
 }
 
 /* ---------- downloads (offline) ----------
@@ -250,6 +313,10 @@ function emptyState(icon, title, text, btnLabel, onClick) {
 // The library pages need a library: the folder (Windows) or Plex's (Android, or Windows without a
 // folder). Shows how to set one up when there's none.
 function needLibrary() {
+  if (LIB_WAIT.on && !S.albums.length && S.source !== 'none') {
+    view().innerHTML = `<div class="empty" role="status"><div class="spinner"></div><h2>${S.source === 'plex' ? 'Waiting for Plex' : 'Opening your library'}</h2><p>${S.source === 'plex' ? 'Your albums show up here as soon as your server answers.' : 'Your albums show up here in a moment.'}</p></div>`;
+    return true;
+  }
   if (S.source !== 'none') return false;
   if (IS_ANDROID) {
     emptyState('plex', 'Connect to Plex', 'Plexora on your phone plays and manages the music on your Plex server. Sign in with Plex and pick your music library to get started.', 'Connect Plex', () => go('plex'));

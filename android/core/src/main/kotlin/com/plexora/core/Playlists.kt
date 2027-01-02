@@ -1,17 +1,52 @@
 package com.plexora.core
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import java.io.File
 import java.io.IOException
 
 /**
  * The music playlists on the server. Smart ones are filled by Plex, so their songs can't be edited.
- * With a friend's [token], theirs.
+ * With a friend's [token], theirs. The list is kept in [cache], for when Plex is slow or away.
  */
-class Playlists internal constructor(private val plex: PlexClient, private val token: String?) {
-    constructor(plex: PlexClient) : this(plex, null)
+class Playlists internal constructor(private val plex: PlexClient, private val token: String?, private val cache: File? = null) {
+    constructor(plex: PlexClient, cache: File? = null) : this(plex, null, cache)
+
+    @Serializable
+    private data class Saved(val owner: String, val list: List<Playlist>)
+
+    /** The server they're from. */
+    private val owner get() = plex.settings.plex.let { it.serverId.ifEmpty { it.base } }
 
     /** The ones to show: some are only where Plexora keeps things. */
-    fun all(): List<Playlist> = raw().filterNot { PlexBox.isOne(it.title, it.summary) || Friends.isSession(it) }
+    fun all(): List<Playlist> {
+        val from = owner
+        val list = raw().filterNot { PlexBox.isOne(it.title, it.summary) || Friends.isSession(it) }
+        // (not when another server was picked meanwhile)
+        if (from == owner) save(list)
+        return list
+    }
+
+    @Synchronized
+    private fun save(list: List<Playlist>) {
+        if (cache != null) writeAtomic(cache, json.encodeToString(Saved.serializer(), Saved(owner, list)))
+    }
+
+    /** The ones to show as they were last time, or null when this server's haven't been read yet. */
+    @Synchronized
+    fun saved(): List<Playlist>? = try {
+        cache?.takeIf { it.exists() }?.let { json.decodeFromString<Saved>(it.readText()) }?.takeIf { it.owner.isNotEmpty() && it.owner == owner }?.list
+    } catch (e: IOException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    /** Signed out: the list goes too. */
+    @Synchronized
+    fun forget() {
+        cache?.delete()
+    }
 
     internal fun raw(): List<Playlist> = plex.itemsOf(get("/playlists", "playlistType" to "audio"))
         .map {
@@ -205,6 +240,7 @@ class Playlists internal constructor(private val plex: PlexClient, private val t
     /** Deletes the playlist for good (its songs stay in the library). */
     fun delete(key: String) {
         call("DELETE", "/playlists/${id(key)}")
+        saved()?.let { l -> save(l.filter { it.key != key }) }
     }
 
     private fun call(method: String, path: String, vararg query: Pair<String, String>) = plex.call(method, path, *query, token = token)
