@@ -32,6 +32,9 @@ class SamplePlex : AutoCloseable {
     /** What Plexora keeps in the description of a playlist of its own, 904. */
     @Volatile var setup: String? = null
     private fun setupList() = """{"ratingKey":"904","title":"Plexora Setup","leafCount":1,"summary":${kotlinx.serialization.json.JsonPrimitive(setup)}}"""
+    /** What played last on the user's devices, 905. */
+    @Volatile var left: String? = null
+    private fun leftList() = """{"ratingKey":"905","title":"Plexora Queue","leafCount":1,"summary":${kotlinx.serialization.json.JsonPrimitive(left)}}"""
     /** What the friend's session says, for someone listening along. */
     @Volatile var session: String? = null
     /** What each friend's playlist says, by the friend's sign-in and its key. */
@@ -229,6 +232,12 @@ class SamplePlex : AutoCloseable {
                 else -> list(listOf(setupList()))
             }
             u.encodedPath == "/playlists" && r.method == "POST" && u.queryParameter("title") == "Plexora Setup" -> list(listOf("""{"ratingKey":"904"}""")).also { setup = "" }
+            u.encodedPath == "/playlists/905" && left != null -> when (r.method) {
+                "PUT" -> MockResponse().also { left = u.queryParameter("summary") }
+                "DELETE" -> MockResponse().also { left = null }
+                else -> list(listOf(leftList()))
+            }
+            u.encodedPath == "/playlists" && r.method == "POST" && u.queryParameter("title") == "Plexora Queue" -> list(listOf("""{"ratingKey":"905"}""")).also { left = "" }
             u.encodedPath == "/:/timeline" -> MockResponse()
             u.encodedPath == "/identity" -> MockResponse().setBody("""{"MediaContainer":{"machineIdentifier":"sample"}}""")
             u.encodedPath == "/avatar.png" -> cover("7", 200)
@@ -266,7 +275,7 @@ class SamplePlex : AutoCloseable {
             r.method == "DELETE" && u.encodedPath.startsWith("/library/metadata/") && p.size == 3 -> MockResponse().also { deleted += p[2].toInt(); inPlaylist -= p[2].toInt() }
             u.queryParameter("checkFiles") == "1" -> list((p[2].split(',').map(String::toInt) - deleted.toSet()).map(::filed))
             u.encodedPath == "/playlists" && r.method == "GET" -> list(
-                playlists.map { (k, t) -> """{"ratingKey":"$k","title":"$t","leafCount":${inPlaylist.size},"duration":3400000,"smart":${k == 902},"thumb":"/cover/${k - 890}","updatedAt":$k}""" } + listOfNotNull(session?.let(::sessionList), setup?.let { setupList() }),
+                playlists.map { (k, t) -> """{"ratingKey":"$k","title":"$t","leafCount":${inPlaylist.size},"duration":3400000,"smart":${k == 902},"thumb":"/cover/${k - 890}","updatedAt":$k}""" } + listOfNotNull(session?.let(::sessionList), setup?.let { setupList() }, left?.let { leftList() }),
             )
             u.encodedPath == "/playlists" && r.method == "POST" -> {
                 playlists[903] = u.queryParameter("title")!!

@@ -47,6 +47,7 @@ import com.plexora.core.Release
 import com.plexora.core.SavedLook
 import com.plexora.core.Searched
 import com.plexora.core.Service
+import com.plexora.core.LeftOff
 import com.plexora.core.SetupSync
 import com.plexora.core.SmartRules
 import com.plexora.core.Track
@@ -1570,6 +1571,72 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- carrying on from another device ----------
+
+    /** What was played on another device since music last played here, and its song: offered to go on with. */
+    var carry by mutableStateOf<Pair<LeftOff, Track>?>(null)
+        private set
+    var carryOn by mutableStateOf(parts.carryOn.on)
+        private set
+    private var carryLooked = 0L
+    private var carryJob: Job? = null
+
+    private fun carryBusy() = player.state.value.let { it.playing || it.cast != null } || building != null || together.following != null
+
+    /** Asks Plex whether there's something, at start and when Plexora is come back to. */
+    fun lookForCarry() {
+        val at = SystemClock.elapsedRealtime()
+        if (setup != Setup.DONE || !carryOn || carryJob?.isActive == true || carryLooked != 0L && at - carryLooked < 20_000) return
+        carryLooked = at
+        carryJob = viewModelScope.launch {
+            val found = try {
+                io { parts.carryOn.offer()?.let { o -> library(o)?.let { o to it } } }
+            } catch (e: IOException) {
+                return@launch // (the next time)
+            }
+            carry = found?.takeUnless { carryBusy() || !carryOn }
+            if (found == null) parts.carrying.catchUp()
+        }
+    }
+
+    private fun library(o: LeftOff): Track? = o.queue?.let { q -> parts.library.songs(listOf(q.songs[q.index])).firstOrNull() }
+
+    /** Goes on with it here. */
+    fun takeCarry() {
+        val (offered, _) = carry ?: return
+        if (carryJob?.isActive == true) return
+        carryJob = act {
+            val (o, left, songs) = io {
+                val o = parts.carryOn.latest(offered)
+                val q = o.queue!!
+                val there = parts.library.songs(q.songs.distinct()).associateBy { it.key }
+                val left = q.having(there.keys)
+                Triple(o, left, left?.songs.orEmpty().map(there::getValue))
+            }
+            carry = null
+            if (left == null) return@act say("Those songs aren't in your Plex library any more.")
+            val had = player.state.value.queue.current != null
+            val was = player.carryOn(songs, left)
+            val mine = player.state.value.queue.items.first().id
+            val text = "Carrying on from ${o.from}."
+            if (!had) say(text, null) else say(text) { if (player.state.value.queue.items.any { it.id == mine } && !carryElsewhere()) player.undoCarry(was) }
+        }
+    }
+
+    private fun carryElsewhere() = player.state.value.cast != null || building != null
+
+    fun noCarry() {
+        carry?.let { (o, _) -> act { io { parts.carryOn.turnDown(o) } } }
+        carry = null
+    }
+
+    fun carryOn(on: Boolean) {
+        carryOn = on
+        carryLooked = 0
+        carry = null
+        act { io { parts.carryOn.turn(on) } }.invokeOnCompletion { if (on) lookForCarry() }
+    }
+
     // ---------- friends ----------
 
     val together get() = parts.together
@@ -1809,6 +1876,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         parts.downloader.go()
         shareWishes(join = true)
         startSetup()
+        lookForCarry()
+        // (once something plays here, that's what goes on)
+        viewModelScope.launch { player.state.map { it.playing }.distinctUntilChanged().collect { if (it) carry = null } }
         if (updating) lookForUpdate()
         if (movingIn) moveIn()
         parts.downloader.onNetwork = { if (offline && setup == Setup.DONE) refreshLibrary(asked = false) }

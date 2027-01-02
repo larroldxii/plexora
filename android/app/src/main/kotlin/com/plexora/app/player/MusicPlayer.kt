@@ -46,6 +46,7 @@ import com.plexora.core.Downloads
 import com.plexora.core.Fade
 import com.plexora.core.GuestDj
 import com.plexora.core.Heard
+import com.plexora.core.LeftOff
 import com.plexora.core.Loudness
 import com.plexora.core.Handover
 import com.plexora.core.LoudnessFinder
@@ -269,6 +270,29 @@ class MusicPlayer(
         if (paused) out.pause() else out.play()
     }
 
+    /** Plays a queue left on another device. Gives back what there was, and where in it, for [undoCarry]. */
+    fun carryOn(songs: List<Track>, left: LeftOff.Left): Pair<Queue, Long> {
+        val was = queue to positionMs
+        fader.drop()
+        val q = queue.carried(songs, left)
+        show(q)
+        load(q, left.positionMs)
+        out.play()
+        return was
+    }
+
+    /** The queue from before [carryOn], paused. */
+    fun undoCarry(was: Pair<Queue, Long>) {
+        fader.drop()
+        out.pause()
+        val q = queue.backTo(was.first)
+        show(q)
+        load(q, was.second)
+    }
+
+    /** Told when the queue, or the place in it, is kept: with whether it's played out. */
+    var onSaved: (Queue, Long, over: Boolean) -> Unit = { _, _, _ -> }
+
     /** What's to be heard of a mix is being fetched. */
     private val _readying = MutableStateFlow(false)
     val readying: StateFlow<Boolean> = _readying
@@ -311,6 +335,9 @@ class MusicPlayer(
 
     /** What was playing before songs were tried out, and where in it. It's what is kept meanwhile. */
     private var before: Pair<Queue, Long>? = null
+
+    /** Songs are being tried out. */
+    val trying: Boolean get() = before != null
     private var tried = ""
 
     /** Plays a song over and over, to be added to a playlist or not. */
@@ -811,6 +838,7 @@ class MusicPlayer(
         val position = if (out.mediaItemCount == 0) 0 else positionMs
         saving?.let(disk::removeCallbacks)
         saving = Runnable { saved.write(q, position) }.also(disk::post)
+        onSaved(q, position, q.current == null || out.playbackState == Player.STATE_ENDED)
     }
 
     private var saving: Runnable? = null
@@ -1078,6 +1106,8 @@ class MusicPlayer(
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!playWhenReady) fader.drop()
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleptAtEnd()
+            // (paused while it was still loading, it wasn't playing before either)
+            save()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) = save()

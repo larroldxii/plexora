@@ -476,6 +476,215 @@ function setupDraw() {
   $('#stSetupNow').textContent = !on ? '' : SETUP.error ? `Couldn't be matched just now: ${SETUP.error}` : SETUP.at ? `Matched with your other devices at ${new Date(SETUP.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.` : '';
 }
 
+/* ---------- carrying on from another device ----------
+   What plays here is kept in your Plex account, in the description of a playlist (QUEUE in
+   core/src/wishbox.rs): the one thing played last, on whichever device. Opened or come back to on
+   another device, Plexora offers to carry on with it there. CarryOn.kt in android/core does the same:
+     v: 1, id: the device, by: 'phone', 'tablet' or 'computer', name: what it's called, if anything
+     t: when it last played (seconds), on: 1 while it's playing, over: 1 when it's played out or cleared
+     q: the songs' Plex keys in the order they play, i: the one that's on, p: how far into it (ms)
+     r: 'off', 'all' or 'one', f: the playlist it's from
+     u: with shuffle on, the places in q in the order from before */
+const CARRY = { on: true, id: '', at: 0, unsent: false, no: 0, until: 0, seen: 0, sig: '', sent: 0, pos: 0, timer: 0, looked: 0, offer: null, busy: false };
+try {
+  const c = JSON.parse(localStorage.getItem('mh-carry') || '{}') || {};
+  // at: when music last played here; no: what was turned down (its t), and until when nothing is offered
+  for (const k of ['on', 'id', 'at', 'unsent', 'no', 'until']) if (typeof c[k] === typeof CARRY[k]) CARRY[k] = c[k];
+} catch { /* defaults */ }
+const CARRY_MOST = 2000; // songs kept
+const CARRY_BEFORE = 200; // of those, at most this many that have played, in a longer queue
+const CARRY_EVERY = 30000; // while it plays
+const CARRY_OLD = 30 * 86400;
+function carrySave() {
+  CARRY.id ||= [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const { on, id, at, unsent, no, until } = CARRY;
+  try { localStorage.setItem('mh-carry', JSON.stringify({ on, id, at, unsent, no, until })); } catch { /* this session */ }
+}
+// Somebody else says what plays, or songs are being tried out.
+const carryRests = () => !!(BUILD.on || TG.follow || LIVE.follow);
+// What plays here, as it's kept (without t).
+function carryNow() {
+  const me = { v: 1, id: CARRY.id, by: 'computer' };
+  const name = (S.settings?.plex?.device_name || '').trim();
+  if (name) me.name = name;
+  const time = P.idle ? SAVED.time : P.audio.currentTime || 0;
+  const paused = P.idle || P.audio.paused;
+  // (at the end of the queue the last song waits at its start)
+  if (!curTrack() || (paused && !P.idle && time < 1 && !upcoming(true))) return { ...me, over: 1 };
+  let order = P.queue.map((_, i) => i);
+  if (P.shuffle && !CAST.on && P.queue.length > 1) {
+    const next = shuffleUpcoming();
+    const later = new Set([P.idx, ...next]);
+    order = [...order.filter((i) => !later.has(i)), P.idx, ...next];
+  }
+  const shuffled = P.shuffle && !CAST.on;
+  // (one that Plex has no number for stays behind)
+  order = order.filter((i) => plexKey(P.queue[i]));
+  let i = order.indexOf(P.idx);
+  if (i < 0) return null;
+  const from = order.length > CARRY_MOST ? Math.max(0, Math.min(i - CARRY_BEFORE, order.length - CARRY_MOST)) : 0;
+  order = order.slice(from, from + CARRY_MOST);
+  i -= from;
+  const o = { ...me, q: order.map((k) => +P.queue[k].key), i, p: Math.round(time * 1000), r: P.repeat };
+  if (!paused) o.on = 1;
+  if (shuffled) o.u = order.map((k, at) => [k, at]).sort(([a], [b]) => a - b).map(([, at]) => at);
+  if ((P.from || '').startsWith('pl:')) o.f = P.from.slice(3);
+  return o;
+}
+// Called whenever the queue or the place in it is kept here (savePos).
+function carryNote() {
+  // (a queue from last time that hasn't been played isn't news)
+  if (!CARRY.on || P.idle || carryRests() || !S.settings?.plex?.section_key) return;
+  if (!P.audio.paused && CARRY.offer) carryHide();
+  const now = carryNow();
+  if (!now) return;
+  const sig = JSON.stringify([now.q, now.i, now.r, now.u, now.on, now.over]);
+  const same = sig === CARRY.sig;
+  if (same && Math.abs((now.p || 0) - CARRY.pos) < 1000) return;
+  CARRY.sig = sig;
+  CARRY.pos = now.p || 0;
+  CARRY.at = Math.max(Math.floor(Date.now() / 1000), CARRY.seen + 1);
+  CARRY.unsent = true;
+  carrySave();
+  const wait = now.on && same ? Math.max(0, CARRY.sent + CARRY_EVERY - Date.now()) : now.on ? 3000 : 500;
+  const due = Date.now() + wait;
+  if (CARRY.timer && CARRY.due <= due) return;
+  clearTimeout(CARRY.timer);
+  CARRY.due = due;
+  CARRY.timer = setTimeout(carrySend, wait);
+}
+async function carrySend() {
+  clearTimeout(CARRY.timer);
+  CARRY.timer = 0;
+  if (!CARRY.on || !CARRY.unsent || carryRests()) return;
+  const now = carryNow();
+  if (!now) return;
+  const at = CARRY.at;
+  CARRY.sent = Date.now();
+  try { await invoke('queue_box_write', { queue: JSON.stringify({ ...now, t: at }) }); } catch { return; } // (with the next change, or when Plexora is come back to)
+  if (CARRY.at === at) { CARRY.unsent = false; carrySave(); }
+}
+// What's kept, when this version can read it.
+async function carryRead() {
+  const s = await invoke('queue_box_read');
+  let o = null;
+  try { o = JSON.parse(s || 'null'); } catch { /* unreadable: as if there's none */ }
+  if (!o || typeof o !== 'object' || o.v !== 1 || typeof o.id !== 'string' || !(o.t > 0)) return null;
+  if (!o.over && !(Array.isArray(o.q) && o.q[o.i])) return null;
+  CARRY.seen = Math.max(CARRY.seen, o.id === CARRY.id ? 0 : o.t);
+  return o;
+}
+const carryBusy = () => !!(CAST.on || carryRests() || (!P.idle && curTrack() && !P.audio.paused));
+// At start, and when Plexora is come back to: whether another device played something since this one did.
+async function carryLook() {
+  if (!CARRY.on || CARRY.busy || !S.settings?.plex?.section_key || Date.now() - CARRY.looked < 20000) return;
+  CARRY.looked = Date.now();
+  let o;
+  try { o = await carryRead(); } catch { return; }
+  const now = Date.now() / 1000;
+  if (!o || o.id === CARRY.id || o.t <= CARRY.at) {
+    carryHide();
+    if (CARRY.unsent) carrySend(); // (played while Plex couldn't be told)
+    return;
+  }
+  if (o.over || now - o.t > CARRY_OLD || o.t <= CARRY.no || now < CARRY.until) { carryHide(); return; }
+  if (carryBusy()) return;
+  let t;
+  try { [t] = await invoke('plex_tracks', { keys: [String(o.q[o.i])] }) || []; } catch { return; }
+  if (t && CARRY.on && !carryBusy()) carryShow(o, t);
+}
+const carryFrom = (o) => o.name || `your ${o.by === 'computer' ? 'other computer' : o.by === 'tablet' ? 'tablet' : 'phone'}`;
+function carryHide() {
+  CARRY.offer = null;
+  $('#carry')?.remove();
+}
+function carryShow(o, t) {
+  CARRY.offer = o;
+  const left = o.q.length - o.i - 1;
+  const playing = o.on && Date.now() / 1000 - o.t < 90;
+  // (one that's there only changes its words: the click that brings the window back may be on its button)
+  let el = $('#carry');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'carry';
+    el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="art"></div><div class="what"><div class="of"></div>
+      <div class="ctl"><button class="btn sm primary" id="carryYes">${ic('play')}Carry on</button><button class="btn sm ghost" id="carryNo">Not now</button></div></div>`;
+    $('#toasts').prepend(el);
+    $('#carryYes', el).onclick = (e) => { e.currentTarget.disabled = true; carryTake(CARRY.offer); };
+    $('#carryNo', el).onclick = () => { CARRY.no = CARRY.offer.t; CARRY.until = Math.floor(Date.now() / 1000) + 3600; carrySave(); carryHide(); };
+  }
+  $('.art', el).style.backgroundImage = t.art_url ? `url("${t.art_url.replace(/["\\]/g, '')}")` : '';
+  $('.of', el).innerHTML = `<span class="muted small">${playing ? `Playing on ${esc(carryFrom(o))}. Carry on here?` : `Carry on from ${esc(carryFrom(o))}?`}</span><b class="ellipsis">${esc(t.title)}</b>
+    <span class="muted small ellipsis">${esc(t.artist)}</span><span class="dim small">At ${fmtDur(Math.floor((o.p || 0) / 1000))}${left > 0 ? `, then ${plural(left, 'more song')}` : ''}</span>`;
+}
+// The songs by key, those still in Plex.
+async function carrySongs(keys) {
+  const all = [...new Set(keys.map(String))];
+  const found = new Map();
+  let failed = null;
+  for (let i = 0; i < all.length; i += 100) {
+    // (Plex answers with an error when none of them are there)
+    try { for (const t of await invoke('plex_tracks', { keys: all.slice(i, i + 100) }) || []) found.set(t.key, t); } catch (e) { failed = e; }
+  }
+  if (!found.size && failed) throw failed;
+  return found;
+}
+async function carryTake(o) {
+  CARRY.busy = true;
+  try {
+    // It may have played on since it was offered.
+    const now = await carryRead().catch(() => null);
+    if (now && now.id === o.id && !now.over) o = now;
+    const found = await carrySongs(o.q);
+    const songs = o.q.map((k) => (found.has(String(k)) ? { ...found.get(String(k)) } : null));
+    let on = o.i;
+    while (on < songs.length && !songs[on]) on++;
+    if (on >= songs.length) { toast('Those songs aren\'t in your Plex library any more.', 'warn'); carryHide(); return; }
+    const was = { queue: P.queue, idx: P.idx, back: P.back, fwd: P.fwd, order: P.order, shuffle: P.shuffle, repeat: P.repeat, from: P.from, remote: P.remote, time: P.idle ? SAVED.time : P.audio.currentTime || 0 };
+    const cur = songs[on];
+    const shuffled = Array.isArray(o.u) && o.u.length === songs.length && new Set(o.u).size === songs.length && o.u.every((i) => i in songs);
+    P.queue = (shuffled ? o.u.map((i) => songs[i]) : songs).filter(Boolean);
+    P.idx = P.queue.indexOf(cur);
+    P.shuffle = shuffled;
+    P.repeat = ['off', 'all', 'one'].includes(o.r) ? o.r : 'off';
+    P.back = songs.slice(0, on).filter(Boolean).slice(-HISTORY_MAX);
+    P.fwd = [];
+    P.order = shuffled ? songs.slice(on + 1).filter(Boolean) : [];
+    P.remote = null;
+    P.from = o.f ? `pl:${o.f}` : '';
+    carryHide();
+    loadTrack(true, on === o.i ? Math.max(0, (o.p || 0) / 1000) : 0);
+    const mine = P.queue;
+    toast(`Carrying on from ${carryFrom(o)}.`, 'ok', 8000, was.queue.length ? { label: 'Undo', run: () => {
+      if (P.queue !== mine || CAST.on) return; // (something else was picked since)
+      const { time, ...had } = was;
+      Object.assign(P, had, { idle: true });
+      SAVED.time = time;
+      loadTrack(false, time);
+    } } : null);
+  } catch (e) {
+    toast(`Couldn't carry on from ${carryFrom(o)}. ${String(e?.message || e).replace(/^Error: /, '')}`, 'error', 9000);
+    const b = $('#carryYes');
+    if (b) b.disabled = false;
+  } finally { CARRY.busy = false; }
+}
+// Settings: on or off, on this device.
+function carrySet(on) {
+  CARRY.on = on;
+  CARRY.sig = '';
+  CARRY.looked = 0;
+  clearTimeout(CARRY.timer);
+  CARRY.timer = 0;
+  carrySave();
+  if (on) { carryNote(); carryLook(); return; }
+  carryHide();
+  // (what's kept goes too when it's from here)
+  carryRead().then((o) => { if (o?.id === CARRY.id && !CARRY.on) return invoke('queue_box_end'); }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) carryLook(); });
+window.addEventListener('focus', () => carryLook());
+
 // The page's sections (secHtml): [id, icon, name, what's in it, Windows only].
 const ST_SECTIONS = [
   ['@customize', 'palette', 'Customize', 'Colours, the player\'s buttons, Home, the menu and more'],
@@ -637,6 +846,8 @@ async function viewSettings() {
     ${grp('Same on all your devices', 'Between your phone and your computer, through your own Plex.', `
       <div class="prow"><span class="k">Your setup</span><div><div class="ctl"><button class="btn" id="stSetup"></button></div>
         <div class="hint">Pins, favourites, colours, mixed playlists and lyrics timing: change one on a device and it changes on the others. The layout, Home, the player's buttons and the sound stay as they are on each. <span id="stSetupNow"></span></div></div></div>
+      <div class="prow"><span class="k">Your queue</span><div><label class="check"><input type="checkbox" id="stCarry" ${CARRY.on ? 'checked' : ''}> Carry on from my other devices</label>
+        <div class="hint">Stop on your phone, open Plexora here, and it offers the same queue at the same spot. For that, what you played last is kept in your own Plex, in a playlist named "Plexora Queue". Plexora hides it, but other Plex apps show it.</div></div></div>
       <div class="prow"><span class="k">Your Wishlist</span><div><div class="ctl"><button class="btn" id="stWish">Open the Wishlist</button></div>
         <div class="hint">It's shared with the button at the top of its page.</div></div></div>`)}
     ${grp('Back up and restore', 'One file to keep, or to set up another device the same way. It works between Android and Windows.', `
@@ -784,6 +995,7 @@ async function viewSettings() {
     backup: () => {
       setupDraw();
       $('#stSetup').onclick = setupTap;
+      $('#stCarry').onchange = (e) => carrySet(e.currentTarget.checked);
       $('#stWish').onclick = () => go('wishlist');
       $('#stBkSave').onclick = async (e) => { const b = e.currentTarget; b.disabled = true; await backupSave(); b.disabled = false; };
       $('#stBkOpen').onclick = backupOpen;

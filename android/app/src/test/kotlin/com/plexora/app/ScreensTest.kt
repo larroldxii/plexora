@@ -2268,3 +2268,52 @@ class SignOutTest : ScreenTest("closed") {
 }
 
 internal fun MainActivity.model() = androidx.lifecycle.ViewModelProvider(this)[AppModel::class.java]
+
+/** The user's computer played something: this phone offers to go on with it, and tells of what it plays itself. */
+@Config(qualifiers = CLOSED)
+class CarryOnTest : ScreenTest("closed") {
+    private fun packed(text: String): String {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.DeflaterOutputStream(out).use { it.write(text.toByteArray()) }
+        return "Kept. plexora-queue:1:" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray())
+    }
+
+    private fun kept() = plex.left?.substringAfter("plexora-queue:1:", "")?.ifEmpty { null }?.let { java.util.zip.InflaterInputStream(java.util.Base64.getUrlDecoder().decode(it).inputStream()).readBytes().decodeToString() }.orEmpty()
+    private val now = System.currentTimeMillis() / 1000
+
+    init {
+        plex.left = packed("""{"v":1,"id":"pc","by":"computer","t":${now - 600},"q":[1003,1001,1004,1002],"i":1,"p":83000,"r":"all","u":[1,3,0,2],"f":"901"}""")
+    }
+
+    @Test
+    fun goesOnWhereTheComputerStopped() {
+        val model = compose.activity.model()
+        waitFor("Carry on from your computer?")
+        compose.onNodeWithText("At 1:23, then 2 more songs").assertExists()
+        picture("66-carry-on")
+        compose.runOnIdle { assertTrue("nothing plays by itself", !model.player.state.value.playing && model.player.state.value.queue.items.isEmpty()) }
+        compose.onNodeWithText("Carry on").performClick()
+        waitFor("Carrying on from your computer.")
+        compose.runOnIdle {
+            val q = model.player.state.value.queue
+            assertEquals(listOf("1003", "1001", "1004", "1002"), q.items.map { it.track.key })
+            assertEquals("1001", q.current!!.track.key)
+            assertEquals(listOf("1001", "1002", "1003", "1004"), q.unshuffle().items.map { it.track.key })
+            assertEquals("901", q.from)
+            assertEquals(com.plexora.core.Repeat.ALL, q.repeat)
+            assertTrue(model.player.positionMs >= 83_000)
+            assertEquals(null, model.carry)
+            model.player.exo.pause()
+        }
+        // Now it's this phone that played last.
+        compose.waitUntil(8_000) { compose.waitForIdle(); "\"by\":\"phone\"" in kept() }
+        assertTrue(kept(), "\"q\":[1003,1001,1004,1002],\"i\":1" in kept() && "\"on\":1" !in kept())
+        // The kept playlist isn't among the others, and goes when it's turned off.
+        compose.runOnIdle { assertTrue((model.playlists.value as? Load.Ready)?.value.orEmpty().none { it.title == "Plexora Queue" }) }
+        compose.runOnIdle { model.open(Page.Settings("backup")) }
+        waitFor("Carry on from my other devices")
+        picture("67-carry-on-setting")
+        compose.onNodeWithText("Carry on from my other devices").performClick()
+        compose.waitUntil(8_000) { compose.waitForIdle(); plex.left == null }
+    }
+}

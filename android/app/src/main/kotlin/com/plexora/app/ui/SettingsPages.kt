@@ -241,6 +241,9 @@ private fun ColumnScope.Everywhere(model: AppModel) = SettingGroup("Same on all 
     Setting("Your setup", "Pins, favourites, colours, mixed playlists and lyrics timing: change one on a device and it changes on the others. The layout, Home, the player's buttons and the sound stay as they are on each.$how") {
         Btn(if (on) "On" else "Turn on", icon = Icons.Sync, kind = if (on) Kind.NORMAL else Kind.PRIMARY) { asking = true }
     }
+    Setting("Your queue", "Stop on your computer, open Plexora here, and it offers the same queue at the same spot. For that, what you played last is kept in your own Plex, in a playlist named \"Plexora Queue\". Plexora hides it, but other Plex apps show it.") {
+        Check("Carry on from my other devices", model.carryOn, set = model::carryOn)
+    }
     Setting("Your Wishlist", "It's shared with the button at the top of its page.", last = true) {
         Btn("Open the Wishlist") { model.openMain(Page.Wishlist) }
     }

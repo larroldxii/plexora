@@ -193,6 +193,100 @@ for (const name of ['desktop', 'wide', 'phone']) {
     }).catch((e) => [e.message]);
     for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, the same setup: ${e}`);
   }
+  // Carrying on from another device: what it played last is offered, and goes on here. (CarryOnTest.kt
+  // has the same for Android, with the same kept text.)
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const { core } = window.__TAURI__;
+      const was = core.invoke;
+      const settings = S.settings;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const t0 = Math.floor(Date.now() / 1000) - 600;
+      const text = `{"v":1,"id":"phone-1","by":"phone","t":${t0},"q":[3,1,4,2],"i":1,"p":83000,"r":"all","u":[1,3,0,2],"f":"901"}`;
+      let kept = text, writes = 0;
+      const loads = [];
+      const song = (k) => ({ key: String(k), title: `Song ${k}`, artist: 'Someone', album: 'A', duration: 200, codec: 'mp3', stream_url: `http://plex.test/${k}`, transcode_url: '', art_url: '' });
+      core.invoke = (cmd, args) => {
+        if (cmd === 'queue_box_read') return Promise.resolve(kept);
+        if (cmd === 'queue_box_write') { kept = args.queue; writes++; return Promise.resolve(true); }
+        if (cmd === 'queue_box_end') { kept = null; return Promise.resolve(); }
+        if (cmd === 'plex_tracks') return Promise.resolve(args.keys.filter((k) => k !== '5').map(song));
+        return was(cmd, args);
+      };
+      const load = ENGINE_AUDIO.load;
+      let stopped = true, place = 0;
+      ENGINE_AUDIO.load = (req, at, auto) => { loads.push([P.queue[P.idx].key, at, auto]); stopped = !auto; place = at; };
+      Object.defineProperty(ENGINE_AUDIO, 'paused', { get: () => stopped, configurable: true });
+      Object.defineProperty(ENGINE_AUDIO, 'currentTime', { get: () => place, set: (v) => { place = v; }, configurable: true });
+      const look = async () => { CARRY.looked = 0; await carryLook(); };
+      try {
+        S.settings = { ...settings, plex: { ...settings.plex, server_url: 'http://plex.test', section_key: '1' } };
+        P.queue = [song(8), song(9)]; P.idx = 0; P.idle = true; SAVED.time = 12;
+        await look();
+        const card = () => document.querySelector('#carry');
+        is('the phone\'s queue is not offered', /Carry on from your phone\?\s*Song 1\s*Someone\s*At 1:23, then 2 more songs/.test(card()?.textContent.replace(/(?<=[a-z?\d])(?=[A-Z])/g, ' ') || ''));
+        is('a queue that was not played here is told of', !writes);
+        card().querySelector('#carryYes').click();
+        await wait(100);
+        is(`it goes on wrongly: ${JSON.stringify(loads)}`, JSON.stringify(loads) === '[["1",83,true]]' && !card());
+        is('the queue is another', P.queue.map((t) => t.key).join() === '1,2,3,4' && P.order.map((t) => t.key).join() === '4,2' && P.back.map((t) => t.key).join() === '3' && P.shuffle && P.repeat === 'all' && P.from === 'pl:901');
+        stopped = true; place = 90;
+        savePos();
+        await wait(700);
+        const o = JSON.parse(kept);
+        is(`what played here is kept wrongly: ${kept}`, writes === 1 && o.by === 'computer' && o.id === CARRY.id && o.t > t0 && JSON.stringify([o.q, o.i, o.p, o.r, o.u, o.f, o.on]) === JSON.stringify([[3, 1, 4, 2], 1, 90000, 'all', [1, 3, 0, 2], '901', null].map((x) => x ?? undefined)));
+        savePos();
+        await wait(700);
+        is('it is kept again with nothing new', writes === 1);
+        await look();
+        is('its own is offered', !card());
+        // Undo.
+        [...document.querySelectorAll('.toast')].find((x) => x.textContent.startsWith('Carrying on'))?.querySelector('.toast-act').click();
+        is(`Undo does not bring the queue back: ${JSON.stringify([P.queue.map((t) => t.key), P.idle, SAVED.time, P.shuffle])}`, P.queue.map((t) => t.key).join() === '8,9' && P.idle && SAVED.time === 12 && !P.shuffle);
+        // The one that was on is gone from Plex: the next one. And Not now.
+        const later = CARRY.at + 100;
+        kept = text.replace(`"t":${t0}`, `"t":${later}`).replace('[3,1,4,2],"i":1', '[3,1,4,2],"i":0');
+        await look();
+        is('a newer one is not offered', !!card());
+        card()?.querySelector('#carryNo').click();
+        await look();
+        is('it is offered again after Not now', !card());
+        CARRY.until = 0;
+        kept = kept.replace(`"t":${later}`, `"t":${later + 5}`);
+        await look();
+        is('later it is not offered any more', !!card());
+        kept = kept.replace('"q":[3,1,4,2]', '"q":[5,1,4,2]');
+        await carryTake(CARRY.offer);
+        is(`a song that is gone: ${JSON.stringify(loads.at(-1))}`, JSON.stringify(loads.at(-1)) === '["1",0,true]' && P.queue.length === 3);
+        clearTimeout(CARRY.timer); CARRY.timer = 0;
+        // Cleared there, or from a newer version: nothing.
+        stopped = true; P.idle = true;
+        for (const bad of [`{"v":1,"id":"phone-1","by":"phone","t":${later + 9000},"over":1}`, `{"v":2,"id":"phone-1","t":${later + 9000}}`, 'x', null]) { kept = bad; CARRY.unsent = false; await look(); is(`${bad} is offered`, !card()); }
+        go('settings:backup');
+        await wait(150);
+        kept = JSON.stringify({ v: 1, id: CARRY.id, by: 'computer', t: 5, over: 1 });
+        document.querySelector('#stCarry').click();
+        await wait(50);
+        is('turned off, it is still kept', kept === null && !CARRY.on);
+        document.querySelector('#stCarry').click();
+      } finally {
+        clearTimeout(CARRY.timer);
+        core.invoke = was;
+        ENGINE_AUDIO.load = load;
+        delete ENGINE_AUDIO.paused; delete ENGINE_AUDIO.currentTime;
+        Object.assign(P, { queue: [], idx: -1, back: [], fwd: [], order: [], shuffle: false, repeat: 'off', from: '', idle: false, next: null });
+        S.settings = settings;
+        Object.assign(CARRY, { on: true, at: 0, unsent: false, no: 0, until: 0, seen: 0, sig: '', timer: 0, looked: 0 });
+        document.querySelectorAll('#toasts > *').forEach((x) => x.remove());
+        renderDock();
+      }
+      return out;
+    }).catch((e) => [e.message]);
+    for (const e of [...got, ...errs.splice(before)]) problems.push(`${name}, carrying on: ${e}`);
+  }
   // Duplicates: copies are set to Delete, one always stays, and only those are deleted once it's confirmed.
   {
     const before = errs.length;

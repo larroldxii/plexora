@@ -403,6 +403,7 @@ async function init() {
   setTimeout(wishCheck, 6000);
   setTimeout(wishSyncStart, 4000);
   setTimeout(setupStart, 4500);
+  setTimeout(carryLook, 1000);
   // A newer Plexora (at most one look a day; Settings → Updates).
   setTimeout(updTick, 15000);
   // Just updated: what's new in this version (once).

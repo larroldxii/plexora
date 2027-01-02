@@ -4,7 +4,8 @@
 //! together (wishSync in ui/js/04-now-playing.js) and writes the result back.
 //!
 //! The setup (pins, favourites, colours, mixes and lyrics timing) is kept the same way, in a playlist
-//! of its own: setupSync in ui/js/13-settings.js.
+//! of its own: setupSync in ui/js/13-settings.js. And so is the queue that played last, to carry on with
+//! on another device: carrySend there.
 
 use crate::library::norm_id;
 use crate::plex::s;
@@ -36,12 +37,18 @@ pub const SETUP: Kept = Kept {
     intro: "Keeps your pins, favourites, colours, mixes and lyrics timing the same in Plexora on all your devices. Deleting this playlist stops that.",
     name: "setup",
 };
+pub const QUEUE: Kept = Kept {
+    title: "Plexora Queue",
+    mark: "plexora-queue:1:",
+    intro: "Keeps what you played last in Plexora, to carry on with it on another device. You can turn that off in Plexora's settings.",
+    name: "queue",
+};
 /// The most a kept list may unpack to.
 const MAX: u64 = 4 * 1024 * 1024;
 
 /// Whether a playlist (its title and description) is one that Plexora keeps something in.
 pub(crate) fn is_box(title: &str, summary: &str) -> bool {
-    [WISHLIST, SETUP].iter().any(|k| k.holds(title, summary))
+    [WISHLIST, SETUP, QUEUE].iter().any(|k| k.holds(title, summary))
 }
 
 impl Kept {
@@ -192,6 +199,7 @@ mod tests {
         assert_eq!(c.kept_read(&WISHLIST).unwrap().as_deref(), Some(list));
         assert_eq!(c.kept_read(&SETUP).unwrap(), None, "the setup's is another one");
         assert!(is_box("Plexora Setup", &SETUP.pack("{}").unwrap()) && !is_box("Plexora Setup", "Mine"));
+        assert!(is_box("Plexora Queue", &QUEUE.pack("{}").unwrap()) && !is_box("Plexora Queue", "Mine"));
         assert!(c.kept_write(&WISHLIST, "second", false).unwrap());
         assert_eq!(c.kept_read(&WISHLIST).unwrap().as_deref(), Some("second"));
         assert_eq!(c.plex_playlists().unwrap().iter().map(|p| p.key.clone()).collect::<Vec<_>>(), ["5"], "left out of the playlists");

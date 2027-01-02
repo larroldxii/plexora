@@ -729,6 +729,7 @@ function savePos() {
     localStorage.setItem('mh-pos', JSON.stringify({ idx: P.idx, time, shuffle: P.shuffle, repeat: P.repeat, back: at(P.back), fwd: at(P.fwd) }));
   } catch { /* ignore */ }
   syncRemote();
+  carryNote();
 }
 // The server moved to another address after the queue was restored (plex_prefer_best, or found
 // elsewhere after leaving home): move the queue's and History's songs over, and the song waiting.

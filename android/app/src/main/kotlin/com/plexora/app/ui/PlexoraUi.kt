@@ -286,11 +286,14 @@ private fun Everything(model: AppModel) {
         TogetherChip(model, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 10.dp).widthIn(max = maxWidth * 0.56f))
         val barHeight = if (!mini) 120.dp else (if (playing.track != null) 72.dp else 0.dp) + (if (bar.isNotEmpty()) 84.dp else 0.dp) + 12.dp
         // (over the open player at the top, but not over End there while a playlist is built)
-        Toasts(
-            model,
-            if (narrow) Modifier.align(if (model.playerOpen) Alignment.TopCenter else Alignment.BottomCenter).then(if (model.playerOpen) Modifier.statusBarsPadding().padding(top = if (model.building != null) 66.dp else 12.dp) else Modifier.padding(bottom = if (typing) 10.dp else barHeight + foot)).padding(horizontal = 10.dp)
-            else Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp),
-        )
+        val said = if (narrow) Modifier.align(if (model.playerOpen) Alignment.TopCenter else Alignment.BottomCenter).then(if (model.playerOpen) Modifier.statusBarsPadding().padding(top = if (model.building != null) 66.dp else 12.dp) else Modifier.padding(bottom = if (typing) 10.dp else barHeight + foot)).padding(horizontal = 10.dp)
+        else Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp)
+        Column(said, Arrangement.spacedBy(8.dp), if (narrow) Alignment.CenterHorizontally else Alignment.End) {
+            // (the offer stays where it is when something is said)
+            if (narrow) Toasts(model, Modifier)
+            if (!model.playerOpen && !typing && !model.picking) model.carry?.let { (o, t) -> CarryOffer(model, o, t) }
+            if (!narrow) Toasts(model, Modifier)
+        }
     }
 }
 

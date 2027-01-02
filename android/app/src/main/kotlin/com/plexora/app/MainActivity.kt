@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.matchSetup(soon = true)
+        model.lookForCarry()
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }
 

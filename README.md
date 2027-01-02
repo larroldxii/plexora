@@ -74,6 +74,7 @@ The [guide](docs/guide.md) explains everything else.
 
 **Offline and around the house**
 - Download playlists to play with no connection. Your favourite ones can download and update by themselves.
+- Stop on one device and carry on at the same spot on another
 - Cast to Plexamp, Plex apps on TVs, Plexora on a computer, Google Nest speakers, Chromecasts, and speakers such as a WiiM
 
 **With friends**

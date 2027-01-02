@@ -45,6 +45,12 @@ data class Queue(
         return if (shuffle) q.shuffle(random) else q
     }
 
+    /** A queue left on another device, with its [songs] in the order they play. */
+    fun carried(songs: List<Track>, left: LeftOff.Left): Queue {
+        val new = number(songs)
+        return Queue(new, left.index, left.repeat, left.order?.map { new[it].id }, nextId + new.size, left.from)
+    }
+
     /** The songs still to come (and those before) in any order, after the one playing. */
     fun shuffle(random: Random = Random): Queue {
         val now = current ?: return this

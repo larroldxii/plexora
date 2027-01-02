@@ -91,6 +91,6 @@ class PlexBox(private val plex: PlexClient, private val what: What) {
         private const val MOST = 4 * 1024 * 1024
 
         /** Whether a playlist is one that Plexora keeps something in. */
-        fun isOne(title: String, summary: String) = Wishlist.BOX.holds(title, summary) || SetupSync.BOX.holds(title, summary)
+        fun isOne(title: String, summary: String) = Wishlist.BOX.holds(title, summary) || SetupSync.BOX.holds(title, summary) || CarryOn.BOX.holds(title, summary)
     }
 }

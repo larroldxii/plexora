@@ -26,7 +26,7 @@ use mh::profiles::Profile;
 use mh::settings::{DeviceConfig, Settings};
 use mh::sync::{SyncResult, SyncSummary};
 use mh::tags::TagEdit;
-use mh::wishbox::{SETUP, WISHLIST};
+use mh::wishbox::{QUEUE, SETUP, WISHLIST};
 use mh::Core;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -904,6 +904,21 @@ async fn setup_box_end(state: State<'_, AppState>) -> Res<()> {
 }
 
 #[tauri::command]
+async fn queue_box_read(state: State<'_, AppState>) -> Res<Option<String>> {
+    work(&state, |c| c.kept_read(&QUEUE)).await
+}
+
+#[tauri::command]
+async fn queue_box_write(state: State<'_, AppState>, queue: String) -> Res<bool> {
+    work(&state, move |c| c.kept_write(&QUEUE, &queue, true)).await
+}
+
+#[tauri::command]
+async fn queue_box_end(state: State<'_, AppState>) -> Res<()> {
+    work(&state, |c| c.kept_end(&QUEUE)).await
+}
+
+#[tauri::command]
 async fn setup_album_ids(state: State<'_, AppState>) -> Res<HashMap<String, String>> {
     work(&state, |c| c.setup_album_ids()).await
 }
@@ -1777,6 +1792,9 @@ pub fn run() {
             setup_box_write,
             setup_box_end,
             setup_album_ids,
+            queue_box_read,
+            queue_box_write,
+            queue_box_end,
             plex_related,
             plex_artist,
             plex_album_info,

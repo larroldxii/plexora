@@ -43,6 +43,7 @@ import com.plexora.core.Playlists
 import com.plexora.core.PlexClient
 import com.plexora.core.SecretBox
 import com.plexora.core.SettingsStore
+import com.plexora.core.CarryOn
 import com.plexora.core.SetupSync
 import com.plexora.core.SoundStore
 import com.plexora.core.Spotify
@@ -100,6 +101,7 @@ class Parts(
     val looks = LookStore(File(app.filesDir, "look.json"))
     val kept = KeptStore(File(app.filesDir, "kept.json"))
     val setup = SetupSync(plex, File(app.filesDir, "setup.json"), { settings.plex.serverId })
+    val carryOn = CarryOn(plex, File(app.filesDir, "carry.json"), if (app.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone", { settings.plex.deviceName })
     val menu = MusicMenu(library, playlists, downloads, mixes, playedLately, kept)
 
     /** What went wrong, for Settings → Diagnostics. */
@@ -121,8 +123,10 @@ class Parts(
                 }
                 PlayingWidget.follow(app, it)
                 PlayingTile.follow(app, it)
+                carrying.follow(it)
             }
     }
+    val carrying = Carrying(carryOn) { connected }
     val controlled by lazy { Controlled(app, plex, player, plexTv.replace("plex.tv", "pubsub.plex.tv")) }
     val together by lazy { Together(player, friends, library, File(app.filesDir, "together.json")) }
 }
