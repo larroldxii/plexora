@@ -249,7 +249,7 @@ internal fun SectionMenu(model: AppModel, part: HomePart, title: String, songs: 
                 add(MenuItem(Icons.Shuffle, "Shuffle") { model.player.play(songs, null, shuffle = true) })
             }
             if (id == "favorites") add(MenuItem(Icons.Heart, "Choose playlists…") { onEdit(HomeEdit.Favourites(false)) })
-            if (id == "favArtists") add(MenuItem(Icons.Heart, "Choose artists…") { onEdit(HomeEdit.Favourites(true)) })
+            if (id == "favArtists" || id == "newMusic") add(MenuItem(Icons.Heart, "Choose artists…") { onEdit(HomeEdit.Favourites(true)) })
             if (id == "rediscover") add(MenuItem(Icons.Shuffle, "Pick other albums", onClick = onTurn))
             if (id == "mixes") add(MenuItem(Icons.Sync, "Make new mixes", about = "Around other artists you play") { model.newMixes() })
             add(MenuItem(Icons.Grid, "Size and layout…", about = if (flow) "Size, what it shows, heading and names" else "Bigger or smaller, row or grid, rows, columns", onClick = onLayout))

@@ -75,6 +75,7 @@ class SettingsStore(
     /** What to start with in place of what's in the file: what [handOver] gave, in another app. */
     given: String? = null,
 ) {
+    @Volatile
     private var rest: JsonObject = JsonObject(emptyMap())
 
     /** Sealed sign-ins that couldn't be opened: kept until there are new ones to replace them. */
@@ -160,6 +161,21 @@ class SettingsStore(
         lyricsOnline = on
     }
 
+    /** Whether Deezer may be asked for new albums by the favourite artists ([NewMusic]): it's sent their names. */
+    val newMusic: Boolean get() = rest[NEW_MUSIC]?.flag ?: false
+
+    @Synchronized
+    fun setNewMusic(on: Boolean) {
+        val before = rest
+        rest = JsonObject(rest + (NEW_MUSIC to JsonPrimitive(on)))
+        try {
+            save(plex, spotify, lyricsOnline)
+        } catch (e: IOException) {
+            rest = before
+            throw e
+        }
+    }
+
     /** Forgets the server and the Plex sign-ins (this device's ids stay). */
     @Synchronized
     fun signOut() {
@@ -207,6 +223,7 @@ class SettingsStore(
 
     private companion object {
         const val SEALED = "sealed"
+        const val NEW_MUSIC = "new_music"
     }
 }
 

@@ -480,7 +480,7 @@ function setupDraw() {
 const ST_SECTIONS = [
   ['@customize', 'palette', 'Customize', 'Colours, the player\'s buttons, Home, the menu and more'],
   ['playback', 'speaker', 'Playback', IS_ANDROID ? 'Fades, volume levelling and the equalizer' : 'Fades, volume levelling, the equalizer and the output'],
-  ['songs', 'heart', 'Ratings and lyrics', 'Stars or Like, and looking up lyrics online'],
+  ['songs', 'heart', 'Ratings, lyrics and new music', 'Stars or Like, lyrics online, and new albums by your favourite artists'],
   ['remote', 'cast', 'Remote control', 'Let Plexamp on your other devices control this one'],
   ['spotify', 'share', 'Spotify', 'For copying Plex playlists to your Spotify'],
   ['library', 'folder', 'Library folder and imports', 'Where your music lives, file names and new albums', true],
@@ -599,7 +599,10 @@ async function viewSettings() {
           <option value="like" ${starsOn() ? '' : 'selected'}>Like button</option></select></div>
         <div class="hint">Stars show each song's Plex rating, half stars too, in the player, the full-screen view and its queue, playlists and the Tracks list (which can be sorted by it). Click a star to rate a song, the left half for half a star, or click its rating again to clear it. Ratings are kept in Plex, so Plexamp shows the same ones. Like sets 5 stars.</div></div></div>
       <div class="prow"><span class="k">Lyrics</span><div><label class="check"><input type="checkbox" id="stLyrOnline" ${s.lyrics_online !== false ? 'checked' : ''}> Look up lyrics online when Plex has none</label>
-        <div class="hint">The Lyrics button in the full-screen player shows the words of the song playing, lit line by line when they're synced. They come from Plex first: .lrc or .txt lyrics files beside your songs, or LyricFind with Plex Pass.${IS_ANDROID ? '' : ' Lyrics saved in a song\'s tags are used too.'} Otherwise Plexora looks on LRCLIB (lrclib.net), a free lyrics library, which is sent the song's title, artist, album and length.</div></div></div>`)}`,
+        <div class="hint">The Lyrics button in the full-screen player shows the words of the song playing, lit line by line when they're synced. They come from Plex first: .lrc or .txt lyrics files beside your songs, or LyricFind with Plex Pass.${IS_ANDROID ? '' : ' Lyrics saved in a song\'s tags are used too.'} Otherwise Plexora looks on LRCLIB (lrclib.net), a free lyrics library, which is sent the song's title, artist, album and length.</div></div></div>`)}
+    ${grp('New music', 'Albums by your favourite artists that you don\'t have yet.', `
+      <div class="prow"><span class="k">New albums</span><div><label class="check"><input type="checkbox" id="stNewMusic" ${newMusicOn() ? 'checked' : ''}> Show new albums by my ♥ artists on Home</label>
+        <div class="hint">${NEWM_SENT} While this is off, nothing is sent. The albums are from the last year, and one tap puts one on your Wishlist.</div></div></div>`)}`,
     remote: () => `
     ${grp('Remote control', 'Music on this device, chosen and controlled from another one.', `
       <div class="prow"><label for="stDevName">Name</label><div><div class="ctl"><input type="text" id="stDevName" maxlength="40" value="${esc(s.plex?.device_name || '')}" placeholder="Plexora" spellcheck="false" autocomplete="off"></div>
@@ -714,6 +717,7 @@ async function viewSettings() {
         try { localStorage.setItem('mh-playback', JSON.stringify(PLAYBACK)); } catch { /* ignore */ }
         applyRatings();
       };
+      $('#stNewMusic').onchange = (e) => newMusicSet(e.target.checked).catch(() => { e.target.checked = !e.target.checked; });
       $('#stLyrOnline').onchange = async (e) => {
         try {
           await saveSettings((x) => { x.lyrics_online = e.target.checked; });

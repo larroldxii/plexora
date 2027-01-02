@@ -755,6 +755,7 @@ const HOME_SECTIONS = {
   played: { icon: 'history', name: 'Recently played', kind: 'song' },
   playlists: { icon: 'playlist', name: 'Playlists', kind: 'playlist', all: 'playlists' },
   favArtists: { icon: 'artist', name: 'Favourite artists', kind: 'artist' },
+  newMusic: { icon: 'bell', name: 'New from your favourite artists', long: 'New from your favourite artists (albums you don\'t have yet)', kind: 'new' },
   again: { icon: 'clock', name: 'Albums you played lately', kind: 'album' },
   most: { icon: 'tracks', name: 'Most played', long: 'Most played songs', kind: 'song', all: 'browse:most' },
   rated: { icon: 'star', name: 'Top rated', long: 'Top rated songs', kind: 'song', all: 'browse:rated' },
@@ -768,6 +769,7 @@ const HOME_LOOK = {
   hero: { look: 'grid', card: 'cover', rows: 1, cols: 0 },
   album: { look: 'row', card: 'cover', rows: 1, cols: 0 },
   artist: { look: 'row', card: 'cover', rows: 1, cols: 0 },
+  new: { look: 'row', card: 'cover', rows: 1, cols: 0 },
   playlist: { look: 'grid', card: 'list', rows: 4, cols: 0 },
   song: { look: 'row', card: 'list', rows: 4, cols: 0 },
   short: { look: 'grid', card: 'list', rows: 6, cols: 0 },
@@ -802,6 +804,7 @@ function favToggle(kind, id, on = !isFav(kind, id)) {
   const sec = kind === 'pl' ? 'favorites' : kind === 'ar' ? 'favArtists' : 'flow'; // (favourite albums: in Cover Flow)
   if (kind !== 'al' && on && !CUSTOM.home.find((x) => x.id === sec)?.on) setCustom((x) => { x.home.find((s) => s.id === sec).on = true; });
   hsRedraw(sec);
+  if (kind === 'ar') hsRedraw('newMusic');
   if (kind === 'pl' && on) setTimeout(autoDlTick, 500); // (kept downloaded, when that's on)
   return on;
 }
@@ -1006,7 +1009,68 @@ const HS_DATA = {
   mixes: () => mixesNow(),
   pinned: () => pinsNow(),
   live: () => { liveLoad(); return LIVE.list || []; },
+  newMusic: () => newMusicNow(),
 };
+
+/* ---------- new from your favourite artists ----------
+   Albums by the ♥ artists that came out in the last year and aren't in the library (newmusic.rs).
+   They come from Deezer, which is sent the artists' names: off until it's turned on, in the section
+   itself or in Settings, and only asked while the section is on Home. `who`: whose the list is. */
+const NEWM = { list: null, who: '', at: 0, busy: false, error: '' };
+const newMusicOn = () => !!S.settings?.new_music && !!CUSTOM.home.find((s) => s.id === 'newMusic')?.on;
+function newMusicNow() {
+  if (!S.settings?.new_music || !FAVS.ar.length) return [];
+  const who = JSON.stringify(FAVS.ar);
+  if (who !== NEWM.who || Date.now() - NEWM.at > 3600e3) newMusicLoad(who);
+  return NEWM.list;
+}
+async function newMusicLoad(who) {
+  if (NEWM.busy) return; // (drawn again when it's done, which asks again if the artists changed)
+  NEWM.busy = true;
+  const show = (r) => { NEWM.list = r.albums || []; NEWM.error = r.error || ''; hsRedraw('newMusic'); };
+  const artists = JSON.parse(who);
+  try {
+    // What's known straight away, then what's found now.
+    let r = await invoke('new_music', { artists, look: false });
+    if (r?.due && newMusicOn()) {
+      if (r.albums.length) show(r);
+      r = await invoke('new_music', { artists, look: true });
+    }
+    Object.assign(NEWM, { who, at: Date.now() });
+    show(r || {});
+  } catch (e) {
+    Object.assign(NEWM, { who, at: Date.now() });
+    show({ albums: NEWM.list, error: String(e).replace(/^Error: /, '') });
+  } finally {
+    NEWM.busy = false;
+  }
+  if (JSON.stringify(FAVS.ar) !== who) hsRedraw('newMusic');
+}
+// Turns it on or off, its section on Home with it. Off, what was found is forgotten.
+async function newMusicSet(on) {
+  await saveSettings((x) => { x.new_music = on; });
+  Object.assign(NEWM, { list: null, who: '', at: 0, error: '' });
+  setCustom((x) => { x.home.find((s) => s.id === 'newMusic').on = on; });
+  if (!on) invoke('new_music', { artists: [], look: false }).catch(() => {});
+  hsRedraw('newMusic');
+}
+const NEWM_SENT = 'Plexora asks Deezer, a music service, about once a day. Deezer is sent the names of your favourite (♥) artists, and nothing about you or your library.';
+const newMusicWish = (a) => ({ kind: 'album', title: a.title, artist: a.artist, album: '', duration: 0, tracks: 0, cover: a.cover, url: a.url });
+// "4 Dec", or "Out 30 Jan" when it's still to come. (No year: they're all from the last one.)
+function newMusicDate(date) {
+  const d = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(+d)) return '';
+  const text = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  return d > new Date() ? `Out ${text}` : text;
+}
+// What the section says when it has no albums to show.
+function newMusicEmpty() {
+  const note = (icon, text, btn = '') => `<div class="hs-empty">${ic(icon)}<p>${text}</p>${btn}</div>`;
+  if (!S.settings?.new_music) return note('bell', `See new albums by your ♥ artists that you don't have yet. ${NEWM_SENT}`, '<button class="btn sm" data-new-on>Turn on</button>');
+  if (!FAVS.ar.length) return note('heart', 'No favourite artists yet: tap ♥ on their page.', '<button class="btn sm" data-fav-pick="ar">Choose</button>');
+  if (NEWM.error) return note('bell', `Couldn't look for new albums. ${esc(NEWM.error)}${/[.?!]$/.test(NEWM.error) ? '' : '.'}`);
+  return note('bell', 'Nothing new in the last year that you don\'t have.');
+}
 
 /* ---------- drawing them ---------- */
 // A small picture: a link of its own, an album's cover (data-art: it's fetched once in view), or an icon.
@@ -1039,6 +1103,14 @@ function hsItems(id, kind, L, list) {
       return L.card === 'cover'
         ? `<div class="album artist" data-artist="${esc(name)}" tabindex="0">${hsPic('cover', photo ? '' : a.id, photo, 'artist')}<div class="t ellipsis">${esc(name)}</div><div class="a">${plural(als.length, 'album')}</div></div>`
         : `<div class="hcard round" data-artist="${esc(name)}" tabindex="0">${hsPic('tile', photo ? '' : a.id, photo, 'artist')}<div style="min-width:0"><b class="ellipsis">${esc(name)}</b><span>${plural(als.length, 'album')}</span></div></div>`;
+    });
+    case 'new': return list.map((a, i) => {
+      const on = isWish(newMusicWish(a));
+      const wish = `<button class="wf-save nm-wish ${on ? 'on' : ''}" data-new-wish="${i}" aria-pressed="${on}" title="${on ? 'On your Wishlist' : 'Add to your Wishlist'}" aria-label="${esc(`${on ? 'Take off your Wishlist' : 'Add to your Wishlist'}: ${a.title}`)}">${ic(on ? 'check' : 'bookmark')}</button>`;
+      const by = esc([newMusicDate(a.date), a.artist].filter(Boolean).join(' • ')); // (the date first: a long name is cut)
+      return L.card === 'cover'
+        ? `<div class="album nm" data-new="${i}" tabindex="0">${hsPic('cover', '', a.cover, 'album', wish)}<div class="t ellipsis">${esc(a.title)}</div><div class="a ellipsis">${by}</div></div>`
+        : `<div class="hcard nm" data-new="${i}" tabindex="0">${hsPic('tile', '', a.cover, 'album')}<div style="min-width:0;flex:1"><b class="ellipsis">${esc(a.title)}</b><span class="ellipsis">${by}</span></div>${wish}</div>`;
     });
     case 'song': return list.map((t, i) => {
       const key = t.key ? ` data-key="${esc(t.key)}"` : '';
@@ -1109,10 +1181,11 @@ function hsHtml(s) {
   } else {
     const n = hsCount(L);
     const list = HS_DATA[s.id](n);
-    if (list === null) body = `<div class="hs-wait"><span class="spinner sm"></span>${s.id === 'mixes' ? 'Making your mixes…' : 'Reading your songs…'}</div>`;
+    if (list === null) body = `<div class="hs-wait"><span class="spinner sm"></span>${s.id === 'mixes' ? 'Making your mixes…' : s.id === 'newMusic' ? 'Looking for new albums…' : 'Reading your songs…'}</div>`;
     else if (!list.length) {
       if (s.id === 'favorites' && (S.plexPlaylists?.length || OFF.playlists.length)) body = `<div class="hs-empty">${ic('heart')}<p>No favourite playlists yet: tap ♥ on one.</p><button class="btn sm" data-fav-pick="pl">Choose</button></div>`;
       else if (s.id === 'favArtists') body = `<div class="hs-empty">${ic('heart')}<p>No favourite artists yet: tap ♥ on their page.</p><button class="btn sm" data-fav-pick="ar">Choose</button></div>`;
+      else if (s.id === 'newMusic') body = newMusicEmpty();
       else if (s.id === 'pinned') body = `<div class="hs-empty">${ic('pin')}<p>Nothing pinned yet: use Pin to Home in any ⋮ menu.</p></div>`;
       else return '';
     } else {
@@ -1136,6 +1209,17 @@ function hsBind(sec) {
     const t = e.target;
     const fav = t.closest('[data-fav-pick]');
     if (fav) { favPick(fav.dataset.favPick); return; }
+    if (t.closest('[data-new-on]')) { newMusicSet(true).catch(() => {}); return; }
+    const nw = t.closest('[data-new-wish]');
+    if (nw) {
+      const w = newMusicWish(HS.lists[id][+nw.dataset.newWish]);
+      if (isWish(w)) wishDrop([wishId(w)]); else wishAdd([w]);
+      hsRedraw(id);
+      $(`.hs[data-sec="${id}"] [data-new-wish="${nw.dataset.newWish}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    const nm = t.closest('[data-new]');
+    if (nm) { const a = HS.lists[id][+nm.dataset.new]; if (a.url) linkSheet(a.url); return; }
     const join = t.closest('[data-join]');
     if (join) { if (LIVE.follow?.user_id === join.dataset.join) liveLeave(); else liveJoin(join.dataset.join); return; }
     const sm = t.closest('[data-smore]');
@@ -1149,7 +1233,7 @@ function hsBind(sec) {
     const sh = t.closest('[data-short]');
     if (sh) HS.lists.shortcuts?.[+sh.dataset.short]?.run();
   };
-  sec.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-si], [data-al], [data-artist], [data-short]')) e.target.click(); };
+  sec.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-si], [data-al], [data-artist], [data-short], [data-new]')) e.target.click(); };
   // Hold a song (or right-click it): its menu. A pinned thing: unpin it.
   sec.oncontextmenu = (e) => {
     const pin = e.target.closest('[data-pin]');
@@ -1174,7 +1258,7 @@ function hsAfter(sec) {
     const url = await wantArt(el.dataset.heroArt);
     if (url) el.style.backgroundImage = `url('${url}')`;
   });
-  if ($('.hs-wait', sec) && id !== 'mixes') libSongs();
+  if ($('.hs-wait', sec) && id !== 'mixes' && id !== 'newMusic') libSongs();
   if (id === 'mixes') mixTint(sec);
   if (id === 'favArtists' || id === 'pinned') hsArtistPhotos(sec);
   if (id === 'flow') flowInit(sec);
@@ -1282,7 +1366,7 @@ function hsMenu(id, anchor) {
       '-',
     ] : []),
     ...(id === 'favorites' ? [{ icon: 'heart', label: 'Choose playlists…', run: () => favPick('pl') }] : []),
-    ...(id === 'favArtists' ? [{ icon: 'heart', label: 'Choose artists…', run: () => favPick('ar') }] : []),
+    ...(id === 'favArtists' || id === 'newMusic' ? [{ icon: 'heart', label: 'Choose artists…', run: () => favPick('ar') }] : []),
     ...(id === 'rediscover' ? [{ icon: 'shuffle', label: 'Pick other albums', run: () => { HS.reroll++; hsRedraw(id); } }] : []),
     ...(id === 'mixes' ? [{ icon: 'sync', label: 'Make new mixes', hint: 'Around other artists you play', run: () => { MIXES.reroll++; MIXES.day = 0; MIXES.tried = 0; MIXES.list = null; hsRedraw(id); } }] : []),
     { icon: 'grid', label: 'Size and layout…', hint: def.kind === 'flow' ? 'Size, what it shows, heading and names' : 'Bigger or smaller, row or grid, rows, columns', run: () => hsEdit(id) },

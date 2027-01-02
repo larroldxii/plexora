@@ -14,6 +14,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
 import java.io.ByteArrayOutputStream
+import java.time.LocalDate
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** What the newest version's APK holds. */
@@ -177,6 +178,11 @@ class SamplePlex : AutoCloseable {
                 listOf("Blue Hour" to "Juno Field", "Paper Boats" to "Mara Quill", "Tin Moon" to "Ada Lark", "Undertow" to "Vela Park", "Cold Tea" to "The Pylons")
                     .joinToString(",", """{"data":[""", "]}") { (t, a) -> """{"title":"$t","artist":{"name":"$a"},"album":{"title":""},"duration":0,"link":"https://www.deezer.com/track/1"}""" },
             )
+            u.encodedPath == "/api.deezer.com/search/artist" -> MockResponse().setBody("""{"data":[{"id":${if (u.queryParameter("q") == "Vela Park") 61 else 62},"name":"${u.queryParameter("q")}","nb_fan":10}]}""")
+            u.encodedPath == "/api.deezer.com/artist/61/albums" -> MockResponse().setBody(
+                """{"data":[{"title":"Breakwater","record_type":"album","release_date":"${LocalDate.now().minusDays(20)}","link":"https://www.deezer.com/album/61"}]}""",
+            )
+            u.encodedPath == "/api.deezer.com/artist/62/albums" -> MockResponse().setBody("""{"data":[{"title":"Harbour Lights (Deluxe)","record_type":"album","release_date":"${LocalDate.now()}","link":"https://www.deezer.com/album/60"},{"title":"Long Shadows","record_type":"ep","release_date":"${LocalDate.now().minusDays(200)}","link":"https://www.deezer.com/album/62"}]}""")
             u.encodedPath == "/api.deezer.com/search/album" -> MockResponse().setBody("""{"data":[{"title":"Small Hours","artist":{"name":"Juno Field"},"nb_tracks":10,"link":"https://www.deezer.com/album/5"},{"title":"Pylon Songs","artist":{"name":"The Pylons"},"nb_tracks":9,"link":"https://www.deezer.com/album/6"}]}""")
             u.encodedPath == "/api.deezer.com/search/track" -> MockResponse().setBody("""{"data":[{"title":"Cold Tea","artist":{"name":"The Pylons"},"album":{"title":"Pylon Songs"},"duration":200,"link":"https://www.deezer.com/track/8"}]}""")
             u.encodedPath == "/itunes.apple.com/search" -> MockResponse().setBody("""{"results":[]}""")

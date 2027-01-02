@@ -458,6 +458,31 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         assertTrue(plex.inPlaylist.none { it > 1119 })
     }
 
+    /** New albums by the favourite artists: nothing is asked until it's turned on, and one goes on the Wishlist. */
+    protected fun newMusic() {
+        atHome()
+        val model = compose.activity.model()
+        compose.runOnIdle {
+            model.favour(com.plexora.core.Pinned.artist("Vela Park"))
+            model.favour(com.plexora.core.Pinned.artist("Juno Field"))
+            model.customize { l -> l.copy(home = l.home.map { it.copy(on = it.id == "newMusic") }, banner = false) }
+        }
+        waitFor("Turn on")
+        picture("90-new-music-off")
+        assertTrue(plex.asked.none { "deezer" in it })
+        compose.onNodeWithText("Turn on").performClick()
+        waitFor("Breakwater")
+        waitFor("Long Shadows")
+        assertTrue("one that's in the library", compose.onAllNodesWithText("Harbour Lights (Deluxe)").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithContentDescription("Add to your Wishlist: Breakwater").performClick()
+        waitFor("\"Breakwater\" is on your Wishlist.")
+        picture("91-new-music")
+        assertEquals(listOf("Breakwater"), model.wishes.value.list.map { it.title })
+        // Off again: the section goes, and what was found.
+        compose.runOnIdle { model.showNewMusic(false) }
+        compose.waitUntil(5_000) { compose.waitForIdle(); !model.newMusicOn && model.look.home.none { it.on } && !java.io.File(compose.activity.filesDir, "newmusic.json").exists() }
+    }
+
     /** A friend's playlist is opened from its link; what's missing goes on the Wishlist, with something looked up. */
     protected fun linkAndWishlist() {
         atHome()
@@ -2240,6 +2265,12 @@ class SameSetupTest : ScreenTest("closed", before = { it.parts.kept.keep(pins = 
         picture("66-setup-turn-on")
         compose.runOnIdle { assertEquals("#22c55e", model.look.accent) }
     }
+}
+
+@Config(qualifiers = CLOSED)
+class NewMusicScreenTest : ScreenTest("closed") {
+    @Test
+    fun newAlbumsAreShownOnceTurnedOn() = newMusic()
 }
 
 @Config(qualifiers = CLOSED)
