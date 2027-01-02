@@ -1672,8 +1672,9 @@ function flowInit(sec) {
 
 // Every Plex playlist (the bottom bar's Playlists; the sidebar lists them itself).
 function viewPlaylists() {
-  topbar({ icon: 'playlist', title: 'Playlists', actions: `<button class="btn" id="plNew">${ic('plus')}New playlist</button>` });
+  topbar({ icon: 'playlist', title: 'Playlists', actions: `${DELETED.list.length ? `<button class="btn ghost" id="plGone">${ic('undo')}Recently deleted</button>` : ''}<button class="btn" id="plNew">${ic('plus')}New playlist</button>` });
   $('#plNew').onclick = newPlaylist;
+  if ($('#plGone')) $('#plGone').onclick = showDeleted;
   // No server: the downloaded ones.
   const offline = !S.plexPlaylists?.length && OFF.playlists.length > 0;
   const pls = offline ? OFF.playlists : S.plexPlaylists || [];

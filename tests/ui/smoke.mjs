@@ -792,6 +792,73 @@ for (const name of ['desktop', 'wide', 'phone']) {
     for (const x of got) problems.push(`${name}, smart playlist rules: ${x}`);
     for (const e of errs.splice(before)) problems.push(`${name}, smart playlist rules: ${e}`);
   }
+  // A deleted playlist is brought back: from Undo and from the list of them, with its ♥, pin and mixing.
+  {
+    const before = errs.length;
+    const got = await page.evaluate(async () => {
+      const out = [];
+      const is = (what, ok) => { if (!ok) out.push(what); };
+      const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      const { core } = window.__TAURI__;
+      const was = core.invoke;
+      const keep = [S.settings, MIX.lists, PINS.list, FAVS.pl, S.plexPlaylists];
+      const pl = (key) => ({ key, title: 'Road', summary: '', count: 3, duration: 9, smart: false, art_url: '', updated: 0 });
+      let key = '77', gone = null, missing = 0, fail = false, page = null;
+      core.invoke = (cmd, a) => {
+        if (cmd === 'plex_playlists') return Promise.resolve(gone ? [] : [pl(key)]);
+        if (cmd === 'plex_playlist_delete') { page = a.page; gone = { id: 'x1', key: a.key, title: 'Road', count: 3, smart: false, at: 1, days_left: 30 }; return Promise.resolve(null); }
+        if (cmd === 'plex_deleted_playlists') return Promise.resolve(gone ? [gone] : []);
+        if (cmd === 'plex_playlist_bring_back') {
+          if (fail || a.id !== 'x1') return Promise.reject('No');
+          const old_key = key;
+          key = String(+key + 1);
+          gone = null;
+          return Promise.resolve({ key, old_key, title: 'Road', missing, cover: true, page });
+        }
+        return was(cmd, a);
+      };
+      const toastOf = (s) => $$('#toasts .toast').find((t) => t.textContent.includes(s));
+      try {
+        S.settings = { ...S.settings, plex: { ...S.settings.plex, server_url: 'http://plex.test' } };
+        FAVS.pl = ['5', '77', '6'];
+        PINS.list = [{ t: 'playlist', id: '77', name: 'Road', sub: '', icon: '' }, { t: 'artist', id: 'A', name: 'A', sub: '', icon: '' }];
+        MIX.lists = { 77: { on: true, own: { '1>2': { style: 'cut' } } } };
+        await loadPlaylists();
+        go('playlists');
+        is('nothing deleted yet', !$('#plGone'));
+        const del = async () => { deletePlaylist(S.plexPlaylists[0]); $('#plDelGo').click(); await wait(50); };
+        await del();
+        is('it goes', !S.plexPlaylists.length && FAVS.pl.join() === '5,6' && PINS.list.length === 1 && $('#plGone'));
+        toastOf('Deleted "Road"').querySelector('button').click();
+        await wait(50);
+        is('Undo brings it back', S.plexPlaylists[0]?.key === '78' && !$('#plGone') && $('[data-pl="78"]'));
+        is('with its favourite, pin and mixing', FAVS.pl.join() === '5,78,6' && PINS.list[0].id === '78' && mixOn('78') && !MIX.lists['77'] && MIX.lists['78'].own['1>2'].style === 'cut');
+        await del();
+        fail = true;
+        $('#plGone').click();
+        await wait(50);
+        $('[data-back]').click();
+        await wait(50);
+        is('when Plex fails, it can be tried again', S.modal && !$('[data-back]').disabled && !S.plexPlaylists.length);
+        fail = false;
+        missing = 2;
+        $('[data-back]').click();
+        await wait(50);
+        is('brought back from the list', S.plexPlaylists[0]?.key === '79' && !S.modal);
+        is('it says what is missing', toastOf(`"Road" is back, but 2 songs aren't in your library any more.`));
+      } catch (e) { out.push(e.stack || String(e)); }
+      core.invoke = was;
+      [S.settings, MIX.lists, PINS.list, FAVS.pl, S.plexPlaylists] = keep;
+      DELETED.list = [];
+      mixesKeep(); pinsSave(); favSave();
+      closeModal();
+      $$('#toasts .toast').forEach((t) => t.click());
+      go('home');
+      return out;
+    });
+    for (const x of got) problems.push(`${name}, deleted playlists: ${x}`);
+    for (const e of errs.splice(before)) problems.push(`${name}, deleted playlists: ${e}`);
+  }
   // A playlist built song by song: each song repeats until it's added or skipped, the playlist is made
   // with the first one added, and what was playing is back at the end.
   {

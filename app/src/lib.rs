@@ -958,8 +958,18 @@ async fn plex_dj_pick(state: State<'_, AppState>, mode: String, key: String, nex
 }
 
 #[tauri::command]
-async fn plex_playlist_delete(state: State<'_, AppState>, key: String) -> Res<()> {
-    work(&state, move |c| c.plex_playlist_delete(&key)).await
+async fn plex_playlist_delete(state: State<'_, AppState>, key: String, page: Option<serde_json::Value>) -> Res<()> {
+    work(&state, move |c| c.plex_playlist_bin(&key, page.unwrap_or_default())).await
+}
+
+#[tauri::command]
+async fn plex_deleted_playlists(state: State<'_, AppState>) -> Res<Vec<mh::deleted::DeletedPlaylist>> {
+    work(&state, move |c| c.plex_deleted_playlists()).await
+}
+
+#[tauri::command]
+async fn plex_playlist_bring_back(state: State<'_, AppState>, id: String) -> Res<mh::deleted::Restored> {
+    work(&state, move |c| c.plex_playlist_bring_back(&id)).await
 }
 
 #[tauri::command]
@@ -1787,6 +1797,8 @@ pub fn run() {
             plex_dj_pick,
             plex_playlist_rename,
             plex_playlist_delete,
+            plex_deleted_playlists,
+            plex_playlist_bring_back,
             plex_playlist_summary,
             plex_playlist_cover_data,
             plex_friends,

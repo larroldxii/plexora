@@ -1245,8 +1245,6 @@ async function changePlaylistCover(p) {
   toast('Cover updated in Plex.', 'ok');
   if (S.route === `playlist:${p.key}`) go(S.route, false);
 }
-// Deletes a playlist from Plex, once that's been confirmed (Plex can't bring it back), and what's kept
-// of it here: its download, its ♥, its pin and its place in the recent searches.
 /* ---------- a new playlist, and adding songs to one ----------
    Only a name: it opens empty, with Add songs. Plex won't make a playlist with no songs, so until
    the first one is added it's kept here ("new-…" for its key), listed with Plex's own. Every call
@@ -1856,16 +1854,23 @@ function smartNew(p = null, was = null) {
     go(`playlist:${key}`);
   };
 }
+// Deletes a playlist from Plex, once that's been confirmed, and what's kept of it here: its download,
+// its ♥, its pin and its place in the recent searches. The app keeps what it takes to make it again
+// (core/src/deleted.rs), with its ♥ and pin.
 function deletePlaylist(p) {
-  const m = modal('Delete playlist?', `<p style="margin-top:0"><b>${esc(p.title)}</b>${p.count ? ` (${plural(p.count, 'song')})` : ''} will be deleted from Plex, on all your devices. This can't be undone.</p>
+  const draft = isDraft(p.key); // (nothing in it yet, and not in Plex)
+  const m = modal('Delete playlist?', draft ? `<p style="margin:0"><b>${esc(p.title)}</b> has no songs yet. It can't be brought back.</p>` : `<p style="margin-top:0"><b>${esc(p.title)}</b>${p.count ? ` (${plural(p.count, 'song')})` : ''} will be deleted from Plex, on all your devices. You can bring it back on this device for ${DELETED.days} days.</p>
     <p class="muted" style="margin-bottom:0">The songs stay in your library.${offlineOf(p.key) ? ' Its download on this device is removed too.' : ''}</p>`,
   '<button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="plDelGo">Delete</button>');
   const b = $('#plDelGo', m);
   $('.modal-foot [data-close]', m).focus();
   b.onclick = async () => {
     b.disabled = true;
-    try { await call('plex_playlist_delete', { key: p.key }); } catch { b.disabled = false; return; }
+    const pin = PINS.list.findIndex((x) => x.t === 'playlist' && x.id === p.key);
+    const page = { fav: FAVS.pl.indexOf(p.key), pin, pinned: PINS.list[pin] || null };
+    try { await call('plex_playlist_delete', { key: p.key, page }); } catch { b.disabled = false; return; }
     closeModal();
+    await loadDeleted();
     S.plexPlaylists = (S.plexPlaylists || []).filter((x) => x.key !== p.key);
     if (offlineOf(p.key) || OFF.busy === p.key) { await invoke('offline_remove', { key: p.key }).catch(() => {}); await loadOffline(); }
     if (isFav('pl', p.key)) { FAVS.pl = FAVS.pl.filter((x) => x !== p.key); favSave(); }
@@ -1874,8 +1879,49 @@ function deletePlaylist(p) {
     recentSave();
     histDrop(`playlist:${p.key}`);
     if (['playlists', 'browse:downloaded'].includes(S.route)) go(S.route, false); else renderNav();
-    toast(`Deleted "${p.title}".`, 'ok');
+    const kept = !draft && DELETED.list.find((x) => x.key === p.key);
+    toast(`Deleted "${p.title}".`, 'ok', kept ? 10000 : 4500, kept ? { label: 'Undo', run: () => bringBack(kept) } : null);
   };
+}
+/* ---------- deleted playlists, kept for a while to bring back ---------- */
+const DELETED = { list: [], days: 30, busy: false }; // { id, key, title, count, smart, at, days_left }, the last deleted first (days: DAYS in core/src/deleted.rs)
+async function loadDeleted() {
+  DELETED.list = (S.settings?.plex?.server_url && await invoke('plex_deleted_playlists').catch(() => null)) || [];
+}
+// Makes it again. Plex gives it another key, so what's kept by key here (its ♥, its pin, how it's
+// mixed) moves over to that one.
+async function bringBack(d) {
+  if (DELETED.busy) return false;
+  DELETED.busy = true;
+  let r;
+  try { r = await call('plex_playlist_bring_back', { id: d.id }); } catch { return false; } finally { DELETED.busy = false; }
+  const { key, old_key: old, page } = r;
+  if (page?.fav >= 0 && !isFav('pl', key)) { FAVS.pl.splice(page.fav, 0, key); favSave(); }
+  if (page?.pinned && !isPinned('playlist', key)) { PINS.list.splice(Math.max(0, page.pin), 0, { ...page.pinned, id: key }); pinsSave(); }
+  const { [old]: mix, ...others } = MIX.lists;
+  if (mix) { MIX.lists = { ...others, [key]: mix }; mixesKeep(); }
+  await loadPlaylists();
+  if (['playlists', 'home'].includes(S.route)) go(S.route, false); else renderNav();
+  const but = [
+    r.missing && `${plural(r.missing, 'song')} ${r.missing === 1 ? "isn't" : "aren't"} in your library any more`,
+    !r.cover && "Plex didn't take its cover",
+  ].filter(Boolean).join(', and ');
+  toast(`"${r.title}" is back${but ? `, but ${but}` : ''}.`, but ? 'warn' : 'ok', 8000, { label: 'Open', run: () => go(`playlist:${key}`) });
+  return true;
+}
+async function showDeleted() {
+  await loadDeleted();
+  const m = modal('Recently deleted', DELETED.list.length ? `<p class="muted" style="margin-top:0">Playlists deleted in Plexora on this device. Each can be brought back for ${DELETED.days} days.</p>
+    <div class="del-list">${DELETED.list.map((d) => `<div class="del-row">${ic(d.smart ? 'sparkle' : 'playlist')}<div><b class="ellipsis">${esc(d.title)}</b><span>${d.smart ? 'Smart playlist' : plural(d.count, 'song')} • ${plural(d.days_left, 'day')} left</span></div><button class="btn sm" data-back="${esc(d.id)}" aria-label="Bring back ${esc(d.title)}">Bring back</button></div>`).join('')}</div>`
+    : '<p class="muted" style="margin:0">There are no deleted playlists to bring back.</p>');
+  $$('[data-back]', m).forEach((b) => (b.onclick = async () => {
+    const all = $$('[data-back]', m);
+    all.forEach((x) => (x.disabled = true));
+    b.textContent = 'Bringing back…';
+    if (await bringBack(DELETED.list.find((d) => d.id === b.dataset.back))) { if (m.isConnected) closeModal(); return; }
+    all.forEach((x) => (x.disabled = false));
+    b.textContent = 'Bring back';
+  }));
 }
 function renamePlaylist(p) {
   const m = modal('Rename playlist', `<input type="text" id="plNewName" value="${esc(p.title)}" style="width:100%">`,

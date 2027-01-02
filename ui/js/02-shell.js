@@ -317,6 +317,7 @@ function newPlaylist(e) {
     { icon: 'related', label: 'Song by song…', hint: 'Pick a song, then add or skip others like it', run: buildPick },
     { icon: 'sparkle', label: 'Smart playlist…', hint: 'Set the rules, Plex keeps it filled', run: () => smartNew() },
     { icon: 'album', label: 'From albums…', hint: 'Pick them on the Albums page', run: newPlaylistHint },
+    ...(DELETED.list.length ? ['-', { icon: 'undo', label: 'Recently deleted…', hint: 'Bring back a playlist you deleted', run: showDeleted }] : []),
   ]);
 }
 function newPlaylistHint() {

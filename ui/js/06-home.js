@@ -75,8 +75,9 @@ function recentSongs(n) {
   return out.slice(0, n);
 }
 async function loadPlaylists() {
-  if (!S.settings?.plex?.server_url) { S.plexPlaylists = null; return; }
-  S.plexPlaylists = await invoke('plex_playlists').catch(() => null);
+  const deleted = loadDeleted();
+  S.plexPlaylists = S.settings?.plex?.server_url ? await invoke('plex_playlists').catch(() => null) : null;
+  await deleted;
 }
 
 /* ---------- downloads (offline) ----------

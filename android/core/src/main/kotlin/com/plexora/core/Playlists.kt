@@ -39,11 +39,17 @@ class Playlists internal constructor(private val plex: PlexClient, private val t
         return new.size
     }
 
-    /** A part at a time: a long list doesn't fit in one address. */
+    /** A part at a time: a long list doesn't fit in one address. No song is twice in a part, as Plex would take it once. */
     private fun append(key: String, songs: List<String>) {
         if (songs.isEmpty()) return
         val server = machineId()
-        songs.chunked(PART).forEach { call("PUT", "/playlists/${id(key)}/items", "uri" to songsUri(server, it)) }
+        parts(songs).forEach { call("PUT", "/playlists/${id(key)}/items", "uri" to songsUri(server, it)) }
+    }
+
+    private fun parts(songs: List<String>): List<List<String>> {
+        val parts = ArrayList<LinkedHashSet<String>>()
+        for (s in songs) if (parts.isEmpty() || parts.last().size == PART || !parts.last().add(s)) parts += linkedSetOf(s)
+        return parts.map { it.toList() }
     }
 
     /** Makes a playlist of these songs (Plex needs at least one) and returns its key. */
@@ -202,7 +208,30 @@ class Playlists internal constructor(private val plex: PlexClient, private val t
         call("PUT", "/playlists/${id(key)}/items", "uri" to smartUri(r))
     }
 
-    /** Deletes the playlist for good (its songs stay in the library). */
+    /** All that Plex says about a playlist. */
+    internal fun details(key: String): JsonElement? = get("/playlists/${id(key)}").metadata.firstOrNull()
+
+    /** Makes a deleted playlist again, of [songs] or filled by [rules] (the address of its songs), and gives its key. Nothing is left of it when that fails. */
+    internal fun remake(title: String, summary: String, rules: String?, songs: List<String>): String {
+        val first = parts(songs).firstOrNull().orEmpty()
+        val uri = if (rules != null) "server://${machineId()}/com.plexapp.plugins.library$rules" else songsUri(machineId(), first)
+        val key = call("POST", "/playlists", "type" to "audio", "title" to title, "smart" to if (rules != null) "1" else "0", "uri" to uri)
+            .metadata.firstOrNull()["ratingKey"].text.ifEmpty { throw PlexException("Plex didn't make the playlist.") }
+        try {
+            append(key, songs.drop(first.size))
+            if (summary.isNotEmpty()) describe(key, summary)
+        } catch (e: IOException) {
+            try {
+                delete(key)
+            } catch (x: IOException) {
+                // (Plex is gone)
+            }
+            throw e
+        }
+        return key
+    }
+
+    /** Deletes the playlist for good (its songs stay in the library). One of the user's own goes through [DeletedPlaylists], so that it can come back. */
     fun delete(key: String) {
         call("DELETE", "/playlists/${id(key)}")
     }
@@ -212,7 +241,7 @@ class Playlists internal constructor(private val plex: PlexClient, private val t
 
     private fun named(title: String) = title.trim().ifEmpty { throw PlexException("Give the playlist a name.") }
 
-    private fun machineId(): String =
+    internal fun machineId(): String =
         plex.get("/identity")["MediaContainer"]["machineIdentifier"].text.ifEmpty { throw PlexException("Plex didn't say which server it is.") }
 
     private fun songsUri(server: String, songs: List<String>) =

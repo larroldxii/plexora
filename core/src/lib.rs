@@ -8,6 +8,7 @@ pub mod cast;
 pub mod cleanup;
 pub mod codec;
 pub mod covers;
+pub mod deleted;
 pub mod devices;
 pub mod duplicates;
 pub mod export;

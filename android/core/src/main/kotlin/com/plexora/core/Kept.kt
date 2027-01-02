@@ -44,6 +44,9 @@ data class AutoDownload(val on: Boolean = false, val quality: String = "original
 /** Favourite playlists (by key), artists (by name) and albums ("plex:" and the number), in the order they were picked. As the Tauri app keeps them (mh-favs). */
 @Serializable
 data class Favourites(val pl: List<String> = emptyList(), val ar: List<String> = emptyList(), val al: List<String> = emptyList()) {
+    /** With the playlist [old] under its new key. */
+    fun renamed(old: String, new: String) = copy(pl = pl.map { if (it == old) new else it })
+
     operator fun contains(p: Pinned) = p.id in of(p.t)
 
     private fun of(t: String) = when (t) { "playlist" -> pl; "artist" -> ar; "album" -> al; else -> emptyList() }

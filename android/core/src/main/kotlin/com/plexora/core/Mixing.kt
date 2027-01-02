@@ -785,6 +785,9 @@ data class MixedLists(val lists: Map<String, Mixed> = emptyMap()) {
     /** How [a] goes into [b] when they play from this list, or null when it isn't mixed. */
     fun between(list: String, a: Track, b: Track): MixAsk? = if (on(list)) own(list, a, b) ?: MixAsk() else null
 
+    /** With what's kept for the playlist [old] under its new key. */
+    fun renamed(old: String, new: String): MixedLists = lists[old]?.let { MixedLists(lists - old + (new to it)) } ?: this
+
     fun switched(list: String, on: Boolean) = with(list) { it.copy(on = on) }
 
     fun picked(list: String, a: Track, b: Track, ask: MixAsk) = with(list) {
