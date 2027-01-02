@@ -584,6 +584,7 @@ impl Core {
 
     pub fn plex_sign_out(&self) -> Result<Settings> {
         let _ = std::fs::remove_file(self.data_dir.join(PLAYLISTS_FILE));
+        self.plex_lib_forget_tracks();
         self.forget_plex_folders();
         self.update_settings(|s| {
             let cid = s.plex.client_id.clone();
@@ -1052,7 +1053,7 @@ impl Core {
     }
 
     /// The server's id, which stays when its address changes.
-    fn playlists_owner(&self) -> String {
+    pub(crate) fn playlists_owner(&self) -> String {
         let p = self.settings().plex;
         if p.server_id.is_empty() { p.server_url.trim().trim_end_matches('/').to_string() } else { p.server_id }
     }

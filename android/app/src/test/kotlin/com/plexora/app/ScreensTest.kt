@@ -302,6 +302,36 @@ abstract class ScreenTest(private val name: String, private val left: (File) -> 
         waitFor("Sunday morning")
     }
 
+    /** After a restart with Plex away, songs are found by name in the list from last time, which says so until it's back. */
+    protected fun oldSongs() {
+        atHome()
+        val model = compose.activity.model()
+        fun search() {
+            compose.runOnIdle { model.finding = ""; model.openMain(Page.Search) }
+            compose.onNode(hasSetTextAction()).performTextInput("undertow")
+        }
+        val note = "Plex can't be reached: these are your songs from last time."
+        search()
+        waitFor("Undertow")
+        assertTrue(compose.onAllNodesWithText(note).fetchSemanticsNodes().isEmpty())
+        // (what's in memory goes, as when the app closes; the file stays)
+        plex.down = true
+        compose.runOnIdle { model.openMain(Page.Home); model.forget() }
+        model.parts.library.javaClass.getDeclaredField("songs").apply { isAccessible = true }.set(model.parts.library, null)
+        search()
+        waitFor("Undertow")
+        waitFor(note)
+        picture("15-search-away")
+        compose.runOnIdle { model.openMain(Page.Library(LibraryTab.SONGS)) }
+        waitFor(note)
+        picture("15-songs-away")
+        // Opened again with Plex back: Plex's own.
+        plex.down = false
+        search()
+        compose.waitUntil(8_000) { compose.onAllNodesWithText(note).fetchSemanticsNodes().isEmpty() }
+        waitFor("Undertow")
+    }
+
     /** Downloads a playlist, then opens and plays it with the server gone. */
     protected fun downloadAndGoOffline() {
         val parts = ApplicationProvider.getApplicationContext<TestApp>().parts
@@ -1953,6 +1983,18 @@ class PlaylistsAwayTest : ScreenTest("closed") {
 class PlaylistsAwayOpenTest : ScreenTest("open") {
     @Test
     fun thePlaylistsFromLastTimeAreShown() = oldPlaylists()
+}
+
+@Config(qualifiers = CLOSED)
+class SongsAwayTest : ScreenTest("closed") {
+    @Test
+    fun songsFromLastTimeAreFound() = oldSongs()
+}
+
+@Config(qualifiers = OPEN)
+class SongsAwayOpenTest : ScreenTest("open") {
+    @Test
+    fun songsFromLastTimeAreFound() = oldSongs()
 }
 
 @Config(qualifiers = CLOSED)

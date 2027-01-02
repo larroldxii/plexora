@@ -153,6 +153,38 @@ class LibraryTest {
     }
 
     @Test
+    fun keepsTheSongsForWhenPlexIsAway() {
+        var up = true
+        var none = false
+        FakePlex { r ->
+            if (!up) null
+            else if (none) list(emptyList())
+            else list(listOf("""{"ratingKey":"1","title":"Undertow","grandparentTitle":"Mara Quill","userRating":8,"viewCount":3}""", """{"ratingKey":"2","title":"Ferry"}"""))
+        }.use {
+            val dir = tempDir()
+            val c = it.client()
+            fun again() = Library(c, File(dir, "albums.json"), File(dir, "songs.json"))
+            assertNull(again().savedSongs())
+            val all = again().songs()
+            up = false
+            assertThrows(java.io.IOException::class.java) { again().songs() }
+            assertEquals(all, again().savedSongs())
+            assertEquals(8, all[0].rating)
+            // An answer without any leaves them be.
+            up = true
+            none = true
+            again().songs()
+            assertEquals(all, again().savedSongs())
+            c.settings.update { s -> s.copy(sectionKey = "another") }
+            assertNull(again().savedSongs())
+            again().forgetSongs()
+            assertTrue(!File(dir, "songs.json").exists())
+            File(dir, "songs.json").writeText("{broken")
+            assertNull(again().savedSongs())
+        }
+    }
+
+    @Test
     fun smartRulesBecomePlexsFilters() {
         val r = SmartRules(4, Genre("12", "Pop"), 1990, 1999, PlayedRule.IDLE, 90, 30, SmartOrder.OLDEST, limit = 50)
         assertEquals(

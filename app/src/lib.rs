@@ -564,6 +564,12 @@ async fn library_tracks(state: State<'_, AppState>) -> Res<Vec<TrackRow>> {
     work(&state, |c| c.library_track_rows()).await
 }
 
+/// A Plex library's songs as they were last time, without asking Plex.
+#[tauri::command]
+async fn plex_tracks_kept(state: State<'_, AppState>) -> Res<Option<Vec<TrackRow>>> {
+    work(&state, |c| Ok(c.plex_tracks_kept())).await
+}
+
 #[tauri::command]
 async fn library_album(state: State<'_, AppState>, id: String) -> Res<AlbumDetail> {
     work(&state, move |c| c.album_detail(&id)).await
@@ -1719,6 +1725,7 @@ pub fn run() {
             library_check,
             library_albums,
             library_tracks,
+            plex_tracks_kept,
             library_album,
             album_art,
             track_art_hd,

@@ -832,12 +832,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         loads[key]?.value = Load.Ready(value)
     }
 
-    /** What a page shows, read once and kept while the app is open, until it's read again. [first] is shown until then. */
+    /** What a page shows, read once and kept while the app is open, until it's read again. [first] is shown until then, or what [kept] reads from this device. */
     @Suppress("UNCHECKED_CAST")
-    fun <T> load(key: String, first: T? = null, read: () -> T): StateFlow<Load<T>> {
+    fun <T> load(key: String, first: T? = null, kept: (() -> T?)? = null, read: () -> T): StateFlow<Load<T>> {
         loads[key]?.let { return it as StateFlow<Load<T>> }
         val flow = MutableStateFlow<Load<Any?>>(if (first == null) Load.Loading else Load.Ready(first))
         loads[key] = flow
+        if (kept != null) viewModelScope.launch { io(kept)?.let { if (flow.value !is Load.Ready) flow.value = Load.Ready(it) } }
         read(key, flow, read)
         return flow as StateFlow<Load<T>>
     }
@@ -869,7 +870,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** The ones from last time at once, then Plex's as they are now. */
-    val playlists: StateFlow<Load<List<Playlist>>> get() = load("playlists", if ("playlists" in loads) null else parts.playlists.saved()?.let(::withDrafts), ::readPlaylists)
+    val playlists: StateFlow<Load<List<Playlist>>> get() = load("playlists", if ("playlists" in loads) null else parts.playlists.saved()?.let(::withDrafts), read = ::readPlaylists)
     fun reloadPlaylists() = reload("playlists", ::readPlaylists)
 
     /** Why the playlists are the ones from last time, when Plex didn't send them: to go before "this is your list from last time". */
@@ -884,6 +885,29 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val old = parts.playlists.saved()
         playlistsOld = if (old == null) "" else if (e is NoServerException) "Plex can't be reached" else "Plex didn't send your playlists"
         withDrafts(old ?: throw e).also { note(e) }
+    }
+
+    /** Every song: the ones from last time as soon as they're read from this device, then Plex's as they are now. */
+    val songs: StateFlow<Load<List<Track>>> get() = load("songs", kept = parts.library::savedSongs) { readSongs() }
+    fun reloadSongs() = reload("songs") { readSongs(refresh = true) }
+
+    /** Why the songs are the ones from last time, when Plex didn't send them. */
+    private var songsOld by mutableStateOf("")
+
+    /** Said where they're shown, when they are. */
+    val songsNote get() = if (songsOld.isEmpty()) "" else "$songsOld: these are your songs from last time.${if (downloads.value.saved.isEmpty()) "" else " Downloaded ones still play."}"
+
+    /** A page with them opens: asked for again, when they couldn't be had the last time. */
+    fun retrySongs() {
+        if (songsOld.isNotEmpty()) reloadSongs()
+    }
+
+    private fun readSongs(refresh: Boolean = false) = try {
+        parts.library.songs(refresh).also { songsOld = "" }
+    } catch (e: IOException) {
+        val old = parts.library.savedSongs()
+        songsOld = if (old == null) "" else if (e is NoServerException) "Plex can't be reached" else "Plex didn't send the songs"
+        (old ?: throw e).also { note(e) }
     }
 
     /** Downloaded playlists that have changed are downloaded again. */
@@ -938,6 +962,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             try {
                 io { if (!parts.plex.preferBest()) parts.plex.version() }
                 if (playlistsOld.isNotEmpty()) reloadPlaylists()
+                retrySongs()
             } catch (e: IOException) {
                 // (offline: the next network is looked at again)
             }
@@ -1002,7 +1027,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
         }
         reloadPlaylists()
-        reload("songs") { parts.library.songs(refresh = true) }
+        reloadSongs()
     }
 
     val duplicates = DuplicatesModel(this)
@@ -1100,6 +1125,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             io {
                 parts.settings.signOut()
                 parts.playlists.forget()
+                parts.library.forgetSongs()
                 parts.old.forget()
             }
             forget()

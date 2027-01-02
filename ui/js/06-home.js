@@ -15,7 +15,7 @@ async function loadAlbums() {
   S.albumById = new Map(S.albums.map((a) => [a.id, a]));
   S.albumByDir = null; // (made again when it's needed: albumIdOf)
   for (const id of [...S.sel]) if (!S.albumById.has(id)) S.sel.delete(id);
-  S.tracks = null;
+  songsStale();
 }
 async function loadDevices() {
   S.devices = await call('list_devices', {}, { quiet: true }).catch(() => []);
@@ -129,8 +129,7 @@ function plShow(changed = false) {
 }
 // Plex answers again after it was away: what it couldn't be asked for meanwhile.
 function plexBack() {
-  if (!S.tracks?.length) S.tracks = null;
-  HS.failed = false;
+  if (SONGS.why) songsRead();
   plexFollow();
   if (S.source === 'plex') invoke('scan_library').catch(() => {}); // ("library-changed" draws what's new)
   if (starsOn()) loadRatings();
@@ -781,7 +780,7 @@ const hsCan = (kind) => (kind === 'flow' ? [] : kind === 'hero' ? ['look', 'cols
 const hsLook = (s) => ({ ...HOME_LOOK[HOME_SECTIONS[s.id].kind], ...(s.id === 'quick' && NARROW() ? { rows: 4 } : {}), ...s });
 // lists: what each section shows now (for its taps); reroll: Rediscover's "Pick other albums";
 // loading / failed: the library's songs (Most played, Top rated); w: the width laid out for.
-const HS = { lists: {}, reroll: 0, loading: null, failed: false, w: 0 };
+const HS = { lists: {}, reroll: 0, failed: false, w: 0 };
 
 /* ---------- favourites ---------- */
 const FAVS = { pl: [], ar: [], al: [] }; // playlist keys, artist names, album ids: in the order they were picked

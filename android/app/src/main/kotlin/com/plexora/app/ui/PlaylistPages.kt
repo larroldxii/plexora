@@ -438,7 +438,7 @@ fun FindPill(value: String, set: (String) -> Unit, hint: String, back: Color, mo
 /** Songs from the library, looked for and ticked (addSongs), or just [one]. */
 @Composable
 fun AddSongs(model: AppModel, title: String, onClose: () -> Unit, one: Boolean = false, onAdd: (List<Track>) -> Unit) {
-    val songs by model.load("songs") { model.parts.library.songs() }.collectAsState()
+    val songs by model.songs.collectAsState()
     var find by remember { mutableStateOf("") }
     var picked by remember { mutableStateOf(emptyMap<String, Track>()) }
     val all = (songs as? Load.Ready)?.value

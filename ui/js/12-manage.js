@@ -700,7 +700,7 @@ async function dupDelete() {
   const kept = new Set(DUPS.found.songs.flatMap((d) => d.copies.map((c) => c.id.key)));
   const keys = new Set([...gone].map((x) => x.split('/')[0]).filter((k) => !kept.has(k)));
   for (let i = P.queue.length - 1; i >= 0; i--) if (keys.has(P.queue[i].key)) removeFromQueue(i);
-  S.tracks = null;
+  songsForget();
   S.report = null;
   if (S.source === 'plex') invoke('scan_library').catch(() => {}); else loadAlbums();
   loadPlaylists().then(renderNav);

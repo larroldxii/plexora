@@ -138,6 +138,78 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true });
   for (const e of errs) problems.push(`Plex away: ${e}`);
   await page.close();
 }
+// Songs found by name with the ones from last time: before Plex has sent them, while it's away, and after.
+{
+  const page = await browser.newPage({ viewport: { width: 1120, height: 800 } });
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(e.stack || e.message));
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const file = join(ui, path === '/' ? 'index.html' : path);
+    if (!existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+    route.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+  });
+  await page.addInitScript(stub);
+  await page.addInitScript(() => {
+    const { core } = window.__TAURI__;
+    const was = core.invoke;
+    const song = (key, title) => ({ key, title, path: `/m/${key}.flac`, album_id: 'plex:1', artist: 'Mara Quill', album: 'Kitchen Radio', year: 2001, track: +key, disc: 1, duration: 200, codec: 'flac', sample_rate: 0, bit_depth: 0, bitrate: 0, size: 1, rating: 0, plays: 1, added: 1 });
+    window.__song = song;
+    window.__sg = { kept: [song('1', 'Undertow'), song('2', 'Ferry')], asked: 0, played: [] };
+    core.invoke = (cmd, args) => {
+      if (cmd === 'get_settings') return was(cmd, args).then((s) => ({ ...s, plex: { server_url: 'http://x', server_id: 'one', token: 't', section_key: '1' } }));
+      if (cmd === 'library_albums') return Promise.resolve([{ id: 'plex:1', artist: 'Mara Quill', album: 'Kitchen Radio', year: 2001, genre: '', tracks: 2, duration: 400, formats: [], has_art: false, added: 1 }]);
+      if (cmd === 'plex_tracks_kept') return Promise.resolve(window.__sg.kept);
+      if (cmd === 'library_tracks') { window.__sg.asked++; return new Promise((ok, no) => { Object.assign(window.__sg, { ok, no }); }); }
+      if (cmd === 'plex_album_tracks') return Promise.reject("Can't reach Plex at http://x");
+      if (cmd === 'offline_tracks') return Promise.resolve([{ key: '2', title: 'Ferry', artist: 'Mara Quill', duration: 200, art_url: '', stream_url: '', local_path: '' }]);
+      return was(cmd, args);
+    };
+  });
+  const wait = (what, fn, arg) => page.waitForFunction(fn, arg, { timeout: 6000 }).catch(() => problems.push(`Songs from last time: ${what}`));
+  const shows = (what, text) => wait(what, (t) => document.querySelector('#view').textContent.includes(t), text);
+  const find = (q) => page.evaluate((x) => { const i = document.querySelector('#tbSearch'); i.value = x; i.dispatchEvent(new Event('input')); }, q);
+  await page.goto(`${ORIGIN}/`);
+  await wait('the page does not start', () => typeof LINK !== 'undefined' && LINK.ready && S.albums.length === 1);
+  await page.evaluate(() => { go('search'); });
+  await find('under');
+  await shows('a song is not found before Plex answers', 'Undertow');
+  if (await page.$('#view .pl-note')) problems.push('Songs from last time: it says that Plex is away while it is only slow');
+  // Away: still found, and it says so. A downloaded one plays all the same.
+  await page.evaluate(() => window.__sg.no("Can't reach Plex at http://x"));
+  await shows('it does not say that they are from last time', "Plex can't be reached: these are your songs from last time.");
+  await shows('a song is not found with Plex away', 'Undertow');
+  await page.evaluate(() => { OFF.files.set('2', 'C:\\x\\2.mp3'); OFF.all = [{ key: '7', title: 'Mix' }]; window.__was = playTracks; window.playTracks = (l) => window.__sg.played.push(...l.map((t) => t.key)); });
+  await find('ferry');
+  await shows('the other song is not found', 'Ferry');
+  await page.evaluate(() => document.querySelector('#srSongs [data-si]').click());
+  await wait('a downloaded song found does not play with Plex away', () => window.__sg.played.join() === '2');
+  await page.evaluate(() => { go('tracks'); });
+  await shows('the Tracks page does not show them', 'Ferry');
+  await shows('the Tracks page does not say so', 'these are your songs from last time');
+  // Back: Plex's own take their place, without anything being asked for, and a change in the library is picked up.
+  await page.evaluate(() => { go('search'); S.q = ''; });
+  await find('new');
+  await page.evaluate(() => { window.__sg.ok([window.__song('1', 'Undertow'), window.__song('3', 'New tide')]); });
+  await shows('a new song is not found once Plex is back', 'New tide');
+  if (await page.$('#view .pl-note')) problems.push('Songs from last time: it still says so when Plex is back');
+  const asked = await page.evaluate(() => { const n = window.__sg.asked; loadAlbums(); loadAlbums(); return n; });
+  await wait('the songs are not read again when the library changes', (n) => window.__sg.asked === n + 1, asked);
+  await shows('the songs go away while they are read again', 'New tide');
+  await page.evaluate(() => window.__sg.ok([window.__song('4', 'New moon')]));
+  await shows('the songs read again do not show', 'New moon');
+  // Another library: not the old one's songs. Nothing kept, and Plex away.
+  await page.evaluate(async () => { window.__sg.kept = null; S.settings.plex.section_key = '2'; await loadAlbums(); go('search'); });
+  await wait("another library's songs are still there", () => S.tracks === null);
+  await page.evaluate(() => window.__sg.no("Can't reach Plex at http://x"));
+  await shows('it does not say why no songs are found', "so your songs can't be searched now");
+  await page.evaluate(() => { go('tracks'); });
+  await wait('the Tracks page does not ask again', (n) => window.__sg.asked > n + 2, asked);
+  await page.evaluate(() => window.__sg.no("Can't reach Plex at http://x"));
+  await shows('the Tracks page does not say that Plex is away', 'once your server answers');
+  for (const e of errs) problems.push(`Songs from last time: ${e}`);
+  await page.close();
+}
 for (const name of ['desktop', 'wide', 'phone']) {
   const phone = name === 'phone';
   const wide = name === 'wide'; // (the wide layout: ui/js/15-desk.js)
