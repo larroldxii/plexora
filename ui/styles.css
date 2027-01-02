@@ -60,6 +60,10 @@ svg.i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor;
 .nav-label button { all: unset; cursor: pointer; color: var(--text-3); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; }
 .nav-label button:hover { color: var(--text); background: var(--hover); }
 .nav-label button svg.i { width: 16px; height: 16px; }
+.nav-note { margin: 0 10px 6px; color: var(--text-3); font-size: 12.5px; line-height: 1.35; }
+.pl-note { margin: 0 0 16px; }
+.pl-note .btn { margin-left: 8px; }
+#trNote { margin: 14px 2px 4px; }
 .nav-item { all: unset; display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: var(--r); cursor: pointer; color: var(--text); font-weight: 500; min-height: 22px; }
 .nav-item:hover { background: var(--hover); }
 .nav-item.active { background: var(--active); }

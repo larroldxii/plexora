@@ -314,7 +314,7 @@ private fun cardsOf(model: AppModel, id: String, n: Int, list: Boolean, all: Lis
             }
         }
         "recent", "most", "rated" -> {
-            val songs by model.load("songs") { model.parts.library.songs() }.collectAsState()
+            val songs by model.songs.collectAsState()
             val ratings by model.ratings.collectAsState()
             when (val s = songs) {
                 is Load.Ready -> remember(s, id, n, ratings) { songCards(model, top(s.value, if (id == "recent") "new" else id).take(n), id, ratings) }

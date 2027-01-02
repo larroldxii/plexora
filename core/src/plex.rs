@@ -82,7 +82,8 @@ pub struct PlexStatus {
     pub error: String,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct PlexPlaylist {
     pub key: String,
     pub title: String,
@@ -96,6 +97,17 @@ pub struct PlexPlaylist {
     /// When it last changed (seconds since 1970; 0 if Plex didn't say).
     pub updated: u64,
 }
+
+/// The playlists as last read, for when Plex is slow or away, and the server they're from (`owner`).
+/// Their covers are kept as Plex's own paths (in `art_url`): an address would have the sign-in in it.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct KeptPlaylists {
+    owner: String,
+    list: Vec<PlexPlaylist>,
+}
+
+const PLAYLISTS_FILE: &str = "plex_playlists.json";
 
 // (Read back too: downloaded playlists keep their songs in offline.json.)
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -571,6 +583,8 @@ impl Core {
     }
 
     pub fn plex_sign_out(&self) -> Result<Settings> {
+        let _ = std::fs::remove_file(self.data_dir.join(PLAYLISTS_FILE));
+        self.plex_lib_forget_tracks();
         self.forget_plex_folders();
         self.update_settings(|s| {
             let cid = s.plex.client_id.clone();
@@ -992,9 +1006,13 @@ impl Core {
     }
 
     pub fn plex_playlists(&self) -> Result<Vec<PlexPlaylist>> {
+        let owner = self.playlists_owner();
         let v = self.plex_get("/playlists", &[("playlistType", "audio".into())])?;
-        let ctx = self.stream_ctx();
-        Ok(v["MediaContainer"]["Metadata"]
+        // (an answer that isn't one doesn't take the place of the list from last time)
+        if !v["MediaContainer"].is_object() {
+            bail!("Plex didn't send the playlists.");
+        }
+        let list: Vec<PlexPlaylist> = v["MediaContainer"]["Metadata"]
             .as_array()
             .cloned()
             .unwrap_or_default()
@@ -1002,19 +1020,54 @@ impl Core {
             .filter(|p| !crate::wishbox::is_box(&s(&p["title"]), &s(&p["summary"])))
             .map(|p| {
                 let poster = s(&p["thumb"]);
-                let art = if poster.is_empty() { s(&p["composite"]) } else { poster };
                 PlexPlaylist {
                     key: s(&p["ratingKey"]),
                     title: s(&p["title"]),
                     count: p["leafCount"].as_u64().unwrap_or(0),
                     duration: p["duration"].as_u64().unwrap_or(0) / 1000,
                     smart: p["smart"].as_bool().unwrap_or(false),
-                    art_url: photo_url(&ctx, &art, 300, false),
+                    art_url: if poster.is_empty() { s(&p["composite"]) } else { poster },
                     summary: s(&p["summary"]).trim().to_string(),
                     updated: p["updatedAt"].as_u64().unwrap_or(0),
                 }
             })
-            .collect())
+            .collect();
+        // (not when another server was picked meanwhile)
+        if owner == self.playlists_owner() {
+            self.keep_playlists(&KeptPlaylists { owner, list: list.clone() });
+        }
+        Ok(self.with_covers(list))
+    }
+
+    /// The playlists as they were last time, without asking Plex. None when this server's were never read.
+    pub fn plex_playlists_kept(&self) -> Option<Vec<PlexPlaylist>> {
+        self.kept_playlists().map(|k| self.with_covers(k.list))
+    }
+
+    fn with_covers(&self, mut list: Vec<PlexPlaylist>) -> Vec<PlexPlaylist> {
+        let ctx = self.stream_ctx();
+        for p in &mut list {
+            p.art_url = photo_url(&ctx, &p.art_url, 300, false);
+        }
+        list
+    }
+
+    /// The server's id, which stays when its address changes.
+    pub(crate) fn playlists_owner(&self) -> String {
+        let p = self.settings().plex;
+        if p.server_id.is_empty() { p.server_url.trim().trim_end_matches('/').to_string() } else { p.server_id }
+    }
+
+    fn kept_playlists(&self) -> Option<KeptPlaylists> {
+        let owner = self.playlists_owner();
+        let b = std::fs::read(self.data_dir.join(PLAYLISTS_FILE)).ok()?;
+        serde_json::from_slice(&b).ok().filter(|k: &KeptPlaylists| !owner.is_empty() && k.owner == owner)
+    }
+
+    fn keep_playlists(&self, k: &KeptPlaylists) {
+        if let Ok(json) = serde_json::to_vec(k) {
+            let _ = util::write_atomic(&self.data_dir.join(PLAYLISTS_FILE), &json);
+        }
     }
 
     pub fn plex_playlist_tracks(&self, key: &str) -> Result<Vec<PlexTrack>> {
@@ -1295,6 +1348,10 @@ impl Core {
             bail!("That isn't a Plex playlist.");
         }
         self.plex_call(Method::DELETE, &format!("/playlists/{key}"), &[])?;
+        if let Some(mut k) = self.kept_playlists() {
+            k.list.retain(|p| p.key != key);
+            self.keep_playlists(&k);
+        }
         Ok(())
     }
 
@@ -2048,6 +2105,45 @@ mod tests {
         assert!(core.plex_playlist_has("9", "412").unwrap());
         assert!(!core.plex_playlist_has("9", "41").unwrap());
         assert!(core.plex_playlist_has("8", "412").is_err());
+    }
+
+    #[test]
+    fn keeps_the_playlists_for_when_plex_is_away() {
+        let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let on = up.clone();
+        let (bx, _) = crate::testkit::plex("pl-kept", move |a| {
+            if !on.load(std::sync::atomic::Ordering::Relaxed) {
+                return None;
+            }
+            (a.path == "/playlists").then(|| {
+                serde_json::json!({ "MediaContainer": { "Metadata": [
+                    { "ratingKey": "9", "title": "Late drive", "leafCount": 3, "composite": "/playlists/9/composite/1" },
+                    { "ratingKey": "10", "title": "Running" },
+                ] } }).to_string()
+            }).or_else(|| (a.method == "DELETE").then(String::new))
+        });
+        let core = bx.core();
+        core.update_settings(|s| s.plex.token = "secret-token".into()).unwrap();
+        assert!(core.plex_playlists_kept().is_none());
+        let now = core.plex_playlists().unwrap();
+        let titles = |l: Vec<PlexPlaylist>| l.into_iter().map(|p| p.title).collect::<Vec<_>>();
+        up.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(core.plex_playlists().is_err());
+        let kept = core.plex_playlists_kept().unwrap();
+        assert_eq!((kept[0].count, &kept[0].art_url), (3, &now[0].art_url));
+        assert!(kept[0].art_url.contains("secret-token"));
+        assert!(!std::fs::read_to_string(core.data_dir.join(PLAYLISTS_FILE)).unwrap().contains("secret-token"), "the sign-in isn't written down");
+        assert_eq!(titles(kept), ["Late drive", "Running"]);
+        // One deleted here is gone from it, and another server has its own.
+        up.store(true, std::sync::atomic::Ordering::Relaxed);
+        core.plex_playlist_delete("10").unwrap();
+        assert_eq!(titles(core.plex_playlists_kept().unwrap()), ["Late drive"]);
+        let id = core.settings().plex.server_id;
+        core.update_settings(|s| s.plex.server_id = "another".into()).unwrap();
+        assert!(core.plex_playlists_kept().is_none());
+        core.update_settings(|s| s.plex.server_id = id.clone()).unwrap();
+        core.plex_sign_out().unwrap();
+        assert!(!core.data_dir.join(PLAYLISTS_FILE).exists());
     }
 
     type Entries = std::sync::Arc<std::sync::Mutex<Vec<(u32, u32)>>>;

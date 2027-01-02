@@ -71,11 +71,13 @@ internal fun SideMenu(model: AppModel, modifier: Modifier = Modifier) = BoxWithC
             val kept by model.downloads.collectAsState()
             // (the downloaded ones when Plex can't be reached)
             val lists = (all as? Load.Ready)?.value ?: if (all is Load.Failed) kept.items.filter { it.kind == DownloadKind.PLAYLIST }.map(::playlistOf) else emptyList()
+            val why = if (all is Load.Failed) "Plex can't be reached" else model.playlistsOld
+            if (lists.isNotEmpty() && why.isNotEmpty()) Words("$why. ${if (all is Load.Failed) "Your downloads:" else "Your list from last time:"}", Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp), size = 12.5f, color = Colors.text3)
             for (p in lists.take(40)) Row(Item((model.page as? Page.PlaylistPage)?.playlist?.key == p.key) { model.openMain(Page.PlaylistPage(p)) }, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 CoverImage(p.thumb, 200, Modifier.size(if (narrow) 26.dp else 22.dp), 5.dp, Icons.Playlist)
                 Words(p.title, weight = 500, lines = 1)
             }
-            if (lists.isEmpty() && all !is Load.Loading) Words("No playlists yet", Modifier.padding(horizontal = 10.dp, vertical = 7.dp), color = Colors.text3)
+            if (lists.isEmpty() && all !is Load.Loading) Words(why.ifEmpty { "No playlists yet" }, Modifier.padding(horizontal = 10.dp, vertical = 7.dp), color = Colors.text3)
             if (making) NewPlaylistMenu(model) { making = false }
         }
         Spacer(Modifier.weight(1f).heightIn(min = 16.dp))

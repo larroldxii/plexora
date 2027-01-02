@@ -4,8 +4,9 @@
 //! "plex:<ratingKey>", so playing, queueing and making playlists go straight to Plex.
 //!
 //! The album list is kept on disk (plex_library.json), so the app opens with it at once; the page
-//! refreshes it from Plex in the background. Songs (for the Tracks page) are fetched when that page
-//! is first opened and kept in memory.
+//! refreshes it from Plex in the background. Songs (for Search and the Tracks page) are fetched when
+//! such a page is first opened and kept in memory, and on disk too (plex_tracks.json): the page finds
+//! songs in the list from last time until Plex has sent them again, or while it can't be reached.
 
 use crate::library::{AlbumSummary, ScanSummary, TrackRow};
 use crate::plex::{photo_url, s, track_file, PlexTrack};
@@ -19,6 +20,7 @@ use std::time::Instant;
 pub const PREFIX: &str = "plex:";
 
 pub(crate) const CACHE_FILE: &str = "plex_library.json";
+pub(crate) const TRACKS_FILE: &str = "plex_tracks.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibrarySource {
@@ -51,6 +53,15 @@ pub struct PlexLibrary {
     thumbs: HashMap<String, String>,
     #[serde(skip)]
     tracks: Option<Vec<TrackRow>>,
+}
+
+/// The songs as last read, and the server and library they're from (`owner`). Their paths are Plex's
+/// own: the mapping to this PC's folders can change meanwhile.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct KeptTracks {
+    owner: String,
+    tracks: Vec<TrackRow>,
 }
 
 const LOSSLESS: &[&str] = &["flac", "alac", "wav", "aiff", "pcm", "ape", "wavpack"];
@@ -333,9 +344,10 @@ impl Core {
         if let Some(Some(rows)) = self.with_plex_lib(|l| l.tracks.clone()) {
             return Ok(rows);
         }
+        let owner = self.tracks_owner();
         let key = self.section_key()?;
         let items = self.plex_paged(&format!("/library/sections/{key}/all"), &[("type", "10".into())])?;
-        let rows: Vec<TrackRow> = items
+        let tracks: Vec<TrackRow> = items
             .iter()
             .filter_map(|t| {
                 let album = s(&t["parentRatingKey"]);
@@ -349,9 +361,7 @@ impl Core {
                     if a.is_empty() { s(&t["grandparentTitle"]) } else { a }
                 };
                 Some(TrackRow {
-                    // The same path the player's songs carry (see to_track), so the one playing
-                    // is marked and "play from here" finds it.
-                    path: self.plex_to_local(&track_file(t)),
+                    path: track_file(t),
                     album_id: format!("{PREFIX}{album}"),
                     title: s(&t["title"]),
                     artist,
@@ -374,13 +384,47 @@ impl Core {
                 })
             })
             .collect();
-        self.with_plex_lib(|l| l.tracks = Some(rows.clone()));
+        // (not when another library was picked meanwhile; and an answer without any songs doesn't
+        // take the place of the list from last time)
+        let same = owner == self.tracks_owner();
+        let kept = KeptTracks { owner, tracks };
+        if same && !kept.tracks.is_empty() {
+            if let Ok(json) = serde_json::to_vec(&kept) {
+                let _ = util::write_atomic(&self.data_dir.join(TRACKS_FILE), &json);
+            }
+        }
+        let rows = self.with_local_paths(kept.tracks);
+        if same {
+            self.with_plex_lib(|l| l.tracks = Some(rows.clone()));
+        }
         Ok(rows)
     }
 
-    /// The songs are read again when they're next asked for.
+    /// The songs as they were last time, without asking Plex. None when this library's were never read.
+    pub fn plex_tracks_kept(&self) -> Option<Vec<TrackRow>> {
+        let b = std::fs::read(self.data_dir.join(TRACKS_FILE)).ok()?;
+        let kept: KeptTracks = serde_json::from_slice(&b).ok()?;
+        (kept.owner == self.tracks_owner()).then(|| self.with_local_paths(kept.tracks))
+    }
+
+    /// The same paths the player's songs carry (see to_track), so the one playing is marked and "play
+    /// from here" finds it.
+    fn with_local_paths(&self, mut tracks: Vec<TrackRow>) -> Vec<TrackRow> {
+        for t in &mut tracks {
+            t.path = self.plex_to_local(&t.path);
+        }
+        tracks
+    }
+
+    /// The server (by its id, which stays when its address changes) and library.
+    fn tracks_owner(&self) -> String {
+        format!("{}|{}", self.playlists_owner(), self.settings().plex.section_key)
+    }
+
+    /// The songs are read again when they're next asked for: some were deleted, or you signed out.
     pub(crate) fn plex_lib_forget_tracks(&self) {
         self.with_plex_lib(|l| l.tracks = None);
+        let _ = std::fs::remove_file(self.data_dir.join(TRACKS_FILE));
     }
 
     /// Cover of a Plex-browsed album: a URL of Plex's photo transcoder.
@@ -679,6 +723,48 @@ mod tests {
         let (core, dir) = core_for(&server, "songs-added");
         let rows = core.plex_lib_tracks().unwrap();
         assert_eq!((rows[0].key.as_str(), rows[0].added), ("11", 1766000000));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keeps_the_songs_for_when_plex_is_away() {
+        let up = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(1));
+        let is = up.clone();
+        let server = serve(move |p, q| match is.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => None,
+            2 => Some("{}".into()),
+            _ => (p == "/library/sections/1/all" && q.contains("type=10")).then(|| {
+                json!({ "MediaContainer": { "totalSize": 2, "Metadata": [
+                    song("11", "Undertow", 2001, 1, json!({ "parentRatingKey": "201", "userRating": 8.0, "viewCount": 3, "Media": [{ "audioCodec": "flac", "Part": [{ "file": "/music/A/1.flac" }] }] })),
+                    song("12", "Ferry", 2001, 2, json!({ "parentRatingKey": "201" })),
+                ] } }).to_string()
+            }),
+        });
+        let (core, dir) = core_for(&server, "songs-kept");
+        assert!(core.plex_tracks_kept().is_none());
+        let now = core.plex_lib_tracks().unwrap();
+        up.store(0, std::sync::atomic::Ordering::Relaxed);
+        // As after a restart, with Plex away.
+        let again = Core::open(dir.clone()).unwrap();
+        assert!(again.plex_lib_tracks().is_err());
+        let kept = again.plex_tracks_kept().unwrap();
+        assert_eq!(serde_json::to_string(&kept).unwrap(), serde_json::to_string(&now).unwrap());
+        assert_eq!((kept[0].title.as_str(), kept[0].rating, kept[0].plays), ("Undertow", 8, 3));
+        // An answer that isn't one leaves them be.
+        up.store(2, std::sync::atomic::Ordering::Relaxed);
+        assert!(again.plex_lib_tracks().unwrap().is_empty());
+        assert_eq!(again.plex_tracks_kept().unwrap().len(), 2);
+        // The paths follow the mapping as it is now.
+        again.update_settings(|s| { s.plex.server_prefix = "/music".into(); s.plex.local_prefix = r"\\NAS\music".into(); }).unwrap();
+        assert_eq!(again.plex_tracks_kept().unwrap()[0].path, again.plex_to_local("/music/A/1.flac"));
+        assert_ne!(again.plex_tracks_kept().unwrap()[0].path, "/music/A/1.flac");
+        // Another library has its own, and signing out forgets them.
+        again.update_settings(|s| s.plex.section_key = "2".into()).unwrap();
+        assert!(again.plex_tracks_kept().is_none());
+        again.update_settings(|s| s.plex.section_key = "1".into()).unwrap();
+        assert!(again.plex_tracks_kept().is_some());
+        again.plex_sign_out().unwrap();
+        assert!(!dir.join(TRACKS_FILE).exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 

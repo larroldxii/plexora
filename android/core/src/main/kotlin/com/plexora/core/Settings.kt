@@ -9,6 +9,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -236,9 +237,11 @@ internal fun fromHex(s: String): ByteArray? {
 }
 
 /** Written beside the file, then moved over it: a crash leaves the old file or the new one. */
-internal fun writeAtomic(file: File, text: String) {
+internal fun writeAtomic(file: File, text: String) = writeAtomic(file) { it.write(text.toByteArray()) }
+
+internal fun writeAtomic(file: File, write: (OutputStream) -> Unit) {
     file.absoluteFile.parentFile?.mkdirs()
     val tmp = File(file.path + ".tmp")
-    tmp.writeText(text)
+    tmp.outputStream().buffered().use(write)
     Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
 }
