@@ -52,7 +52,7 @@ const VERSIONS: [&str; 26] = [
 
 /// What a title says about which recording it is: the telling words in its notes ("(Live at …)",
 /// "[X Remix]", "- Radio Edit"), sorted. Empty for the ordinary one.
-fn version(title: &str) -> Vec<String> {
+pub(crate) fn version(title: &str) -> Vec<String> {
     let mut notes = String::new();
     let mut depth = 0;
     for c in title.chars() {
@@ -139,7 +139,7 @@ fn pick(song: &ShareSong, hits: &[Hit]) -> Option<String> {
 }
 
 /// An album's name on its own: no edition, "- Single" or "- EP".
-fn plain_album(title: &str) -> String {
+pub(crate) fn plain_album(title: &str) -> String {
     let t = title.trim();
     let t = [" - Single", " - EP"].iter().find_map(|x| t.strip_suffix(x)).unwrap_or(t);
     plain(t)

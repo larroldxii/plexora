@@ -45,6 +45,9 @@ pub struct Settings {
     pub mb_contact: String,
     /// Look up lyrics on LRCLIB (lrclib.net) when Plex and the song's file have none.
     pub lyrics_online: bool,
+    /// Ask Deezer for new albums by the favourite artists (see newmusic.rs). Off until turned on:
+    /// it's sent their names.
+    pub new_music: bool,
     /// Windows: closing the window puts Plexora by the clock, where the music goes on.
     pub close_to_tray: bool,
     pub plex: PlexSettings,
@@ -69,6 +72,7 @@ impl Default for Settings {
             convert_threads: 0,
             mb_contact: String::new(),
             lyrics_online: true,
+            new_music: false,
             close_to_tray: false,
             plex: PlexSettings::default(),
             spotify: SpotifySettings::default(),

@@ -50,7 +50,7 @@ import kotlin.math.roundToInt
 private val parts = listOf(
     Part("@customize", Icons.Palette, "Customize", "Colours, the player's buttons, Home, the menu and more"),
     Part("playback", Icons.Speaker, "Playback", "Fades, volume levelling and the equalizer"),
-    Part("songs", Icons.Heart, "Ratings and lyrics", "Stars or Like, and looking up lyrics online"),
+    Part("songs", Icons.Heart, "Ratings, lyrics and new music", "Stars or Like, lyrics online, and new albums by your favourite artists"),
     Part("remote", Icons.Cast, "Remote control", "Let Plexamp on your other devices control this one"),
     Part("spotify", Icons.Share, "Spotify", "For copying Plex playlists to your Spotify"),
     Part("backup", Icons.Sync, "Sync and backup", "The same setup on all your devices, and everything in one file"),
@@ -67,7 +67,10 @@ fun SettingsPage(model: AppModel, part: String) {
     PartsPage(model, "Settings", Icons.Settings, parts, part, { Page.Settings(it) }, actions = if (!save) null else ({ Btn("Save settings", kind = Kind.PRIMARY, enabled = waits) { model.saveSettings() } })) {
         when (it) {
             "playback" -> Playback(model)
-            "songs" -> Songs(model)
+            "songs" -> {
+                Songs(model)
+                NewMusicSetting(model)
+            }
             "remote" -> Remote(model)
             "spotify" -> Spotify(model)
             "backup" -> {
@@ -155,6 +158,13 @@ private fun ColumnScope.Songs(model: AppModel) = SettingGroup("Ratings and lyric
             }
         }
     }
+}
+
+@Composable
+private fun ColumnScope.NewMusicSetting(model: AppModel) = SettingGroup("New music", "Albums by your favourite artists that you don't have yet.") {
+    Setting(
+        "New albums", "$NEW_MUSIC_SENT While this is off, nothing is sent. The albums are from the last year, and one tap puts one on your Wishlist.", last = true,
+    ) { Check("Show new albums by my ♥ artists on Home", model.newMusicOn && model.look.home.any { it.id == "newMusic" && it.on }) { model.showNewMusic(it) } }
 }
 
 @Composable

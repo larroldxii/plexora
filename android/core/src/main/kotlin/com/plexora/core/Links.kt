@@ -78,7 +78,7 @@ class Links(private val online: Online, private val library: Library, private va
 
     private fun apple(what: String, vararg query: Pair<String, String>) = online.json("Apple Music", "https://itunes.apple.com/$what", *query)["results"].items
 
-    private fun deezer(what: String, vararg query: Pair<String, String>): JsonElement {
+    internal fun deezer(what: String, vararg query: Pair<String, String>): JsonElement {
         val v = online.json("Deezer", "https://api.deezer.com/$what", *query)
         if (v["error"] != null) throw PlexException("Deezer: ${v["error"]["message"].text.ifEmpty { "that didn't work" }}")
         return v
@@ -208,7 +208,7 @@ class Links(private val online: Online, private val library: Library, private va
     }
 }
 
-private fun web(address: String) = if (address.startsWith("https://")) address else ""
+internal fun web(address: String) = if (address.startsWith("https://")) address else ""
 
 /** What a link of [service] points at: "track", "album" or "playlist", and its id. */
 internal fun point(service: Service, url: HttpUrl): Pointer? {

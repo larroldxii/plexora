@@ -114,7 +114,7 @@ const CUSTOM_DEFAULTS = {
   // if it's been changed (HOME_LOOK has the usual one): look 'row' (scrolls sideways) or 'grid';
   // card 'cover' (big pictures) or 'list' (a small picture beside the name); rows; cols (0: as many
   // as fit); and title, a name of your own ('' for the usual one).
-  home: ['quick', 'flow', 'heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'favArtists', 'again', 'most', 'rated', 'rediscover', 'downloaded', 'shortcuts']
+  home: ['quick', 'flow', 'heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'favArtists', 'newMusic', 'again', 'most', 'rated', 'rediscover', 'downloaded', 'shortcuts']
     .map((id) => ({ id, on: ['flow', 'heroes', 'mixes', 'favorites', 'pinned', 'live', 'recent', 'played', 'playlists', 'shortcuts'].includes(id) || (id === 'quick' && !IS_ANDROID) })),
   // The bars in the colours of the cover of the song playing (glassTint): 'off', 'player' (the player
   // bar only) or 'all' (the top bar, menu and bottom bar too).
